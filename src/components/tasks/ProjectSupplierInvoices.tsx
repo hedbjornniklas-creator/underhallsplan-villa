@@ -5,7 +5,7 @@ import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ChevronLeft, Ch
 import { createPortal } from 'react-dom'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount as money, parseInvoiceAmount, invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
-import { projectInvoiceForm as formOf, parseProjectInvoice, projectInvoiceWholeAmount, type ProjectInvoiceForm as Form, type ProjectInvoiceRow as Row } from '@/lib/supplier-invoices/projectDistribution'
+import { projectInvoiceForm as formOf, parseProjectInvoice, projectInvoiceWholeAmount, projectInvoiceRecoveryLabel, type ProjectInvoiceForm as Form, type ProjectInvoiceRow as Row } from '@/lib/supplier-invoices/projectDistribution'
 import { invoiceContribution } from '@/lib/supplier-invoices/economy'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import { supplierCustomerBillingIssues, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
@@ -241,6 +241,7 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   const projectAmount = rows.reduce((s, r) => s + (parseInvoiceAmount(r.amount) ?? 0), 0)
   const target = (row: Row) => workspace.targets.find(t => t.id === (row.changeId || row.itemId))
   const formValid = valid(form)
+  const recoveryLabel = projectInvoiceRecoveryLabel(autosave.error, autosave.dirty, formValid)
   const saved = autosave.revision() > 0 && !autosave.dirty && !autosave.busy && !autosave.error && !pendingFile && !uploading && !uploadError
   const assigned = rows.every(r => r.itemId || r.changeId)
   const fixedOnly = rows.length > 0 && rows.every(r => target(r)?.mode === 'fixed')
@@ -297,7 +298,7 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
       {projectAmount > 0 && <section className="psi-customer-billing" aria-label="Kunddebitering"><h3>Kunddebitering</h3>{rows.filter(row => (parseInvoiceAmount(row.amount) ?? 0) > 0).map(row => <SupplierCustomerBillingEditor key={row.id} title={rows.length > 1 ? target(row)?.title || row.description || 'Gemensamt' : ''} value={row.customerBilling} disabled={protectedIds.has(row.id)} defaultDescription={row.description || `${form.supplierName} / ${form.invoiceNumber}`} onChange={customerBilling => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, customerBilling } : r) })} />)}</section>}
     </fieldset>
     {error && <p role="alert" className="psi-error">{error}</p>}
-    {(autosave.error || autosave.dirty) && <button type="button" className="gizmo-text-button" disabled={autosave.busy || uploading || basisBusy} onClick={() => void reloadSaved()}><RefreshCw size={17} />Hämta sparad faktura</button>}
+    {recoveryLabel && <button type="button" className="gizmo-text-button" disabled={autosave.busy || uploading || basisBusy} onClick={() => void reloadSaved()}><RefreshCw size={17} />{recoveryLabel}</button>}
     <section className="psi-result" aria-label="Sammanfattning och nästa steg">
       <p>{projectAmount === 0 && excluded > 0 ? 'Fakturan belastar inte detta projekt och ger inget fakturaunderlag här.' : rows.every(row => row.customerBilling?.mode === 'none') ? 'Kostnaden följs upp i projektet men ska inte kunddebiteras.' : rows.some(row => row.customerBilling?.mode === 'separate') ? 'Separat vidarefakturering granskas mot överenskommelsen i Fakturering. Grundavtalets priser ändras inte.' : fixedOnly ? 'Kostnaden ingår i en fastprisdel och ger inte extra kunddebitering. Fakturering följer den avtalade betalningsplanen.' : 'Kostnaden är intern. Kunddebitering och uppföljning mot kundens budget sker separat i Fakturering, efter kontroll av överenskommelsen.'}</p>
       <label className="psi-check"><input type="checkbox" disabled={readOnly || financialLocked || basisBusy || !formValid || ['void', 'disputed'].includes(form.approvalStatus)} checked={form.approvalStatus === 'approved'} onChange={e => edit({ ...form, approvalStatus: e.target.checked ? 'approved' : 'registered' })} />Fakturauppgifter och kostnadsfördelning är granskade</label>

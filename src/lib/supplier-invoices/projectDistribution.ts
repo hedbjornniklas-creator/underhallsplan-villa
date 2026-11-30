@@ -3,6 +3,10 @@ import type { SupplierInvoice, SupplierInvoiceAllocation, SupplierInvoiceDraft }
 import { normalizeSupplierInvoiceDraft, parseInvoiceAmount } from './domain.ts'
 
 const amountText = (ore: number) => String(ore / 100).replace('.', ',')
+export function projectInvoiceRecoveryLabel(error: string, dirty: boolean, valid: boolean) {
+  if (error) return 'Hämta sparad faktura'
+  return dirty && !valid ? 'Återställ osparade ändringar' : null
+}
 export type ProjectInvoiceRow = Omit<SupplierInvoiceAllocation, 'amountOre'> & { id: string; amount: string }
 export type ProjectInvoiceForm = Omit<SupplierInvoiceDraft, 'netAmountOre' | 'vatAmountOre' | 'allocations'> & {
   net: string; vat: string; rows: ProjectInvoiceRow[]; distribution: 'whole' | 'split'; identityVersion: number

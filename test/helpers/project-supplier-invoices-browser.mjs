@@ -75,7 +75,7 @@ export async function testProjectSupplierInvoices(base, output, original) {
     await click('Registrera'); await fill('Leverantör', 'Osparat lokalt utkast'); await click('Stäng')
     await page.waitForFunction(() => document.body.textContent.includes('Öppna osparat fakturautkast')); await click('Öppna osparat fakturautkast'); await page.waitForSelector('.psi-panel')
     assert.equal(await page.$eval('.psi-panel label input', e => e.value), 'Osparat lokalt utkast')
-    await click('Hämta sparad faktura'); await click('Stäng'); await page.waitForSelector('.psi-panel', { hidden: true })
+    await click('Återställ osparade ändringar'); await click('Stäng'); await page.waitForSelector('.psi-panel', { hidden: true })
     await page.evaluate(bytes => {
       const transfer = new DataTransfer()
       for (const name of ['faktura-a.png', 'faktura-b.png']) transfer.items.add(new File([new Uint8Array(bytes)], name, { type: 'image/png' }))
