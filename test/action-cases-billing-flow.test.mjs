@@ -20,6 +20,19 @@ const reserve = (f, patch = {}, context = ctx) => run(f, cmd('reserve_basis', { 
 const post = (f, patch = {}, context = ctx) => run(f, cmd('register_invoice', { id: uuid(), number: uuid(), date: day, issuer: ctx.issuer, kind: 'invoice', externalNetOre: 0, note: '', confirmed: true, lines: f.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.map(l => ({ basisId: b.id, lineId: l.id, netOre: l.netOre }))), ...patch }), context)
 const supplier = (key = 'invoice:allocation', patch = {}) => ({ key, invoiceId: uuid(), allocationId: uuid(), revision: 1, targetKey: running.key, title: 'Leverantör A100', date: day, netOre: 980000, reviewed: true, original: true, legacy: false, ...patch })
 
+test('one customer invoice cannot combine bases with different frozen recipients', () => {
+  let f = reserve(debit(review(manual(register()))))
+  f = debit(review(manual(f)))
+  f = reserve(f, {}, { ...ctx, recipient: 'Annan fakturamottagare' })
+  const before = structuredClone(f)
+  assert.throws(() => post(f), /RECIPIENT_MISMATCH/)
+  assert.deepEqual(f, before)
+  const sameRecipient = structuredClone(f); sameRecipient.bases[1].recipient = sameRecipient.bases[0].recipient
+  assert.equal(post(sameRecipient).invoices.length, 1)
+  const otherIssuer = structuredClone(sameRecipient); otherIssuer.bases[1].issuer = 'Annat bolag'
+  assert.throws(() => post(otherIssuer), /BALANCE/)
+})
+
 test('S01 fixed price uses the customer agreement, not internal cost', () => {
   let f = register(emptyBillingFlow(), fixed)
   f = manual(f, { internalNetOre: 1900000 }); f = review(f)

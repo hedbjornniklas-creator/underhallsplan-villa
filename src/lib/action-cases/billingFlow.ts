@@ -333,11 +333,14 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
   } else if (op === 'register_invoice') {
     if (!Array.isArray(cmd.lines) || !cmd.lines.length || cmd.lines.length > 500) billingFail()
     const number = text(cmd.number, 100, true), issuer = text(cmd.issuer, 1500, true), seen = new Set<string>()
+    const recipients = new Set<string>()
     if (flow.invoices.some(i => i.issuer === issuer && i.number.toLocaleLowerCase('sv') === number.toLocaleLowerCase('sv'))) billingFail('INVOICE_DUPLICATE')
     const lines = cmd.lines.map(v => {
       const l = object(v), b = flow.bases.find(b => b.id === id(l.basisId) && b.status !== 'cancelled') ?? billingFail('NOT_FOUND')
       const row = b.lines.find(r => r.id === id(l.lineId)) ?? billingFail('NOT_FOUND'), n = amount(l.netOre, true), remaining = billingBasisRemaining(flow, b.id, row.id), key = `${b.id}:${row.id}`
       if (seen.has(key) || b.issuer !== issuer || !sameSign(n, remaining) || Math.abs(n) > Math.abs(remaining)) billingFail('BALANCE')
+      recipients.add(b.recipient)
+      if (recipients.size > 1) billingFail('RECIPIENT_MISMATCH')
       seen.add(key)
       return { basisId: b.id, lineId: row.id, netOre: n }
     })
@@ -453,6 +456,7 @@ export const billingErrors: Record<string, string> = {
   BILLING_EVIDENCE_REQUIRED: 'Ange underlag eller en förklaring till varför underlag saknas.', BILLING_NOT_REVIEWED: 'Kostnaden måste granskas av projektansvarig.',
   BILLING_SOURCE_CHANGED: 'Källuppgifterna har ändrats. Hämta aktuella uppgifter och granska igen.', BILLING_SOURCE_IN_USE: 'Källposten är redan kopplad. Använd den befintliga posten eller registrera en separat rättning.',
   BILLING_BALANCE: 'Beloppet är redan reserverat/fakturerat eller överstiger återstående belopp.', BILLING_PRICE_LIMIT: 'Beloppet överstiger det avtalade fasta priset.',
+  BILLING_RECIPIENT_MISMATCH: 'Underlagen har olika fakturamottagare och kan inte registreras på samma kundfaktura. Registrera dem var för sig.',
   BILLING_BASE_LIMIT: 'Grundavtalets fasta delar får inte räknas dubbelt via betalplan och moment.', BILLING_LEGACY_REVIEW: 'Stäm av tidigare fakturaunderlag innan nya debiteringar skapas.',
   BILLING_BUDGET_REVIEW: 'Dokumentera budgetavstämningen före fakturaunderlaget.', BILLING_INCOMPLETE: 'Öppna frågor, ej granskade kostnader eller återstående faktureringsposter behöver hanteras.',
   BILLING_ECONOMY_CLOSED: 'Öppna faktureringsavstämningen igen först.', BILLING_ALREADY_INVOICED: 'Underlaget är kopplat till en faktura. Rätta genom separat kredit.',

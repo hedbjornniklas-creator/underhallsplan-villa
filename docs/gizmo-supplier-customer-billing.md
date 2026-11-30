@@ -28,6 +28,8 @@ separat val per fördelningsrad och ändrar inte avtal, kundpris eller kalkyl.
 - En reserverad fakturadel skyddas av befintlig historik och rättningsflöde.
 - Äldre fakturor utan ett uttryckligt val behåller tidigare beteende. Ingen backfill.
 - Kundmoms väljs separat från leverantörsmomsen; systemet bedömer inte skatteregler.
+- En registrerad kundfaktura kan inte kombinera underlag med olika frysta
+  fakturamottagare eller avsändare. Kontroll görs mot underlagen, inte dagens kundregister.
 
 ## Driftsättning
 
