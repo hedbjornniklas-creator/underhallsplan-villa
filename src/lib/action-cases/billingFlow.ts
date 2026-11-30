@@ -132,10 +132,15 @@ export function billingBudget(flow: BillingFlow, key: string, remainingOre?: num
     covered: Boolean(review && review.reviewedForecastOre >= forecastOre) }
 }
 function requireOpen(flow: BillingFlow) { if (flow.economyClosed) billingFail('ECONOMY_CLOSED') }
+export function billingTargetCompatible(targetKey: string, a: Pick<BillingCandidate, 'key' | 'group' | 'mode'>) {
+  return targetKey === a.key || a.key.startsWith(targetKey + ':') || targetKey === 'base:common' && a.group === 'base' || a.group === 'base' && (a.key === 'base:running' || a.mode === 'fixed' && (a.key === 'base:total' || a.key.startsWith('base:payment:'))) && targetKey.startsWith('base:')
+}
 export function billingMatchesTarget(s: BillingSupplierSource, a: BillingAgreement) {
-  if (s.customerBilling?.mode === 'none') return false
+  if (s.customerBilling?.mode === 'none' || s.customerBilling?.mode === 'pending') return false
   if (s.customerBilling?.mode === 'separate' || a.group === 'separate') return s.customerBilling?.mode === 'separate' && a.group === 'separate' && a.supplierKey === s.key && a.key === `separate:${s.key}`
-  return s.targetKey === a.key || a.key.startsWith(s.targetKey + ':') || s.targetKey === 'base:common' && a.group === 'base' || a.group === 'base' && (a.key === 'base:running' || a.mode === 'fixed' && (a.key === 'base:total' || a.key.startsWith('base:payment:'))) && s.targetKey.startsWith('base:')
+  if (s.customerBilling?.mode === 'fixed' && a.mode !== 'fixed') return false
+  if (s.customerBilling?.version === 2 && s.customerBilling.mode === 'agreement' && (a.mode === 'fixed' || a.key !== s.customerBilling.agreementKey || a.fingerprint !== s.customerBilling.fingerprint)) return false
+  return billingTargetCompatible(s.targetKey, a)
 }
 function costOrigin(flow: BillingFlow, e: BillingEntry): string | null {
   if (e.costId) return e.costId

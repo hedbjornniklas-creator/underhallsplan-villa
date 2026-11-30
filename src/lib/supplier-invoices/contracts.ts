@@ -21,6 +21,8 @@ export type ProjectInvoiceWorkspace = SupplierInvoiceWorkspace & {
   userId: string; status: string; targets: ProjectInvoiceTarget[]; links: SupplierInvoiceBasisLink[]
   billingFlowActive?: boolean
   projectExclusionsAvailable?: boolean
+  rowBillingAvailable?: boolean
+  billingCandidates?: import('../action-cases/billingFlow').BillingCandidate[]
   customerPrices?: Record<string, { netOre: number | null; label: string }>
   billingClaims?: { invoiceId: string; allocationId: string; protected: boolean }[]
 }

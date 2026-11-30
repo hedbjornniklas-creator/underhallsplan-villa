@@ -76,7 +76,7 @@ const server = createServer(async (req, res) => {
 })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 const url = `http://127.0.0.1:${server.address().port}`
-if (preview) { console.log(`Fictional calculation preview: ${url}`); await new Promise(() => {}) }
+if (preview || process.argv.includes('--serve')) { console.log(`Fictional calculation preview: ${url}`); await new Promise(() => {}) }
 let browser, page
 try {
   browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })

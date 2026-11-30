@@ -42,8 +42,35 @@ before(async () => {
   await db.exec(sql('2026-11-30_01_supplier_customer_billing')); await db.exec(sql('2026-11-30_01_supplier_customer_billing'))
   await db.exec(sql('2026-11-30_02_supplier_invoice_choices')); await db.exec(sql('2026-11-30_02_supplier_invoice_choices'))
   await db.exec(sql('2026-11-30_03_supplier_project_exclusions')); await db.exec(sql('2026-11-30_03_supplier_project_exclusions'))
+  await db.exec(sql('2026-11-30_04_supplier_row_billing')); await db.exec(sql('2026-11-30_04_supplier_row_billing'))
 })
 after(() => db.close())
+
+test('row billing V2 preserves data, blocks old-client downgrade and legacy export', async () => {
+  const draft = invoice(), invoiceId = id(), before = (await db.query('select * from protected_data order by id')).rows
+  draft.allocations[0].customerBilling = { version: 2, mode: 'fixed' }
+  await write(draft, invoiceId); await write(draft, invoiceId)
+  assert.deepEqual((await stored(invoiceId)).body, draft)
+  for (const billing of [undefined, { version: 1, mode: 'agreement' }, { version: 1, mode: 'none' }]) {
+    const older = structuredClone(draft)
+    if (billing) older.allocations[0].customerBilling = billing; else delete older.allocations[0].customerBilling
+    await assert.rejects(write(older, invoiceId, 1), /INVOICE_STALE/)
+  }
+  const binding = { version: 2, mode: 'agreement', agreementKey: `base:${item}:combined`, fingerprint: 'a'.repeat(64) }
+  for (const invalid of [{ ...binding, fingerprint: 'fake' }, { ...binding, agreementKey: 'separate:x' }, { version: 2, mode: 'fixed', extra: 1 }, { version: 2, mode: 'agreement' }]) {
+    const bad = structuredClone(draft); bad.allocations[0].customerBilling = invalid
+    await assert.rejects(write(bad, invoiceId, 1), /INVOICE_INVALID/)
+  }
+  draft.allocations[0].customerBilling = binding
+  await write(draft, invoiceId, 1)
+  await original(invoiceId)
+  await assert.rejects(create(request(invoiceId, draft, { sources: [{ ...request(invoiceId, draft).sources[0], revision: 2 }] })), /BILLING_USE_FLOW/)
+  draft.allocations[0].customerBilling = { version: 2, mode: 'pending' }
+  await write(draft, invoiceId, 2)
+  assert.deepEqual((await db.query('select * from protected_data order by id')).rows, before)
+  const context = (await db.query('select project_supplier_invoice_context($1,$2,$3) result', [org, project, actor])).rows[0].result
+  assert.equal(context.rowBillingAvailable, true)
+})
 
 test('explicit exclusions preserve originals and revisions, validate ownership and reject older editors', async () => {
   const draft = invoice(), invoiceId = id()

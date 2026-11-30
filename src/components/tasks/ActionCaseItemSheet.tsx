@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, Calculator, Check, ChevronDown, ClipboardList, ListChecks, Loader2, LockKeyhole, Mail, MoreHorizontal, Pencil, Plus, Printer, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { BookOpen, Calculator, Check, ChevronDown, ClipboardList, Eye, ListChecks, Loader2, LockKeyhole, Mail, MoreHorizontal, Pencil, Plus, Printer, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import type { ActionCaseCostLineView, ActionCaseCostSuggestion, ActionCaseItemView, ActionCaseView } from '@/lib/action-cases/contracts'
 import { actionCaseCostCoverage, calculateActionCaseCostTotals } from '@/lib/action-cases/domain'
 import { normalizeCostLine } from '@/lib/action-cases/costing'
@@ -71,11 +71,11 @@ const groups = [
   { key: 'other', title: 'Övrigt', categories: ['waste', 'transport', 'other'], ready: 'wasteSolutionReady' },
 ] as const
 
-function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedded, onDirty }: {
+function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedded, onDirty, readOnly = false }: {
   initial?: ActionCaseCostLineView; category: string; busy: boolean
   onSave: (payload: Record<string, unknown>) => Promise<boolean>; onCancel: () => void
   auto?: { entry?: CalculationEntry; onChange: (data: Record<string, unknown>) => void; onRetry: () => void }
-  embedded?: boolean; onDirty?: (dirty: boolean) => void
+  embedded?: boolean; onDirty?: (dirty: boolean) => void; readOnly?: boolean
 }) {
   const [newId] = useState(() => crypto.randomUUID())
   const [method, setMethod] = useState<'direct' | 'quotes'>('direct')
@@ -102,12 +102,12 @@ function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedde
     <label className="min-w-0 text-xs font-semibold text-slate-600">{label}<input name={key} autoFocus={key === 'description' && (!embedded || auto?.entry?.fresh)} className={inputClass} type={type} step={type === 'number' ? 'any' : undefined} value={cost[key]} onChange={(e) => set(key, e.target.value)} /></label>
   )
   return <form className="space-y-4 border-y border-violet-200 bg-violet-50/30 py-4" onSubmit={(e) => {
-    e.preventDefault(); if (auto || !valid || busy) return
+    e.preventDefault(); if (readOnly || auto || !valid || busy) return
     void onSave({ ...cost, pricingMethod: method, costLineId: initial?.id ?? (method === 'quotes' ? newId : undefined) }).then((saved) => { if (saved) onCancel() })
   }}>
     {!embedded && <h4 className="font-semibold">{auto?.entry?.fresh || !initial ? 'Ny kalkylrad' : 'Redigera kalkylrad'}</h4>}
     <p className="text-sm text-slate-600">Belopp anges exklusive moms. Kalkylreserv räknas på kostnaden, därefter entreprenörsarvode. Inget av dem är moms.</p>
-    <fieldset disabled={busy} className="grid min-w-0 gap-3 sm:grid-cols-2">
+    <fieldset disabled={busy || readOnly} className="grid min-w-0 gap-3 sm:grid-cols-2">
       {field('description', 'Beskrivning *')}
       <label className="text-xs font-semibold text-slate-600">Kategori<select className={inputClass} value={cost.category} onChange={(e) => { set('category', e.target.value); if (!['own_labor', 'subcontractor'].includes(e.target.value)) setMethod('direct') }}>{Object.entries(categoryLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       {!initial && ['own_labor', 'subcontractor'].includes(cost.category) ? <div className="grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 sm:col-span-2">{([['direct', 'Timmar / eget pris'], ['quotes', 'Ta in offerter']] as const).map(([key, label]) => <button type="button" key={key} className={`min-h-11 rounded-md text-sm font-semibold ${method === key ? 'bg-white text-violet-800 shadow-sm' : 'text-slate-600'}`} aria-pressed={method === key} onClick={() => { setMethod(key); reportDirty(cost, key) }}>{label}</button>)}</div> : null}
@@ -121,7 +121,7 @@ function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedde
       <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Antaganden och underlag<textarea rows={2} className={`${inputClass} py-2`} value={cost.notes} onChange={(e) => set('notes', e.target.value)} /></label>
       </>}
     </fieldset>
-    {!auto && <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={onCancel}>Avbryt</button><button type="submit" className={primary} disabled={busy || !valid}>{busy ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Spara rad</button></div>}
+    {!auto && !readOnly && <div className="flex justify-end gap-2"><button type="button" className={secondary} disabled={busy} onClick={onCancel}>Avbryt</button><button type="submit" className={primary} disabled={busy || !valid}>{busy ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />} Spara rad</button></div>}
   </form>
 }
 
@@ -218,11 +218,11 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   } : undefined
   const toggleLine = (line: ActionCaseCostLineView, quotePriced: boolean) => {
     const open = editing?.line?.id === line.id || quoteLineId === line.id
-    if (mutationBlocked || quoteEditing || partEditing || bulkEditing || lumpDirty || agreedPriceDirty || (!open && (costDirty || (!calculation && dirty)))) return
+    if (working || !locked && (quoteEditing || partEditing || bulkEditing || lumpDirty || agreedPriceDirty || (!open && (costDirty || (!calculation && dirty))))) return
     if (open && lineDirty && !window.confirm('Stäng utan att spara radens ändringar?')) return
     setDeleting(null); setLineDirty(false)
     setEditing(open ? null : { category: line.category, line })
-    setQuoteLineId(open || !quotePriced ? null : line.id)
+    setQuoteLineId(open || locked || !quotePriced ? null : line.id)
     if (open) document.getElementById(`${tabId}-line-${line.id}-toggle`)?.focus()
   }
   useEffect(() => {
@@ -358,7 +358,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                 const rowTotals = calculateActionCaseCostTotals([line])
                 const open = editing?.line?.id === line.id || quoteLineId === line.id
                 const quotePriced = Boolean(groupQuote || coveringQuote || line.pricingMethod === 'quotes' || line.selectedQuoteId || line.coveredByQuoteId)
-                const toggleBlocked = mutationBlocked || quoteEditing || partEditing || bulkEditing || lumpDirty || agreedPriceDirty || (!open && (costDirty || (!calculation && dirty)))
+                const toggleBlocked = working || !locked && (quoteEditing || partEditing || bulkEditing || lumpDirty || agreedPriceDirty || (!open && (costDirty || (!calculation && dirty))))
                 const editorId = `${tabId}-line-${line.id}`
                 const quotesId = `${editorId}-quotes`
                 const rowEntries = ['line', 'markup', 'complete'].map(key => calculation?.states[`${key}:${line.id}`]).filter((entry): entry is CalculationEntry => Boolean(entry))
@@ -376,15 +376,15 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                   <td data-number data-label="Kostnad exkl. moms"><span>{line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.internalCost)}{!line.coveredByQuoteId && Boolean(line.reservePercent) && <small className="block whitespace-normal text-xs text-[#596368]">Kalkylreserv {line.reservePercent!.toLocaleString('sv-SE')} %</small>}</span></td>
                   <td data-number data-label="Entreprenörsarvode"><span>{line.coveredByQuoteId ? 'Ingår' : `${line.markupPercent.toLocaleString('sv-SE')} %`}</span></td>
                   <td data-number data-label="Kundpris exkl. moms"><span>{line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.customerPrice)}</span></td>
-                  <td className="gizmo-cost-edit"><button type="button" id={`${editorId}-toggle`} className={`${secondary} h-11 w-11 px-0`} disabled={toggleBlocked} title={locked ? 'Momentet ingår i ett låst avtal' : open ? 'Fäll ihop kalkylrad' : 'Redigera kalkylrad'} aria-label={`Redigera ${line.description || 'Ny kalkylrad'}`} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}><Pencil size={16} /></button></td>
+                  <td className="gizmo-cost-edit"><button type="button" id={`${editorId}-toggle`} className={`${secondary} h-11 w-11 px-0`} disabled={toggleBlocked} title={open ? 'Fäll ihop kalkylrad' : locked ? 'Visa kalkylrad · låst för redigering' : 'Redigera kalkylrad'} aria-label={`${locked ? 'Visa' : 'Redigera'} ${line.description || 'Ny kalkylrad'}`} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}>{locked ? <Eye size={16} /> : <Pencil size={16} />}</button></td>
                 </tr>{open && <tr className="gizmo-cost-detail"><td colSpan={columns}>
                   <div id={editorId}>
                   <div className="gizmo-cost-row-header">
-                    <button type="button" className="gizmo-cost-row-toggle" disabled={toggleBlocked} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}><ChevronDown size={17} />Redigera kalkylrad</button>
+                    <button type="button" className="gizmo-cost-row-toggle" disabled={toggleBlocked} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}><ChevronDown size={17} />{locked ? 'Visa kalkylrad · läsläge' : 'Redigera kalkylrad'}</button>
                     {quoteEditing ? <span role="status" className="text-xs text-[#596368]">Offert ej sparad</span> : calculation ? <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation.retry(rowEntry?.edit.key ?? `line:${line.id}`)} /> : <span role="status" className="text-xs text-[#596368]">{lineDirty ? 'Inte sparat' : 'Sparat'}</span>}
-                    {!deleteLocked && <button type="button" className="gizmo-cost-row-delete" title="Ta bort rad" aria-label={`Ta bort rad: ${line.description || 'Ny kalkylrad'}`} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => setDeleting(line.id)}><Trash2 size={16} /></button>}
+                    {!deleteLocked && !locked && <button type="button" className="gizmo-cost-row-delete" title="Ta bort rad" aria-label={`Ta bort rad: ${line.description || 'Ny kalkylrad'}`} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => setDeleting(line.id)}><Trash2 size={16} /></button>}
                   </div>
-                  {!quotePriced && <CostLineForm key={line.id} initial={line} category={line.category} embedded onDirty={setLineDirty} busy={mutationBlocked || quoteEditing || (!calculation && dirty)} auto={lineAuto(line)} onCancel={closeLine} onSave={payload => run(() => onCostAction('update_cost_line', payload))} />}
+                  {(!quotePriced || locked) && <CostLineForm key={line.id} initial={line} category={line.category} embedded readOnly={locked} onDirty={locked ? undefined : setLineDirty} busy={mutationBlocked || quoteEditing || (!calculation && dirty)} auto={locked ? undefined : lineAuto(line)} onCancel={closeLine} onSave={payload => run(() => onCostAction('update_cost_line', payload))} />}
                   {quotePriced && <p className="py-2 text-sm text-[#596368]">{groupQuote ? 'Ingår i grupppris' : coveringQuote || line.coveredByQuoteId ? 'Ingår i vald offert' : line.selectedQuoteId ? 'Vald leverantörsoffert används i kalkylen' : 'Ingen leverantörsoffert vald'}</p>}
                   {(['own_labor', 'subcontractor'].includes(line.category) || quotePriced) && <section className="gizmo-cost-row-quotes">
                     <button type="button" className="gizmo-cost-row-toggle" aria-expanded={quoteLineId === line.id} aria-controls={quotesId} disabled={working || quoteEditing || (!calculation && lineDirty)} onClick={() => { setEditing({ category: line.category, line }); setQuoteLineId(quoteLineId === line.id ? null : line.id) }}><ChevronDown size={17} className={quoteLineId === line.id ? '' : '-rotate-90'} />Leverantörsofferter{line.quotes?.length ? ` (${line.quotes.length})` : ''}</button>

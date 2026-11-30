@@ -58,6 +58,7 @@ import { emptyContractParties, type ContractContractor } from '@/lib/action-case
 import ProjectBillingEditor from './ProjectBillingEditor'
 import ProjectBillingFlow from './ProjectBillingFlow'
 import ProjectSupplierInvoices from './ProjectSupplierInvoices'
+import ProjectBudget from './ProjectBudget'
 import { useCustomerOfferAutosave } from './useCustomerOfferAutosave'
 import CustomerContractWorkParts from './CustomerContractWorkParts'
 import type { CustomerOfferItem } from '@/lib/action-cases/customerOffers'
@@ -171,7 +172,7 @@ export default function CustomerOfferEditor({
   const [supplierDirty, setSupplierDirty] = useState(false)
   const [basisRefresh, setBasisRefresh] = useState(0)
   const paymentDirty = billingDirty || invoiceDirty || supplierDirty
-  const [paymentView, setPaymentView] = useState<'plan' | 'billing' | 'basis' | 'supplier'>('plan')
+  const [paymentView, setPaymentView] = useState<'plan' | 'billing' | 'basis' | 'supplier' | 'budget'>('plan')
   const [billingSupplierId, setBillingSupplierId] = useState<string | undefined>()
   const planningDirtyRef = useRef(planningDirty)
   planningDirtyRef.current = planningDirty
@@ -764,7 +765,7 @@ export default function CustomerOfferEditor({
           ['edit', 'Offert'],
           ['contract', 'Avtal'],
           ['planning', 'Val och tillval'],
-          ['payments', 'Betalning och fakturering'],
+          ['payments', 'Ekonomi'],
           ['document', 'Granska avtal'],
           ['customer', 'Visa som beställare']
         ].map(([key, label]) => (
@@ -795,16 +796,16 @@ export default function CustomerOfferEditor({
         {draftTarget === 'contract' && <CustomerPlanningEditor key={planningReset} caseId={actionCase.id} files={actionCase.attachments} initial={planning ?? { available: false, revision: 0, items: [], sharedItems: [] }} onDirty={setPlanningDirty} onSaved={setPlanning} />}
       </div>
       <div hidden={view !== 'payments'} className="py-6">
-        <h2 className="text-xl">Betalning och fakturering</h2>
-        <div role="tablist" aria-label="Betalning och fakturering" className="gizmo-register-tabs gizmo-payment-tabs mt-4" onKeyDown={(event) => {
+        <h2 className="text-xl">Ekonomi</h2>
+        <div role="tablist" aria-label="Ekonomi" className="gizmo-register-tabs gizmo-payment-tabs mt-4" onKeyDown={(event) => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
-          const tabs = ['plan', 'billing', 'basis', 'supplier'] as const
-          const next = event.key === 'Home' ? 'plan' : event.key === 'End' ? 'supplier' : tabs[(tabs.indexOf(paymentView) + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length]
+          const tabs = ['plan', 'billing', 'basis', 'supplier', 'budget'] as const
+          const next = event.key === 'Home' ? 'plan' : event.key === 'End' ? 'budget' : tabs[(tabs.indexOf(paymentView) + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length]
           setPaymentView(next)
           event.currentTarget.querySelector<HTMLButtonElement>(`[data-payment-tab="${next}"]`)?.focus()
         }}>
-          {([['plan', 'Betalningsplan', WalletCards], ['billing', 'Fakturakund', UserRoundCheck], ['basis', 'Fakturering', WalletCards], ['supplier', 'Leverantörsfakturor', WalletCards]] as const).map(([key, label, Icon]) => <button key={key} type="button" role="tab" id={`payment-${actionCase.id}-${key}`} aria-controls={`payment-panel-${actionCase.id}-${key}`} aria-selected={paymentView === key} tabIndex={paymentView === key ? 0 : -1} data-payment-tab={key} className="gizmo-register-tab" onClick={() => setPaymentView(key)}><Icon size={17} />{label}</button>)}
+          {([['plan', 'Betalningsplan', WalletCards], ['billing', 'Fakturakund', UserRoundCheck], ['basis', 'Fakturering', WalletCards], ['supplier', 'Leverantörsfakturor', WalletCards], ['budget', 'Budget', WalletCards]] as const).map(([key, label, Icon]) => <button key={key} type="button" role="tab" id={`payment-${actionCase.id}-${key}`} aria-controls={`payment-panel-${actionCase.id}-${key}`} aria-selected={paymentView === key} tabIndex={paymentView === key ? 0 : -1} data-payment-tab={key} className="gizmo-register-tab" onClick={() => setPaymentView(key)}><Icon size={17} />{label}</button>)}
         </div>
         <div id={`payment-panel-${actionCase.id}-billing`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-billing`} hidden={paymentView !== 'billing'}>
           {draftTarget === 'contract' && <ProjectBillingEditor caseId={actionCase.id} parties={parties} active={active && view === 'payments' && paymentView === 'billing'} onDirtyChange={setBillingDirty} />}
@@ -814,6 +815,9 @@ export default function CustomerOfferEditor({
         </div>
         <div id={`payment-panel-${actionCase.id}-supplier`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-supplier`} hidden={paymentView !== 'supplier'}>
           {draftTarget === 'contract' && <ProjectSupplierInvoices caseId={actionCase.id} items={actionCase.items} active={active && view === 'payments' && paymentView === 'supplier'} onDirty={setSupplierDirty} basisBlocked={invoiceDirty} onBasis={invoiceId => { setBillingSupplierId(invoiceId); setSupplierDirty(false); setBasisRefresh(n => n + 1); setPaymentView('basis') }} />}
+        </div>
+        <div id={`payment-panel-${actionCase.id}-budget`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-budget`} hidden={paymentView !== 'budget'}>
+          {draftTarget === 'contract' && <ProjectBudget caseId={actionCase.id} items={actionCase.items} document={paymentSource} locked={locked} active={active && view === 'payments' && paymentView === 'budget'} />}
         </div>
       </div>
       {view === 'planning' ? null : view === 'payments' ? <section id={`payment-panel-${actionCase.id}-plan`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-plan`} hidden={paymentView !== 'plan'}>

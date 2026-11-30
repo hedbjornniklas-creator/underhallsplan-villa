@@ -1,0 +1,16 @@
+.gizmo-budget { padding-block: 16px; color: #252A2D; }
+.gizmo-budget header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.gizmo-budget h3 { margin: 0; font-size: 17px; }
+.gizmo-budget h3 small { font-size: 13px; color: #596368; font-weight: 400; }
+.gizmo-budget-summary { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 16px; padding-block: 16px; margin-block: 8px 16px; border-block: 1px solid #D5DCDD; }
+.gizmo-budget-summary dt { font-size: 13px; color: #596368; }
+.gizmo-budget-summary dd { margin: 4px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.gizmo-budget-table-wrap { overflow-x: auto; }
+.gizmo-budget table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; }
+.gizmo-budget th,.gizmo-budget td { padding: 8px; border-bottom: 1px solid #D5DCDD; text-align: right; vertical-align: top; font-variant-numeric: tabular-nums; }
+.gizmo-budget th:first-child { width: 24%; text-align: left; }
+.gizmo-budget thead,.gizmo-budget tfoot { background: #EDF1F1; }
+.gizmo-budget td small { display: block; max-width: 190px; font-size: 11px; color: #596368; font-variant-numeric: normal; }
+.gizmo-budget p { font-size: 13px; color: #596368; line-height: 1.6; margin-block: 12px; }
+.gizmo-budget .gizmo-budget-error { color: #992E2E; }
+@media(max-width:700px) { .gizmo-budget-summary { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }.gizmo-budget-summary dd { font-size: 17px; } }

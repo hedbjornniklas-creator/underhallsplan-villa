@@ -32,7 +32,7 @@ const sections = [
   { key: 'offer', label: 'Offert', icon: FileText },
   { key: 'contract', label: 'Avtal', icon: FilePenLine },
   { key: 'choices', label: 'Val och tillval', icon: ListChecks },
-  { key: 'payments', label: 'Betalning och fakturering', icon: WalletCards },
+  { key: 'payments', label: 'Ekonomi', icon: WalletCards },
   { key: 'schedule', label: 'Tidsplan', icon: CalendarClock },
   { key: 'questions', label: 'Frågor och beslut', icon: MessageSquare },
   { key: 'diary', label: 'Dagbok', icon: NotebookPen },

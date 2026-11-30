@@ -5,6 +5,34 @@ separat val per fördelningsrad och ändrar inte avtal, kundpris eller kalkyl.
 
 ## Arbetsgång
 
+### Kompakta Fördelningsrader, 30 November 2026
+
+Beslut: kunddebitering visas direkt i samma kompakta rad som beskrivning,
+moment/val/ÄTA, kostnadsslag och belopp. Informationsknappen öppnar villkor
+och eventuell separat överenskommelse under just den raden. På smala ytor
+staplas samma fält. Autosparning, radidentiteter och källspärrar återanvänds.
+
+- **Ingår i fast pris** registrerar intern kostnad men tillåter inte en extra
+  löpande debitering av den. Det avtalade priset och betalningsplanen ändras inte.
+- **Löpande** väljer en kompatibel befintlig prisgrund från den frysta
+  avtalsversionen eller aktuellt utkast. Nyckel och fingerprint sparas på raden.
+  Ändrad prisgrund kräver ett nytt uttryckligt val; kunden anses inte ha godkänt
+  något genom kostnadsfördelningen.
+- **Behöver bedömas** sparar kostnaden men spärrar kunddebitering. Kostnadsdelen
+  kan granskas senare utan att registreras på nytt.
+- **Ingen kunddebitering** och **Separat vidarefakturering** finns kvar. Den
+  separata överenskommelsen måste fortfarande kompletteras och granskas.
+- Kostnadsslag avgör inte prisform: två materialrader på samma moment kan avse
+  exempelvis lim inom fast pris och golvmaterial på löpande räkning.
+- Befintliga V1-val och rader utan uttryckligt val visas som tidigare val enligt
+  avtal, inte som ett nytt automatiskt fast- eller löpandeprisval. Ingen backfill.
+- V2-val kan inte nedgraderas tyst av en äldre klient. Den äldre direkta
+  underlagsvägen får inte kringgå de nya reglerna.
+
+Kör `docs/db/2026-11-30_04_supplier_row_billing.sql` efter
+`2026-11-30_03_supplier_project_exclusions.sql`. Migrationerna ändrar funktioner,
+inte befintliga fakturor, priser eller avtal.
+
 1. Lägg in fakturan och fördela kostnaden på moment, ÄTA eller gemensamt.
 2. Välj kunddebitering för respektive del:
    - Enligt avtal eller ÄTA: befintlig prisgrund används. Fastpriskostnader ger
