@@ -86,6 +86,27 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const [overviewRefresh, setOverviewRefresh] = useState(0)
   const overviewChanged = useCallback(() => setOverviewRefresh(value => value + 1), [])
   const [questionOpenRequest, setQuestionOpenRequest] = useState<QuestionOpenRequest | null>(null)
+  const [questionFromTodo, setQuestionFromTodo] = useState(false)
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search)
+    const id = query.get('question')
+    if (query.get('view') === 'questions' && id && /^[0-9a-f-]{36}$/i.test(id)) {
+      setQuestionFromTodo(query.get('from') === 'todo')
+      setQuestionOpenRequest({ id, token: Date.now() })
+    }
+  }, [caseId])
+  const questionOpened = useCallback((id: string) => {
+    const url = new URL(window.location.href)
+    url.searchParams.set('question', id)
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`)
+  }, [])
+  const questionClosed = useCallback(() => {
+    if (questionFromTodo) { window.location.href = '/uppdrag?view=current'; return }
+    const url = new URL(window.location.href)
+    url.searchParams.delete('question'); url.searchParams.delete('from')
+    window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}`)
+    setQuestionOpenRequest(null)
+  }, [questionFromTodo])
   const managerChanged = useCallback(() => setQuestionsRefresh(v => v + 1), [])
   const questionFiles = useCallback((files: ActionCaseAttachmentView[]) => {
     setWorkspace(current => ({ ...current, cases: current.cases.map(c => c.id === caseId ? { ...c, attachments: files } : c) }))
@@ -259,7 +280,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
               onPendingChange={setSenderPending} onApplied={applyProjectSender} onReload={reloadProjectSender} />}
           </details></>} />
         {/* Keep the existing editors mounted so switching sections cannot discard drafts or uploads. */}
-        <ProjectQuestions caseId={caseId} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} />
+        <ProjectQuestions caseId={caseId} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
         <ProjectDiary key={caseId} caseId={caseId} active={view === 'diary'} refreshKey={questionsRefresh} onDirty={setDiaryDirty} />
         <ProjectCustomerSharing key={caseId} caseId={caseId} active={view === 'sharing' || view === 'customer'} preview={view === 'customer'} refreshKey={questionsRefresh} onDirty={setSharingDirty} onPreview={() => navigate('customer')} />
         <ActionCaseWorkspaceTools initialWorkspace={initialWorkspace} initialError={null} caseId={caseId} people={people}

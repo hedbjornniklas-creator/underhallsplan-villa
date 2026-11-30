@@ -1,0 +1,174 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
+import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace } from '../src/lib/action-cases/questionActivity.ts'
+import * as navigation from '../src/lib/action-cases/projectNavigation.ts'
+
+const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const ctx = { orgId: id(1), userId: id(2) }, caseId = id(3), questionId = id(4), recipient = id(5), taskId = id(6)
+const stamp = '2026-11-30T08:00:00Z'
+function fixture() {
+  const rows = {
+    action_case_question_participants: [
+      { id: id(10), org_id: ctx.orgId, action_case_id: caseId, question_id: questionId, person_kind: 'profile', person_id: ctx.userId, name: 'Manager', active: true, shared: false, link_nonce: 'PRIVATE TOKEN' },
+      { id: id(11), org_id: ctx.orgId, action_case_id: caseId, question_id: questionId, person_kind: 'contact', person_id: recipient, name: 'Recipient', active: true, shared: false },
+    ],
+    action_cases: [{ id: caseId, org_id: ctx.orgId, title: 'Fictional project', manager_profile_id: ctx.userId }],
+    action_case_questions: [{ id: questionId, org_id: ctx.orgId, action_case_id: caseId, number: 21, revision: 10, updated_at: stamp, body: { title: 'Quote request', description: 'Retained scope', source: '', meetingDate: '', status: 'investigating', assignee: { kind: 'contact', id: recipient, name: 'Recipient' } } }],
+    action_case_question_events: [{ id: id(12), org_id: ctx.orgId, question_id: questionId, operation: 'create', task_id: null, created_at: stamp },
+      { id: id(13), org_id: ctx.orgId, question_id: questionId, operation: 'note', message: 'PRIVATE NOTE', created_at: stamp }],
+    action_case_question_messages: [], action_case_question_conversations: [{ question_id: questionId, shared_at: null }],
+    operational_tasks: [], task_followup_rules: [], task_events: [],
+  }
+  const calls = []
+  const db = { from(table) {
+    const filters = [], orders = [], call = { table, filters, fields: '' }; calls.push(call)
+    const query = {
+      select(fields) { call.fields = fields; return query },
+      eq(key, value) { filters.push([key, value]); return query }, in(key, value) { filters.push([key, value]); return query },
+      order(key) { orders.push(key); return query },
+      async range(from, to) {
+        const data = (rows[table] || []).filter(row => filters.every(([key, value]) => Array.isArray(value) ? value.includes(row[key]) : row[key] === value))
+          .sort((a, b) => { for (const key of orders) { const cmp = String(a[key]).localeCompare(String(b[key])); if (cmp) return cmp } return 0 })
+          .slice(from, to + 1).map(row => Object.fromEntries(call.fields.split(',').map(key => [key, row[key]])))
+        return { data, error: null }
+      },
+    }
+    return query
+  } }
+  const compiled = ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/questionInboxServer.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', compiled)(name => name === 'server-only' ? {} : { createSupabaseAdminClient: () => db }, module, module.exports)
+  return { rows, calls, load: ids => module.exports.loadQuestionInbox(ctx, ids) }
+}
+
+test('an assigned but unsent question appears without creating an operational task or claiming receipt', async () => {
+  const f = fixture(), before = structuredClone(f.rows), entries = await f.load()
+  assert.equal(entries.length, 1)
+  const row = projectQuestionTask(entries[0], [], 'Manager')
+  assert.equal(row.title, 'F-021: Quote request'); assert.equal(row.assignee.name, 'Recipient')
+  assert.equal(questionSharingLabel(row.projectQuestion.activity), 'Ej skickad')
+  assert.equal(questionReplyLabel(row.projectQuestion.activity), 'Inget svar registrerat')
+  assert.equal(row.status, 'draft'); assert.equal(row.canDelete, false)
+  assert.deepEqual(f.rows, before)
+  assert.doesNotMatch(JSON.stringify(entries), /PRIVATE NOTE|PRIVATE TOKEN|link_nonce|attachments/)
+})
+
+test('only active internal question membership grants overview access, not admin/name/task ownership', async () => {
+  const f = fixture()
+  f.rows.action_case_question_participants[0].active = false
+  assert.deepEqual(await f.load(), [])
+  assert.deepEqual(f.calls.map(c => c.table), ['action_case_question_participants'])
+  f.rows.action_case_question_participants[0].active = true
+  f.rows.action_case_questions[0].org_id = id(99)
+  assert.deepEqual(await f.load(), [])
+})
+
+test('same authoritative question replaces every linked task once while old link aliases remain available', async () => {
+  const entry = (await fixture().load())[0]; entry.taskIds = [taskId, id(7)]
+  const old = projectQuestionTask(entry, [], 'Manager'); old.id = taskId; delete old.projectQuestion
+  const previous = { ...old, id: id(7) }, independent = { ...old, id: id(8) }
+  const row = projectQuestionTask(entry, [old, previous], 'Manager')
+  const merged = mergeQuestionInbox([old, previous, independent], [row])
+  assert.deepEqual(merged.map(t => t.id), [id(8), questionId])
+  assert.equal(row.projectQuestion.taskIds.includes(taskId), true)
+  assert.match(questionInboxUrl(caseId, questionId), /view=questions&question=.*&from=todo$/)
+  const view = questionInboxWorkspace({ tasks: [old, previous, independent], projectQuestions: [row], currentUser: { id: ctx.userId }, summary: {}, analytics: { unchanged: true } })
+  assert.equal(view.summary.totalActive, 2); assert.equal(view.analytics.unchanged, true)
+})
+
+test('outgoing messages, acknowledgements and internal notes are not an incoming answer', async () => {
+  const f = fixture()
+  f.rows.action_case_question_messages.push({ id: id(20), question_id: questionId, participant_id: id(10), operation: 'reply', actor_name: 'Manager', created_at: stamp })
+  f.rows.task_events.push({ id: id(21), org_id: ctx.orgId, task_id: taskId, event_type: 'status_changed', actor_contact_id: recipient, created_at: stamp })
+  assert.equal((await f.load())[0].activity.latestReply, null)
+  f.rows.action_case_question_messages.push({ id: id(22), question_id: questionId, participant_id: id(11), operation: 'reply', actor_name: 'Recipient', created_at: stamp })
+  const activity = (await f.load())[0].activity
+  assert.equal(activity.latestReply.actorName, 'Recipient'); assert.equal(activity.latestReply.source, 'dialogue')
+})
+
+test('individual answers and former participants remain historical without leaking their private text', async () => {
+  const f = fixture()
+  f.rows.action_case_question_events.push({ id: id(30), org_id: ctx.orgId, question_id: questionId, task_id: taskId, operation: 'send', created_at: stamp })
+  f.rows.operational_tasks.push({ id: taskId, org_id: ctx.orgId, issuer_profile_id: ctx.userId, assignee_contact_id: recipient, due_at: stamp, status: 'in_progress', archived_at: null, updated_at: stamp })
+  f.rows.task_events.push({ id: id(31), org_id: ctx.orgId, task_id: taskId, event_type: 'comment', actor_contact_id: recipient, actor_name: 'Former recipient', message: 'PRIVATE TASK TEXT', created_at: stamp })
+  f.rows.action_case_questions[0].body.assignee = { kind: 'contact', id: id(40), name: 'New recipient' }
+  f.rows.operational_tasks[0].assignee_contact_id = id(40)
+  f.rows.task_followup_rules.push({ org_id: ctx.orgId, task_id: taskId, initial_dispatch_pending: true })
+  const activity = (await f.load())[0].activity
+  assert.equal(activity.latestReply.actorName, 'Former recipient')
+  assert.equal(questionSharingLabel(activity), 'Ny ansvarig · ej skickad')
+  assert.equal(activity.responsibleShared, false)
+  assert.doesNotMatch(JSON.stringify(await f.load()), /PRIVATE TASK TEXT/)
+})
+
+test('group sharing never masquerades as sharing with an uninvited responsible person', async () => {
+  const f = fixture(); f.rows.action_case_question_conversations[0].shared_at = stamp
+  assert.equal(questionSharingLabel((await f.load())[0].activity), 'Delad med deltagare · inte med ansvarig')
+  f.rows.action_case_question_participants[1].shared = true
+  assert.equal(questionSharingLabel((await f.load())[0].activity), 'Delad med ansvarig')
+})
+
+test('overview pages all history, scopes requested IDs and never loads private file or note content', async () => {
+  const f = fixture()
+  for (let i = 0; i < 805; i++) f.rows.action_case_question_events.push({ id: id(100 + i), org_id: ctx.orgId, question_id: questionId, operation: 'update', created_at: stamp })
+  assert.equal((await f.load([questionId])).length, 1)
+  assert.equal(f.calls.filter(c => c.table === 'action_case_question_events').length, 3)
+  for (const call of f.calls.filter(c => c.table !== 'action_case_question_participants' || c.fields.startsWith('id,'))) {
+    assert.doesNotMatch(call.fields, /message|snapshot|file_path|link_nonce/)
+    if (call.table !== 'action_case_questions') assert.doesNotMatch(call.fields, /\bbody\b/)
+  }
+  assert.deepEqual(await f.load([id(99)]), [])
+})
+
+test('canonical full-page question retains existing autosave, communication, private-note and history components', () => {
+  const read = path => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
+  const editor = read('src/components/tasks/ProjectQuestions.tsx'), dashboard = read('src/components/tasks/TaskDashboardClient.tsx')
+  assert.match(dashboard, /router.push\(questionInboxUrl/)
+  assert.match(editor, /<QuestionDialogue/); assert.match(editor, /onNote=/); assert.match(editor, /useQuestionAutosave/)
+  assert.match(editor, /question\?\.activity/); assert.match(editor, /questionReplyLabel/)
+  assert.match(read('src/components/tasks/project-questions.css'), /\.gizmo-question-panel \{ width:100%/)
+  assert.match(read('src/components/tasks/ActionCaseProject.tsx'), /query.get\('question'\)/)
+  assert.doesNotMatch(read('src/lib/action-cases/questionInboxServer.ts'), /\.insert\(|\.update\(|\.rpc\(|sendTask|storage\.from/)
+})
+
+test('actual project controller opens a canonical deep link and returns to the correct list without writing', () => {
+  const original = globalThis.window
+  const run = fromTodo => {
+    const states = [], refs = [], effects = [], memos = []; let si, ri, ei, mi, tree, changed
+    const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
+    const react = {
+      useState(initial) { const i = si++; if (i >= states.length) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; changed = true }] },
+      useRef(value) { return refs[ri++] ??= { current: value } },
+      useEffect(fn, deps) { const i = ei++; if (!effects[i] || !same(effects[i].deps, deps)) effects[i] = { fn, deps, pending: true } },
+      useCallback(fn, deps) { const i = mi++; if (!memos[i] || !same(memos[i].deps, deps)) memos[i] = { fn, deps }; return memos[i].fn },
+    }
+    let url = new URL(`https://hushub.se/uppdrag/${caseId}?view=questions&question=${questionId}${fromTodo ? '&from=todo' : ''}`)
+    const location = { get search() { return url.search }, get pathname() { return url.pathname }, get href() { return url.href }, set href(value) { url = new URL(value, url) } }
+    globalThis.window = { location, history: { state: {}, replaceState(_state, _title, value) { url = new URL(value, url) } }, addEventListener() {}, removeEventListener() {} }
+    const deps = { react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+      '@/components/ui/AppToastProvider': { useToast: () => ({}) },
+      './ProjectSaveProtection': { useProjectSaveNavigation: () => null, useProjectSaveProtection() {} },
+      '@/lib/action-cases/projectNavigation': navigation, '@/lib/action-cases/contractWork': { sharedWorkScopeKey: () => '' },
+      '@/lib/action-cases/contractSigning': { activeSigningVersion: () => null }, './ProjectQuestions': { default: 'ProjectQuestions' } }
+    const compiled = ts.transpileModule(readFileSync(new URL('../src/components/tasks/ActionCaseProject.tsx', import.meta.url), 'utf8') + '\nexport { ProjectContent };', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
+    const module = { exports: {} }
+    new Function('require', 'module', 'exports', compiled)(name => deps[name] || {}, module, module.exports)
+    for (let n = 0; n < 10; n++) {
+      si = ri = ei = mi = 0; changed = false
+      tree = module.exports.ProjectContent({ caseId, initialWorkspace: { cases: [{ id: caseId, title: 'Fictional', items: [], attachments: [], status: 'in_progress' }] }, initialOffer: null, initialView: 'questions', locate: {} })
+      for (const effect of effects) if (effect.pending) { effect.pending = false; effect.fn() }
+      if (!changed) break
+    }
+    const nodes = tree => !tree || typeof tree !== 'object' ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)]
+    const editor = nodes(tree).find(n => n.type === 'ProjectQuestions').props
+    assert.equal(editor.openRequest.id, questionId); assert.equal(editor.active, true); assert.equal(editor.returnToTodo, fromTodo)
+    editor.onOpened(questionId); assert.equal(new URL(location.href).searchParams.get('question'), questionId)
+    editor.onClosed()
+    assert.equal(location.pathname, fromTodo ? '/uppdrag' : `/uppdrag/${caseId}`)
+    assert.equal(new URL(location.href).searchParams.get('view'), fromTodo ? 'current' : 'questions')
+    assert.equal(new URL(location.href).searchParams.has('question'), false)
+  }
+  try { run(true); run(false) } finally { globalThis.window = original }
+})

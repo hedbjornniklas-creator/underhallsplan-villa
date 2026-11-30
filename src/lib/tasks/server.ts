@@ -1,4 +1,6 @@
 import 'server-only'
+import { loadQuestionInbox } from '@/lib/action-cases/questionInboxServer'
+import { projectQuestionTask } from '@/lib/action-cases/questionActivity'
 import { MANUAL_COMPLETION_STATUSES, MANUAL_COMPLETION_COMMENT_LIMIT } from './manualCompletion'
 import { normalizeTaskEstimate } from './timeEstimate'
 import { canEditPersonalDueDate, normalizePersonalDueDate } from './personalDueDate'
@@ -673,7 +675,7 @@ export async function getTaskPeople(input: InternalTaskContext): Promise<TaskPer
 }
 
 export async function getTaskWorkspace(input: InternalTaskContext): Promise<TaskWorkspace> {
-  const rows = await loadRows(input.orgId)
+  const [rows, questionInbox] = await Promise.all([loadRows(input.orgId), loadQuestionInbox(input)])
   const analyticsAsOf = new Date().toISOString()
   const visibleIds = actorCanSeeTaskTree(rows.tasks, input.userId, input.isOrgAdmin)
   const contractTasks = rows.tasks.length ? await createSupabaseAdminClient().from('action_case_contract_upload_tasks')
@@ -1142,6 +1144,7 @@ export async function getTaskWorkspace(input: InternalTaskContext): Promise<Task
 
   return {
     timeZone: rows.timeZone,
+    projectQuestions: questionInbox.filter(q => q.body.assignee || q.activity.shared).map(q => projectQuestionTask(q, taskViews, profilesById.get(q.managerId)?.full_name || 'Projektansvarig')),
     timeEstimatesAvailable: rows.timeEstimatesAvailable,
     currentUser: {
       id: input.userId,

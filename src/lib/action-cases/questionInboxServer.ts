@@ -1,0 +1,91 @@
+import 'server-only'
+import { createSupabaseAdminClient } from '@/lib/supabase/admin'
+import type { QuestionBody } from './projectQuestions'
+import type { QuestionActivity, QuestionInboxEntry } from './questionActivity'
+
+type Context = { orgId: string; userId: string }
+type Row = Record<string, any>
+async function pages(query: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: { code?: string } | null }>) {
+  const rows: Row[] = []
+  for (let from = 0; ; from += 400) {
+    const result = await query(from, from + 399)
+    if (result.error) throw new Error('PROJECT_QUESTION_READ_FAILED')
+    rows.push(...result.data || [])
+    if ((result.data?.length || 0) < 400) return rows
+  }
+}
+// All queries are read-only. Scope is the same active internal membership as the question editor,
+// not organization-wide admin access, task ownership, a matching name, or a shared external link.
+export async function loadQuestionInbox(ctx: Context, requestedIds?: string[]): Promise<QuestionInboxEntry[]> {
+  const db = createSupabaseAdminClient()
+  const memberships = await pages((a, b) => {
+    let query = db.from('action_case_question_participants').select('question_id,action_case_id').eq('org_id', ctx.orgId)
+      .eq('person_kind', 'profile').eq('person_id', ctx.userId).eq('active', true)
+    if (requestedIds) query = query.in('question_id', requestedIds)
+    return query.order('question_id').range(a, b)
+  })
+  const ids = [...new Set(memberships.map(m => String(m.question_id)))]
+  if (!ids.length) return []
+  const result: QuestionInboxEntry[] = []
+  // Bound IN lists as well as result pages; large organizations must not exceed URL limits.
+  for (let offset = 0; offset < ids.length; offset += 80) {
+    const batch = ids.slice(offset, offset + 80)
+    const questions = await pages((a, b) => db.from('action_case_questions').select('id,action_case_id,number,body,revision,updated_at')
+      .eq('org_id', ctx.orgId).in('id', batch).order('id').range(a, b))
+    const caseIds = [...new Set(questions.map(q => String(q.action_case_id)))]
+    if (!caseIds.length) continue
+    const [projects, participants, events, messages, conversations] = await Promise.all([
+      pages((a, b) => db.from('action_cases').select('id,title,manager_profile_id').eq('org_id', ctx.orgId).in('id', caseIds).order('id').range(a, b)),
+      pages((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,active,shared').eq('org_id', ctx.orgId).in('question_id', batch).order('id').range(a, b)),
+      // Deliberately no note text, internal files, or message bodies in this overview.
+      pages((a, b) => db.from('action_case_question_events').select('id,question_id,operation,actor_name,reported_by,task_id,created_at').eq('org_id', ctx.orgId).in('question_id', batch).order('created_at').order('id').range(a, b)),
+      pages((a, b) => db.from('action_case_question_messages').select('id,question_id,participant_id,operation,actor_name,created_at').in('question_id', batch).eq('operation', 'reply').order('created_at').order('id').range(a, b)),
+      pages((a, b) => db.from('action_case_question_conversations').select('question_id,shared_at').in('question_id', batch).order('question_id').range(a, b)),
+    ])
+    const taskIds = [...new Set(events.flatMap(e => e.task_id ? [String(e.task_id)] : []))]
+    const tasks: Row[] = [], rules: Row[] = [], replies: Row[] = []
+    for (let start = 0; start < taskIds.length; start += 80) {
+      const part = taskIds.slice(start, start + 80)
+      const loaded = await Promise.all([
+        pages((a, b) => db.from('operational_tasks').select('id,issuer_profile_id,assignee_profile_id,assignee_contact_id,due_at,archived_at,status,updated_at').eq('org_id', ctx.orgId).in('id', part).order('id').range(a, b)),
+        pages((a, b) => db.from('task_followup_rules').select('task_id,initial_dispatch_pending').eq('org_id', ctx.orgId).in('task_id', part).order('task_id').range(a, b)),
+        pages((a, b) => db.from('task_events').select('id,task_id,event_type,actor_profile_id,actor_contact_id,actor_name,created_at').eq('org_id', ctx.orgId).in('task_id', part).in('event_type', ['comment', 'task_submitted_for_review']).order('created_at').order('id').range(a, b)),
+      ])
+      tasks.push(...loaded[0]); rules.push(...loaded[1]); replies.push(...loaded[2])
+    }
+    for (const question of questions) {
+      const project = projects.find(p => p.id === question.action_case_id)
+      if (!project || !memberships.some(m => m.question_id === question.id && m.action_case_id === project.id)) continue
+      const body = question.body as QuestionBody
+      const history = events.filter(e => e.question_id === question.id)
+      const linkedIds = [...new Set(history.flatMap(e => e.task_id ? [String(e.task_id)] : []))]
+      const linked = tasks.filter(t => linkedIds.includes(t.id)).sort((a, b) => String(a.updated_at).localeCompare(String(b.updated_at)))
+      const current = linked.findLast(t => !t.archived_at && !['approved', 'cancelled'].includes(t.status)) || linked.at(-1)
+      const pending = Boolean(current && rules.some(r => r.task_id === current.id && r.initial_dispatch_pending))
+      const matches = current && body.assignee && (body.assignee.kind === 'profile' ? current.assignee_profile_id === body.assignee.id : current.assignee_contact_id === body.assignee.id)
+      const roster = participants.filter(p => p.question_id === question.id)
+      const responsibleShared = Boolean(roster.some(p => p.active && p.shared && p.person_kind === body.assignee?.kind && p.person_id === body.assignee?.id)
+        || (matches && !pending && !current.archived_at))
+      const incoming: Array<NonNullable<QuestionActivity['latestReply']> & { id: string }> = []
+      for (const message of messages.filter(m => m.question_id === question.id)) {
+        const author = roster.find(p => p.id === message.participant_id)
+        if (author && (author.person_kind !== 'profile' || author.person_id !== project.manager_profile_id)) incoming.push({ id: message.id, actorName: message.actor_name, createdAt: message.created_at, source: 'dialogue' })
+      }
+      for (const reply of replies.filter(r => linkedIds.includes(r.task_id))) {
+        const task = linked.find(t => t.id === reply.task_id)
+        // Reassignment changes the task's current assignee, not the author of old replies.
+        if (task && (reply.actor_contact_id || (reply.actor_profile_id && reply.actor_profile_id !== task.issuer_profile_id))) incoming.push({ id: reply.id, actorName: reply.actor_name, createdAt: reply.created_at, source: 'task' })
+      }
+      for (const event of history.filter(e => e.operation === 'answer')) incoming.push({ id: event.id, actorName: event.reported_by || event.actor_name, createdAt: event.created_at, source: 'recorded' })
+      incoming.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      const latest = incoming.at(-1)
+      result.push({ id: question.id, caseId: project.id, projectTitle: project.title, managerId: project.manager_profile_id,
+        number: question.number, body, revision: question.revision, createdAt: history.find(e => e.operation === 'create')?.created_at || null,
+        updatedAt: question.updated_at, taskIds: linkedIds,
+        activity: { shared: Boolean(conversations.find(c => c.question_id === question.id)?.shared_at || history.some(e => e.operation === 'send')),
+          responsibleShared, awaitingDispatch: pending, dueAt: current?.due_at || null,
+          latestReply: latest ? { actorName: latest.actorName, createdAt: latest.createdAt, source: latest.source } : null } })
+    }
+  }
+  return result
+}

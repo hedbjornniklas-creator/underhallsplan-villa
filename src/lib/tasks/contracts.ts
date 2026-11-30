@@ -202,6 +202,7 @@ export type TaskAiSuggestionView = {
 }
 
 export type TaskView = {
+  projectQuestion?: import('../action-cases/questionActivity').QuestionInboxEntry
   canEditDetails?: boolean
   detailsManaged?: boolean
   canEditDueDate?: boolean
@@ -267,6 +268,7 @@ export type TaskWorkspaceSummary = {
 }
 
 export type TaskWorkspace = {
+  projectQuestions?: TaskView[]
   timeEstimatesAvailable?: boolean
   /** Current organization zone; individual deadlines use task.dueTimeZone. */
   timeZone: string

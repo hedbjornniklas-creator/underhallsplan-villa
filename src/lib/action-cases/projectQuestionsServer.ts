@@ -1,7 +1,9 @@
 import 'server-only'
+import { loadQuestionInbox } from './questionInboxServer'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getTaskPeople } from '@/lib/tasks/server'
 import { createTaskAttachmentSignedUrl } from '@/lib/tasks/attachments'
+import { taskEventAuthorSide } from '@/lib/tasks/conversation'
 import { questionMutation, questionAssignmentMutation, questionDueDateMutation, questionFileUpdateMutation, questionAttachmentIds, questionUuid, questionParticipantSelection, questionParticipantDifference, type ProjectQuestion, type QuestionAssignee, type QuestionBody, type QuestionWorkspace, type QuestionTask, type QuestionDialogueAudit, type QuestionHistoryPerson } from './projectQuestions'
 
 type Context = { orgId: string; userId: string }
@@ -75,17 +77,21 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
   for (const event of events) {
     if (typeof event.task_id !== 'string') continue
     const tid = event.task_id
+    if (tasks.has(tid)) continue
     const t = await db.from('operational_tasks').select('id,status,version,due_at,archived_at,issuer_profile_id,assignee_profile_id,assignee_contact_id').eq('org_id', ctx.orgId).eq('id', tid).maybeSingle(); checked(t.error)
     if (!t.data) continue
-    const comments = await pages<Record<string, unknown>>((a, b) => db.from('task_events').select('id,event_type,actor_name,message,created_at').eq('org_id', ctx.orgId).eq('task_id', tid).in('event_type', ['comment', 'status_changed', 'task_submitted_for_review', 'task_approved', 'task_returned']).order('created_at').order('id').range(a, b))
+    const comments = await pages<Record<string, unknown>>((a, b) => db.from('task_events').select('id,event_type,actor_type,actor_profile_id,actor_contact_id,actor_name,message,created_at').eq('org_id', ctx.orgId).eq('task_id', tid).in('event_type', ['comment', 'status_changed', 'task_submitted_for_review', 'task_approved', 'task_returned']).order('created_at').order('id').range(a, b))
     const files = await pages<Record<string, unknown>>((a, b) => db.from('task_attachments').select('id,file_name,title,text_content,created_at,storage_bucket,file_path,is_completion_evidence').eq('org_id', ctx.orgId).eq('task_id', tid).order('created_at').order('id').range(a, b))
     const recipient = t.data.assignee_profile_id === ctx.userId ? { kind: 'profile' as const, id: t.data.issuer_profile_id } : t.data.assignee_profile_id ? { kind: 'profile' as const, id: t.data.assignee_profile_id } : { kind: 'contact' as const, id: t.data.assignee_contact_id }
     const target = directory.assignees.find(p => p.kind === recipient.kind && p.id === recipient.id)
     const canReply = !t.data.archived_at && [t.data.issuer_profile_id, t.data.assignee_profile_id].includes(ctx.userId)
     const awaitingDispatch = rules.some(rule => rule.task_id === tid && rule.initial_dispatch_pending)
+    const lastIncoming = canReply ? comments.filter(c => c.event_type === 'comment' && typeof c.message === 'string' && c.message.trim()
+      && taskEventAuthorSide(c as { actor_type?: string; actor_profile_id?: string; actor_contact_id?: string }, { kind: 'profile', profileId: ctx.userId }) === 'other').at(-1) : null
     tasks.set(tid, { id: tid, status: t.data.status, version: t.data.version, awaitingDispatch, active: !t.data.archived_at && !['approved', 'cancelled'].includes(t.data.status), dueAt: t.data.due_at,
       assigneeName: (rows.find(row => row.id === event.question_id)?.body as QuestionBody | undefined)?.assignee?.name || (event.body as QuestionBody).assignee?.name || '',
       replyTarget: !awaitingDispatch && canReply && target?.email?.trim() ? { taskId: tid, name: target.name, recipient: { ...recipient, email: target.email.trim().toLowerCase() } } : null,
+      readThroughEventId: lastIncoming ? String(lastIncoming.id) : null,
       events: comments.map(c => ({ id: String(c.id), actorName: String(c.actor_name || 'Mottagare'), type: String(c.event_type), text: String(c.message || ''), createdAt: String(c.created_at) })),
       files: files.map(f => ({ id: String(f.id), name: String(f.file_name || f.title || 'Bilaga'), text: f.text_content as string | null, createdAt: String(f.created_at), sourceAttachmentId: !f.is_completion_evidence && f.file_path ? (sourceFiles.find(s => s.storage_bucket === f.storage_bucket && s.file_path === f.file_path && (!s.question_id || s.question_id === event.question_id))?.id as string | undefined) ?? null : null })) })
   }
@@ -95,8 +101,10 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
     createdAt: (events.find(e => e.question_id === r.id && e.operation === 'create' && Number(e.revision) === 1)?.created_at as string | undefined) ?? null, updatedAt: String(r.updated_at),
     events: events.filter(e => e.question_id === r.id).map(e => ({ id: String(e.id), revision: Number(e.revision), operation: String(e.operation), actorName: String(e.actor_name), createdAt: String(e.created_at), text: String(e.message), reportedBy: String(e.reported_by), body: e.body as QuestionBody, taskId: e.task_id as string | null,
       files: ((e.files || []) as Array<{ attachment_id: string; file_name: string }>).map(f => ({ id: f.attachment_id, name: f.file_name })) })),
-    tasks: events.filter(e => e.question_id === r.id && typeof e.task_id === 'string').flatMap(e => tasks.has(String(e.task_id)) ? [tasks.get(String(e.task_id))!] : []) }))
+    tasks: [...new Set(events.filter(e => e.question_id === r.id && typeof e.task_id === 'string').map(e => String(e.task_id)))].flatMap(id => tasks.has(id) ? [tasks.get(id)!] : []) }))
   for (const question of questions) question.attachmentIds = questionAttachmentIds(question)
+  const activity = visible.length ? await loadQuestionInbox(ctx, visible) : []
+  for (const question of questions) question.activity = activity.find(q => q.id === question.id)?.activity
   const privateRows = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_attachments').select('id,question_id,file_name,content_type,file_size_bytes,created_at,attachment_type').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('created_at').order('id').range(a, b)) : []
   const privateFiles = privateRows.map(f => ({ id: String(f.id), questionId: String(f.question_id), fileName: String(f.file_name), contentType: String(f.content_type), fileSizeBytes: Number(f.file_size_bytes), type: f.attachment_type as 'image' | 'document', createdAt: String(f.created_at), actionCaseItemId: null, title: null, grantedParticipantIds: [] }))
   return { questions, privateFiles, userId: ctx.userId, managerId, canManageParticipants: managerId === ctx.userId, ...directory }

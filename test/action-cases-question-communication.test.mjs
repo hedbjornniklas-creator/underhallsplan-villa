@@ -43,6 +43,16 @@ function harness(shared = false) {
     dispose(){for(const effect of effects)effect.cleanup?.();Object.assign(globalThis,original)},
   }
 }
+test('only a successfully loaded internal communication view acknowledges displayed task replies', () => {
+  const h = harness(); let reads = 0
+  try {
+    h.props.onRead = () => reads++
+    h.props.mode = 'participants'; h.render(); assert.equal(reads, 0)
+    h.props.mode = 'dialogue'; h.render(); assert.equal(reads, 1)
+    h.props.publicView = true; h.render(); assert.equal(reads, 1)
+  } finally { h.dispose() }
+})
+
 test('individual question can reply in Communication through the existing task without sharing private history',async()=>{
   const h=harness()
   try{

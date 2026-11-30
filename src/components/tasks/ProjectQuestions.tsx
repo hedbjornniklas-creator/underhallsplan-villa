@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CalendarClock, ClipboardList, ExternalLink, History, Loader2, MessageSquare, Plus, RefreshCw, Save, Search, Send, Users, X } from 'lucide-react'
+import { ArrowLeft, CalendarClock, ClipboardList, ExternalLink, History, Loader2, MessageSquare, Plus, RefreshCw, Save, Search, Send, Users, X } from 'lucide-react'
+import { questionSharingLabel, questionReplyLabel } from '@/lib/action-cases/questionActivity'
 import { supabase } from '@/lib/supabaseClient'
 import { taskDateTimeInputToIso, taskIsoToDateTimeInput, formatTaskDateTime } from '@/lib/tasks/dateTime'
 import { emptyQuestion, questionAttachmentIds, questionAssigneeOptions, questionStatuses, questionSendRequirements, questionTaskEventText, questionDeliveryLabels, type ProjectQuestion, type QuestionBody, type QuestionWorkspace } from '@/lib/action-cases/projectQuestions'
@@ -22,11 +23,12 @@ const button = 'gizmo-button', field = 'gizmo-question-field'
 const stamp = (value: string) => formatTaskDateTime(value, 'Europe/Stockholm', 'compact')
 export type QuestionOpenRequest = { id: string | null; token: number }
 
-export default function ProjectQuestions({ caseId, active, refreshKey = 0, openRequest, files, onDirty, onWorkspaceChanged, projectClosed = false, contractVersions = [], onOpenContract }: {
+export default function ProjectQuestions({ caseId, active, refreshKey = 0, openRequest, files, onDirty, onWorkspaceChanged, projectClosed = false, contractVersions = [], onOpenContract, projectTitle, returnToTodo = false, onOpened, onClosed }: {
   caseId: string; active: boolean; refreshKey?: number; openRequest?: QuestionOpenRequest | null; files: ActionCaseAttachmentView[]; onFiles: (files: ActionCaseAttachmentView[]) => void; onDirty: (dirty: boolean) => void
   projectClosed?: boolean
   onWorkspaceChanged?: () => void
   contractVersions?: ContractSigningVersion[]; onOpenContract?: () => void
+  projectTitle?: string; returnToTodo?: boolean; onOpened?: (id: string) => void; onClosed?: () => void
 }) {
   const [data, setData] = useState<QuestionWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [refreshError, setRefreshError] = useState('')
@@ -53,7 +55,19 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   const loadedKey = useRef<number | null>(null)
   const handledOpen = useRef<number | null>(null)
   const readSequence = useRef(0), canBackgroundRefresh = useRef(false)
+  const readReplies = useRef(new Set<string>())
   const question = data?.questions.find(q => q.id === selected)
+  const acknowledgeTaskReplies = useCallback(() => {
+    for (const task of question?.tasks || []) {
+      if (!task.readThroughEventId) continue
+      const key = `${task.id}:${task.readThroughEventId}`
+      if (readReplies.current.has(key)) continue
+      readReplies.current.add(key)
+      void fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark_messages_read', payload: { taskId: task.id, throughEventId: task.readThroughEventId } }) })
+        .then(r => { if (!r.ok) throw new Error('READ_FAILED') })
+        .catch(() => { readReplies.current.delete(key); setRefreshError('Läskvittensen kunde inte sparas. Hämta kommunikationen igen för att försöka på nytt.') })
+    }
+  }, [question])
   const openSaved = useRef<string | null>(null)
   openSaved.current = question?.id || null
   const autosave = useQuestionAutosave<{ questionId: string; body: QuestionBody; fileIds: string[]; attachmentSelection?: 1 }>({
@@ -161,6 +175,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     if (!q) try { const previous = localStorage.getItem(draftKey('new', 'identity')); if (previous && /^[0-9a-f-]{36}$/i.test(previous)) id = previous; localStorage.setItem(draftKey('new', 'identity'), id) } catch { /* The autosave hook reports storage failures for the draft. */ }
     const body = q ? structuredClone(q.body) : emptyQuestion()
     reset(body); setSelected(id); setNotice(''); setError('')
+    if (q) onOpened?.(q.id)
     const attached = questionAttachmentIds(q); setFileIds(attached)
     const restored = autosave.seed(draftKey(id, 'details'), { questionId: id, body, fileIds: attached, attachmentSelection: 1 }, q?.revision || 0)
     if (restored) { setDraft(restored.body); setFileIds(restored.fileIds) }
@@ -186,7 +201,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     })
     return () => controller.abort()
   }, [active, openRequest, refresh])
-  async function close() { if (running.current || busy || !rememberMode()) return; if (failedUploads.length && !window.confirm('Några filer har inte laddats upp. Stäng ändå? Dessa filer behöver väljas igen.')) return; if (dialogueFlush.current && !await dialogueFlush.current()) return; await autosave.flush(); if (!autosave.isLocal()) return; setUploadEntries([]); setSelected(null); setError(''); void refresh() }
+  async function close() { if (running.current || busy || !rememberMode()) return; if (failedUploads.length && !window.confirm('Några filer har inte laddats upp. Stäng ändå? Dessa filer behöver väljas igen.')) return; if (dialogueFlush.current && !await dialogueFlush.current()) return; await autosave.flush(); if (!autosave.isLocal()) return; setUploadEntries([]); setSelected(null); setError(''); onClosed?.(); void refresh() }
   function patch(value: Partial<QuestionBody>) { const next = { ...draft, ...value }; setDraft(next); if (selected) autosave.change({ questionId: selected, body: next, fileIds, attachmentSelection: 1 }) }
   function changeFiles(next: string[]) { setFileIds(next); if (selected) autosave.change({ questionId: selected, body: draft, fileIds: next, attachmentSelection: 1 }) }
   function compose(set: (value: string) => void, value: string) { compositionEdited.current = true; set(value) }
@@ -330,7 +345,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       if (e.shiftKey && (document.activeElement === controls[0] || document.activeElement === dialog.current)) { e.preventDefault(); controls.at(-1)?.focus() }
       else if (!e.shiftKey && document.activeElement === controls.at(-1)) { e.preventDefault(); controls[0]?.focus() }
     }}>
-      <header><div className="min-w-0"><p className="gizmo-secondary">{question ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
+      <header><div className="flex min-w-0 items-center gap-4"><button className={`${button} gizmo-icon-button`} title={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} aria-label={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} disabled={busy} onClick={close}><ArrowLeft size={18} /></button><div className="min-w-0"><p className="gizmo-secondary">Gizmo · {projectTitle || 'Projektfråga'} · {question ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
       {question && <div className="gizmo-register-tabs gizmo-question-tabs" role="tablist" aria-label="Frågans innehåll" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -339,6 +354,12 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         buttons[next]?.focus(); buttons[next]?.click()
       }}>{tabs.map(([key, label, Icon]) => <button type="button" role="tab" className="gizmo-register-tab" key={key} id={`${headingId}-${key}`} aria-controls={`${headingId}-panel`} aria-selected={selectedTab === key} tabIndex={selectedTab === key ? 0 : -1} disabled={busy} onClick={() => void switchMode(key)}><Icon size={17} aria-hidden="true" />{label}</button>)}</div>}
       <div className="gizmo-question-panel-body" role={question ? 'tabpanel' : undefined} id={`${headingId}-panel`} aria-labelledby={question ? `${headingId}-${selectedTab}` : undefined}>
+        {question?.activity && <section className="gizmo-question-summary" aria-label="Ansvarig, delning och svarsstatus">
+          <div><span>Ansvarig</span><strong>{question.body.assignee?.name || 'Ej tilldelad'}</strong><small>{question.body.assignee?.email}</small></div>
+          <div><span>Delning</span><strong>{questionSharingLabel(question.activity)}</strong></div>
+          <div><span>Svar senast</span><strong>{question.activity.dueAt ? stamp(question.activity.dueAt) : 'Inte angivet'}</strong></div>
+          <div><span>Senaste inkomna svar</span><strong>{questionReplyLabel(question.activity)}</strong>{question.activity.latestReply && <small>{stamp(question.activity.latestReply.createdAt)}{question.activity.latestReply.source === 'recorded' ? ' · registrerat internt' : ''}</small>}<button type="button" className="gizmo-text-button" onClick={() => void switchMode('dialogue')} disabled={busy}>Visa kommunikation</button></div>
+        </section>}
         {error && <p role="alert" className="gizmo-question-error">{error}</p>}
         {refreshError && <p role="alert" className="gizmo-question-error">{refreshError}</p>}
         {autosave.error && <div role="alert" className="gizmo-question-error"><p>{autosave.error}</p><button type="button" className={button} disabled={autosave.busy} onClick={() => void autosave.retry()}><RefreshCw size={16} />Försök spara igen</button><button type="button" className={button} disabled={autosave.busy} onClick={() => { if (!selected || !window.confirm('Ersätt det lokala frågeutkastet med den sparade frågan?')) return; const body = question?.body || emptyQuestion(), attached = questionAttachmentIds(question); autosave.seed(draftKey(selected, 'details'), { questionId: selected, body, fileIds: attached, attachmentSelection: 1 }, question?.revision || 0, true); setDraft(body); setFileIds(attached) }}>Hämta sparad fråga</button></div>}
@@ -387,7 +408,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         {question && ['dialogue', 'participants'].includes(mode) && <QuestionDialogue key={`${question.id}:${mode}`}
           project={{ caseId, questionId: question.id }}
           endpoint={`/api/action-cases/${caseId}/questions/${question.id}/dialogue`} fileBase={`/api/action-cases/${caseId}/questions/${question.id}/files`}
-          mode={mode as 'dialogue' | 'participants'} footerTarget={mode === 'participants' ? dialogueFooter : undefined}
+          mode={mode as 'dialogue' | 'participants'} footerTarget={mode === 'participants' ? dialogueFooter : undefined} onRead={acknowledgeTaskReplies}
           storageKey={draftKey(question.id, 'dialogue')} onFlush={registerDialogueFlush} onRefresh={refreshLinkedTasks}
           taskReply={taskReply} hasSharedDialogue={question.dialogueHistory?.some(e => e.operation === 'share')}
           people={questionAssigneeOptions(data?.assignees || [], question.body.assignee)} files={questionFiles} responsible={question.body.assignee}
@@ -448,7 +469,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       <div role="row" className="gizmo-question-table-head"><span role="columnheader">Nr / Fråga</span><span role="columnheader">Ansvarig</span><span role="columnheader">Status</span><span role="columnheader">Skapad</span><span role="columnheader">Uppdaterad</span></div>
       {rows.map(q => <div role="row" key={q.id} className="gizmo-question-table-row" onClick={event => { if (!(event.target as HTMLElement).closest('button,a,input,select,textarea')) open(q) }}>
         <div role="cell"><button className="gizmo-question-open" onClick={() => open(q)}><span className="gizmo-secondary">F-{String(q.number).padStart(3, '0')}</span><strong>{q.body.title}</strong></button></div>
-        <span role="cell">{q.body.assignee?.name || 'Ej tilldelad'}</span><span role="cell">{questionStatuses[q.body.status]}</span>
+        <span role="cell">{q.body.assignee?.name || 'Ej tilldelad'}</span><span role="cell">{questionStatuses[q.body.status]}{q.activity && <><small className="gizmo-question-row-status">{questionSharingLabel(q.activity)}</small><small className="gizmo-question-row-status">{questionReplyLabel(q.activity)}</small></>}</span>
         <span role="cell" className="gizmo-secondary gizmo-question-date"><span className="gizmo-question-date-label">Skapad: </span>{q.createdAt ? <time dateTime={q.createdAt}>{stamp(q.createdAt)}</time> : '-'}</span>
         <span role="cell" className="gizmo-secondary gizmo-question-date"><span className="gizmo-question-date-label">Uppdaterad: </span><time dateTime={q.updatedAt}>{stamp(q.updatedAt)}</time></span>
       </div>)}

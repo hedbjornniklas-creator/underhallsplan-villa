@@ -1,5 +1,28 @@
 # Frågor: beställare och snabbregistrering
 
+## Beslut 2026-11-30: Samlad Översikt Och Helsidesvy
+
+- Att göra visar även ansvarstilldelade och delade projektfrågor där den interna
+  användaren är aktiv deltagare. Ansvarig utan utskick märks Ej skickad.
+- Frågan är en läsande sammanställning, inte en ny uppgift. Kopplade individuella
+  uppgifter ersätts av en enda frågerad i listan. Äldre uppgiftslänkar identifierar
+  fortfarande samma fråga. Lagrade uppgifter, historik och externa länkar ändras inte.
+- Både projektet och Att göra öppnar samma frågeredigerare som helsida. Tillbaka
+  återgår till listan man kom från. Sökning på ansvarig och projektnamn fungerar.
+- Frågans manuella status hålls skild från delning, svarsdatum och senaste inkomna
+  svar. Inget svar registrerat betyder enbart att svar saknas i Hushub, inte att
+  ett vanligt mejl är obesvarat. Egna utskick, mottagningsbekräftelser och interna
+  anteckningar klassas inte som inkomna svar. Tidigare ansvarigas svar finns kvar.
+- Befintlig kommunikationsvy, autosparning, bilageurval och historik återanvänds.
+  Interna anteckningar och odelade filer förblir privata. Att öppna eller tilldela
+  en fråga delar inget, köar ingen avisering och skapar ingen uppgift.
+- Externa Mina uppdrag behåller kravet på uttrycklig delning. Den interna
+  sammanställningen ger ingen ny extern åtkomst. Avtal, kalkyl och priser skrivs inte.
+
+Ingen SQL-migrering krävs; sammanställningen läser befintliga tabeller med samma
+aktiva interna frågedeltagarskap som redigeraren. Statistik över uppgiftsflödets
+ledtider använder fortsatt de verkliga uppgifterna, inte påhittade utskickstider.
+
 ## Beslut 2026-11-16: Flera Filer Och Nedladdning
 
 - Ladda upp filer till en fråga tillåter flera bilder och dokument i samma val.

@@ -24,6 +24,7 @@ test('assignment input binds both versions and exact identities, strips spoofed 
   for (const fileIds of [[id(8),id(8)],Array.from({length:21},(_,n)=>id(n+100)),['bad']]) assert.throws(()=>questionModel.questionAssignmentMutation({...send,fileIds}),/FILES/)
 })
 function load(path,deps) {
+  deps = { './questionInboxServer': { loadQuestionInbox: async () => [] }, '@/lib/tasks/conversation': { taskEventAuthorSide: (event, viewer) => event.actor_type === 'system' ? 'system' : event.actor_profile_id === viewer.profileId ? 'self' : 'other' }, ...deps }
   const code=ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const m={exports:{}};new Function('require','module','exports',code)(key=>{assert.ok(key in deps,key);return key === './projectQuestions' ? { ...questionModel, ...deps[key] } : deps[key]},m,m.exports);return m.exports
 }
@@ -101,6 +102,31 @@ test('task file access requires the exact project/task relationship before signi
   await assert.rejects(server.projectQuestionTaskFile(ctx,caseId,id(5),id(6)),/NOT_FOUND/)
   assert.deepEqual(calls[1].filters,[['org_id',ctx.orgId],['action_case_id',caseId],['task_id',id(5)]])
   assert.equal(signed.length,0)
+})
+
+test('one linked task keeps its events once across reassignments and exposes a read cursor only to its own parties', async () => {
+  const taskId = id(6), questionId = id(4), reads = []
+  const body = { ...emptyQuestion(), title: 'Question', description: 'Body' }
+  const rows = {
+    action_case_question_participants: [{ id: id(10), question_id: questionId, org_id: ctx.orgId, action_case_id: caseId, person_kind: 'profile', person_id: ctx.userId, name: 'Manager', active: true }],
+    action_case_questions: [{ id: questionId, number: 1, revision: 2, body, org_id: ctx.orgId, action_case_id: caseId, updated_at: '2026-11-30T10:00:00Z' }],
+    action_case_question_events: ['send', 'reassign'].map((operation, i) => ({ id: id(20 + i), question_id: questionId, task_id: taskId, operation, org_id: ctx.orgId, action_case_id: caseId, body, created_at: '2026-11-30T10:00:00Z' })),
+    task_events: [{ id: id(30), event_type: 'comment', actor_type: 'contact', actor_contact_id: id(7), actor_name: 'Previous recipient', message: 'Old answer', created_at: '2026-11-30T10:00:00Z' }],
+  }
+  const task = { id: taskId, status: 'in_progress', issuer_profile_id: ctx.userId, assignee_contact_id: id(8), archived_at: null }
+  const db = { rpc: async () => ({ data: [] }), from(table) {
+    const filters = []
+    const q = { select() { return q }, eq(key, value) { filters.push([key, value]); return q }, in(key, value) { filters.push([key, value]); return q }, or() { return q }, order() { return q },
+      async maybeSingle() { if (table === 'operational_tasks') reads.push(taskId); return { data: table === 'operational_tasks' ? task : { id: caseId, manager_profile_id: ctx.userId } } },
+      async range(a, b) { return { data: (rows[table] || []).filter(row => filters.every(([key, value]) => row[key] === undefined || (Array.isArray(value) ? value.includes(row[key]) : row[key] === value))).slice(a, b + 1) } } }
+    return q
+  } }
+  const server = load('../src/lib/action-cases/projectQuestionsServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/tasks/server': { getTaskPeople: async () => [] }, '@/lib/tasks/attachments': {}, './projectQuestions': questionModel })
+  const q = (await server.getProjectQuestions(ctx, caseId)).questions[0]
+  assert.equal(q.tasks.length, 1); assert.equal(q.tasks[0].events.length, 1)
+  assert.equal(q.tasks[0].readThroughEventId, id(30)); assert.equal(reads.length, 1)
+  task.issuer_profile_id = id(99)
+  assert.equal((await server.getProjectQuestions(ctx, caseId)).questions[0].tasks[0].readThroughEventId, null)
 })
 
 test('creation dates come from the immutable create event, never the latest update or meeting date', async () => {

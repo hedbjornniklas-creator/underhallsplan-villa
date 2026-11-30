@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { emptyQuestion, questionAssigneeOptions, questionStatuses } from '../src/lib/action-cases/projectQuestions.ts'
 import * as questionModel from '../src/lib/action-cases/projectQuestions.ts'
+import * as questionActivity from '../src/lib/action-cases/questionActivity.ts'
 import * as questionUploadBatch from '../src/lib/action-cases/questionUploadBatch.ts'
 import { taskDateTimeInputToIso, taskIsoToDateTimeInput } from '../src/lib/tasks/dateTime.ts'
 
@@ -53,6 +54,7 @@ function harness({ onWorkspaceChanged, directFiles = false } = {}) {
     react, 'react-dom': { createPortal: node => node }, 'lucide-react': {}, '@/lib/supabaseClient': { supabase: { storage: { from(bucket) { assert.equal(bucket, 'project-question-files'); return { async uploadToSignedUrl() { return { error: null } } } } } } }, './project-questions.css': {},
     '@/lib/tasks/dateTime': { taskDateTimeInputToIso, taskIsoToDateTimeInput, formatTaskDateTime: value => value },
     '@/lib/action-cases/projectQuestions': questionModel,
+    '@/lib/action-cases/questionActivity': questionActivity,
     './QuestionDialogue': { default: () => null },
     './QuestionAttachments': { default: () => null },
     './QuestionReminderSchedule': { default: () => null },

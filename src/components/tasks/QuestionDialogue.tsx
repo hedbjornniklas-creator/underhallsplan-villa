@@ -14,7 +14,7 @@ import QuestionDiaryImagePicker from './QuestionDiaryImagePicker'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 
 const refKey = (p: { kind: string; id: string }) => `${p.kind}:${p.id}`
-export default function QuestionDialogue({ endpoint, fileBase, initial, mode = 'dialogue', publicView = false, people = [], files = [], responsible, taskReply, hasSharedDialogue = false, preview, footerTarget, storageKey, internalEvents = [], noteRevision = 0, onNote, onFlush, onBusy, onDirty, onChanged, onRefresh, onStatus, project }: {
+export default function QuestionDialogue({ endpoint, fileBase, initial, mode = 'dialogue', publicView = false, people = [], files = [], responsible, taskReply, hasSharedDialogue = false, preview, footerTarget, storageKey, internalEvents = [], noteRevision = 0, onNote, onFlush, onBusy, onDirty, onChanged, onRefresh, onStatus, onRead, project }: {
   endpoint: string; fileBase: string; initial?: Dialogue; mode?: 'dialogue' | 'participants'; publicView?: boolean;
   people?: QuestionAssignee[]; files?: ActionCaseAttachmentView[]; responsible?: QuestionAssignee | null; preview?: { title: string; description: string };
   taskReply?: QuestionTaskReplyTarget; hasSharedDialogue?: boolean;
@@ -23,9 +23,10 @@ export default function QuestionDialogue({ endpoint, fileBase, initial, mode = '
   storageKey?: string; onFlush?: (flush: (() => Promise<boolean>) | null) => void;
   internalEvents?: Array<{ id: string; actorName: string; text: string; createdAt: string; label: string; files: Array<{ id: string; name: string; href: string }> }>;
   noteRevision?: number; onNote?: (attempt: { requestId: string; revision: number; text: string; fileIds: string[] }) => Promise<void>;
-  onBusy?: (busy: boolean) => void; onDirty?: (dirty: boolean) => void; onChanged?: () => void; onRefresh?: () => Promise<void>; onStatus?: (status: string) => void
+  onBusy?: (busy: boolean) => void; onDirty?: (dirty: boolean) => void; onChanged?: () => void; onRefresh?: () => Promise<void>; onStatus?: (status: string) => void; onRead?: () => void
 }) {
   const [data, setData] = useState<Dialogue | null>(initial || null), [error, setError] = useState(''), [notice, setNotice] = useState('')
+  useEffect(() => { if (data && mode === 'dialogue' && !publicView) onRead?.() }, [data, mode, publicView, onRead])
   const [text, setText] = useState(''), [selected, setSelected] = useState<string[]>([]), [fileIds, setFileIds] = useState<string[]>([])
   const [extraFiles, setExtraFiles] = useState<ActionCaseAttachmentView[]>([])
   const [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false)

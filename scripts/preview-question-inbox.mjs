@@ -1,0 +1,34 @@
+// Real inbox and question editor, fictional local reads only. No production credentials.
+import { mkdir, readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import postcss from 'postcss'
+import tailwind from '@tailwindcss/postcss'
+const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
+const output = resolve('tmp/question-inbox-preview')
+await mkdir(output, { recursive: true })
+await new Promise((done, fail) => webpack({ mode: 'development', devtool: false,
+  entry: resolve('test/fixtures/question-inbox-view.tsx'), output: { path: output, filename: 'view.js' },
+  plugins: [new webpack.DefinePlugin({ 'process.env': JSON.stringify({ NODE_ENV: 'development' }) }),
+    new webpack.NormalModuleReplacementPlugin(/^(?:@\/components\/Protected|\.\/ActionCaseWorkspace|\.\/TaskIssuerAnalyticsPanel)$/, resolve('test/fixtures/task-time-estimate-stub.tsx'))],
+  resolve: { extensions: ['.tsx', '.ts', '.js'], alias: { 'next/navigation$': resolve('test/helpers/question-inbox-navigation.ts'), '@/lib/supabaseClient$': resolve('test/helpers/project-supabase-stub.ts'), '@': resolve('src') } },
+  module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },
+}, (error, stats) => error || stats.hasErrors() ? fail(error || Error(stats.toString('errors-only'))) : done()))
+const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui/AppToastProvider.tsx";')
+let css = (await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })).css
+for (const file of ['uppdrag-theme.css', 'project-questions.css', 'gizmo-recipient-layout.css']) css += await readFile(`src/components/tasks/${file}`, 'utf8')
+const js = await readFile(resolve(output, 'view.js')), font = await readFile('public/uppdrag/brand/manrope.ttf')
+const server = createServer((req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'")
+  const path = new URL(req.url, 'http://127.0.0.1').pathname
+  if (req.method !== 'GET') { res.writeHead(405); return res.end() }
+  if (path === '/view.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(js) }
+  if (path === '/uppdrag/brand/manrope.ttf') return res.end(font)
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  if (path === '/mobile') return res.end('<html><head><title>Mobiltest 390px</title></head><body style="margin:0"><iframe title="Mobilvy" src="/uppdrag/00000000-0000-4000-8000-000000000099?view=questions&question=00000000-0000-4000-8000-000000000021" style="border:0;width:390px;height:844px"></iframe></body></html>')
+  res.end(`<!doctype html><html lang="sv"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gizmo - samlad frågevy, fiktivt test</title><style>${css}\nbody{margin:0}</style></head><body><div id="root"></div><script src="/view.js"></script></body></html>`)
+})
+await new Promise(done => server.listen(0, '127.0.0.1', done))
+console.log(`TEST_URL=http://127.0.0.1:${server.address().port}`)

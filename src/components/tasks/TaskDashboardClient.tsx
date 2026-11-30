@@ -1,6 +1,9 @@
 'use client'
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { questionInboxWorkspace, questionInboxUrl, questionSharingLabel, questionReplyLabel } from '@/lib/action-cases/questionActivity'
+import { questionStatuses } from '@/lib/action-cases/projectQuestions'
 import {
   AlertTriangle,
   ArrowDown,
@@ -134,6 +137,10 @@ function taskMatchesSearch(task: TaskView, term: string) {
 }
 
 function latestMessageLabel(task: TaskView) {
+  if (task.projectQuestion) {
+    const activity = task.projectQuestion.activity
+    return activity.latestReply ? `${questionReplyLabel(activity)} · ${formatTaskDateTime(activity.latestReply.createdAt, 'Europe/Stockholm', 'compact')}` : 'Visa kommunikation'
+  }
   if (!task.latestMessage) return 'Inga meddelanden'
   return `${task.latestMessage.actorName}: ${task.latestMessage.message}`
 }
@@ -238,7 +245,7 @@ function TaskCard({
         <div className="pt-1.5"><TaskRiskDot risk={task.risk} /></div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <TaskStatusBadge status={task.status} />
+            {task.projectQuestion ? <span className="text-xs font-semibold text-[#3D6763]">{questionStatuses[task.projectQuestion.body.status]}</span> : <TaskStatusBadge status={task.status} />}
             {recurrenceShortLabel(task) ? (
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800">
                 <Repeat2 size={12} /> {recurrenceShortLabel(task)}
@@ -252,6 +259,7 @@ function TaskCard({
             {task.contextLabel ? <span className="truncate text-xs font-medium text-slate-500">{task.contextLabel}</span> : null}
           </div>
           <h2 className={`mt-2 text-base leading-snug text-slate-950 ${task.unreadMessageCount > 0 ? 'font-bold' : 'font-semibold'}`}>{task.title}</h2>
+          {task.projectQuestion && <p className="mt-1 text-xs text-[#596368]">{questionSharingLabel(task.projectQuestion.activity)} · {questionReplyLabel(task.projectQuestion.activity)}</p>}
           <p className="mt-1 text-xs font-medium text-[#596368]">Tidsåtgång: {taskEstimateLabel(task.estimatedMinutes)}</p>
           {task.description ? <p className="mt-1 line-clamp-2 text-sm leading-6 text-slate-600">{task.description}</p> : null}
           <div className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
@@ -394,7 +402,7 @@ function TaskTableRow({
           ) : null}
         </div>
       </td>
-      <td className="px-3 py-3 align-middle"><TaskStatusBadge status={task.status} /></td>
+      <td className="px-3 py-3 align-middle">{task.projectQuestion ? <div className="text-xs"><strong className="text-[#3D6763]">{questionStatuses[task.projectQuestion.body.status]}</strong><p>{questionSharingLabel(task.projectQuestion.activity)}</p><p className="mt-1">{questionReplyLabel(task.projectQuestion.activity)}</p></div> : <TaskStatusBadge status={task.status} />}</td>
       <td className="whitespace-nowrap px-3 py-3 align-middle text-sm" title="Uppskattad tidsåtgång">{taskEstimateLabel(task.estimatedMinutes)}</td>
       <td className="px-3 py-3 align-middle">
         <p className="truncate font-medium text-slate-800">{task.assignee.name}</p>
@@ -419,10 +427,12 @@ function TaskTableRow({
 }
 
 export default function TaskDashboardClient({ initialWorkspace, initialError, initialActionCases, initialActionCasesError, initialView = 'action_cases' }: Props) {
+  const router = useRouter()
   const { success: showSuccess, error: showError, warning: showWarning } = useToast()
   const deepLinkHandled = useRef(false)
   const taskListRef = useRef<HTMLElement>(null)
-  const [workspace, setWorkspace] = useState(initialWorkspace)
+  const [rawWorkspace, setWorkspace] = useState(initialWorkspace)
+  const workspace = useMemo(() => rawWorkspace ? questionInboxWorkspace(rawWorkspace) : null, [rawWorkspace])
   const [workspaceError, setWorkspaceError] = useState(initialError)
   const [busy, setBusy] = useState(false)
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(initialView)
@@ -455,6 +465,11 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
   const [composerParentId, setComposerParentId] = useState<string | null>(null)
 
   const selectedTask = workspace?.tasks.find((task) => task.id === selectedTaskId) ?? null
+  function openTask(id: string) {
+    const question = workspace?.tasks.find(t => t.id === id || t.projectQuestion?.taskIds.includes(id))?.projectQuestion
+    if (question) { router.push(questionInboxUrl(question.caseId, question.id)); return }
+    setSelectedTaskId(id)
+  }
   const composerParent = workspace?.tasks.find((task) => task.id === composerParentId) ?? null
   const facetOptions = useMemo(() => taskFacetOptions(workspace?.tasks ?? []), [workspace])
   const activeFacetKeys = (Object.keys(facets) as TaskFacetKey[]).filter(key => facets[key])
@@ -473,9 +488,9 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
 
     deepLinkHandled.current = true
     const taskId = new URLSearchParams(window.location.search).get('task')
-    if (taskId && workspace.tasks.some((task) => task.id === taskId)) {
+    if (taskId && workspace.tasks.some((task) => task.id === taskId || task.projectQuestion?.taskIds.includes(taskId))) {
       setWorkspaceView('current')
-      setSelectedTaskId(taskId)
+      openTask(taskId)
     }
   }, [workspace])
 
@@ -576,7 +591,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
 
   const matchesTaskSelection = useCallback((task: TaskView, nextFilter: FilterKey = filter) => {
     if (!workspace) return false
-    return (!drilldownTaskIds || drilldownTaskIds.has(task.id))
+    return (!drilldownTaskIds || drilldownTaskIds.has(task.id) || task.projectQuestion?.taskIds.some(id => drilldownTaskIds.has(id)))
       && taskMatchesFilter(task, nextFilter, workspace.currentUser.id)
       && taskMatchesSearch(task, search.trim().toLocaleLowerCase('sv-SE'))
       && taskMatchesFacets(task, facets)
@@ -1086,7 +1101,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                               task={task}
                               parentTitle={parentTitle}
                               groupStats={groupStats}
-                              onClick={() => setSelectedTaskId(task.id)}
+                              onClick={() => openTask(task.id)}
                             />
                             {children.length > 0 ? (
                               <button
@@ -1106,7 +1121,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                                     key={child.id}
                                     task={child}
                                     parentTitle={child.parentTaskId ? taskHierarchy.byId.get(child.parentTaskId)?.title ?? task.title : task.title}
-                                    onClick={() => setSelectedTaskId(child.id)}
+                                    onClick={() => openTask(child.id)}
                                   />
                                 ))}
                               </div>
@@ -1146,7 +1161,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                                     expanded={expanded}
                                     matchingChildCount={narrowGroupResults ? children.length : undefined}
                                     onToggle={children.length > 0 ? () => toggleTaskGroup(task.id) : undefined}
-                                    onClick={() => setSelectedTaskId(task.id)}
+                                    onClick={() => openTask(task.id)}
                                   />
                                   {expanded
                                     ? children.map((child) => (
@@ -1154,7 +1169,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                                           key={child.id}
                                           task={child}
                                           parentTitle={child.parentTaskId ? taskHierarchy.byId.get(child.parentTaskId)?.title ?? task.title : task.title}
-                                          onClick={() => setSelectedTaskId(child.id)}
+                                          onClick={() => openTask(child.id)}
                                         />
                                       ))
                                     : null}
@@ -1195,7 +1210,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                 )}
                 {unestimatedTasks.length > 0 && <details className="mt-4 border-y border-[#D5DCDD] py-3"><summary className="cursor-pointer text-sm font-semibold">Tid ej angiven ({unestimatedTasks.length})</summary>
                   <ul className="mt-2 divide-y divide-slate-200">{unestimatedTasks.map(({ task, parentTitle }) => <li key={task.id}>
-                    <button type="button" className="flex min-h-11 w-full items-center gap-3 py-2 text-left text-sm" onClick={() => setSelectedTaskId(task.id)} aria-label={`Öppna uppdraget ${task.title}`}>
+                    <button type="button" className="flex min-h-11 w-full items-center gap-3 py-2 text-left text-sm" onClick={() => openTask(task.id)} aria-label={`Öppna uppdraget ${task.title}`}>
                       <span className="min-w-0 flex-1 break-words">{task.title}{parentTitle && <span className="block text-xs text-[#596368]">{parentTitle}</span>}</span><ChevronRight size={17} className="shrink-0" />
                     </button>
                   </li>)}</ul>
@@ -1237,7 +1252,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                   setSelectedTaskId(null)
                   openComposer(task)
                 }}
-                onSelectTask={setSelectedTaskId}
+                onSelectTask={openTask}
                 onReload={async () => { if (!await refresh()) throw new Error('Uppgiften kunde inte hämtas.') }}
               />
             ) : null}
