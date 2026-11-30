@@ -13,7 +13,21 @@ const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userI
   { id: id(13), kind: 'item', title: 'Delat arbete och material', mode: 'unknown', markupPercent: null, parts: [{ key: 'labour', mode: 'fixed', markupPercent: null }, { key: 'material', mode: 'running', markupPercent: 15 }] },
 ], invoices: [], links: [] }
 const adminInitial: ProjectCompletionWorkspace = { available: true, userId, canManage: true, status: 'in_progress', revision: 0, workComplete: false, invoiced: false, completedAt: null, openQuestions: 0, bases: [], events: [], defaults: { issuer: 'Fiktivt Testbygg AB', recipient: 'Fiktiv testkund' } }
-const data = JSON.parse(localStorage.getItem('psi-fixture') || 'null') || initial
+const params = new URLSearchParams(location.search)
+const sample = (n: number, title: string): SupplierInvoice => ({
+  id: id(n), revision: 1, source: 'manual', externalId: null, createdAt: '2026-11-30T09:00:00Z', updatedAt: '2026-11-30T09:00:00Z',
+  supplierName: title, supplierOrgNumber: '', invoiceNumber: `F-${n}`, invoiceDate: '2026-11-30', dueDate: '', documentKind: 'invoice', creditReferenceInvoiceId: null,
+  currency: 'SEK', netAmountOre: 1000000, vatAmountOre: 250000, approvalStatus: 'registered', paymentStatus: 'unpaid', paidOn: null, notes: '', sourceText: '',
+  allocations: [{ id: id(n + 100), caseId, itemId: id(10), changeId: null, category: 'material', description: 'Material enligt beställning', amountOre: 1000000 }],
+  attachments: [{ id: id(n + 200), fileName: 'original.pdf', contentType: 'application/pdf', fileSizeBytes: 1500, createdAt: '2026-11-30T09:00:00Z' }],
+})
+const seeded = { ...initial, invoices: [sample(301, 'Testleverantör AB'), sample(302, 'Test UE AB'), sample(303, 'Skyddad leverantör AB')] }
+seeded.invoices[1].allocations = [
+  { id: id(402), caseId, itemId: id(11), changeId: null, category: 'material', description: 'Fastprisdel', amountOre: 600000 },
+  { id: id(412), caseId, itemId: null, changeId: id(12), category: 'subcontractor', description: 'Löpande ÄTA', amountOre: 400000 },
+]
+seeded.links = [{ invoiceId: id(303), allocationId: id(403), basisId: id(800), lineId: id(801), customerNetOre: 1100000, agreement: 'Fiktivt avtal' }]
+const data = JSON.parse(localStorage.getItem('psi-fixture') || 'null') || (params.has('scenario') ? { ...seeded, ...(params.get('scenario') === 'closed' ? { status: 'completed' } : {}) } : initial)
 const admin = JSON.parse(localStorage.getItem('psi-fixture-admin') || 'null') || adminInitial
 const protectedProject = { contract: { locked: true, version: 1, amountOre: 2500000, scope: 'Fiktivt grundarbete' }, calculation: { rows: [{ id: id(90), quantity: 10, unitCost: 1200, markupPercent: 15 }] } }
 const candidates: BillingWorkspace['candidates'] = [
@@ -26,7 +40,7 @@ function billingContext() {
   billing.suppliers = data.invoices.filter((i: SupplierInvoice) => i.approvalStatus !== 'void').flatMap((i: SupplierInvoice) => i.allocations.filter(a => a.caseId === caseId).map(a => ({ key: `${i.id}:${a.id}`, invoiceId: i.id, allocationId: a.id!, revision: i.revision, targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common', title: `${i.supplierName} / ${i.invoiceNumber}`, date: i.invoiceDate, netOre: a.amountOre * (i.documentKind === 'credit' ? -1 : 1), reviewed: i.approvalStatus === 'approved', original: i.attachments.length > 0, legacy: data.links.some((l: { allocationId: string }) => l.allocationId === a.id) })))
   return billing
 }
-let fail = '', delay = 0
+let fail = params.has('save-error') ? 'save' : '', delay = params.has('slow-save') ? 2000 : 0
 const calls: { path: string; body: unknown }[] = [], acknowledgements = new Map<string, unknown>()
 const nativeFetch = window.fetch.bind(window)
 const persist = () => { localStorage.setItem('psi-fixture', JSON.stringify(data)); localStorage.setItem('psi-fixture-admin', JSON.stringify(admin)); localStorage.setItem('psi-fixture-billing', JSON.stringify(billing)) }
@@ -99,6 +113,6 @@ window.fetch = async (url, options) => {
 Object.assign(window, { fixture: { calls, failNext: (kind = 'save') => { fail = kind }, delay: (ms: number) => { delay = ms }, data: () => data, billing: billingContext, admin: () => admin, legacyIds: () => { for (const a of data.invoices[0].allocations) delete a.id; persist() }, advanceRevision: () => { data.invoices[0].revision++; data.invoices[0].notes = 'Nyare sparad text'; persist() }, protected: () => protectedProject } })
 function App() {
   const [view, setView] = useState('supplier'), [dirty, setDirty] = useState(false), [basisDirty, setBasisDirty] = useState(false), [version, setVersion] = useState(0), [supplierId, setSupplierId] = useState<string>()
-  return <main className="gizmo-workspace" style={{ maxWidth: 1280, margin: 'auto', padding: 20 }}><h1>Testprojekt · leverantörsfakturor</h1><div role="tablist" className="gizmo-register-tabs gizmo-payment-tabs">{['basis', 'supplier'].map(key => <button className="gizmo-register-tab" key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)}>{key === 'basis' ? 'Fakturering' : 'Leverantörsfakturor'}</button>)}</div><span data-testid="dirty">{dirty || basisDirty ? 'dirty' : 'clean'}</span><div hidden={view !== 'supplier'}><ProjectSupplierInvoices caseId={caseId} items={[{ id: id(10), estimatedCost: 12000 }]} active={view === 'supplier'} onDirty={setDirty} basisBlocked={basisDirty} onBasis={invoiceId => { setSupplierId(invoiceId); setVersion(v => v + 1); setDirty(false); setView('basis') }} /></div><div hidden={view !== 'basis'}><ProjectBillingFlow key={version} caseId={caseId} supplierInvoiceId={supplierId} active={view === 'basis'} onDirty={setBasisDirty} /></div></main>
+  return <main className="gizmo-workspace" style={{ margin: 'auto', padding: 20 }}><h1>Testprojekt · leverantörsfakturor</h1><div role="tablist" className="gizmo-register-tabs gizmo-payment-tabs">{['basis', 'supplier'].map(key => <button className="gizmo-register-tab" key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)}>{key === 'basis' ? 'Fakturering' : 'Leverantörsfakturor'}</button>)}</div><span data-testid="dirty">{dirty || basisDirty ? 'dirty' : 'clean'}</span><div hidden={view !== 'supplier'}><ProjectSupplierInvoices caseId={caseId} items={[{ id: id(10), estimatedCost: 12000 }]} active={view === 'supplier'} onDirty={setDirty} basisBlocked={basisDirty} onBasis={invoiceId => { setSupplierId(invoiceId); setVersion(v => v + 1); setDirty(false); setView('basis') }} /></div><div hidden={view !== 'basis'}><ProjectBillingFlow key={version} caseId={caseId} supplierInvoiceId={supplierId} active={view === 'basis'} onDirty={setBasisDirty} /></div><details><summary>Fiktiva testresultat</summary><pre aria-label="Fiktiva testresultat">{JSON.stringify({ calls, invoices: data.invoices, protectedProject }, null, 2)}</pre></details></main>
 }
 createRoot(document.getElementById('root')!).render(<div className="uppdrag-scope"><App /></div>)

@@ -4,6 +4,27 @@ Första versionen, 5 november 2026. Manuell registrering och uppföljning av lev
 
 ## Projektflöde, etapp 1 den 7 november 2026
 
+### Kompakt helsidesvy, 30 november 2026
+
+Beslut: efter granskning av Fortnox godkände användaren en helsidesvy med
+kompakta fakturauppgifter till vänster och originalet till höger, i Gizmos profil.
+Detta ersätter sidopanelen och fyrastegsraden från den 27 november.
+
+- Fakturalista, leverantör, fakturanummer, registreringsstatus och bläddring
+  samlas i sidhuvudet. Tillbakaknappen använder samma sparskydd som Stäng.
+- Originalet kan döljas. Avdelaren kan dras eller justeras med tangentbordet.
+  Dessa presentationsval sparar eller ändrar inga fakturauppgifter.
+- Fördelningen visas som tabell: moment/ÄTA, kostnadsslag, beskrivning och
+  nettobelopp. På smala ytor visas samma fält med etiketter under varandra.
+  Hela beloppet/delat belopp, stabila rad-id:n, kopplingar till andra projekt
+  och låsta kostnadsdelar fungerar som tidigare.
+- Intern anteckning och rättningsfält är hopfällda. Den fasta fotraden behåller
+  sparstatus, fel/återförsök och Fortsätt till fakturering. Ingen kunddebitering
+  skapas genom att öppna eller bläddra mellan fakturor.
+- Befintlig PDF.js-visning, nedladdningsrutt, autosparning, lokal återställning,
+  behörigheter och lagring återanvänds. Ingen SQL eller datamigrering behövs.
+  Befintliga fakturor, avtal, priser och kalkyler skrivs inte om vid publicering.
+
 ### Förtydligat projektflöde, 27 november 2026
 
 Beslut: användaren godkände tydligare registrering och prov av hela kedjan till

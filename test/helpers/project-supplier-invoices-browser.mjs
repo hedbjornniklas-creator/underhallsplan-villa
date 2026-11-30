@@ -51,7 +51,7 @@ export async function testProjectSupplierInvoices(base, output, original) {
     }
     await page.setViewport({ width: 1440, height: 1000 })
     assert.match(await page.$eval('.psi-result', e => e.textContent), /Kostnaden är intern/)
-    assert.equal(await page.$$eval('.psi-progress li[data-complete=true]', e => e.length), 4)
+    assert.equal(await page.$$eval('.psi-allocation-table tbody tr', e => e.length), 1)
     await click('Stäng'); await page.click('.psi-economy summary')
     const economy = await page.$eval('.psi-economy tbody tr', e => e.textContent)
     assert.match(economy, /12\s?000,00.*10\s?000,00.*2\s?000,00/)
@@ -87,7 +87,7 @@ export async function testProjectSupplierInvoices(base, output, original) {
     assert.equal(await page.evaluate(() => window.fixture.data().invoices.length), 4, 'One invoice per dropped original')
     assert.equal(await page.evaluate(() => window.fixture.protected().contract.amountOre), 2500000)
     assert.deepEqual(errors, [])
-    console.log('UI passed: four steps, optional due date, internal cost comparison, split work/ÄTA, fixed-cost explanation, autosave/retry/late response, upload/retry, desktop/mobile, billing handoff, reload and local recovery.')
+    console.log('UI passed: full-page invoice workspace, optional due date, internal cost comparison, split work/ÄTA, fixed-cost explanation, autosave/retry/late response, upload/retry, desktop/mobile, billing handoff, reload and local recovery.')
   } catch (e) {
     await page.screenshot({ path: resolve(output, 'workflow-failure.png'), fullPage: true })
     await writeFile(resolve(output, 'workflow-failure.txt'), await page.evaluate(() => JSON.stringify({ body: document.body.innerText, calls: window.fixture.calls, data: window.fixture.data() }, null, 2)))
