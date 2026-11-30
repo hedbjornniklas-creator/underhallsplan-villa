@@ -3,7 +3,8 @@ import { administrationUuid, invoiceBasisDate } from './projectCompletion.ts'
 
 export type BillingRate = 0 | 6 | 12 | 25
 export type BillingCandidate = {
-  key: string; title: string; group: 'base' | 'change'; mode: 'fixed' | 'running' | 'budget'
+  key: string; title: string; group: 'base' | 'change' | 'separate'; mode: 'fixed' | 'running' | 'budget'
+  supplierKey?: string; customerVatRate?: BillingRate
   fixedGrossOre: number | null; hourlyGrossOre: number | null; markupPercent: number | null
   budgetGrossOre: number | null; reference: string; conditions: string; fingerprint: string
 }
@@ -13,6 +14,7 @@ export type BillingAgreement = BillingCandidate & {
 export type BillingSupplierSource = {
   key: string; invoiceId: string; allocationId: string; revision: number; targetKey: string
   title: string; date: string; netOre: number; reviewed: boolean; original: boolean; legacy: boolean; fingerprint?: string
+  customerBilling?: import('../supplier-invoices/customerBilling').SupplierCustomerBilling
 }
 export type BillingCost = {
   id: string; agreementId: string; description: string; date: string; kind: 'purchase' | 'hours'
@@ -131,6 +133,8 @@ export function billingBudget(flow: BillingFlow, key: string, remainingOre?: num
 }
 function requireOpen(flow: BillingFlow) { if (flow.economyClosed) billingFail('ECONOMY_CLOSED') }
 export function billingMatchesTarget(s: BillingSupplierSource, a: BillingAgreement) {
+  if (s.customerBilling?.mode === 'none') return false
+  if (s.customerBilling?.mode === 'separate' || a.group === 'separate') return s.customerBilling?.mode === 'separate' && a.group === 'separate' && a.supplierKey === s.key && a.key === `separate:${s.key}`
   return s.targetKey === a.key || a.key.startsWith(s.targetKey + ':') || s.targetKey === 'base:common' && a.group === 'base' || a.group === 'base' && (a.key === 'base:running' || a.mode === 'fixed' && (a.key === 'base:total' || a.key.startsWith('base:payment:'))) && s.targetKey.startsWith('base:')
 }
 function costOrigin(flow: BillingFlow, e: BillingEntry): string | null {
@@ -148,6 +152,9 @@ function unique(flow: BillingFlow, value: unknown) {
   return uuid
 }
 function proof(v: unknown) { return text(v, 2000, true) }
+function liveSeparateAgreement(a: BillingAgreement, ctx: BillingContext) {
+  if (a.group === 'separate' && !ctx.candidates.some(c => c.key === a.key && c.fingerprint === a.fingerprint)) billingFail('SOURCE_CHANGED')
+}
 
 export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: BillingContext, now: string): BillingFlow {
   if (!ctx.canManage || ctx.cancelled) billingFail('FORBIDDEN')
@@ -165,6 +172,7 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
     const version = existing.length + 1
     if (existing.at(-1)?.fingerprint === candidate.fingerprint) billingFail('DUPLICATE')
     const a: BillingAgreement = { ...candidate, id: unique(flow, cmd.id), version, vatRate: rate(cmd.vatRate), evidence: proof(cmd.evidence), approvedBy: text(cmd.approvedBy, 250, true), approvedOn: date(cmd.approvedOn) }
+    if (a.group === 'separate' && a.vatRate !== candidate.customerVatRate) billingFail('SOURCE_CHANGED')
     if (a.mode === 'fixed' && a.fixedGrossOre === null) billingFail('TERMS_REQUIRED')
     flow.agreements.push(a)
     // Payment-plan rows and fixed work rows share the base-contract ceiling.
@@ -178,8 +186,10 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
     if (old && (old.reviewed || flow.entries.some(e => e.costId === old.id && !e.superseded))) billingFail('SOURCE_IN_USE')
     if (old?.supplier && cmd.supplierKey !== old.supplier.key) billingFail('SOURCE_IN_USE')
     const a = agreement(flow, cmd.agreementId), kind = cmd.kind
+    liveSeparateAgreement(a, ctx)
     if (kind !== 'purchase' && kind !== 'hours') billingFail()
     const supplier = cmd.supplierKey ? ctx.suppliers.find(s => s.key === cmd.supplierKey) ?? billingFail('SOURCE_CHANGED') : null
+    if (a.group === 'separate' && (kind !== 'purchase' || !supplier || !billingMatchesTarget(supplier, a) || cmd.description !== a.title)) billingFail('SOURCE_CHANGED')
     if (supplier && (supplier.legacy || !billingMatchesTarget(supplier, a) || flow.costs.some(c => c.id !== cmd.id && c.supplier?.key === supplier.key))) billingFail('SOURCE_IN_USE')
     const c: BillingCost = { id: old?.id ?? unique(flow, cmd.id), agreementId: a.id, kind, description: text(cmd.description, 1500, true), date: date(cmd.date), internalNetOre: supplier ? supplier.netOre : cmd.internalNetOre === null ? null : amount(cmd.internalNetOre),
       hoursUnits: kind === 'hours' ? amount(cmd.hoursUnits) : null, evidence: text(cmd.evidence, 2000), missingEvidenceReason: text(cmd.missingEvidenceReason, 2000), supplier: supplier ? structuredClone(supplier) : null, reviewed: false, waived: false }
@@ -202,6 +212,7 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
     c.waived = true
   } else if (op === 'review_cost') {
     const c = cost(flow, cmd.id)
+    liveSeparateAgreement(agreement(flow, c.agreementId), ctx)
     if (c.supplier) {
       const live = ctx.suppliers.find(s => s.key === c.supplier!.key)
       if (!billingSameSource(live, c.supplier) || !live!.reviewed || live!.legacy) billingFail('SOURCE_CHANGED')
@@ -212,6 +223,7 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
     c.reviewed = true
   } else if (op === 'match_supplier') {
     const c = cost(flow, cmd.id), s = ctx.suppliers.find(v => v.key === cmd.supplierKey) ?? billingFail('SOURCE_CHANGED')
+    liveSeparateAgreement(agreement(flow, c.agreementId), ctx)
     if (c.kind !== 'purchase' || !billingMatchesTarget(s, agreement(flow, c.agreementId)) || s.legacy || flow.costs.some(v => v.id !== c.id && v.supplier?.key === s.key)) billingFail('SOURCE_IN_USE')
     if (c.supplier && c.supplier.key !== s.key) billingFail('SOURCE_IN_USE')
     proof(cmd.reason)
@@ -225,6 +237,7 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
     if (flow.economyClosed) flow.economyClosed = false
   } else if (op === 'create_entry') {
     const a = agreement(flow, cmd.agreementId), eid = unique(flow, cmd.id)
+    liveSeparateAgreement(a, ctx)
     let netOre: number, description: string, costId: string | null = null
     if (a.mode === 'fixed') {
       if (cmd.costId) billingFail('FIXED_COST')
@@ -270,6 +283,7 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
       if (seen.has(e.id) || balance.blocked || !sameSign(n, balance.availableOre) || Math.abs(n) > Math.abs(balance.availableOre)) billingFail('BALANCE')
       seen.add(e.id)
       const a = agreement(flow, e.agreementId), budget = billingBudget(flow, a.key)
+      if (e.netOre > 0) liveSeparateAgreement(a, ctx)
       if (budget?.needsReview && !budget.covered) billingFail('BUDGET_REVIEW')
       const c = flow.costs.find(c => c.id === e.costId)
       if (c && !c.reviewed) billingFail('NOT_REVIEWED')
@@ -374,13 +388,16 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
   }
   for (const a of flow.agreements) {
     text(a.key, 250, true); text(a.title, 1500, true); proof(a.evidence); proof(a.approvedBy); date(a.approvedOn); rate(a.vatRate)
-    if (!['fixed', 'running', 'budget'].includes(a.mode) || !['base', 'change'].includes(a.group) || !Number.isInteger(a.version) || a.version < 1) billingFail()
+    if (!['fixed', 'running', 'budget'].includes(a.mode) || !['base', 'change', 'separate'].includes(a.group) || !Number.isInteger(a.version) || a.version < 1) billingFail()
+    if (a.group === 'separate' && (a.mode !== 'running' || !a.supplierKey || a.key !== `separate:${a.supplierKey}` || a.vatRate !== a.customerVatRate || a.fixedGrossOre !== null || a.hourlyGrossOre !== null || a.budgetGrossOre !== null || a.markupPercent === null)) billingFail()
     for (const v of [a.fixedGrossOre, a.hourlyGrossOre, a.budgetGrossOre]) if (v !== null) amount(v)
     if (a.markupPercent !== null && (!Number.isFinite(a.markupPercent) || a.markupPercent < 0 || a.markupPercent > 1000 || Math.abs(a.markupPercent * 100 - Math.round(a.markupPercent * 100)) > .00001)) billingFail()
   }
   const sourceKeys = new Set<string>()
   for (const c of flow.costs) {
-    agreement(flow, c.agreementId); text(c.description, 1500, true); date(c.date); text(c.evidence, 2000); text(c.missingEvidenceReason, 2000)
+    const a = agreement(flow, c.agreementId)
+    if (a.group === 'separate' && (!c.supplier || !billingMatchesTarget(c.supplier, a) || c.kind !== 'purchase')) billingFail()
+    text(c.description, 1500, true); date(c.date); text(c.evidence, 2000); text(c.missingEvidenceReason, 2000)
     if (c.internalNetOre !== null) amount(c.internalNetOre, true)
     if (c.hoursUnits !== null) amount(c.hoursUnits)
     if (!['purchase', 'hours'].includes(c.kind) || typeof c.reviewed !== 'boolean' || typeof c.waived !== 'boolean') billingFail()

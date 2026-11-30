@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom'
 import type { ProjectInvoiceWorkspace, SupplierInvoice, SupplierInvoiceAllocation, SupplierInvoiceDraft } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount as money, normalizeSupplierInvoiceDraft, parseInvoiceAmount, invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
 import { useQuestionAutosave } from './useQuestionAutosave'
+import { supplierCustomerBillingIssues, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
 import './project-supplier-invoices.css'
 
@@ -211,7 +212,8 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   const saved = autosave.revision() > 0 && !autosave.dirty && !autosave.busy && !autosave.error && !pendingFile && !uploading && !uploadError
   const assigned = rows.every(r => r.itemId || r.changeId)
   const fixedOnly = rows.length > 0 && rows.every(r => target(r)?.mode === 'fixed')
-  const blockers = missing.length ? `Fyll i ${missing.join(', ')}.` : !formValid ? 'Kontrollera fakturauppgifterna och att hela nettobeloppet är fördelat.' : uploadError || autosave.error || (uploading ? 'Originalet laddas upp.' : autosave.busy || autosave.dirty ? 'Vänta tills fakturan är sparad.' : pendingFile ? 'Originalet väntar på uppladdning.' : !files.length ? 'Lägg till fakturans original före kunddebitering.' : basisBlocked ? 'Spara pågående ändringar i faktureringen först.' : '')
+  const billingIssues = rows.flatMap(row => supplierCustomerBillingIssues(row.customerBilling))
+  const blockers = missing.length ? `Fyll i ${missing.join(', ')}.` : !formValid ? 'Kontrollera fakturauppgifterna och att hela nettobeloppet är fördelat.' : billingIssues[0] || uploadError || autosave.error || (uploading ? 'Originalet laddas upp.' : autosave.busy || autosave.dirty ? 'Vänta tills fakturan är sparad.' : pendingFile ? 'Originalet väntar på uppladdning.' : !files.length ? 'Lägg till fakturans original före kunddebitering.' : basisBlocked ? 'Spara pågående ändringar i faktureringen först.' : '')
   const registrationStatus = form.approvalStatus === 'approved' ? 'Granskad' : form.approvalStatus === 'void' ? 'Makulerad' : form.approvalStatus === 'disputed' ? 'Bestridd' : 'Registrerad'
   async function reviewBasis() {
     if (basisBlocked) { setError('Spara eller återställ pågående ändringar i Fakturaunderlag först.'); return }
@@ -257,11 +259,12 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
       })}</tbody></table>
       {form.distribution === 'split' && <button type="button" className="gizmo-text-button" disabled={form.rows.length >= 100} onClick={() => edit({ ...form, rows: [...form.rows, { id: crypto.randomUUID(), caseId, itemId: null, changeId: null, category: 'other', description: '', amount: remaining > 0 ? amountText(remaining) : '' }] })}><Plus size={17} />Lägg till fördelning</button>}
       <p className={remaining < 0 ? 'psi-error' : 'psi-balance'}>Kvar att fördela: <strong>{money(remaining)}</strong></p><details className="psi-notes"><summary>Intern anteckning{form.notes.trim() ? ' · finns' : ''}</summary><label>Intern anteckning<textarea className={field} rows={2} maxLength={5000} value={form.notes} onChange={e => edit({ ...form, notes: e.target.value })} /></label></details>
+      <section className="psi-customer-billing" aria-label="Kunddebitering"><h3>Kunddebitering</h3>{rows.map(row => <SupplierCustomerBillingEditor key={row.id} title={rows.length > 1 ? target(row)?.title || row.description || 'Gemensamt' : ''} value={row.customerBilling} disabled={protectedIds.has(row.id)} defaultDescription={row.description || `${form.supplierName} / ${form.invoiceNumber}`} onChange={customerBilling => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, customerBilling } : r) })} />)}</section>
     </fieldset>
     {error && <p role="alert" className="psi-error">{error}</p>}
     {(autosave.error || autosave.dirty) && <button type="button" className="gizmo-text-button" disabled={autosave.busy || uploading || basisBusy} onClick={() => void reloadSaved()}><RefreshCw size={17} />Hämta sparad faktura</button>}
     <section className="psi-result" aria-label="Sammanfattning och nästa steg">
-      <p>{fixedOnly ? 'Kostnaden ingår i en fastprisdel och ger inte extra kunddebitering. Fakturering följer den avtalade betalningsplanen.' : 'Kostnaden är intern. Kunddebitering och uppföljning mot kundens budget sker separat i Fakturering, efter kontroll av överenskommelsen.'}</p>
+      <p>{rows.every(row => row.customerBilling?.mode === 'none') ? 'Kostnaden följs upp i projektet men ska inte kunddebiteras.' : rows.some(row => row.customerBilling?.mode === 'separate') ? 'Separat vidarefakturering granskas mot överenskommelsen i Fakturering. Grundavtalets priser ändras inte.' : fixedOnly ? 'Kostnaden ingår i en fastprisdel och ger inte extra kunddebitering. Fakturering följer den avtalade betalningsplanen.' : 'Kostnaden är intern. Kunddebitering och uppföljning mot kundens budget sker separat i Fakturering, efter kontroll av överenskommelsen.'}</p>
       <label className="psi-check"><input type="checkbox" disabled={readOnly || financialLocked || basisBusy || !formValid || ['void', 'disputed'].includes(form.approvalStatus)} checked={form.approvalStatus === 'approved'} onChange={e => edit({ ...form, approvalStatus: e.target.checked ? 'approved' : 'registered' })} />Fakturauppgifter och kostnadsfördelning är granskade</label>
       <p className="psi-muted">Granskning skapar ingen kundfaktura eller betalning.</p>
       {blockers && <p id={`psi-next-${id}`} className="psi-next-status">{blockers}</p>}
@@ -278,8 +281,23 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
     <footer className="psi-panel-footer">
       <div role="status" aria-live="polite">{uploading ? 'Laddar upp original…' : autosave.busy ? 'Sparar…' : uploadError || autosave.error || (pendingFile && missing.length ? `Inte uppladdad. Saknas: ${missing.join(', ')}.` : autosave.dirty ? valid(form) ? 'Väntar på sparning…' : 'Fyll i leverantör, nummer, datum och giltiga belopp. Inte sparat.' : pendingFile ? 'Filen väntar på uppladdning.' : autosave.revision() ? 'Sparat' : 'Nytt utkast')}{!autosave.local && <strong> Kan inte lagra lokalt. Lämna inte sidan.</strong>}{autosave.error && <button type="button" className="gizmo-text-button" onClick={() => void autosave.retry()}>Försök igen</button>}</div>
       <div><button type="button" className="gizmo-text-button" disabled={uploading || basisBusy} onClick={() => void leave()}>Stäng</button>{more > 0 && <button type="button" className="gizmo-button" disabled={uploading || !!pendingFile || !autosave.revision() || basisBusy} onClick={() => void leave(true)}>Nästa fil ({more})</button>}
-        <button type="button" className="gizmo-button" aria-describedby={blockers ? `psi-next-${id}` : undefined} disabled={readOnly || !saved || basisBusy || basisBlocked || more > 0 || form.approvalStatus === 'void' || form.approvalStatus === 'disputed'} onClick={() => void reviewBasis()}><ArrowRight size={17} />Fortsätt till fakturering</button>
+        <button type="button" className="gizmo-button" aria-describedby={blockers ? `psi-next-${id}` : undefined} disabled={readOnly || !saved || basisBusy || basisBlocked || billingIssues.length > 0 || more > 0 || form.approvalStatus === 'void' || form.approvalStatus === 'disputed'} onClick={() => void reviewBasis()}><ArrowRight size={17} />Fortsätt till fakturering</button>
       </div>
     </footer>
     </div></div>, document.body)
+}
+
+function SupplierCustomerBillingEditor({ title, value, disabled, defaultDescription, onChange }: {
+  title: string; value?: SupplierCustomerBilling; disabled: boolean; defaultDescription: string; onChange: (value: SupplierCustomerBilling) => void
+}) {
+  return <fieldset className="psi-billing-row" disabled={disabled}>{title && <legend>{title}</legend>}
+    <label>Kunddebitering<select className={field} value={value?.mode || 'agreement'} onChange={e => onChange(e.target.value === 'separate' ? { version: 1, mode: 'separate', description: defaultDescription, markupPercent: null, vatRate: null, evidence: '' } : { version: 1, mode: e.target.value as 'agreement' | 'none' })}><option value="agreement">Enligt avtal eller ÄTA</option><option value="separate">Separat vidarefakturering</option><option value="none">Ingen kunddebitering</option></select></label>
+    {value?.mode === 'separate' && <div className="psi-separate-fields">
+      <label className="psi-billing-wide">Kundtext<input className={field} maxLength={1500} value={value.description} onChange={e => onChange({ ...value, description: e.target.value })} /></label>
+      <label>Entreprenörsarvode (%)<input className={field} type="number" inputMode="decimal" min={0} max={1000} step="0.01" value={value.markupPercent ?? ''} onChange={e => onChange({ ...value, markupPercent: e.target.value && Number.isFinite(e.target.valueAsNumber) && e.target.valueAsNumber >= 0 && e.target.valueAsNumber <= 1000 ? e.target.valueAsNumber : null })} /></label>
+      <label>Kundmoms<select className={field} value={value.vatRate ?? ''} onChange={e => onChange({ ...value, vatRate: e.target.value === '' ? null : Number(e.target.value) as 0 | 6 | 12 | 25 })}><option value="">Välj kundmoms</option>{[0, 6, 12, 25].map(rate => <option key={rate} value={rate}>{rate} %</option>)}</select></label>
+      <label className="psi-billing-wide">Överenskommelse med kunden<textarea className={field} rows={2} maxLength={2000} value={value.evidence} onChange={e => onChange({ ...value, evidence: e.target.value })} /></label>
+      <p className="psi-muted psi-billing-wide">Separat debitering utanför fastpriset. Kundmoms och entreprenörsarvode anges var för sig. Hänvisa till avtal, beställning eller mejl.</p>
+    </div>}
+  </fieldset>
 }

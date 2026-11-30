@@ -7,6 +7,8 @@ import { normalizeProjectCustomerPricing, customerPricedParts } from './projectC
 import { normalizePaymentPlan } from './customerPaymentPlan.ts'
 // @ts-expect-error Node strip-types tests.
 import { normalizeChoiceOffer } from './choiceOffer.ts'
+// @ts-expect-error Shared Node strip-types tests require the extension.
+import { normalizeSupplierCustomerBilling, supplierCustomerBillingIssues } from '../supplier-invoices/customerBilling.ts'
 import type { BillingCandidate, BillingContext, BillingSupplierSource } from './billingFlow'
 
 type Json = Record<string, unknown>
@@ -77,7 +79,15 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
     const b = obj(invoice.body), legacy = Array.isArray(invoice.legacyAllocations) ? invoice.legacyAllocations : []
     for (const a of list(b.allocations)) {
       if (a.caseId !== raw.caseId || typeof a.id !== 'string' || b.approvalStatus === 'void') continue
+      const customerBilling = a.customerBilling === undefined ? undefined : normalizeSupplierCustomerBilling(a.customerBilling)
+      const supplierKey = `${invoice.id}:${a.id}`
+      if (customerBilling?.mode === 'separate' && !supplierCustomerBillingIssues(customerBilling).length) {
+        add({ key: `separate:${supplierKey}`, supplierKey, customerVatRate: customerBilling.vatRate!, title: customerBilling.description, group: 'separate', mode: 'running',
+          fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null, markupPercent: customerBilling.markupPercent,
+          reference: `Separat vidarefakturering: ${str(b.supplierName)} / ${str(b.invoiceNumber)}`, conditions: customerBilling.evidence }, { supplierKey, customerBilling })
+      }
       suppliers.push({ key: `${invoice.id}:${a.id}`, invoiceId: str(invoice.id), allocationId: a.id, revision: Number(invoice.revision), targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common',
+        ...(customerBilling ? { customerBilling } : {}),
         title: `${str(b.supplierName)} / ${str(b.invoiceNumber)}${a.description ? ` / ${a.description}` : ''}`, date: str(b.invoiceDate), netOre: Number(a.amountOre) * (b.documentKind === 'credit' ? -1 : 1),
         reviewed: b.approvalStatus === 'approved', original: invoice.hasOriginal === true, legacy: legacy.includes(a.id),
         fingerprint: createHash('sha256').update(JSON.stringify({ header: Object.fromEntries(Object.entries(b).filter(([k]) => !['notes', 'sourceText', 'allocations', 'paymentStatus', 'paidOn'].includes(k))), allocation: a, original: invoice.hasOriginal === true })).digest('hex') })

@@ -4,6 +4,7 @@ import { randomUUID as id } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import { emptyBillingFlow, applyBillingCommand } from '../src/lib/action-cases/billingFlow.ts'
+import { billingSourceContext } from '../src/lib/action-cases/billingFlowSources.ts'
 
 const db = new PGlite(), org = id(), foreign = id(), manager = id(), staff = id(), outsider = id()
 const sql = readFileSync(new URL('../docs/db/2026-11-09_02_project_billing_flow.sql', import.meta.url), 'utf8')
@@ -49,10 +50,29 @@ before(async () => {
   assert.equal((await db.query('select count(*)::int n from action_case_billing_flows')).rows[0].n, 0)
 })
 after(() => db.close())
+
+test('separate onward billing persists zero VAT/fee, reserves once and protects its exact allocation', async () => {
+  const c = await fixture(), invoiceId = id(), allocationId = id(), agreementId = id(), costId = id(), entryId = id(), basisId = id()
+  const customerBilling = { version: 1, mode: 'separate', description: 'Fiktiv garantikostnad', markupPercent: 0, vatRate: 0, evidence: 'Testbeställning' }
+  const body = { supplierName: 'Testgaranti', invoiceNumber: 'TEST-4193', invoiceDate: '2026-11-09', netAmountOre: 1251200, vatAmountOre: 0, documentKind: 'invoice', approvalStatus: 'approved', allocations: [{ id: allocationId, caseId: c, itemId: null, changeId: null, amountOre: 1251200, category: 'other', description: '', customerBilling }] }
+  await db.query('insert into supplier_invoices values($1,$2,1,$3)', [invoiceId, org, body])
+  const source = billingSourceContext({ caseId: c, manager, status: 'in_progress', invoices: [{ id: invoiceId, revision: 1, hasOriginal: true, body }] }, manager)
+  const candidate = source.candidates[0], patch = { context: { candidates: source.candidates, suppliers: source.suppliers } }
+  await write(c, { operation: 'register_agreement', id: agreementId, key: candidate.key, fingerprint: candidate.fingerprint, vatRate: 0, evidence: 'Testbeställning', approvedBy: 'Testkund', approvedOn: '2026-11-09' }, patch)
+  await write(c, { operation: 'save_cost', id: costId, agreementId, supplierKey: source.suppliers[0].key, kind: 'purchase', description: customerBilling.description, date: '2026-11-09', evidence: '', missingEvidenceReason: '' }, patch)
+  await write(c, { operation: 'review_cost', id: costId, confirmed: true }, patch)
+  await write(c, { operation: 'create_entry', id: entryId, agreementId, costId, date: '2026-11-09' }, patch)
+  await write(c, { operation: 'reserve_basis', id: basisId, title: 'TEST', date: '2026-11-09', note: '', lines: [{ id: id(), entryId, netOre: 1251200 }] }, patch)
+  const stored = await read(c)
+  assert.equal(stored.body.bases[0].lines[0].vatRate, 0)
+  assert.equal(stored.body.bases[0].lines[0].netOre, 1251200)
+  await assert.rejects(write(c, { operation: 'reserve_basis', id: id(), title: 'TEST', date: '2026-11-09', note: '', lines: [{ id: id(), entryId, netOre: 1251200 }] }, patch), /BALANCE/)
+  await assert.rejects(db.query("update supplier_invoices set body=jsonb_set(body,'{allocations,0,customerBilling,markupPercent}','10') where id=$1", [invoiceId]), /SOURCE_IN_USE/)
+})
 test('read is read-only, no backfill or implicit activation', async () => {
-  const c = await fixture(), result = await read(c)
+  const c = await fixture(), before = (await db.query('select count(*)::int n from action_case_billing_flows')).rows[0].n, result = await read(c)
   assert.equal(result.body, null); assert.equal(result.revision, 0)
-  assert.equal((await db.query('select count(*)::int n from action_case_billing_flows')).rows[0].n, 0)
+  assert.equal((await db.query('select count(*)::int n from action_case_billing_flows')).rows[0].n, before)
 })
 test('manager and tenant are checked again inside the RPC', async () => {
   const c = await fixture(), command = { operation: 'confirm_legacy', note: 'Avstämt' }

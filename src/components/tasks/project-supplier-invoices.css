@@ -41,6 +41,11 @@
 .psi-result { border-top: 1px solid #D5DCDD; margin-top: 12px; padding-top: 4px; }
 .psi-result p { margin-block: 6px; line-height: 1.5; font-size: 13px; }
 .psi-next-status { color: #765A15; }
+.psi-customer-billing { border-top: 1px solid #D5DCDD; margin-top: 8px; }
+.psi-panel .psi-customer-billing h3 { font-size: 15px; margin: 12px 0 8px; }
+.psi-billing-row { padding-block: 8px; border-bottom: 1px solid #D5DCDD; }
+.psi-separate-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 12px; margin-top: 8px; }
+.psi-billing-wide { grid-column: 1 / -1; }
 .psi-original .psi-linked { display: flex; gap: 6px; align-items: center; }
 .psi-panel-body { overflow: hidden; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,var(--psi-edit-share,46%)) 8px minmax(0,1fr); }
 .psi-panel-body.psi-original-hidden { grid-template-columns: minmax(0,1fr); }

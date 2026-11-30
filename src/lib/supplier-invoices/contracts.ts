@@ -11,6 +11,7 @@ export type SupplierInvoiceAllocation = {
   category: InvoiceCostCategory
   description: string
   amountOre: number
+  customerBilling?: import('./customerBilling').SupplierCustomerBilling
 }
 
 export type ProjectInvoiceTarget = { id: string; kind: 'item' | 'change'; title: string; mode: 'fixed' | 'running' | 'budget' | 'unknown'; markupPercent: number | null; parts?: { key: string; mode: string; markupPercent: number | null }[] }

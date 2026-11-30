@@ -39,8 +39,30 @@ before(async () => {
   await db.exec(sql('2026-11-07_01_project_completion_and_invoice_basis'))
   const old = invoice({ dueDate: '2026-11-30', allocations: [] }); await write(old)
   await db.exec(migration); await db.exec(migration)
+  await db.exec(sql('2026-11-30_01_supplier_customer_billing')); await db.exec(sql('2026-11-30_01_supplier_customer_billing'))
 })
 after(() => db.close())
+
+test('separate customer billing is additive, supports partial drafts and cannot be dropped by older clients', async () => {
+  const draft = invoice(), invoiceId = id(), before = (await db.query('select * from protected_data order by id')).rows
+  draft.allocations[0].customerBilling = { version: 1, mode: 'separate', description: '', markupPercent: null, vatRate: null, evidence: '' }
+  await write(draft, invoiceId)
+  assert.deepEqual((await stored(invoiceId)).body, draft)
+  const oldClient = structuredClone(draft); delete oldClient.allocations[0].customerBilling
+  await assert.rejects(write(oldClient, invoiceId, 1), /INVOICE_STALE/)
+  draft.allocations[0].customerBilling = { version: 1, mode: 'separate', description: 'Testgaranti', markupPercent: 0, vatRate: 0, evidence: 'Fiktiv överenskommelse' }
+  await write(draft, invoiceId, 1); await write(draft, invoiceId, 1)
+  assert.equal((await stored(invoiceId)).revision, 2)
+  for (const patch of [{ mode: 'bad' }, { vatRate: '0' }, { markupPercent: -1 }, { markupPercent: 1.001 }, { unexpected: true }]) {
+    const invalid = structuredClone(draft); Object.assign(invalid.allocations[0].customerBilling, patch)
+    await assert.rejects(write(invalid, invoiceId, 2), /INVOICE_INVALID/)
+  }
+  draft.allocations[0].customerBilling = { version: 1, mode: 'none' }
+  await write(draft, invoiceId, 2)
+  await original(invoiceId)
+  await assert.rejects(create(request(invoiceId, draft, { sources: [{ ...request(invoiceId, draft).sources[0], revision: 3 }] })), /BILLING_USE_FLOW/)
+  assert.deepEqual((await db.query('select * from protected_data order by id')).rows, before)
+})
 test('optional due date and stable allocation identities survive CAS and exact retry', async () => {
   const draft = invoice(), invoiceId = id()
   assert.deepEqual(await write(draft, invoiceId), { id: invoiceId, revision: 1 })

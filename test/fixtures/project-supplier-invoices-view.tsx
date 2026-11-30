@@ -22,12 +22,15 @@ const sample = (n: number, title: string): SupplierInvoice => ({
   attachments: [{ id: id(n + 200), fileName: 'original.pdf', contentType: 'application/pdf', fileSizeBytes: 1500, createdAt: '2026-11-30T09:00:00Z' }],
 })
 const seeded = { ...initial, invoices: [sample(301, 'Testleverantör AB'), sample(302, 'Test UE AB'), sample(303, 'Skyddad leverantör AB')] }
+const nordic = sample(310, 'Nordic Guarantee - FIKTIVT TEST')
+nordic.invoiceNumber = '4193-TEST'; nordic.netAmountOre = 1251200; nordic.vatAmountOre = 0
+nordic.allocations[0] = { ...nordic.allocations[0], itemId: null, category: 'other', description: 'Garanti - fiktivt prov', amountOre: 1251200 }
 seeded.invoices[1].allocations = [
   { id: id(402), caseId, itemId: id(11), changeId: null, category: 'material', description: 'Fastprisdel', amountOre: 600000 },
   { id: id(412), caseId, itemId: null, changeId: id(12), category: 'subcontractor', description: 'Löpande ÄTA', amountOre: 400000 },
 ]
 seeded.links = [{ invoiceId: id(303), allocationId: id(403), basisId: id(800), lineId: id(801), customerNetOre: 1100000, agreement: 'Fiktivt avtal' }]
-const data = JSON.parse(localStorage.getItem('psi-fixture') || 'null') || (params.has('scenario') ? { ...seeded, ...(params.get('scenario') === 'closed' ? { status: 'completed' } : {}) } : initial)
+const data = JSON.parse(localStorage.getItem('psi-fixture') || 'null') || (params.get('scenario') === 'nordic' ? { ...initial, invoices: [nordic] } : params.has('scenario') ? { ...seeded, ...(params.get('scenario') === 'closed' ? { status: 'completed' } : {}) } : initial)
 const admin = JSON.parse(localStorage.getItem('psi-fixture-admin') || 'null') || adminInitial
 const protectedProject = { contract: { locked: true, version: 1, amountOre: 2500000, scope: 'Fiktivt grundarbete' }, calculation: { rows: [{ id: id(90), quantity: 10, unitCost: 1200, markupPercent: 15 }] } }
 const candidates: BillingWorkspace['candidates'] = [
@@ -37,7 +40,11 @@ const candidates: BillingWorkspace['candidates'] = [
 ]
 const billing: BillingWorkspace = JSON.parse(localStorage.getItem('psi-fixture-billing') || 'null') || { available: true, userId, title: 'Fiktivt testprojekt', revision: 0, contextHash: '0123456789abcdef0123456789abcdef', canManage: true, cancelled: false, issuer: adminInitial.defaults.issuer, recipient: adminInitial.defaults.recipient, legacyCount: 0, openQuestions: 0, baseFixedGrossOre: 2500000, candidates, suppliers: [], flow: emptyBillingFlow(), history: [] }
 function billingContext() {
-  billing.suppliers = data.invoices.filter((i: SupplierInvoice) => i.approvalStatus !== 'void').flatMap((i: SupplierInvoice) => i.allocations.filter(a => a.caseId === caseId).map(a => ({ key: `${i.id}:${a.id}`, invoiceId: i.id, allocationId: a.id!, revision: i.revision, targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common', title: `${i.supplierName} / ${i.invoiceNumber}`, date: i.invoiceDate, netOre: a.amountOre * (i.documentKind === 'credit' ? -1 : 1), reviewed: i.approvalStatus === 'approved', original: i.attachments.length > 0, legacy: data.links.some((l: { allocationId: string }) => l.allocationId === a.id) })))
+  billing.suppliers = data.invoices.filter((i: SupplierInvoice) => i.approvalStatus !== 'void').flatMap((i: SupplierInvoice) => i.allocations.filter(a => a.caseId === caseId).map(a => ({ key: `${i.id}:${a.id}`, invoiceId: i.id, allocationId: a.id!, revision: i.revision, targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common', title: `${i.supplierName} / ${i.invoiceNumber}`, date: i.invoiceDate, netOre: a.amountOre * (i.documentKind === 'credit' ? -1 : 1), reviewed: i.approvalStatus === 'approved', original: i.attachments.length > 0, legacy: data.links.some((l: { allocationId: string }) => l.allocationId === a.id), ...(a.customerBilling ? { customerBilling: a.customerBilling } : {}), fingerprint: JSON.stringify({ ...i, allocations: [a], notes: '', paymentStatus: '', paidOn: '' }) })))
+  billing.candidates = [...candidates, ...billing.suppliers.flatMap(s => {
+    const b = s.customerBilling
+    return b?.mode === 'separate' && b.description && b.markupPercent !== null && b.vatRate !== null && b.evidence ? [{ key: `separate:${s.key}`, supplierKey: s.key, customerVatRate: b.vatRate, title: b.description, group: 'separate' as const, mode: 'running' as const, fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null, markupPercent: b.markupPercent, reference: `Separat vidarefakturering: ${s.title}`, conditions: b.evidence, fingerprint: JSON.stringify(b) }] : []
+  })]
   return billing
 }
 let fail = params.has('save-error') ? 'save' : '', delay = params.has('slow-save') ? 2000 : 0

@@ -1,4 +1,6 @@
 import type { ActionCaseView } from '../action-cases/contracts'
+// @ts-expect-error Shared Node strip-types tests require the extension.
+import { normalizeSupplierCustomerBilling } from './customerBilling.ts'
 import type {
   SupplierInvoice, SupplierInvoiceDraft, SupplierInvoiceAllocation,
 } from './contracts'
@@ -84,7 +86,12 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
     const id = row.id, changeId = row.changeId
     if (id !== undefined && (typeof id !== 'string' || !UUID.test(id))) issues.push(`${key}.id`)
     if (changeId != null && (typeof changeId !== 'string' || !UUID.test(changeId) || itemId !== null || !id)) issues.push(`${key}.changeId`)
-    allocations.push({ ...(typeof id === 'string' ? { id: id.toLowerCase() } : {}), ...(changeId !== undefined ? { changeId: typeof changeId === 'string' ? changeId.toLowerCase() : null } : {}), caseId, itemId: itemId as string | null, category: row.category as SupplierInvoiceAllocation['category'], description, amountOre: amount(row.amountOre, `${key}.amountOre`, true) })
+    let customerBilling: SupplierInvoiceAllocation['customerBilling']
+    if (row.customerBilling !== undefined) {
+      try { customerBilling = normalizeSupplierCustomerBilling(row.customerBilling); if (!id) issues.push(`${key}.id`) }
+      catch { issues.push(`${key}.customerBilling`) }
+    }
+    allocations.push({ ...(typeof id === 'string' ? { id: id.toLowerCase() } : {}), ...(changeId !== undefined ? { changeId: typeof changeId === 'string' ? changeId.toLowerCase() : null } : {}), caseId, itemId: itemId as string | null, category: row.category as SupplierInvoiceAllocation['category'], description, amountOre: amount(row.amountOre, `${key}.amountOre`, true), ...(customerBilling ? { customerBilling } : {}) })
   }
   const ids = allocations.flatMap(a => a.id ? [a.id] : [])
   if (new Set(ids).size !== ids.length) issues.push('allocationIds')
