@@ -11,7 +11,7 @@ const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userI
   { id: id(11), kind: 'item', title: 'Byggarbete fast pris', mode: 'fixed', markupPercent: null },
   { id: id(12), kind: 'change', title: 'Extra vägg', mode: 'running', markupPercent: 10 },
   { id: id(13), kind: 'item', title: 'Delat arbete och material', mode: 'unknown', markupPercent: null, parts: [{ key: 'labour', mode: 'fixed', markupPercent: null }, { key: 'material', mode: 'running', markupPercent: 15 }] },
-  { id: id(14), kind: 'choice', title: 'Geotekniskt utlåtande', mode: 'unknown', markupPercent: null },
+  { id: id(14), kind: 'change', planningKind: 'option', title: 'Geotekniskt utlåtande', mode: 'unknown', markupPercent: null },
 ], invoices: [], links: [] }
 const adminInitial: ProjectCompletionWorkspace = { available: true, userId, canManage: true, status: 'in_progress', revision: 0, workComplete: false, invoiced: false, completedAt: null, openQuestions: 0, bases: [], events: [], defaults: { issuer: 'Fiktivt Testbygg AB', recipient: 'Fiktiv testkund' } }
 const params = new URLSearchParams(location.search)

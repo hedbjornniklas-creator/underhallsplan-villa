@@ -150,10 +150,11 @@ test('choice/option and legacy choices accept internal costs without rewriting p
   await db.query('update action_case_customer_planning set items=$1 where org_id=$2 and action_case_id=$3', [planning, org, project])
   try {
     const context = (await db.query('select project_supplier_invoice_context($1,$2,$3) result', [org, project, actor])).rows[0].result
-    assert.equal(context.targets.find(t => t.id === option).kind, 'choice')
+    assert.equal(context.targets.find(t => t.id === option).kind, 'change', 'old editors keep their recognized planning-reference kind')
+    assert.equal(context.targets.find(t => t.id === option).planningKind, 'option')
     assert.equal(context.targets.find(t => t.id === option).mode, 'unknown')
     assert.equal(context.targets.find(t => t.id === option).markupPercent, null)
-    assert.equal(context.targets.find(t => t.id === legacy).kind, 'choice')
+    assert.equal(context.targets.find(t => t.id === legacy).planningKind, 'option')
     assert.equal(context.targets.some(t => t.id === empty || t.id === unknown), false)
     for (const target of [option, legacy]) {
       const draft = invoice(), invoiceId = id()

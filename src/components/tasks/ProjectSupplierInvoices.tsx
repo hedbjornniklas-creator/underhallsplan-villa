@@ -8,7 +8,7 @@ import { formatInvoiceAmount as money, normalizeSupplierInvoiceDraft, parseInvoi
 import { useQuestionAutosave } from './useQuestionAutosave'
 import { supplierCustomerBillingIssues, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
-import { DEFAULT_INVOICE_LIST_VIEW, distributionLabels, invoiceApprovalLabels, projectInvoiceDistribution, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
+import { DEFAULT_INVOICE_LIST_VIEW, distributionLabels, invoiceApprovalLabels, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
 import './project-supplier-invoices.css'
 
 const field = 'psi-field'
@@ -82,6 +82,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     setQueued(files.slice(1)); setEditor({ id: crypto.randomUUID(), invoice: null, file: files[0] ?? null })
   }
   const live = data?.invoices.filter(i => i.approvalStatus !== 'void') ?? []
+  const targets = data?.targets.map(t => ({ ...t, kind: invoiceTargetKind(t) })) || []
   const projectRows = (invoice: SupplierInvoice) => invoice.allocations.filter(a => a.caseId === caseId)
   const cost = (invoice: SupplierInvoice) => invoiceSignedAmount(invoice, projectRows(invoice).reduce((sum, a) => sum + a.amountOre, 0))
   const total = live.reduce((sum, i) => sum + cost(i), 0)
@@ -92,7 +93,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     return `${i.supplierName} ${i.invoiceNumber}`.toLocaleLowerCase('sv').includes(search.trim().toLocaleLowerCase('sv')) &&
       (filter === 'all' || filter === 'unassigned' && i.approvalStatus !== 'void' && distribution !== 'assigned' || filter === 'partial' && i.approvalStatus !== 'void' && distribution === 'partial'
         || filter === 'assigned' && i.approvalStatus !== 'void' && distribution === 'assigned' || filter === 'missing' && !i.attachments.length || filter === 'credit' && i.documentKind === 'credit')
-  }) ?? [], listView, caseId, data?.targets || [])
+  }) ?? [], listView, caseId, targets)
   const lastPage = Math.max(0, Math.ceil(list.length / listView.pageSize) - 1), currentPage = Math.min(page, lastPage)
   const closed = data?.status === 'completed' || data?.status === 'cancelled'
   const invoiceIndex = editor?.invoice ? list.findIndex(i => i.id === editor.id) : -1
@@ -122,7 +123,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         <colgroup><col className="psi-list-supplier" /><col className="psi-list-number" /><col className="psi-list-date" /><col className="psi-list-amount" /><col className="psi-list-status" /><col /><col className="psi-list-review" /><col className="psi-list-original" /></colgroup>
         <thead><tr>{sortHeading('supplier', 'Leverantör')}{sortHeading('number', 'Fakturanr')}{sortHeading('date', 'Fakturadatum')}{sortHeading('amount', 'Projektkostnad exkl. moms')}{sortHeading('distribution', 'Fördelning')}{sortHeading('target', 'Moment / val / ÄTA')}{sortHeading('review', 'Granskning')}<th scope="col" title="Fakturans original"><FileText size={15} aria-hidden="true" /><span className="sr-only">Original</span></th></tr></thead>
         <tbody>{list.slice(currentPage * listView.pageSize, (currentPage + 1) * listView.pageSize).map(i => {
-        const distribution = projectInvoiceDistribution(i, caseId), targetLabel = projectInvoiceTargetLabel(i, caseId, data.targets)
+        const distribution = projectInvoiceDistribution(i, caseId), targetLabel = projectInvoiceTargetLabel(i, caseId, targets)
         return <tr key={i.id} data-invoice-id={i.id} onClick={() => setEditor({ id: i.id, invoice: i, file: null })}>
           <td><button type="button" className="psi-open" title={i.supplierName} aria-label={`Öppna faktura ${i.invoiceNumber} från ${i.supplierName}`} onClick={e => { e.stopPropagation(); setEditor({ id: i.id, invoice: i, file: null }) }}>{i.supplierName}</button></td>
           <td title={`${i.documentKind === 'credit' ? 'Kreditfaktura ' : ''}${i.invoiceNumber}`}><span className="psi-list-truncate">{i.documentKind === 'credit' ? 'K · ' : ''}{i.invoiceNumber}</span></td>
@@ -135,13 +136,13 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       })}</tbody></table></div>
       {!list.length && <p className="psi-empty">{search || filter !== 'all' ? 'Inga fakturor matchar urvalet.' : 'Inga leverantörsfakturor registrerade.'}</p>}
       {list.length > listView.pageSize && <nav className="psi-pagination" aria-label="Sidindelning för projektets fakturor"><span>{currentPage * listView.pageSize + 1}–{Math.min((currentPage + 1) * listView.pageSize, list.length)} av {list.length}</span><div><button type="button" className="gizmo-text-button" title="Föregående sida" aria-label="Föregående sida" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} /></button><span>{currentPage + 1} / {lastPage + 1}</span><button type="button" className="gizmo-text-button" title="Nästa sida" aria-label="Nästa sida" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} /></button></div></nav>}
-      <details className="psi-economy"><summary>Kostnader per moment och ÄTA</summary><div className="psi-table-wrap"><table><thead><tr><th>Moment / ÄTA</th><th>Intern kalkyl exkl. moms</th><th>Leverantörskostnad exkl. moms</th><th>Skillnad exkl. moms</th></tr></thead><tbody>{data.targets.map(t => {
+      <details className="psi-economy"><summary>Kostnader per moment och ÄTA</summary><div className="psi-table-wrap"><table><thead><tr><th>Moment / ÄTA</th><th>Intern kalkyl exkl. moms</th><th>Leverantörskostnad exkl. moms</th><th>Skillnad exkl. moms</th></tr></thead><tbody>{targets.map(t => {
         const estimate = items.find(i => i.id === t.id)?.estimatedCost, estimateOre = estimate == null ? null : Math.round(estimate * 100)
         const actual = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => (a.changeId || a.itemId) === t.id).reduce((s, a) => s + a.amountOre, 0)), 0)
         return <tr key={`${t.kind}:${t.id}`}><th>{t.kind === 'change' ? 'ÄTA · ' : t.kind === 'choice' ? 'Val/tillval · ' : ''}{t.title}</th><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre)}</td><td className="psi-money">{money(actual)}</td><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre - actual)}</td></tr>
       })}<tr><th>Gemensamt / ej momentfördelat</th><td /><td className="psi-money">{money(common)}</td><td /></tr><tr><th>Summa projektkostnad</th><td /><td className="psi-money">{money(total)}</td><td /></tr></tbody></table></div><p className="psi-muted">Utfallet omfattar registrerade leverantörskostnader. Eget arbete och framtida kostnader ingår inte. Skillnaden är ingen slutkostnadsprognos.</p></details>
     </>}
-    {editor && data && <ProjectSupplierInvoicePanel key={editor.id} {...editor} navigation={navigation} caseId={caseId} workspace={data} more={queued.length} basisBlocked={basisBlocked} onDirty={value => { dirty.current = value; onDirty(value) }} onSaved={(invoice, fresh) => setData(d => fresh ?? (d ? { ...d, invoices: d.invoices.some(i => i.id === invoice.id) ? d.invoices.map(i => i.id === invoice.id ? invoice : i) : [invoice, ...d.invoices] } : d))} onBasis={id => { setEditor(null); onBasis(id); void load() }} onClose={() => { setEditor(null); dirty.current = false; onDirty(false); void load() }} onNext={() => { const next = queued[0]; setQueued(q => q.slice(1)); setEditor({ id: crypto.randomUUID(), invoice: null, file: next }) }} />}
+    {editor && data && <ProjectSupplierInvoicePanel key={editor.id} {...editor} navigation={navigation} caseId={caseId} workspace={{ ...data, targets }} more={queued.length} basisBlocked={basisBlocked} onDirty={value => { dirty.current = value; onDirty(value) }} onSaved={(invoice, fresh) => setData(d => fresh ?? (d ? { ...d, invoices: d.invoices.some(i => i.id === invoice.id) ? d.invoices.map(i => i.id === invoice.id ? invoice : i) : [invoice, ...d.invoices] } : d))} onBasis={id => { setEditor(null); onBasis(id); void load() }} onClose={() => { setEditor(null); dirty.current = false; onDirty(false); void load() }} onNext={() => { const next = queued[0]; setQueued(q => q.slice(1)); setEditor({ id: crypto.randomUUID(), invoice: null, file: next }) }} />}
   </section>
 }
 

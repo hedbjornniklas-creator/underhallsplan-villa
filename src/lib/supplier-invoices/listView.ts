@@ -7,6 +7,9 @@ const fields: InvoiceSortField[] = ['supplier', 'number', 'date', 'amount', 'dis
 const collator = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
 export const distributionLabels = { unassigned: 'Ej fördelad', partial: 'Delvis fördelad', assigned: 'Fördelad' }
 export const invoiceApprovalLabels = { registered: 'Registrerad', approved: 'Granskad', disputed: 'Bestridd', void: 'Makulerad' }
+export function invoiceTargetKind(target: ProjectInvoiceTarget) {
+  return target.planningKind === 'option' ? 'choice' : target.kind
+}
 export function readInvoiceListView(value: unknown): InvoiceListView {
   const v = value as Partial<InvoiceListView> | null
   return { field: v && fields.includes(v.field!) ? v.field! : 'date', direction: v?.direction === 'asc' ? 'asc' : 'desc',
@@ -24,7 +27,7 @@ export function projectInvoiceDistribution(invoice: SupplierInvoice, caseId: str
 export function projectInvoiceTargetLabel(invoice: SupplierInvoice, caseId: string, targets: ProjectInvoiceTarget[]) {
   return [...new Set(invoice.allocations.filter(a => a.caseId === caseId).map(a => {
     const target = targets.find(t => t.id === (a.changeId || a.itemId))
-    return target ? `${target.kind === 'change' ? 'ÄTA · ' : target.kind === 'choice' ? 'Val/tillval · ' : ''}${target.title}`
+    return target ? `${invoiceTargetKind(target) === 'change' ? 'ÄTA · ' : invoiceTargetKind(target) === 'choice' ? 'Val/tillval · ' : ''}${target.title}`
       : a.changeId || a.itemId ? 'Tidigare moment / val / ÄTA' : 'Gemensamt'
   }))].join(', ')
 }

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { DEFAULT_INVOICE_LIST_VIEW, projectInvoiceDistribution, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices } from '../src/lib/supplier-invoices/listView.ts'
+import { DEFAULT_INVOICE_LIST_VIEW, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices } from '../src/lib/supplier-invoices/listView.ts'
 
 const allocation = (amountOre, itemId = null, changeId = null, caseId = 'project') => ({ caseId, amountOre, itemId, changeId })
 const invoice = (id, patch = {}) => ({ id, supplierName: 'Leverantör', invoiceNumber: id, invoiceDate: '2026-11-30', createdAt: '2026-11-30T08:00:00Z', updatedAt: '2026-11-30T08:00:00Z', approvalStatus: 'registered', documentKind: 'invoice', allocations: [allocation(10000)], ...patch })
@@ -43,6 +43,9 @@ test('columns sort both ways, numbers naturally, Swedish names correctly and inc
   assert.deepEqual(sort(rows, 'distribution', 'asc').map(i => i.id), ['1', '2', '10'])
   const targets = [{ id: 'a', kind: 'choice', title: 'Geotekniskt utlåtande' }]
   assert.equal(projectInvoiceTargetLabel(rows[0], 'project', targets), 'Val/tillval · Geotekniskt utlåtande')
+  const compatible = [{ ...targets[0], kind: 'change', planningKind: 'option' }]
+  assert.equal(invoiceTargetKind(compatible[0]), 'choice')
+  assert.equal(projectInvoiceTargetLabel(rows[0], 'project', compatible), 'Val/tillval · Geotekniskt utlåtande')
 })
 
 test('preferences are presentation-only, validated, and navigation and paging follow the sorted list', () => {

@@ -30,7 +30,9 @@ begin
   if not found then raise exception 'INVOICE_NOT_FOUND'; end if;
   select coalesce(jsonb_agg(jsonb_build_object('id',id,'kind','item','title',title)||public.supplier_invoice_target(p_org,p_case,id,null) order by sort_order,id),'[]')
     into targets from public.action_case_items where org_id=p_org and action_case_id=p_case;
-  select coalesce(jsonb_agg(jsonb_build_object('id',x->>'id','kind',case when x#>>'{offer,kind}'='change' then 'change' else 'choice' end,'title',x->>'title')
+  -- Keep the existing planning-reference kind for old open editors. New editors
+  -- distinguish options using planningKind from supplier_invoice_target.
+  select coalesce(jsonb_agg(jsonb_build_object('id',x->>'id','kind','change','title',x->>'title')
     ||public.supplier_invoice_target(p_org,p_case,null,(x->>'id')::uuid) order by position),'[]')
     into choices from public.action_case_customer_planning p,
       lateral jsonb_array_elements(p.items) with ordinality as entries(x,position)
