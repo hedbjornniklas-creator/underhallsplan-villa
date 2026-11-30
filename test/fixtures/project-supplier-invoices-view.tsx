@@ -6,7 +6,8 @@ import { applyBillingCommand, emptyBillingFlow, type BillingWorkspace } from '..
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
-const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userId, status: 'in_progress', targets: [
+const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userId, status: 'in_progress', projectExclusionsAvailable: true,
+customerPrices: { [id(10)]: { netOre: null, label: 'Planeringsbudget, inte fast kundpris' }, [id(11)]: { netOre: 2000000, label: 'Fast avtalspris' }, [id(14)]: { netOre: 2000000, label: 'Offererat fast pris, inte beställningsbekräftelse' } }, targets: [
   { id: id(10), kind: 'item', title: 'Grundarbete', mode: 'budget', markupPercent: 15 },
   { id: id(11), kind: 'item', title: 'Byggarbete fast pris', mode: 'fixed', markupPercent: null },
   { id: id(12), kind: 'change', title: 'Extra vägg', mode: 'running', markupPercent: 10 },

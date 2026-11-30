@@ -95,7 +95,20 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
   }
   const ids = allocations.flatMap(a => a.id ? [a.id] : [])
   if (new Set(ids).size !== ids.length) issues.push('allocationIds')
-  if (allocations.reduce((sum, row) => sum + row.amountOre, 0) > netAmountOre) issues.push('allocationTotal')
+  const projectExclusions: NonNullable<SupplierInvoiceDraft['projectExclusions']> = []
+  if (input.projectExclusions !== undefined) {
+    if (!Array.isArray(input.projectExclusions) || input.projectExclusions.length > 100) issues.push('projectExclusions')
+    else for (const raw of input.projectExclusions) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { issues.push('projectExclusions'); continue }
+      const e = raw as Record<string, unknown>
+      const caseId = typeof e.caseId === 'string' ? e.caseId.toLowerCase() : ''
+      const description = typeof e.description === 'string' ? e.description.trim() : ''
+      if (!UUID.test(caseId) || !description || description.length > 500 || Object.keys(e).some(k => !['caseId', 'amountOre', 'description'].includes(k))) issues.push('projectExclusions')
+      projectExclusions.push({ caseId, description, amountOre: amount(e.amountOre, 'projectExclusions', true) })
+    }
+    if (new Set(projectExclusions.map(e => e.caseId)).size !== projectExclusions.length) issues.push('projectExclusions')
+  }
+  if (allocations.reduce((sum, row) => sum + row.amountOre, 0) + projectExclusions.reduce((sum, e) => sum + e.amountOre, 0) > netAmountOre) issues.push('allocationTotal')
   if (issues.length) throw new SupplierInvoiceValidationError([...new Set(issues)])
   return {
     supplierName, supplierOrgNumber, invoiceNumber, invoiceDate, dueDate,
@@ -103,7 +116,7 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
     creditReferenceInvoiceId: typeof creditReferenceInvoiceId === 'string' ? creditReferenceInvoiceId.toLowerCase() : null, currency: 'SEK',
     netAmountOre, vatAmountOre, approvalStatus: approvalStatus as SupplierInvoiceDraft['approvalStatus'],
     paymentStatus: paymentStatus as SupplierInvoiceDraft['paymentStatus'], paidOn: paidOn as string | null,
-    notes, sourceText, allocations,
+    notes, sourceText, allocations, ...(input.projectExclusions !== undefined ? { projectExclusions } : {}),
   }
 }
 
@@ -166,8 +179,8 @@ export function invoiceAllocatedOre(invoice: Pick<SupplierInvoiceDraft, 'allocat
   return invoice.allocations.filter((row) => !caseId || row.caseId === caseId).reduce((sum, row) => sum + row.amountOre, 0)
 }
 
-export function invoiceUnallocatedOre(invoice: Pick<SupplierInvoiceDraft, 'netAmountOre' | 'allocations'>): number {
-  return invoice.netAmountOre - invoiceAllocatedOre(invoice)
+export function invoiceUnallocatedOre(invoice: Pick<SupplierInvoiceDraft, 'netAmountOre' | 'allocations' | 'projectExclusions'>): number {
+  return invoice.netAmountOre - invoiceAllocatedOre(invoice) - (invoice.projectExclusions ?? []).reduce((sum, e) => sum + e.amountOre, 0)
 }
 
 export function summarizeSupplierInvoices(invoices: readonly SupplierInvoice[], today: string) {

@@ -73,6 +73,9 @@
 .psi-result p { margin-block: 6px; line-height: 1.5; font-size: 13px; }
 .psi-next-status { color: #765A15; }
 .psi-customer-billing { border-top: 1px solid #D5DCDD; margin-top: 8px; }
+.psi-exclusion { border-block: 1px solid #D5DCDD; padding-block: 8px; margin-block: 8px; }
+.psi-exclusion .psi-fields { margin-block: 8px; }
+.psi-price-source { display: block; white-space: normal; font-size: 11px; line-height: 1.4; color: #596368; max-width: 190px; margin-top: 3px; }
 .psi-panel .psi-customer-billing h3 { font-size: 15px; margin: 12px 0 8px; }
 .psi-billing-row { padding-block: 8px; border-bottom: 1px solid #D5DCDD; }
 .psi-separate-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 12px; margin-top: 8px; }

@@ -82,7 +82,7 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
   const netOre = parseInvoiceAmount(net)
   const vatOre = parseInvoiceAmount(vat)
   const allocatedOre = allocations.reduce((total, row) => total + (parseInvoiceAmount(row.amount) ?? 0), 0)
-  const remainingOre = (netOre ?? 0) - allocatedOre
+  const remainingOre = (netOre ?? 0) - allocatedOre - (draft.projectExclusions ?? []).reduce((sum, e) => sum + e.amountOre, 0)
   let normalized: SupplierInvoiceDraft | null = null
   try {
     normalized = normalizeSupplierInvoiceDraft({ ...draft, netAmountOre: netOre, vatAmountOre: vatOre, allocations: allocations.map(({ key, amount, ...row }) => ({ ...row, id: row.id ?? key, amountOre: parseInvoiceAmount(amount) })) })
@@ -188,6 +188,7 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
                   </div></div>
               })}</div>
               <div className={`mt-3 flex flex-wrap justify-between gap-2 rounded-lg px-3 py-3 text-sm ${remainingOre < 0 ? 'bg-rose-50 text-rose-800' : remainingOre > 0 ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-800'}`}><span>Fördelat: <strong className="tabular-nums">{formatInvoiceAmount(allocatedOre)}</strong></span><span>{remainingOre < 0 ? 'För mycket fördelat' : 'Kvar att fördela'}: <strong className="tabular-nums">{formatInvoiceAmount(Math.abs(remainingOre))}</strong></span></div>
+              {draft.projectExclusions?.map(e => <p key={e.caseId} className="mt-2 text-sm">Utanför projekt · {cases.find(c => c.id === e.caseId)?.title || 'Tidigare projekt'}: {formatInvoiceAmount(e.amountOre)} exkl. moms · {e.description}</p>)}
               {remainingOre > 0 ? <p className="mt-2 text-xs leading-5 text-slate-500">Ofördelade belopp syns i fakturaregistret men räknas inte som kostnad i något projekt.</p> : null}
             </section>
 

@@ -5,7 +5,7 @@ export type InvoiceListView = { field: InvoiceSortField; direction: 'asc' | 'des
 export const DEFAULT_INVOICE_LIST_VIEW: InvoiceListView = { field: 'date', direction: 'desc', pageSize: 50 }
 const fields: InvoiceSortField[] = ['supplier', 'number', 'date', 'amount', 'distribution', 'target', 'review']
 const collator = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
-export const distributionLabels = { unassigned: 'Ej fördelad', partial: 'Delvis fördelad', assigned: 'Fördelad' }
+export const distributionLabels = { unassigned: 'Ej fördelad', partial: 'Delvis fördelad', assigned: 'Fördelad', excluded: 'Utanför projektet' }
 export const invoiceApprovalLabels = { registered: 'Registrerad', approved: 'Granskad', disputed: 'Bestridd', void: 'Makulerad' }
 export function invoiceTargetKind(target: ProjectInvoiceTarget) {
   return target.planningKind === 'option' ? 'choice' : target.kind
@@ -20,22 +20,24 @@ export function projectInvoiceDistribution(invoice: SupplierInvoice, caseId: str
   const totalOre = rows.reduce((sum, a) => sum + a.amountOre, 0)
   const remainingOre = rows.filter(a => !a.itemId && !a.changeId).reduce((sum, a) => sum + a.amountOre, 0)
   const assignedOre = totalOre - remainingOre
-  const status: keyof typeof distributionLabels = !rows.length || (!totalOre && !rows.every(a => a.itemId || a.changeId)) ? 'unassigned'
+  const status: keyof typeof distributionLabels = !totalOre && invoice.projectExclusions?.some(e => e.caseId === caseId) ? 'excluded' : !rows.length || (!totalOre && !rows.every(a => a.itemId || a.changeId)) ? 'unassigned'
     : !remainingOre ? 'assigned' : !assignedOre ? 'unassigned' : 'partial'
   return { status, remainingOre, assignedOre, totalOre }
 }
 export function projectInvoiceTargetLabel(invoice: SupplierInvoice, caseId: string, targets: ProjectInvoiceTarget[]) {
-  return [...new Set(invoice.allocations.filter(a => a.caseId === caseId).map(a => {
+  const labels = [...new Set(invoice.allocations.filter(a => a.caseId === caseId).map(a => {
     const target = targets.find(t => t.id === (a.changeId || a.itemId))
     return target ? `${invoiceTargetKind(target) === 'change' ? 'ÄTA · ' : invoiceTargetKind(target) === 'choice' ? 'Val/tillval · ' : ''}${target.title}`
       : a.changeId || a.itemId ? 'Tidigare moment / val / ÄTA' : 'Gemensamt'
-  }))].join(', ')
+  }))]
+  if (invoice.projectExclusions?.some(e => e.caseId === caseId)) labels.push('Del utanför projektet')
+  return labels.join(', ')
 }
 export function sortProjectInvoices(invoices: SupplierInvoice[], view: InvoiceListView, caseId: string, targets: ProjectInvoiceTarget[]) {
   const text = (i: SupplierInvoice) => view.field === 'supplier' ? i.supplierName : view.field === 'number' ? i.invoiceNumber
     : view.field === 'target' ? projectInvoiceTargetLabel(i, caseId, targets) : view.field === 'review' ? invoiceApprovalLabels[i.approvalStatus] : i.invoiceDate
   const amount = (i: SupplierInvoice) => projectInvoiceDistribution(i, caseId).totalOre * (i.documentKind === 'credit' ? -1 : 1)
-  const rank = (i: SupplierInvoice) => ['unassigned', 'partial', 'assigned'].indexOf(projectInvoiceDistribution(i, caseId).status)
+  const rank = (i: SupplierInvoice) => ['unassigned', 'partial', 'assigned', 'excluded'].indexOf(projectInvoiceDistribution(i, caseId).status)
   return [...invoices].sort((a, b) => {
     const comparison = view.field === 'amount' ? amount(a) - amount(b) : view.field === 'distribution' ? rank(a) - rank(b) : collator.compare(text(a), text(b))
     // Editing notes, allocation or billing must not move otherwise equal rows.

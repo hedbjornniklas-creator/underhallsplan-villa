@@ -4,6 +4,34 @@ Första versionen, 5 november 2026. Manuell registrering och uppföljning av lev
 
 ## Projektflöde, etapp 1 den 7 november 2026
 
+### Del Utanför Projektet Och Prisjämförelse, 30 November 2026
+
+- Under Fördelning kan ett belopp anges som **Avser inte detta projekt**, med
+  kort beskrivning. Originalets netto och moms ändras inte. I läget Hela
+  projektbeloppet räknas projektets andel om; delade kostnadsrader justeras
+  uttryckligen tills summan stämmer. Befintliga andra projektandelar bevaras.
+- Undantagna delar sparas separat i fakturans `projectExclusions`, inte som
+  kostnadsrader, kunddebitering eller en markering i fritext. De räknas inte i
+  projektutfall eller faktureringskällor. Helt undantagna fakturor finns kvar
+  i ursprungsprojektets lista som Utanför projektet, utan kunddebitering.
+- Undantag är ett fattat beslut, inte ett ännu ofördelat belopp. Fakturans
+  kostnadsrader och undantag får tillsammans aldrig överstiga nettobeloppet.
+  Detta är inte bokföring eller automatisk fördelning till andra projekt.
+- Äldre öppna klienter får inte tyst radera undantagen. Befintliga källspärrar,
+  revisioner, historik, kreditregler och integrationsägarskap kvarstår.
+- Kostnadstabellen visar även kundpris, bidrag och marginal hittills. Alla
+  jämförelser görs exklusive moms med befintlig momsberäkning för kundprisfält.
+  Avtalsmoment hämtas från den låsta versionen när sådan finns, inte ett nytt
+  levande pris. Val/ÄTA visar pris på underlaget, inte bevis på beställning.
+  Löpande, blandade, saknade och inväntade priser ger ingen påhittad marginal.
+  Eget arbete, framtida kostnader och ännu saknade fakturor ingår inte i utfallet;
+  bidraget är inte slutvinst. Alternativa kundpriser summeras inte ihop.
+
+Migration före aktivering: `docs/db/2026-11-30_03_supplier_project_exclusions.sql`.
+Den är återkörbar, uppdaterar endast funktioner och skriver inte om befintliga
+fakturor, priser, kalkyler eller avtalsdokument. Projektvyn visar inte
+undantagsredigeringen förrän databasen signalerar stöd.
+
 ### Projektets Fakturalista Och Val/Tillval, 30 November 2026
 
 - Projektlistan återanvänder registrets kompakta tabelltänk: leverantör och

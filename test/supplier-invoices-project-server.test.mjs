@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import * as domain from '../src/lib/action-cases/projectCompletion.ts'
+import * as economy from '../src/lib/supplier-invoices/economy.ts'
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, ctx = { orgId: id(1), userId: id(2) }, project = id(3)
 function load(file, dependencies) {
   const code = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, module = { exports: {} }
@@ -11,11 +12,24 @@ function load(file, dependencies) {
 }
 function harness(options = {}) {
   const reads = [], calls = [], rows = options.sources ?? []
-  const db = { from(table) { const r = { table, filters: [], offset: 0, end: 499 }; reads.push(r); const q = { select() { return q }, eq(...args) { r.filters.push(args); return q }, order() { return q }, range(a, b) { r.offset = a; r.end = b; return q }, maybeSingle: async () => ({ data: options.billingActive ? { revision: 1 } : null }), then(resolve) { resolve({ data: (table === 'action_case_billing_supplier_claims' ? options.claims ?? [] : rows).slice(r.offset, r.end + 1) }) } }; return q }, rpc: async (name, args) => { calls.push({ name, args }); if (options.error) return { error: options.error }; return { data: name === 'project_supplier_invoice_context' ? { userId: ctx.userId, status: 'in_progress', targets: [] } : { id: args.p_request.id, revision: 1 } } } }
-  const server = load('src/lib/supplier-invoices/projectServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/action-cases/projectCompletion': domain, './server': { getSupplierInvoiceWorkspace: async () => ({ invoices: [{ id: id(4), allocations: [{ caseId: project }] }, { id: id(5), allocations: [{ caseId: id(6) }] }] }) } })
+  const db = { from(table) { const r = { table, filters: [], offset: 0, end: 499 }; reads.push(r); const q = { select() { return q }, eq(...args) { r.filters.push(args); return q }, order() { return q }, range(a, b) { r.offset = a; r.end = b; return q }, maybeSingle: async () => ({ data: options.billingActive ? { revision: 1 } : null }), then(resolve) { resolve({ data: (table === 'action_case_billing_supplier_claims' ? options.claims ?? [] : rows).slice(r.offset, r.end + 1) }) } }; return q }, rpc: async (name, args) => { calls.push({ name, args }); if (options.error) return { error: options.error }; return { data: name === 'project_supplier_invoice_context' ? { userId: ctx.userId, status: 'in_progress', targets: options.targets ?? [], projectExclusionsAvailable: !!options.pricing } : name === 'read_project_billing_flow' ? { source: options.pricing } : { id: args.p_request.id, revision: 1 } } } }
+  const server = load('src/lib/supplier-invoices/projectServer.ts', { 'server-only': {}, './economy': economy, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/action-cases/projectCompletion': domain, './server': { getSupplierInvoiceWorkspace: async () => ({ invoices: options.invoices ?? [{ id: id(4), allocations: [{ caseId: project }] }, { id: id(5), allocations: [{ caseId: id(6) }] }] }) } })
   return { server, calls, reads }
 }
 const request = () => ({ id: id(10), requestId: id(11), confirmed: true, body: domain.emptyInvoiceBasis({ issuer: 'Test AB', recipient: 'Testkund' }), sources: [{ invoiceId: id(4), revision: 1, allocationId: id(7), lineId: id(8), part: 'material', markupPercent: 15, vatRate: 25, description: 'Material', agreement: 'Kundens mejl 2026-11-07' }] })
+
+test('fully excluded invoices remain visible only in their originating project', async () => {
+  const h = harness({ invoices: [{ id: id(4), allocations: [], projectExclusions: [{ caseId: project, amountOre: 100, description: 'Verktyg' }] }, { id: id(5), allocations: [], projectExclusions: [{ caseId: id(6), amountOre: 100, description: 'Annat' }] }] })
+  assert.deepEqual((await h.server.getProjectSupplierInvoices(ctx, project)).invoices.map(i => i.id), [id(4)])
+})
+
+test('price comparison uses an authenticated read-only RPC with the same project and actor', async () => {
+  const h = harness({ pricing: {}, targets: [{ id: id(7), kind: 'item' }] })
+  const result = await h.server.getProjectSupplierInvoices(ctx, project)
+  assert.equal(result.customerPrices[id(7)].netOre, null)
+  assert.deepEqual(h.calls.map(c => c.name), ['project_supplier_invoice_context', 'read_project_billing_flow'])
+  assert.deepEqual(h.calls[1].args, { p_org: ctx.orgId, p_case: project, p_actor: ctx.userId })
+})
 test('project list authenticates before reading, scopes and paginates basis sources, filters other projects', async () => {
   const h = harness({ sources: Array.from({ length: 501 }, (_, n) => ({ invoice_id: id(4), allocation_id: id(n + 100), basis_id: id(10), line_id: id(n + 1000), customer_net_ore: '100', agreement: 'Test' })) })
   const result = await h.server.getProjectSupplierInvoices(ctx, project)

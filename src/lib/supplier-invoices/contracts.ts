@@ -13,12 +13,15 @@ export type SupplierInvoiceAllocation = {
   amountOre: number
   customerBilling?: import('./customerBilling').SupplierCustomerBilling
 }
+export type SupplierInvoiceProjectExclusion = { caseId: string; amountOre: number; description: string }
 
 export type ProjectInvoiceTarget = { id: string; kind: 'item' | 'change' | 'choice'; planningKind?: 'option'; title: string; mode: 'fixed' | 'running' | 'budget' | 'unknown'; markupPercent: number | null; parts?: { key: string; mode: string; markupPercent: number | null }[] }
 export type SupplierInvoiceBasisLink = { invoiceId: string; allocationId: string; basisId: string; lineId: string; customerNetOre: number; agreement: string }
 export type ProjectInvoiceWorkspace = SupplierInvoiceWorkspace & {
   userId: string; status: string; targets: ProjectInvoiceTarget[]; links: SupplierInvoiceBasisLink[]
   billingFlowActive?: boolean
+  projectExclusionsAvailable?: boolean
+  customerPrices?: Record<string, { netOre: number | null; label: string }>
   billingClaims?: { invoiceId: string; allocationId: string; protected: boolean }[]
 }
 
@@ -39,6 +42,7 @@ export type SupplierInvoiceDraft = {
   notes: string
   sourceText: string
   allocations: SupplierInvoiceAllocation[]
+  projectExclusions?: SupplierInvoiceProjectExclusion[]
 }
 
 export type SupplierInvoiceAttachment = {

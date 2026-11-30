@@ -3,6 +3,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { administrationUuid, normalizeInvoiceBasis } from '@/lib/action-cases/projectCompletion'
 import { getSupplierInvoiceWorkspace } from './server'
 import type { ProjectInvoiceWorkspace, SupplierInvoiceBasisLink } from './contracts'
+import { projectInvoiceCustomerPrices } from './economy'
 
 type Context = { orgId: string; userId: string }
 function checked(error: { code?: string; message?: string } | null) {
@@ -14,10 +15,16 @@ async function context(ctx: Context, caseId: string) {
   if (!administrationUuid(caseId)) throw new Error('INVOICE_INVALID')
   const result = await createSupabaseAdminClient().rpc('project_supplier_invoice_context', { p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId })
   checked(result.error)
-  return result.data as Pick<ProjectInvoiceWorkspace, 'userId' | 'status' | 'targets'>
+  return result.data as Pick<ProjectInvoiceWorkspace, 'userId' | 'status' | 'targets' | 'projectExclusionsAvailable'>
 }
 export async function getProjectSupplierInvoices(ctx: Context, caseId: string): Promise<ProjectInvoiceWorkspace> {
   const project = await context(ctx, caseId), all = await getSupplierInvoiceWorkspace(ctx), db = createSupabaseAdminClient()
+  let customerPrices: ProjectInvoiceWorkspace['customerPrices']
+  if (project.projectExclusionsAvailable) {
+    const pricing = await db.rpc('read_project_billing_flow', { p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId })
+    if (pricing.error && !['42P01', '42883', 'PGRST202', 'PGRST205'].includes(pricing.error.code || '')) checked(pricing.error)
+    if (!pricing.error) customerPrices = projectInvoiceCustomerPrices(project.targets, pricing.data?.source)
+  }
   const links: SupplierInvoiceBasisLink[] = []
   for (let offset = 0; ; offset += 500) {
     const result = await db.from('supplier_invoice_basis_sources').select('invoice_id,allocation_id,basis_id,line_id,customer_net_ore,agreement')
@@ -38,7 +45,7 @@ export async function getProjectSupplierInvoices(ctx: Context, caseId: string): 
     billingClaims.push(...page.map(r => ({ invoiceId: r.invoice_id, allocationId: r.allocation_id, protected: r.protected === true })))
     if (page.length < 500) break
   }
-  return { ...project, invoices: all.invoices.filter(i => i.allocations.some(a => a.caseId === caseId)), links, billingFlowActive: Boolean(flow.data?.revision), billingClaims }
+  return { ...project, ...(customerPrices ? { customerPrices } : {}), invoices: all.invoices.filter(i => i.allocations.some(a => a.caseId === caseId) || i.projectExclusions?.some(e => e.caseId === caseId)), links, billingFlowActive: Boolean(flow.data?.revision), billingClaims }
 }
 export async function createProjectSupplierBasis(ctx: Context, caseId: string, value: Record<string, unknown>) {
   await context(ctx, caseId)

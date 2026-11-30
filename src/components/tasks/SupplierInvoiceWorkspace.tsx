@@ -78,7 +78,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const shown = useMemo(() => {
     const term = search.trim().toLocaleLowerCase('sv-SE')
     return invoices.filter((invoice) => {
-      if (projectFilter && !invoice.allocations.some((allocation) => allocation.caseId === projectFilter)) return false
+      if (projectFilter && !invoice.allocations.some((allocation) => allocation.caseId === projectFilter) && !invoice.projectExclusions?.some(e => e.caseId === projectFilter)) return false
       if (filter === 'void') { if (invoice.approvalStatus !== 'void') return false }
       else {
         if (invoice.approvalStatus === 'void') return false

@@ -41,8 +41,33 @@ before(async () => {
   await db.exec(migration); await db.exec(migration)
   await db.exec(sql('2026-11-30_01_supplier_customer_billing')); await db.exec(sql('2026-11-30_01_supplier_customer_billing'))
   await db.exec(sql('2026-11-30_02_supplier_invoice_choices')); await db.exec(sql('2026-11-30_02_supplier_invoice_choices'))
+  await db.exec(sql('2026-11-30_03_supplier_project_exclusions')); await db.exec(sql('2026-11-30_03_supplier_project_exclusions'))
 })
 after(() => db.close())
+
+test('explicit exclusions preserve originals and revisions, validate ownership and reject older editors', async () => {
+  const draft = invoice(), invoiceId = id()
+  draft.allocations[0].amountOre = 75000
+  draft.projectExclusions = [{ caseId: project, amountOre: 25000, description: 'Fiktivt verktyg, avser inte projektet' }]
+  const before = (await db.query('select * from protected_data order by id')).rows
+  await write(draft, invoiceId); await write(draft, invoiceId)
+  assert.deepEqual((await stored(invoiceId)).body, draft)
+  assert.equal((await stored(invoiceId)).revision, 1)
+  const old = structuredClone(draft); delete old.projectExclusions
+  await assert.rejects(write(old, invoiceId, 1), /INVOICE_STALE/)
+  for (const patch of [{ amountOre: 25001 }, { caseId: foreign }, { description: '' }, { amountOre: -1 }, { amountOre: 1.2 }, { unexpected: 1 }]) {
+    const invalid = structuredClone(draft); Object.assign(invalid.projectExclusions[0], patch)
+    await assert.rejects(write(invalid, invoiceId, 1), /INVOICE_ALLOCATION_INVALID/)
+  }
+  await assert.rejects(write({ ...draft, projectExclusions: [draft.projectExclusions[0], draft.projectExclusions[0]] }, invoiceId, 1), /INVOICE_ALLOCATION_INVALID/)
+  await write({ ...draft, allocations: [], projectExclusions: [{ ...draft.projectExclusions[0], amountOre: 100000 }] }, invoiceId, 1)
+  assert.equal((await stored(invoiceId)).body.netAmountOre, 100000)
+  assert.equal((await stored(invoiceId)).body.allocations.length, 0)
+  await assert.rejects(create(request(invoiceId, draft)), /INVOICE_/)
+  assert.deepEqual((await db.query('select * from protected_data order by id')).rows, before)
+  const context = (await db.query('select project_supplier_invoice_context($1,$2,$3) result', [org, project, actor])).rows[0].result
+  assert.equal(context.projectExclusionsAvailable, true)
+})
 
 test('separate customer billing is additive, supports partial drafts and cannot be dropped by older clients', async () => {
   const draft = invoice(), invoiceId = id(), before = (await db.query('select * from protected_data order by id')).rows
