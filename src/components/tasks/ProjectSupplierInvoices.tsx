@@ -1,7 +1,7 @@
 'use client'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, Check, ExternalLink, FileText, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
+import { ArrowRight, ChevronLeft, ChevronRight, Check, ExternalLink, FileText, Plus, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { ProjectInvoiceWorkspace, SupplierInvoice, SupplierInvoiceAllocation, SupplierInvoiceDraft } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount as money, normalizeSupplierInvoiceDraft, parseInvoiceAmount, invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
@@ -69,6 +69,18 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId).reduce((s, a) => s + a.amountOre, 0)), 0)
   const list = data?.invoices.filter(i => `${i.supplierName} ${i.invoiceNumber}`.toLocaleLowerCase('sv').includes(search.toLocaleLowerCase('sv')) && (filter === 'all' || filter === 'unassigned' && projectRows(i).some(a => !a.itemId && !a.changeId) || filter === 'missing' && !i.attachments.length || filter === 'credit' && i.documentKind === 'credit')) ?? []
   const closed = data?.status === 'completed' || data?.status === 'cancelled'
+  const invoiceIndex = editor?.invoice ? list.findIndex(i => i.id === editor.id) : -1
+  const navigation = invoiceIndex < 0 ? undefined : {
+    position: invoiceIndex + 1, total: list.length,
+    previous: list[invoiceIndex - 1]?.id, next: list[invoiceIndex + 1]?.id,
+    open: (id: string) => {
+      const invoice = data?.invoices.find(i => i.id === id)
+      if (!invoice) return
+      dirty.current = false; onDirty(false)
+      setPage(Math.floor(list.findIndex(i => i.id === id) / 25))
+      setEditor({ id, invoice, file: null })
+    },
+  }
   return <section className="psi" aria-label="Leverantörsfakturor" onDragOver={e => { if (!closed && !editor) e.preventDefault() }} onDrop={e => { e.preventDefault(); if (!closed) begin(Array.from(e.dataTransfer.files)) }}>
     <header className="psi-toolbar"><h3>Leverantörsfakturor</h3><div><button type="button" className="gizmo-text-button" aria-label="Uppdatera leverantörsfakturor" title="Uppdatera" disabled={loading || !!editor} onClick={() => void load()}><RefreshCw size={17} /></button><button type="button" className="gizmo-button" disabled={!data || !!editor || closed} onClick={() => input.current?.click()}><Upload size={17} />Lägg till fakturor</button><button type="button" className="gizmo-text-button" disabled={!data || !!editor || closed} onClick={() => begin()}><Plus size={17} />Registrera</button></div></header>
     <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple hidden onChange={e => { begin(Array.from(e.target.files ?? [])); e.target.value = '' }} />
@@ -87,14 +99,25 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         return <tr key={`${t.kind}:${t.id}`}><th>{t.kind === 'change' ? 'ÄTA · ' : ''}{t.title}</th><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre)}</td><td className="psi-money">{money(actual)}</td><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre - actual)}</td></tr>
       })}<tr><th>Gemensamt / ej momentfördelat</th><td /><td className="psi-money">{money(common)}</td><td /></tr><tr><th>Summa projektkostnad</th><td /><td className="psi-money">{money(total)}</td><td /></tr></tbody></table></div><p className="psi-muted">Utfallet omfattar registrerade leverantörskostnader. Eget arbete och framtida kostnader ingår inte. Skillnaden är ingen slutkostnadsprognos.</p></details>
     </>}
-    {editor && data && <ProjectSupplierInvoicePanel key={editor.id} {...editor} caseId={caseId} workspace={data} more={queued.length} basisBlocked={basisBlocked} onDirty={value => { dirty.current = value; onDirty(value) }} onSaved={(invoice, fresh) => setData(d => fresh ?? (d ? { ...d, invoices: [invoice, ...d.invoices.filter(i => i.id !== invoice.id)] } : d))} onBasis={id => { setEditor(null); onBasis(id); void load() }} onClose={() => { setEditor(null); dirty.current = false; onDirty(false); void load() }} onNext={() => { const next = queued[0]; setQueued(q => q.slice(1)); setEditor({ id: crypto.randomUUID(), invoice: null, file: next }) }} />}
+    {editor && data && <ProjectSupplierInvoicePanel key={editor.id} {...editor} navigation={navigation} caseId={caseId} workspace={data} more={queued.length} basisBlocked={basisBlocked} onDirty={value => { dirty.current = value; onDirty(value) }} onSaved={(invoice, fresh) => setData(d => fresh ?? (d ? { ...d, invoices: d.invoices.some(i => i.id === invoice.id) ? d.invoices.map(i => i.id === invoice.id ? invoice : i) : [invoice, ...d.invoices] } : d))} onBasis={id => { setEditor(null); onBasis(id); void load() }} onClose={() => { setEditor(null); dirty.current = false; onDirty(false); void load() }} onNext={() => { const next = queued[0]; setQueued(q => q.slice(1)); setEditor({ id: crypto.randomUUID(), invoice: null, file: next }) }} />}
   </section>
 }
 
-function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, more, basisBlocked, onDirty, onSaved, onClose, onNext, onBasis }: { id: string; invoice: SupplierInvoice | null; file: File | null; caseId: string; workspace: ProjectInvoiceWorkspace; more: number; basisBlocked: boolean; onDirty: (value: boolean) => void; onSaved: (invoice: SupplierInvoice, fresh?: ProjectInvoiceWorkspace) => void; onClose: () => void; onNext: () => void; onBasis: (id: string) => void }) {
+function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, more, basisBlocked, onDirty, onSaved, onClose, onNext, onBasis, navigation }: { id: string; invoice: SupplierInvoice | null; file: File | null; caseId: string; workspace: ProjectInvoiceWorkspace; more: number; basisBlocked: boolean; onDirty: (value: boolean) => void; onSaved: (invoice: SupplierInvoice, fresh?: ProjectInvoiceWorkspace) => void; onClose: () => void; onNext: () => void; onBasis: (id: string) => void; navigation?: { position: number; total: number; previous?: string; next?: string; open: (id: string) => void } }) {
   const [form, setForm] = useState<Form>(() => formOf(invoice, caseId)), [files, setFiles] = useState(invoice?.attachments ?? [])
   const [pendingFile, setPendingFile] = useState<File | null>(file), [uploading, setUploading] = useState(false), [uploadError, setUploadError] = useState(''), [error, setError] = useState('')
   const [preview, setPreview] = useState(''), [basisBusy, setBasisBusy] = useState(false)
+  const [navigating, setNavigating] = useState(false)
+  const navigationBusy = useRef(false)
+  async function navigate(target: string | undefined) {
+    if (!target || !navigation || navigationBusy.current || uploadingRef.current || basisBusy || pendingFile || more) return
+    navigationBusy.current = true; setNavigating(true)
+    try {
+      if (!await autosave.flush()) { setError('Spara fakturans ändringar innan du byter faktura.'); return }
+      clearPendingDraft()
+      navigation.open(target)
+    } finally { navigationBusy.current = false; setNavigating(false) }
+  }
   const panel = useRef<HTMLDivElement>(null), fileInput = useRef<HTMLInputElement>(null), uploadingRef = useRef(false)
   const valid = (value: Form) => { try { parsed(value); return true } catch { return false } }
   const autosave = useQuestionAutosave<Form>({ valid, staleMessage: 'Fakturan har ändrats i en annan flik. Hämta sparad faktura innan du fortsätter.', save: async attempt => {
@@ -207,7 +230,7 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   const original = preview || (files[0] ? `/api/supplier-invoices/${id}/attachments/${files[0].id}?inline=1` : '')
   const originalPdf = pendingFile ? /\.pdf$/i.test(pendingFile.name) : files[0]?.contentType === 'application/pdf'
   return createPortal(<div className="psi-overlay uppdrag-scope" onMouseDown={e => { if (e.target === e.currentTarget) void leave() }}><div ref={panel} className="psi-panel gizmo-workspace" role="dialog" aria-modal="true" aria-labelledby={`psi-title-${id}`}>
-    <header className="psi-panel-header"><div><small>Leverantörsfaktura{more ? ` · ${more} filer i kö` : ''}</small><h2 id={`psi-title-${id}`}>{form.supplierName || pendingFile?.name || 'Ny faktura'}</h2></div><button type="button" className="gizmo-text-button" aria-label="Stäng faktura" title="Stäng" onClick={() => void leave()} disabled={uploading || basisBusy}><X size={22} /></button></header>
+    <header className="psi-panel-header"><div><small>Leverantörsfaktura{more ? ` · ${more} filer i kö` : ''}</small><h2 id={`psi-title-${id}`}>{form.supplierName || pendingFile?.name || 'Ny faktura'}</h2></div><div className="psi-invoice-navigation">{navigation && <nav aria-label="Bläddra mellan leverantörsfakturor"><button type="button" className="gizmo-text-button" aria-label="Föregående faktura" title="Föregående faktura" disabled={!navigation.previous || navigating || uploading || basisBusy || !!pendingFile || more > 0} onClick={() => void navigate(navigation.previous)}><ChevronLeft size={22} /></button><span aria-live="polite">{navigation.position} / {navigation.total}</span><button type="button" className="gizmo-text-button" aria-label="Nästa faktura" title="Nästa faktura" disabled={!navigation.next || navigating || uploading || basisBusy || !!pendingFile || more > 0} onClick={() => void navigate(navigation.next)}><ChevronRight size={22} /></button></nav>}<button type="button" className="gizmo-text-button" aria-label="Stäng faktura" title="Stäng" onClick={() => void leave()} disabled={uploading || basisBusy || navigating}><X size={22} /></button></div></header>
     <ol className="psi-progress" aria-label="Fakturans arbetsgång">{steps.map((step, index) => <li key={step.title} data-complete={step.complete}><span className="psi-step-number" aria-hidden="true">{step.complete ? <Check size={15} /> : index + 1}</span><div><strong>{step.title}</strong><small>{step.detail}</small></div></li>)}</ol>
     <div className="psi-panel-body"><aside className="psi-original">
       <header><strong>1. Fakturans original</strong>{original && <a href={original} target="_blank" rel="noreferrer" className="gizmo-text-button" title="Öppna original" aria-label="Öppna original"><ExternalLink size={17} /></a>}</header>

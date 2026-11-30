@@ -29,6 +29,13 @@
 .psi-panel { width: min(1280px, 96vw); height: 100dvh; background: white; display: flex; flex-direction: column; color: #252A2D; font-family: 'Uppdrag Manrope',Manrope,Arial,sans-serif; font-size: 14px; }
 .psi-panel-header { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid #D5DCDD; flex-shrink: 0; }
 .psi-panel-header h2 { font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }
+.psi-panel-header>div:first-child { min-width: 0; }
+.psi-invoice-navigation,.psi-invoice-navigation nav { display: flex; align-items: center; gap: 6px; }
+.psi-invoice-navigation { flex-shrink: 0; }
+.psi-invoice-navigation nav span { white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
+.psi-invoice-navigation button { min-width: 44px; min-height: 44px; }
+.psi-invoice-navigation button:not(:disabled):hover { background: #EDF1F1; }
+@media (max-width: 480px) { .psi-panel-header { flex-wrap: wrap; gap: 8px; } .psi-invoice-navigation { margin-left: auto; } }
 .psi-progress { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; padding: 12px 24px; margin: 0; list-style: none; border-bottom: 1px solid #D5DCDD; background: #F8FAF9; flex-shrink: 0; }
 .psi-progress li { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .psi-progress strong,.psi-progress small { display: block; overflow-wrap: anywhere; }
