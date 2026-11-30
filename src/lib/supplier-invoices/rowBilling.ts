@@ -8,7 +8,7 @@ export function invoiceRunningChoices(row: { itemId: string | null; changeId?: s
 }
 export function invoiceBillingSelection(value: SupplierCustomerBilling | undefined) {
   if (!value || value.version === 1 && value.mode === 'agreement') return 'legacy'
-  return value.mode === 'agreement' ? `basis:${value.agreementKey}@${value.fingerprint}` : value.mode
+  return value.version === 2 && value.mode === 'agreement' ? `basis:${value.agreementKey}@${value.fingerprint}` : value.mode
 }
 export function invoiceRunningLabel(c: BillingCandidate, multiple = false) {
   return `Löpande + ${c.markupPercent?.toLocaleString('sv-SE')} %${c.mode === 'budget' ? ' · budget' : ''}${multiple ? ` · ${c.title}` : ''}`
