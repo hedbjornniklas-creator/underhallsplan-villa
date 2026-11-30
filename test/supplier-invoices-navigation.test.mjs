@@ -8,7 +8,7 @@ test('registered invoice navigation follows the filtered list across pagination 
   assert.match(panel, /list\.findIndex\(i => i\.id === editor\.id\)/)
   assert.match(panel, /previous: list\[invoiceIndex - 1\]\?\.id/)
   assert.match(panel, /next: list\[invoiceIndex \+ 1\]\?\.id/)
-  assert.match(panel, /setPage\(Math\.floor\(list\.findIndex\(i => i\.id === id\) \/ 25\)\)/)
+  assert.match(panel, /setPage\(Math\.floor\(list\.findIndex\(i => i\.id === id\) \/ listView.pageSize\)\)/)
   assert.match(panel, /navigation=\{navigation\}/)
   assert.match(panel, /aria-label="Föregående faktura"/)
   assert.match(panel, /aria-label="Nästa faktura"/)

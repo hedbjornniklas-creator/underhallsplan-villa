@@ -1,13 +1,14 @@
 'use client'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Check, Download, ExternalLink, FileText, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Check, Download, ExternalLink, FileText, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, Trash2, Upload } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { ProjectInvoiceWorkspace, SupplierInvoice, SupplierInvoiceAllocation, SupplierInvoiceDraft } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount as money, normalizeSupplierInvoiceDraft, parseInvoiceAmount, invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import { supplierCustomerBillingIssues, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
+import { DEFAULT_INVOICE_LIST_VIEW, distributionLabels, invoiceApprovalLabels, projectInvoiceDistribution, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
 import './project-supplier-invoices.css'
 
 const field = 'psi-field'
@@ -42,6 +43,23 @@ const fileValid = (file: File) => file.size > 0 && file.size <= 4 * 1024 * 1024 
 export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBasis, basisBlocked = false, items = [] }: { caseId: string; active: boolean; onDirty: (dirty: boolean) => void; onBasis: (id: string) => void; basisBlocked?: boolean; items?: { id: string; estimatedCost: number | null }[] }) {
   const [data, setData] = useState<ProjectInvoiceWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState('all'), [page, setPage] = useState(0)
+  const [listView, setListView] = useState<InvoiceListView>(DEFAULT_INVOICE_LIST_VIEW)
+  const listKey = data ? `gizmo:project-invoice-list:${data.userId}:${caseId}:v1` : null
+  useEffect(() => {
+    if (!listKey) return
+    try { setListView(readInvoiceListView(JSON.parse(localStorage.getItem(listKey) || 'null'))) } catch { setListView(DEFAULT_INVOICE_LIST_VIEW) }
+    setPage(0)
+  }, [listKey])
+  function changeView(next: InvoiceListView) {
+    setListView(next); setPage(0)
+    if (listKey) try { localStorage.setItem(listKey, JSON.stringify(next)) } catch { /* Sorting remains usable without local preferences. */ }
+  }
+  function sortBy(field: InvoiceSortField) { changeView({ ...listView, field, direction: listView.field === field ? listView.direction === 'asc' ? 'desc' : 'asc' : ['date', 'amount'].includes(field) ? 'desc' : 'asc' }) }
+  function sortHeading(key: InvoiceSortField, label: string) {
+    const sorted = listView.field === key
+    const Icon = sorted ? listView.direction === 'asc' ? ArrowUp : ArrowDown : ArrowUpDown
+    return <th scope="col" aria-sort={sorted ? listView.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="psi-sort" onClick={() => sortBy(key)} title={`Sortera efter ${label.toLocaleLowerCase('sv')}`}><span>{label}</span><Icon size={13} aria-hidden="true" /></button></th>
+  }
   const [recovery, setRecovery] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ id: string; invoice: SupplierInvoice | null; file: File | null } | null>(null), [queued, setQueued] = useState<File[]>([])
   const token = useRef(0), input = useRef<HTMLInputElement>(null), dirty = useRef(false)
@@ -68,7 +86,14 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const cost = (invoice: SupplierInvoice) => invoiceSignedAmount(invoice, projectRows(invoice).reduce((sum, a) => sum + a.amountOre, 0))
   const total = live.reduce((sum, i) => sum + cost(i), 0)
   const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId).reduce((s, a) => s + a.amountOre, 0)), 0)
-  const list = data?.invoices.filter(i => `${i.supplierName} ${i.invoiceNumber}`.toLocaleLowerCase('sv').includes(search.toLocaleLowerCase('sv')) && (filter === 'all' || filter === 'unassigned' && projectRows(i).some(a => !a.itemId && !a.changeId) || filter === 'missing' && !i.attachments.length || filter === 'credit' && i.documentKind === 'credit')) ?? []
+  const pendingDistribution = live.filter(i => projectInvoiceDistribution(i, caseId).status !== 'assigned').length
+  const list = sortProjectInvoices(data?.invoices.filter(i => {
+    const distribution = projectInvoiceDistribution(i, caseId).status
+    return `${i.supplierName} ${i.invoiceNumber}`.toLocaleLowerCase('sv').includes(search.trim().toLocaleLowerCase('sv')) &&
+      (filter === 'all' || filter === 'unassigned' && i.approvalStatus !== 'void' && distribution !== 'assigned' || filter === 'partial' && i.approvalStatus !== 'void' && distribution === 'partial'
+        || filter === 'assigned' && i.approvalStatus !== 'void' && distribution === 'assigned' || filter === 'missing' && !i.attachments.length || filter === 'credit' && i.documentKind === 'credit')
+  }) ?? [], listView, caseId, data?.targets || [])
+  const lastPage = Math.max(0, Math.ceil(list.length / listView.pageSize) - 1), currentPage = Math.min(page, lastPage)
   const closed = data?.status === 'completed' || data?.status === 'cancelled'
   const invoiceIndex = editor?.invoice ? list.findIndex(i => i.id === editor.id) : -1
   const navigation = invoiceIndex < 0 ? undefined : {
@@ -78,7 +103,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       const invoice = data?.invoices.find(i => i.id === id)
       if (!invoice) return
       dirty.current = false; onDirty(false)
-      setPage(Math.floor(list.findIndex(i => i.id === id) / 25))
+      setPage(Math.floor(list.findIndex(i => i.id === id) / listView.pageSize))
       setEditor({ id, invoice, file: null })
     },
   }
@@ -90,14 +115,30 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     {loading && !data && <p role="status">Hämtar fakturor…</p>}
     {data && <>
       <dl className="psi-summary"><div><dt>Leverantörskostnad exkl. moms</dt><dd>{money(total)}</dd></div><div><dt>Gemensamt / ej momentfördelat</dt><dd>{money(common)}</dd></div><div><dt>Original saknas</dt><dd>{live.filter(i => !i.attachments.length).length} fakturor</dd></div></dl>
-      <div className="psi-filters"><label><Search size={17} /><input aria-label="Sök leverantör eller fakturanummer" placeholder="Leverantör eller fakturanummer" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label><select aria-label="Filtrera fakturor" className={field} value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}><option value="all">Alla fakturor</option><option value="unassigned">Ej momentfördelade</option><option value="missing">Original saknas</option><option value="credit">Kreditfakturor</option></select></div>
-      <div className="psi-table-wrap"><table><caption className="sr-only">Projektets leverantörsfakturor, belopp exklusive moms</caption><thead><tr><th>Leverantör / fakturanummer</th><th>Datum</th><th>Projektkostnad exkl. moms</th><th>Fördelning</th><th>Underlag</th></tr></thead><tbody>{list.slice(page * 25, page * 25 + 25).map(i => <tr key={i.id} onClick={() => setEditor({ id: i.id, invoice: i, file: null })}><td><button type="button" className="psi-open" onClick={e => { e.stopPropagation(); setEditor({ id: i.id, invoice: i, file: null }) }}>{i.supplierName}<small>{i.documentKind === 'credit' ? 'Kredit · ' : ''}{i.invoiceNumber}{i.approvalStatus === 'void' ? ' · Makulerad' : i.approvalStatus === 'disputed' ? ' · Bestridd' : ''}</small></button></td><td>{i.invoiceDate}</td><td className="psi-money">{money(cost(i))}</td><td>{projectRows(i).map(a => data.targets.find(t => t.id === (a.changeId || a.itemId))?.title ?? (a.changeId || a.itemId ? 'Tidigare moment / ÄTA' : 'Gemensamt')).filter((v, n, a) => a.indexOf(v) === n).join(', ')}</td><td>{i.attachments.length ? <FileText size={17} aria-label="Original finns" /> : 'Original saknas'}</td></tr>)}</tbody></table></div>
+      <div className="psi-filters"><label><Search size={17} /><input aria-label="Sök leverantör eller fakturanummer" placeholder="Leverantör eller fakturanummer" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label><select aria-label="Filtrera fakturor" className={field} value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}><option value="all">Alla fakturor</option><option value="unassigned">Kvar att fördela ({pendingDistribution})</option><option value="partial">Delvis fördelade</option><option value="assigned">Fördelade</option><option value="missing">Original saknas</option><option value="credit">Kreditfakturor</option></select></div>
+      <div className="psi-list-meta"><span role="status">{list.length} fakturor · {pendingDistribution} kvar att fördela</span><label>Rader per sida<select className={field} aria-label="Fakturor per sida" value={listView.pageSize} onChange={e => changeView({ ...listView, pageSize: Number(e.target.value) as InvoiceListView['pageSize'] })}>{[25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}</select></label></div>
+      <div className="psi-table-wrap psi-invoice-list" role="region" aria-label="Projektets fakturalista" tabIndex={0}><table>
+        <caption className="sr-only">Projektets leverantörsfakturor, belopp exklusive moms</caption>
+        <colgroup><col className="psi-list-supplier" /><col className="psi-list-number" /><col className="psi-list-date" /><col className="psi-list-amount" /><col className="psi-list-status" /><col /><col className="psi-list-review" /><col className="psi-list-original" /></colgroup>
+        <thead><tr>{sortHeading('supplier', 'Leverantör')}{sortHeading('number', 'Fakturanr')}{sortHeading('date', 'Fakturadatum')}{sortHeading('amount', 'Projektkostnad exkl. moms')}{sortHeading('distribution', 'Fördelning')}{sortHeading('target', 'Moment / val / ÄTA')}{sortHeading('review', 'Granskning')}<th scope="col" title="Fakturans original"><FileText size={15} aria-hidden="true" /><span className="sr-only">Original</span></th></tr></thead>
+        <tbody>{list.slice(currentPage * listView.pageSize, (currentPage + 1) * listView.pageSize).map(i => {
+        const distribution = projectInvoiceDistribution(i, caseId), targetLabel = projectInvoiceTargetLabel(i, caseId, data.targets)
+        return <tr key={i.id} data-invoice-id={i.id} onClick={() => setEditor({ id: i.id, invoice: i, file: null })}>
+          <td><button type="button" className="psi-open" title={i.supplierName} aria-label={`Öppna faktura ${i.invoiceNumber} från ${i.supplierName}`} onClick={e => { e.stopPropagation(); setEditor({ id: i.id, invoice: i, file: null }) }}>{i.supplierName}</button></td>
+          <td title={`${i.documentKind === 'credit' ? 'Kreditfaktura ' : ''}${i.invoiceNumber}`}><span className="psi-list-truncate">{i.documentKind === 'credit' ? 'K · ' : ''}{i.invoiceNumber}</span></td>
+          <td>{i.invoiceDate}</td><td className="psi-money">{money(cost(i))}</td>
+          <td><span className={`psi-distribution psi-distribution-${distribution.status}`} title={`${money(distribution.remainingOre)} exkl. moms saknar moment, val/tillval eller ÄTA i detta projekt. Fördelning är inte granskning eller kunddebitering.`}>{distributionLabels[distribution.status]}</span></td>
+          <td title={targetLabel}><span className="psi-list-truncate">{targetLabel}</span></td>
+          <td className={`psi-review-${i.approvalStatus}`}>{invoiceApprovalLabels[i.approvalStatus]}</td>
+          <td title={i.attachments.length ? 'Original finns' : 'Original saknas'}>{i.attachments.length ? <FileText size={15} aria-label="Original finns" /> : <span aria-label="Original saknas">–</span>}</td>
+        </tr>
+      })}</tbody></table></div>
       {!list.length && <p className="psi-empty">{search || filter !== 'all' ? 'Inga fakturor matchar urvalet.' : 'Inga leverantörsfakturor registrerade.'}</p>}
-      {list.length > 25 && <div className="psi-toolbar"><button type="button" className="gizmo-text-button" disabled={!page} onClick={() => setPage(p => p - 1)}>Föregående</button><span>{page + 1} / {Math.ceil(list.length / 25)}</span><button type="button" className="gizmo-text-button" disabled={(page + 1) * 25 >= list.length} onClick={() => setPage(p => p + 1)}>Nästa</button></div>}
+      {list.length > listView.pageSize && <nav className="psi-pagination" aria-label="Sidindelning för projektets fakturor"><span>{currentPage * listView.pageSize + 1}–{Math.min((currentPage + 1) * listView.pageSize, list.length)} av {list.length}</span><div><button type="button" className="gizmo-text-button" title="Föregående sida" aria-label="Föregående sida" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} /></button><span>{currentPage + 1} / {lastPage + 1}</span><button type="button" className="gizmo-text-button" title="Nästa sida" aria-label="Nästa sida" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} /></button></div></nav>}
       <details className="psi-economy"><summary>Kostnader per moment och ÄTA</summary><div className="psi-table-wrap"><table><thead><tr><th>Moment / ÄTA</th><th>Intern kalkyl exkl. moms</th><th>Leverantörskostnad exkl. moms</th><th>Skillnad exkl. moms</th></tr></thead><tbody>{data.targets.map(t => {
         const estimate = items.find(i => i.id === t.id)?.estimatedCost, estimateOre = estimate == null ? null : Math.round(estimate * 100)
         const actual = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => (a.changeId || a.itemId) === t.id).reduce((s, a) => s + a.amountOre, 0)), 0)
-        return <tr key={`${t.kind}:${t.id}`}><th>{t.kind === 'change' ? 'ÄTA · ' : ''}{t.title}</th><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre)}</td><td className="psi-money">{money(actual)}</td><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre - actual)}</td></tr>
+        return <tr key={`${t.kind}:${t.id}`}><th>{t.kind === 'change' ? 'ÄTA · ' : t.kind === 'choice' ? 'Val/tillval · ' : ''}{t.title}</th><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre)}</td><td className="psi-money">{money(actual)}</td><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre - actual)}</td></tr>
       })}<tr><th>Gemensamt / ej momentfördelat</th><td /><td className="psi-money">{money(common)}</td><td /></tr><tr><th>Summa projektkostnad</th><td /><td className="psi-money">{money(total)}</td><td /></tr></tbody></table></div><p className="psi-muted">Utfallet omfattar registrerade leverantörskostnader. Eget arbete och framtida kostnader ingår inte. Skillnaden är ingen slutkostnadsprognos.</p></details>
     </>}
     {editor && data && <ProjectSupplierInvoicePanel key={editor.id} {...editor} navigation={navigation} caseId={caseId} workspace={data} more={queued.length} basisBlocked={basisBlocked} onDirty={value => { dirty.current = value; onDirty(value) }} onSaved={(invoice, fresh) => setData(d => fresh ?? (d ? { ...d, invoices: d.invoices.some(i => i.id === invoice.id) ? d.invoices.map(i => i.id === invoice.id ? invoice : i) : [invoice, ...d.invoices] } : d))} onBasis={id => { setEditor(null); onBasis(id); void load() }} onClose={() => { setEditor(null); dirty.current = false; onDirty(false); void load() }} onNext={() => { const next = queued[0]; setQueued(q => q.slice(1)); setEditor({ id: crypto.randomUUID(), invoice: null, file: next }) }} />}
@@ -249,8 +290,8 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
       <table className="psi-allocation-table" aria-label="Kostnadsfördelning exklusive moms"><colgroup><col className="psi-target-column" /><col className="psi-category-column" /><col className="psi-description-column" /><col className="psi-amount-column" /><col className="psi-action-column" /></colgroup><thead><tr><th scope="col">Moment eller ÄTA</th><th scope="col">Kostnadsslag</th><th scope="col">Beskrivning</th><th scope="col">Belopp exkl. moms</th><th scope="col"><span className="sr-only">Åtgärder</span></th></tr></thead><tbody>{rows.map(row => {
         const oldLink = linked.find(l => l.allocationId === row.id)
         return <tr className="psi-allocation" key={row.id}>
-          <td><label><span className="psi-cell-label">Moment eller ÄTA</span><select className={field} value={row.changeId ? `change:${row.changeId}` : row.itemId ? `item:${row.itemId}` : ''} disabled={protectedIds.has(row.id)} onChange={e => { const [kind, id] = e.target.value.split(':'); edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, itemId: kind === 'item' ? id : null, changeId: kind === 'change' ? id : null } : r) }) }}><option value="">Gemensamt / ej momentfördelat</option>{row.itemId && !target(row) && <option value={`item:${row.itemId}`}>Tidigare moment</option>}{row.changeId && !target(row) && <option value={`change:${row.changeId}`}>Tidigare ÄTA</option>}{workspace.targets.map(t => <option key={`${t.kind}:${t.id}`} value={`${t.kind}:${t.id}`}>{t.kind === 'change' ? 'ÄTA · ' : ''}{t.title}</option>)}</select></label>
-          {oldLink ? <p className="psi-linked">Ingår i fakturaunderlag · {money(oldLink.customerNetOre)} exkl. moms</p> : protectedIds.has(row.id) ? <p className="psi-linked">Kopplad till granskad fakturering. Rättning hanteras under Fakturering.</p> : target(row)?.mode === 'fixed' ? <p className="psi-muted">Fast pris · intern kostnad, inte extra kunddebitering</p> : row.changeId ? <p className="psi-muted">ÄTA · kundens godkännande måste kontrolleras före fakturaunderlag</p> : null}</td>
+          <td><label><span className="psi-cell-label">Moment, val eller ÄTA</span><select className={field} value={row.changeId ? `change:${row.changeId}` : row.itemId ? `item:${row.itemId}` : ''} disabled={protectedIds.has(row.id)} onChange={e => { const [kind, id] = e.target.value.split(':'); edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, itemId: kind === 'item' ? id : null, changeId: kind === 'change' ? id : null } : r) }) }}><option value="">Gemensamt / ej momentfördelat</option>{row.itemId && !target(row) && <option value={`item:${row.itemId}`}>Tidigare moment</option>}{row.changeId && !target(row) && <option value={`change:${row.changeId}`}>Tidigare val/tillval eller ÄTA</option>}{([['item', 'Moment'], ['choice', 'Val och tillval'], ['change', 'ÄTA-arbeten']] as const).map(([kind, label]) => workspace.targets.some(t => t.kind === kind) && <optgroup key={kind} label={label}>{workspace.targets.filter(t => t.kind === kind).map(t => <option key={t.id} value={`${kind === 'item' ? 'item' : 'change'}:${t.id}`}>{t.title}</option>)}</optgroup>)}</select></label>
+          {oldLink ? <p className="psi-linked">Ingår i fakturaunderlag · {money(oldLink.customerNetOre)} exkl. moms</p> : protectedIds.has(row.id) ? <p className="psi-linked">Kopplad till granskad fakturering. Rättning hanteras under Fakturering.</p> : target(row)?.kind === 'choice' ? <p className="psi-muted">Val/tillval · kostnadsfördelningen godkänner inte kunddebitering</p> : target(row)?.mode === 'fixed' ? <p className="psi-muted">Fast pris · intern kostnad, inte extra kunddebitering</p> : row.changeId ? <p className="psi-muted">ÄTA · kundens godkännande måste kontrolleras före fakturaunderlag</p> : null}</td>
           <td><label><span className="psi-cell-label">Kostnadsslag</span><select className={field} value={row.category} disabled={protectedIds.has(row.id)} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, category: e.target.value as Row['category'] } : r) })}>{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></td>
           <td><label><span className="psi-cell-label">Beskrivning</span><input className={field} maxLength={500} disabled={protectedIds.has(row.id)} value={row.description} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, description: e.target.value } : r) })} /></label></td>
           <td><label><span className="psi-cell-label">Belopp exkl. moms</span><input className={field} inputMode="decimal" value={row.amount} disabled={form.distribution === 'whole' || protectedIds.has(row.id)} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, amount: e.target.value } : r) })} /></label></td>

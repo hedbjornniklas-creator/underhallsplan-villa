@@ -40,6 +40,7 @@ before(async () => {
   const old = invoice({ dueDate: '2026-11-30', allocations: [] }); await write(old)
   await db.exec(migration); await db.exec(migration)
   await db.exec(sql('2026-11-30_01_supplier_customer_billing')); await db.exec(sql('2026-11-30_01_supplier_customer_billing'))
+  await db.exec(sql('2026-11-30_02_supplier_invoice_choices')); await db.exec(sql('2026-11-30_02_supplier_invoice_choices'))
 })
 after(() => db.close())
 
@@ -142,6 +143,34 @@ test('credits create negative source-linked customer amounts without mutating th
   const saved = (await db.query('select body from action_case_invoice_basis where id=$1', [req.id])).rows[0].body
   assert.equal(saved.lines[0].unitPriceOre, -115000); assert.deepEqual((await stored(debitId)).body, debit)
 })
+test('choice/option and legacy choices accept internal costs without rewriting planning or unlocking direct customer billing', async () => {
+  const existing = (await db.query('select items from action_case_customer_planning where org_id=$1 and action_case_id=$2', [org, project])).rows[0].items
+  const option = id(), legacy = id(), empty = id(), unknown = id()
+  const planning = [...existing, { id: option, title: 'Geotekniskt utlåtande', status: 'planned', offer: { kind: 'option', pricing: { mode: 'running', running: { markupPercent: 10 } } } }, { id: legacy, title: 'Legacy val', status: 'planned' }, { id: empty, title: '', offer: { kind: 'option' } }, { id: unknown, title: 'Invalid type', offer: { kind: 'unknown' } }]
+  await db.query('update action_case_customer_planning set items=$1 where org_id=$2 and action_case_id=$3', [planning, org, project])
+  try {
+    const context = (await db.query('select project_supplier_invoice_context($1,$2,$3) result', [org, project, actor])).rows[0].result
+    assert.equal(context.targets.find(t => t.id === option).kind, 'choice')
+    assert.equal(context.targets.find(t => t.id === option).mode, 'unknown')
+    assert.equal(context.targets.find(t => t.id === option).markupPercent, null)
+    assert.equal(context.targets.find(t => t.id === legacy).kind, 'choice')
+    assert.equal(context.targets.some(t => t.id === empty || t.id === unknown), false)
+    for (const target of [option, legacy]) {
+      const draft = invoice(), invoiceId = id()
+      draft.allocations[0].itemId = null; draft.allocations[0].changeId = target
+      await write(draft, invoiceId); await write(draft, invoiceId)
+      assert.deepEqual((await stored(invoiceId)).body, draft)
+      assert.equal((await stored(invoiceId)).revision, 1)
+      await original(invoiceId)
+      await assert.rejects(create(request(invoiceId, draft)), /CHOICE_NOT_ORDERED/)
+      await assert.rejects(write(draft, id(), 0, other, stranger), /ALLOCATION_INVALID|FORBIDDEN/)
+    }
+    assert.deepEqual((await db.query('select items from action_case_customer_planning where org_id=$1 and action_case_id=$2', [org, project])).rows[0].items, planning)
+    const bad = invoice(); bad.allocations[0].itemId = null; bad.allocations[0].changeId = unknown
+    await assert.rejects(write(bad), /ALLOCATION_INVALID/)
+  } finally { await db.query('update action_case_customer_planning set items=$1 where org_id=$2 and action_case_id=$3', [existing, org, project]) }
+})
+
 test('private sources, closed projects and unrelated protected data remain protected', async () => {
   const ctx = (await db.query('select project_supplier_invoice_context($1,$2,$3) result', [org, project, actor])).rows[0].result
   assert.equal(ctx.targets.length, 2)

@@ -11,6 +11,7 @@ const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userI
   { id: id(11), kind: 'item', title: 'Byggarbete fast pris', mode: 'fixed', markupPercent: null },
   { id: id(12), kind: 'change', title: 'Extra vägg', mode: 'running', markupPercent: 10 },
   { id: id(13), kind: 'item', title: 'Delat arbete och material', mode: 'unknown', markupPercent: null, parts: [{ key: 'labour', mode: 'fixed', markupPercent: null }, { key: 'material', mode: 'running', markupPercent: 15 }] },
+  { id: id(14), kind: 'choice', title: 'Geotekniskt utlåtande', mode: 'unknown', markupPercent: null },
 ], invoices: [], links: [] }
 const adminInitial: ProjectCompletionWorkspace = { available: true, userId, canManage: true, status: 'in_progress', revision: 0, workComplete: false, invoiced: false, completedAt: null, openQuestions: 0, bases: [], events: [], defaults: { issuer: 'Fiktivt Testbygg AB', recipient: 'Fiktiv testkund' } }
 const params = new URLSearchParams(location.search)
@@ -30,7 +31,17 @@ seeded.invoices[1].allocations = [
   { id: id(412), caseId, itemId: null, changeId: id(12), category: 'subcontractor', description: 'Löpande ÄTA', amountOre: 400000 },
 ]
 seeded.links = [{ invoiceId: id(303), allocationId: id(403), basisId: id(800), lineId: id(801), customerNetOre: 1100000, agreement: 'Fiktivt avtal' }]
-const data = JSON.parse(localStorage.getItem('psi-fixture') || 'null') || (params.get('scenario') === 'nordic' ? { ...initial, invoices: [nordic] } : params.has('scenario') ? { ...seeded, ...(params.get('scenario') === 'closed' ? { status: 'completed' } : {}) } : initial)
+const listScenario = { ...initial, invoices: Array.from({ length: 107 }, (_, index) => {
+  const i = sample(1000 + index, ['Beijer Byggmaterial AB', 'Geogrund Stockholm AB', 'Leverantör med ett mycket långt registrerat företagsnamn AB'][index % 3])
+  i.invoiceNumber = String(260428288427 + index); i.invoiceDate = `2026-11-${String(index % 28 + 1).padStart(2, '0')}`
+  if (index % 3 === 0) i.allocations[0].itemId = null
+  else if (index % 3 === 1) {
+    i.allocations[0].amountOre = 600000
+    i.allocations.push({ ...i.allocations[0], id: id(4000 + index), itemId: null, amountOre: 400000 })
+  } else { i.allocations[0].itemId = null; i.allocations[0].changeId = id(14) }
+  return i
+}) }
+const data = JSON.parse(localStorage.getItem('psi-fixture') || 'null') || (params.get('scenario') === 'list' ? listScenario : params.get('scenario') === 'nordic' ? { ...initial, invoices: [nordic] } : params.has('scenario') ? { ...seeded, ...(params.get('scenario') === 'closed' ? { status: 'completed' } : {}) } : initial)
 const admin = JSON.parse(localStorage.getItem('psi-fixture-admin') || 'null') || adminInitial
 const protectedProject = { contract: { locked: true, version: 1, amountOre: 2500000, scope: 'Fiktivt grundarbete' }, calculation: { rows: [{ id: id(90), quantity: 10, unitCost: 1200, markupPercent: 15 }] } }
 const candidates: BillingWorkspace['candidates'] = [

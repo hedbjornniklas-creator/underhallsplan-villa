@@ -48,6 +48,7 @@ export function supplierInvoiceError(error: unknown) {
     INVOICE_STALE: [409, 'Fakturan har ändrats sedan du öppnade den. Uppdatera listan och öppna fakturan igen.'],
     INVOICE_EXTERNAL_READ_ONLY: [409, 'Den importerade fakturan hanteras av sitt källsystem.'],
     INVOICE_NOT_FOUND: [404, 'Fakturan kunde inte hittas.'],
+    INVOICE_CHOICE_NOT_ORDERED: [409, 'Kostnaden hör till ett val eller tillval. Kontrollera kundens överenskommelse under Fakturering innan kunddebitering skapas.'],
     INVOICE_SCHEMA_REQUIRED: [503, 'Leverantörsfakturor är inte aktiverade ännu. Administratören behöver uppdatera databasen.'],
     INVOICE_FILE_INVALID: [400, 'Välj en PDF eller en bild i JPG, PNG eller WebP.'],
     INVOICE_FILE_TOO_LARGE: [400, 'Filen är för stor. Maximal storlek är 4 MB.'],

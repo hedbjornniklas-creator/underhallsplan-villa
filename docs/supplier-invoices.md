@@ -4,6 +4,32 @@ Första versionen, 5 november 2026. Manuell registrering och uppföljning av lev
 
 ## Projektflöde, etapp 1 den 7 november 2026
 
+### Projektets Fakturalista Och Val/Tillval, 30 November 2026
+
+- Projektlistan återanvänder registrets kompakta tabelltänk: leverantör och
+  fakturanummer har egna kolumner, raderna är 32 px på dator och minst 44 px på
+  pekskärm. Fullständiga namn och fördelningar finns i verktygstips och fakturavyn.
+- Klickbara kolumnrubriker har synlig sorteringspil och korrekt `aria-sort`.
+  Grundordningen är fakturadatum, nyast först. Tidsstämpeln senast ändrad styr
+  inte ordningen. Oföränderliga skapandedatum och id avgör lika sorteringsvärden.
+- Sortering och 25/50/100 rader per sida sparas lokalt per användare och projekt.
+  Föregående/nästa faktura följer det filtrerade och sorterade urvalet, även över
+  sidgränser. En sparning utan ändrat sorteringsfält flyttar inte fakturan.
+- Fördelning visar Ej fördelad, Delvis fördelad eller Fördelad utifrån projektets
+  kostnadsrader. Gemensamma rader utan moment/planeringspost räknas som kvar att
+  fördela. Kreditbelopp visas negativt men fördelningen beräknas på deras magnitud.
+  Granskning visas separat och fakturering påverkar inte fördelningsstatusen.
+- Momentväljaren grupperar Moment, Val och tillval samt ÄTA-arbeten. Namngivna
+  äldre val utan offerttyp stöds också; tomma formulärrader visas inte. Befintliga
+  planerings-id:n återanvänds i `changeId`, utan att planeringens typ skrivs om.
+- Ett val/tillval är endast en intern kostnadskoppling. Kundens eventuella pris
+  lånas inte in som godkända ÄTA-villkor. Äldre direktutskrift av fakturaunderlag
+  spärras för dessa poster; kundöverenskommelse måste hanteras separat i Fakturering.
+
+Kopplingen till val kräver `docs/db/2026-11-30_02_supplier_invoice_choices.sql`
+efter tidigare leverantörsfakturamigreringar. Den är återkörbar, uppdaterar endast
+funktioner och skriver inte om befintliga fakturor, planering, avtal eller kalkyl.
+
 ### Kompakt helsidesvy, 30 november 2026
 
 Beslut: efter granskning av Fortnox godkände användaren en helsidesvy med
