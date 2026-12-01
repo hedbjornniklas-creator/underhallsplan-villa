@@ -52,6 +52,11 @@ anteckningar även för låsta moment. Fälten är inaktiva, ingen sparning kopp
 till läsningen och befintliga serverlås kvarstår. Omfattning, kundpriser,
 kalkyler och avtalsversioner skrivs inte om.
 
+Beslut 1 december 2026: den kompakta kalkyllistan visar även **Mängd / enhet**
+direkt på varje rad, exempelvis 40 tim eller 120 m2. Detta gäller alla
+kostnadsslag, även material och låsta moment. Nollmängd visas som noll;
+saknad mängd visas med streck. Nya redigeringsfält eller prisomräkningar införs inte.
+
 ## Förebild
 
 [CoConstructs budgetöversikt](https://www.coconstruct.com/learn-construction-software/budget-overview)

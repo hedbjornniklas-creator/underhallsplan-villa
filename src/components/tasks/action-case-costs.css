@@ -10,6 +10,13 @@
 .gizmo-cost-tools > div button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 10px; text-align: left; font-size: 14px; }
 .gizmo-cost-tools > div button:hover { background: #EDF1F1; }
 .gizmo-cost-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 14px; }
+.gizmo-cost-table-wrap { max-width: 100%; overflow-x: auto; }
+.gizmo-cost-sheet .gizmo-cost-table { min-width: 920px; font-size: 13px; }
+.gizmo-cost-table col[data-column='quantity'] { width: 110px; }
+.gizmo-cost-sheet .gizmo-cost-table :is(th,td) { padding: 4px 8px; }
+.gizmo-cost-sheet .gizmo-cost-check label { min-height: 32px; }
+.uppdrag-scope .gizmo-cost-sheet .gizmo-cost-edit button { min-height: 32px; width: 32px; height: 32px; padding: 0; }
+.gizmo-cost-sheet .gizmo-cost-table tbody>tr:not(.gizmo-cost-detail):hover>td { background: #F3F7F6; }
 .gizmo-cost-table col[data-column='select'] { width: 44px; }
 .gizmo-cost-table col[data-column='done'] { width: 64px; }
 .gizmo-cost-table col[data-column='cost'] { width: 170px; }
@@ -67,6 +74,10 @@
 .gizmo-cost-help-body ol { list-style: decimal; }
 .gizmo-cost-warning { margin-top: 12px; padding: 10px 12px; border-left: 3px solid #B78120; background: #fff9e6; font-size: 14px; line-height: 1.5; }
 @media (max-width: 767px) {
+  .gizmo-cost-table-wrap { overflow: visible; }
+  .gizmo-cost-sheet .gizmo-cost-table { min-width: 0; }
+  .gizmo-cost-sheet .gizmo-cost-check label { min-height: 48px; }
+  .uppdrag-scope .gizmo-cost-sheet .gizmo-cost-edit button { min-height: 44px; width: 44px; height: 44px; }
   .uppdrag-scope .gizmo-cost-sheet { max-width: none; }
   .gizmo-cost-toolbar { align-items: flex-start; }
   .uppdrag-scope .gizmo-cost-help-icon { flex-basis: 48px; width: 48px; height: 48px; min-height: 48px; }
@@ -97,6 +108,10 @@
   .gizmo-cost-table tfoot tr { background: #EDF1F1; grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .gizmo-cost-table tfoot td, .gizmo-cost-table tfoot [data-number] { grid-column: 1; background: transparent; border: 0; }
   .gizmo-cost-table tfoot .gizmo-cost-total-spacer { display: none; }
+}
+@media (pointer: coarse) {
+  .gizmo-cost-sheet .gizmo-cost-check label { min-height: 44px; }
+  .uppdrag-scope .gizmo-cost-sheet .gizmo-cost-edit button { min-height: 44px; width: 44px; height: 44px; }
 }
 @media (max-width: 400px) {
   .uppdrag-scope .gizmo-item-tabs[role='tablist'] { padding-inline: 8px; gap: 4px; }
