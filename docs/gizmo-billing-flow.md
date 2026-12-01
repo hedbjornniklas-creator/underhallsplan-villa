@@ -34,7 +34,29 @@ etapp. Äldre fakturaunderlags beräkningssätt ändras inte.
 
 ## Arbetsgång
 
-Öppna **Betalning och fakturering → Fakturering**.
+Öppna **Ekonomi → Fakturering**.
+
+### Överblick över kundfakturering
+
+Leverantörsfakturalistan visar kundfaktureringsstatus separat från fördelning
+och granskning. Filtret **Kvar att hantera** omfattar både sådant som behöver
+bedömas, fakturerbara belopp och reserverade underlag som väntar på registrering.
+Fördelningsradens informationsvy visar kvar att debitera, i underlag och
+fakturerat netto, inklusive avtalat arvode men exklusive kundmoms. Underlags- och
+kundfakturareferenser hämtas från faktureringsregistret. Belopp utan granskad
+debiteringsgrund visas som ej fastställda, inte som noll eller en uppskattad faktura.
+
+**Underlag och fakturor** kan filtreras till underlag som saknar fullständig
+Fortnox-registrering. En skapad eller hämtad PDF betyder endast reserverat
+underlag, inte att kundfakturan är utfärdad. Återstående del efter delfakturering
+ligger kvar tills den registreras eller uttryckligen frigörs. Krediter och
+omfakturering följer ursprungskostnaden; nettning till noll döljer inte öppna poster.
+
+Äldre manuella underlag visas som **Stäm av äldre underlag**, eller **Äldre
+underlag avstämt** efter projektets uttryckliga historikavstämning. Detta
+uppfinner inga fakturanummer eller fakturerade belopp. Status är en läsande
+sammanställning, inte ett nytt redigerbart faktureringsfält. Inga befintliga
+fakturor, priser, avtal eller reservationer migreras.
 
 Sedan 27 november 2026 kan du även börja på leverantörsfakturan och välja
 **Fortsätt till fakturering**. Fakturans fördelade kostnadsdelar följer med som
@@ -142,6 +164,11 @@ fiktiv testvy och lokala testdata, aldrig riktiga projekt eller mejlutskick.
 
 ## Beslutslogg
 
+- 2026-12-01: användaren godkände härledd kundfaktureringsstatus i
+  leverantörsfakturalistan, belopp och referenser per fördelningsrad samt urval
+  av underlag som väntar på Fortnox-registrering. Befintliga belopp och
+  faktureringsspärrar återanvänds. Publicering godkänd efter tester; ingen SQL
+  eller automatisk fakturaregistrering ingår.
 - 2026-11-09: användaren godkände implementation enligt de fyra grundreglerna.
   Befintliga priser, kalkyler och låsta avtal får inte påverkas.
 - 2026-11-09: avrundningsskillnader ska inte blockera bygget. Konsekvent vanlig

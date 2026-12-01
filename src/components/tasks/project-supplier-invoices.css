@@ -21,7 +21,7 @@
 .psi-open { display: block; text-align: left; min-height: 44px; }
 .psi-open small { display: block; color: #596368; }
 .psi-invoice-list { max-height: 65vh; border: 1px solid #D5DCDD; border-radius: 4px; }
-.psi-invoice-list table { min-width: 1120px; table-layout: fixed; font-size: 13px; line-height: 20px; }
+.psi-invoice-list table { min-width: 1320px; table-layout: fixed; font-size: 13px; line-height: 20px; }
 .psi-invoice-list th,.psi-invoice-list td { padding: 0 8px; height: 32px; white-space: nowrap; }
 .psi-invoice-list th { position: sticky; top: 0; z-index: 2; background: #EDF1F1; font-size: 12px; }
 .uppdrag-scope .psi .psi-invoice-list button.psi-open { min-height: 0; height: 31px; padding: 0; font-size: 13px; font-weight: 500; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -113,7 +113,7 @@
 .psi-allocation-table { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 8px; }
 .psi-allocation-table th { font-size: 12px; font-weight: 600; background: #EDF1F1; text-align: left; }
 .psi-allocation-table th,.psi-allocation-table td { padding: 4px; border-bottom: 1px solid #D5DCDD; vertical-align: middle; overflow-wrap: anywhere; }
-.psi-target-column { width: 22%; } .psi-category-column { width: 15%; } .psi-description-column { width: 17%; } .psi-amount-column { width: 13%; } .psi-billing-column { width: 28%; } .psi-action-column { width: 5%; }
+.psi-target-column { width: 19%; } .psi-category-column { width: 12%; } .psi-description-column { width: 14%; } .psi-amount-column { width: 12%; } .psi-billing-column { width: 25%; } .psi-progress-column { width: 14%; } .psi-action-column { width: 4%; }
 .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation-table .psi-field { min-height: 30px; height: 30px; font-size: 13px; padding: 3px 5px; }
 .psi-allocation:hover { background: #F5F7F6; }
 .psi-row-billing { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -124,6 +124,21 @@
 .psi-row-billing-details { background: #F3F7F5; padding: 8px 10px; border-left: 3px solid #A7A86B; }
 .psi-row-billing-details p { font-size: 13px; margin: 4px 0; }
 .psi-billing-detail-row td { padding: 0; }
+.psi-list-billing { width: 164px; }
+.psi-billing-status { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: #596368; }
+.psi-billing-status-invoiced,.psi-billing-status-fixed,.psi-billing-status-excluded { color: #206961; }
+.psi-billing-status-review,.psi-billing-status-legacy,.psi-billing-status-partial { color: #765A15; }
+.psi-progress-cell { min-width: 0; }
+.psi-progress-cell>button { width: 100%; min-width: 0 !important; justify-content: flex-start; }
+.psi-billing-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; font-size: 13px; }
+.psi-billing-filter label { display: flex; align-items: center; gap: 8px; }
+.psi-billing-filter select { width: auto; min-height: 36px; }
+.psi-billing-progress { padding: 8px 10px; background: #F3F7F5; border-left: 3px solid #A7A86B; border-top: 1px solid #D5DCDD; }
+.psi-billing-progress dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 6px; }
+.psi-billing-progress dt,.psi-billing-progress small { font-size: 12px; color: #596368; }
+.psi-billing-progress dd { margin: 0; font-size: 13px; font-variant-numeric: tabular-nums; }
+.psi-billing-reference { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; }
+.psi-billing-reference button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .psi-row-billing-details .psi-separate-fields { margin-top: 0; }
 .psi-cell-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 .psi-allocation td p { font-size: 12px; line-height: 1.4; padding: 0; margin: 5px 0 0; }
@@ -150,6 +165,7 @@
   .psi-allocation td:nth-child(3) { grid-column: 2 / -1; grid-row: 2; }
   .psi-allocation td:nth-child(4) { grid-column: 2 / -1; grid-row: 1; }
   .psi-allocation td:nth-child(5) { grid-column: 1 / 3; grid-row: 3; }
+  .psi-allocation td:nth-child(6) { grid-column: 1 / -1; grid-row: 4; }
   .psi-allocation td:last-child { grid-column: 3; grid-row: 3; align-self: end; }
   .psi-billing-detail-row { display: block; }
   .psi-billing-detail-row td { display: block; padding: 0; }

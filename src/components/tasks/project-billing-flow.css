@@ -51,3 +51,4 @@
 .gbf-supplier-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding-block: 12px; }
 .gbf-supplier-row>div { min-width: 0; flex: 1 1 260px; overflow-wrap: anywhere; }
 .gbf-supplier-row span,.gbf-supplier-row small { display: block; margin-top: 4px; }
+.gbf-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-block: 8px; border-block: 1px solid #D5DCDD; font-size: 13px; }

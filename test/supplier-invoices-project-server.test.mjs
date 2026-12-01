@@ -5,6 +5,8 @@ import ts from 'typescript'
 import * as domain from '../src/lib/action-cases/projectCompletion.ts'
 import * as economy from '../src/lib/supplier-invoices/economy.ts'
 import * as billingSources from '../src/lib/action-cases/billingFlowSources.ts'
+import * as billingFlow from '../src/lib/action-cases/billingFlow.ts'
+import * as billingProgress from '../src/lib/supplier-invoices/billingProgress.ts'
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, ctx = { orgId: id(1), userId: id(2) }, project = id(3)
 function load(file, dependencies) {
   const code = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, module = { exports: {} }
@@ -13,8 +15,8 @@ function load(file, dependencies) {
 }
 function harness(options = {}) {
   const reads = [], calls = [], rows = options.sources ?? []
-  const db = { from(table) { const r = { table, filters: [], offset: 0, end: 499 }; reads.push(r); const q = { select() { return q }, eq(...args) { r.filters.push(args); return q }, order() { return q }, range(a, b) { r.offset = a; r.end = b; return q }, maybeSingle: async () => ({ data: options.billingActive ? { revision: 1 } : null }), then(resolve) { resolve({ data: (table === 'action_case_billing_supplier_claims' ? options.claims ?? [] : rows).slice(r.offset, r.end + 1) }) } }; return q }, rpc: async (name, args) => { calls.push({ name, args }); if (options.error) return { error: options.error }; return { data: name === 'project_supplier_invoice_context' ? { userId: ctx.userId, status: 'in_progress', targets: options.targets ?? [], projectExclusionsAvailable: !!options.pricing } : name === 'read_project_billing_flow' ? { source: options.pricing } : { id: args.p_request.id, revision: 1 } } } }
-  const server = load('src/lib/supplier-invoices/projectServer.ts', { 'server-only': {}, './economy': economy, '../action-cases/billingFlowSources': billingSources, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/action-cases/projectCompletion': domain, './server': { getSupplierInvoiceWorkspace: async () => ({ invoices: options.invoices ?? [{ id: id(4), allocations: [{ caseId: project }] }, { id: id(5), allocations: [{ caseId: id(6) }] }] }) } })
+  const db = { from(table) { const r = { table, filters: [], offset: 0, end: 499 }; reads.push(r); const q = { select() { return q }, eq(...args) { r.filters.push(args); return q }, order() { return q }, range(a, b) { r.offset = a; r.end = b; return q }, maybeSingle: async () => ({ data: options.billingActive ? { revision: 1, body: options.flow ?? billingFlow.emptyBillingFlow() } : null, error: options.flowError }), then(resolve) { resolve({ data: (table === 'action_case_billing_supplier_claims' ? options.claims ?? [] : rows).slice(r.offset, r.end + 1) }) } }; return q }, rpc: async (name, args) => { calls.push({ name, args }); if (options.error) return { error: options.error }; return { data: name === 'project_supplier_invoice_context' ? { userId: ctx.userId, status: 'in_progress', targets: options.targets ?? [], projectExclusionsAvailable: !!options.pricing } : name === 'read_project_billing_flow' ? { source: options.pricing } : { id: args.p_request.id, revision: 1 } } } }
+  const server = load('src/lib/supplier-invoices/projectServer.ts', { 'server-only': {}, './economy': economy, '../action-cases/billingFlowSources': billingSources, '../action-cases/billingFlow': billingFlow, './billingProgress': billingProgress, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/action-cases/projectCompletion': domain, './server': { getSupplierInvoiceWorkspace: async () => ({ invoices: options.invoices ?? [{ id: id(4), allocations: [{ caseId: project }] }, { id: id(5), allocations: [{ caseId: id(6) }] }] }) } })
   return { server, calls, reads }
 }
 const request = () => ({ id: id(10), requestId: id(11), confirmed: true, body: domain.emptyInvoiceBasis({ issuer: 'Test AB', recipient: 'Testkund' }), sources: [{ invoiceId: id(4), revision: 1, allocationId: id(7), lineId: id(8), part: 'material', markupPercent: 15, vatRate: 25, description: 'Material', agreement: 'Kundens mejl 2026-11-07' }] })
@@ -56,6 +58,21 @@ test('basis requests whitelist data and use server identity, not client organiza
   const call = h.calls[1]; assert.equal(call.name, 'create_supplier_invoice_basis'); assert.equal(call.args.p_org, ctx.orgId); assert.equal(call.args.p_actor, ctx.userId)
   assert.equal(call.args.p_request.sources[0].customerNetOre, undefined); assert.equal(call.args.p_request.body.contract, undefined)
   assert.equal(call.args.p_request.sources[0].part, 'material')
+})
+
+test('billing projection exposes only status and references, never ledger evidence or private notes', async () => {
+  const flow = billingFlow.emptyBillingFlow(); flow.legacyNote = 'PRIVATE TEST NOTE'
+  const h = harness({ billingActive: true, flow }), result = await h.server.getProjectSupplierInvoices(ctx, project)
+  assert.equal(result.billingProgress[id(4)].status, 'unhandled')
+  assert.equal(JSON.stringify(result).includes('PRIVATE TEST NOTE'), false)
+  assert.equal(result.billingProgress[id(5)], undefined)
+  assert.equal(h.calls.some(c => /write|create/.test(c.name)), false)
+})
+
+test('missing or malformed ledger never becomes a false unhandled or invoiced status', async () => {
+  const missing = await harness({ flowError: { code: '42P01' } }).server.getProjectSupplierInvoices(ctx, project)
+  assert.equal(missing.billingProgress, undefined)
+  await assert.rejects(harness({ billingActive: true, flow: { version: 99 } }).server.getProjectSupplierInvoices(ctx, project), /BILLING_/)
 })
 test('malformed money, IDs, dates, parts, missing approvals and schema errors fail before a mutation', async () => {
   for (const patch of [{ markupPercent: null }, { markupPercent: -1 }, { markupPercent: 1.234 }, { markupPercent: Infinity }, { vatRate: '25' }, { allocationId: 'bad' }, { agreement: '' }, { description: '' }, { part: 'secret' }]) {

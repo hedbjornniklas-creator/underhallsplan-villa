@@ -25,6 +25,7 @@ export type ProjectInvoiceWorkspace = SupplierInvoiceWorkspace & {
   billingCandidates?: import('../action-cases/billingFlow').BillingCandidate[]
   customerPrices?: Record<string, { netOre: number | null; label: string }>
   billingClaims?: { invoiceId: string; allocationId: string; protected: boolean }[]
+  billingProgress?: Record<string, import('./billingProgress').SupplierInvoiceBillingProgress>
 }
 
 export type SupplierInvoiceDraft = {

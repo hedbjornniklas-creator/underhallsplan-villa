@@ -7,7 +7,7 @@ const css = await readFile('src/components/tasks/project-supplier-invoices.css',
 
 test('project invoices use a full-page workspace with form first and original second', () => {
   assert.match(css, /\.psi-panel \{ width: 100%; height: 100dvh/)
-  assert.ok(!view.includes('psi-progress'))
+  assert.doesNotMatch(view, /className=["']psi-progress(?:["' ])/)
   assert.ok(view.indexOf('<div className="psi-edit">') < view.indexOf('{originalPane}</div>'))
   assert.match(view, /aria-label="Kostnadsfördelning exklusive moms"/)
   assert.match(view, /<Fragment key=\{row.id\}><tr className="psi-allocation"/)

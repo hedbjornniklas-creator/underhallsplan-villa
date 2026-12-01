@@ -1,9 +1,10 @@
 import type { ProjectInvoiceTarget, SupplierInvoice } from './contracts'
+import type { SupplierInvoiceBillingProgress } from './billingProgress'
 
-export type InvoiceSortField = 'supplier' | 'number' | 'date' | 'amount' | 'distribution' | 'target' | 'review'
+export type InvoiceSortField = 'supplier' | 'number' | 'date' | 'amount' | 'distribution' | 'target' | 'review' | 'billing'
 export type InvoiceListView = { field: InvoiceSortField; direction: 'asc' | 'desc'; pageSize: 25 | 50 | 100 }
 export const DEFAULT_INVOICE_LIST_VIEW: InvoiceListView = { field: 'date', direction: 'desc', pageSize: 50 }
-const fields: InvoiceSortField[] = ['supplier', 'number', 'date', 'amount', 'distribution', 'target', 'review']
+const fields: InvoiceSortField[] = ['supplier', 'number', 'date', 'amount', 'distribution', 'target', 'review', 'billing']
 const collator = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
 export const distributionLabels = { unassigned: 'Ej fördelad', partial: 'Delvis fördelad', assigned: 'Fördelad', excluded: 'Utanför projektet' }
 export const invoiceApprovalLabels = { registered: 'Registrerad', approved: 'Granskad', disputed: 'Bestridd', void: 'Makulerad' }
@@ -33,13 +34,14 @@ export function projectInvoiceTargetLabel(invoice: SupplierInvoice, caseId: stri
   if (invoice.projectExclusions?.some(e => e.caseId === caseId)) labels.push('Del utanför projektet')
   return labels.join(', ')
 }
-export function sortProjectInvoices(invoices: SupplierInvoice[], view: InvoiceListView, caseId: string, targets: ProjectInvoiceTarget[]) {
+export function sortProjectInvoices(invoices: SupplierInvoice[], view: InvoiceListView, caseId: string, targets: ProjectInvoiceTarget[], billing?: Record<string, SupplierInvoiceBillingProgress>) {
   const text = (i: SupplierInvoice) => view.field === 'supplier' ? i.supplierName : view.field === 'number' ? i.invoiceNumber
     : view.field === 'target' ? projectInvoiceTargetLabel(i, caseId, targets) : view.field === 'review' ? invoiceApprovalLabels[i.approvalStatus] : i.invoiceDate
   const amount = (i: SupplierInvoice) => projectInvoiceDistribution(i, caseId).totalOre * (i.documentKind === 'credit' ? -1 : 1)
   const rank = (i: SupplierInvoice) => ['unassigned', 'partial', 'assigned', 'excluded'].indexOf(projectInvoiceDistribution(i, caseId).status)
+  const billingRank = (i: SupplierInvoice) => ['unhandled', 'review', 'legacy', 'ready', 'partial', 'reserved', 'invoiced', 'finished', 'historical', 'fixed', 'excluded', 'waived', 'settled', 'void'].indexOf(billing?.[i.id]?.status ?? 'unhandled')
   return [...invoices].sort((a, b) => {
-    const comparison = view.field === 'amount' ? amount(a) - amount(b) : view.field === 'distribution' ? rank(a) - rank(b) : collator.compare(text(a), text(b))
+    const comparison = view.field === 'amount' ? amount(a) - amount(b) : view.field === 'distribution' ? rank(a) - rank(b) : view.field === 'billing' ? billingRank(a) - billingRank(b) : collator.compare(text(a), text(b))
     // Editing notes, allocation or billing must not move otherwise equal rows.
     return (view.direction === 'asc' ? comparison : -comparison) || b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id)
   })

@@ -8,6 +8,7 @@ import type { ActionCaseItemView } from '../../src/lib/action-cases/contracts'
 import { applyBillingCommand, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
+import { supplierInvoiceBillingProgress } from '../../src/lib/supplier-invoices/billingProgress'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userId, status: 'in_progress', projectExclusionsAvailable: true, rowBillingAvailable: true,
 customerPrices: { [id(10)]: { netOre: null, label: 'Planeringsbudget, inte fast kundpris' }, [id(11)]: { netOre: 2000000, label: 'Fast avtalspris' }, [id(14)]: { netOre: 2000000, label: 'Offererat fast pris, inte beställningsbekräftelse' } }, targets: [
@@ -70,6 +71,20 @@ function billingContext() {
   })]
   return billing
 }
+if (params.get('scenario') === 'billing-progress' && !localStorage.getItem('psi-fixture')) {
+  const mixed = sample(315, 'Testgolv AB'); mixed.approvalStatus = 'approved'; mixed.netAmountOre = 1200000; mixed.vatAmountOre = 300000
+  mixed.allocations = [{ ...mixed.allocations[0], itemId: id(13), description: 'Lim', amountOre: 200000, customerBilling: { version: 2, mode: 'fixed' } },
+    { ...mixed.allocations[0], id: id(416), itemId: id(13), description: 'Golvmaterial', amountOre: 1000000, customerBilling: { version: 2, mode: 'agreement', agreementKey: candidates[4].key, fingerprint: candidates[4].fingerprint } }]
+  data.invoices = [mixed, seeded.invoices[0], seeded.invoices[2]]
+  billingContext()
+  const command = (operation: string, patch: Record<string, unknown>) => { billing.flow = applyBillingCommand(billing.flow, { operation, ...patch }, billing, '2026-12-01T12:00:00Z'); billing.revision++ }
+  command('register_agreement', { id: id(900), key: candidates[4].key, fingerprint: candidates[4].fingerprint, vatRate: 25, approvedBy: 'Fiktiv testkund', approvedOn: '2026-12-01', evidence: 'Fiktivt testavtal' })
+  command('save_cost', { id: id(901), agreementId: id(900), supplierKey: `${mixed.id}:${id(416)}`, kind: 'purchase', description: 'Golvmaterial', date: '2026-12-01', internalNetOre: 1000000, hoursUnits: null, evidence: '', missingEvidenceReason: '' })
+  command('review_cost', { id: id(901), confirmed: true })
+  command('create_entry', { id: id(902), agreementId: id(900), costId: id(901), date: '2026-12-01' })
+  command('reserve_basis', { id: id(903), title: 'Golvmaterial december', date: '2026-12-01', note: '', lines: [{ id: id(904), entryId: id(902), netOre: 1150000 }] })
+  command('register_invoice', { id: id(905), number: 'TEST-2026-101', issuer: billing.issuer, date: '2026-12-01', kind: 'invoice', externalNetOre: 0, note: '', confirmed: true, lines: [{ basisId: id(903), lineId: id(904), netOre: 600000 }] })
+}
 let fail = params.has('save-error') ? 'save' : '', delay = params.has('slow-save') ? 2000 : 0
 const calls: { path: string; body: unknown }[] = [], acknowledgements = new Map<string, unknown>()
 const nativeFetch = window.fetch.bind(window)
@@ -96,6 +111,8 @@ window.fetch = async (url, options) => {
   if (path.endsWith('/billing-flow') && options?.method !== 'POST') return response(billingContext())
   if (options?.method !== 'POST') {
     data.billingFlowActive = billing.revision > 0
+    billingContext()
+    data.billingProgress = Object.fromEntries(data.invoices.map((i: SupplierInvoice) => [i.id, supplierInvoiceBillingProgress(i, caseId, billing.flow, data.links, billing.suppliers)]))
     data.billingClaims = billing.flow.costs.filter(c => c.supplier).map(c => ({ invoiceId: c.supplier!.invoiceId, allocationId: c.supplier!.allocationId, protected: c.reviewed || billing.flow.entries.some(e => e.costId === c.id) }))
     return response(path.endsWith('/administration') ? admin : data)
   }
@@ -142,8 +159,8 @@ window.fetch = async (url, options) => {
 }
 Object.assign(window, { fixture: { calls, failNext: (kind = 'save') => { fail = kind }, delay: (ms: number) => { delay = ms }, data: () => data, billing: billingContext, admin: () => admin, legacyIds: () => { for (const a of data.invoices[0].allocations) delete a.id; persist() }, advanceRevision: () => { data.invoices[0].revision++; data.invoices[0].notes = 'Nyare sparad text'; persist() }, protected: () => protectedProject } })
 function App() {
-  const [view, setView] = useState('supplier'), [dirty, setDirty] = useState(false), [basisDirty, setBasisDirty] = useState(false), [version, setVersion] = useState(0), [supplierId, setSupplierId] = useState<string>()
+  const [view, setView] = useState('supplier'), [dirty, setDirty] = useState(false), [basisDirty, setBasisDirty] = useState(false), [version, setVersion] = useState(0), [supplierId, setSupplierId] = useState<string>(), [basisId, setBasisId] = useState<string>()
   const budgetItems = [{ id: id(13), title: 'Golvläggning', status: 'in_progress', costLines: [{ category: 'own_labor', quantity: 100, unitCost: 400, markupPercent: 15, reservePercent: 5, vatRate: 25 }] }, { id: id(10), title: 'Grundarbete', status: 'pricing_needed', costLines: [{ category: 'material', quantity: null, unitCost: 200, markupPercent: 10, vatRate: 25 }] }] as unknown as ActionCaseItemView[]
-  return <main className="gizmo-workspace" style={{ margin: 'auto', padding: 20 }}><h1>Testprojekt · Ekonomi</h1><div role="tablist" className="gizmo-register-tabs gizmo-payment-tabs">{['basis', 'supplier', 'budget'].map(key => <button className="gizmo-register-tab" key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)}>{key === 'basis' ? 'Fakturering' : key === 'budget' ? 'Budget' : 'Leverantörsfakturor'}</button>)}</div><span data-testid="dirty">{dirty || basisDirty ? 'dirty' : 'clean'}</span><div hidden={view !== 'supplier'}><ProjectSupplierInvoices caseId={caseId} items={[{ id: id(10), estimatedCost: 12000 }]} active={view === 'supplier'} onDirty={setDirty} basisBlocked={basisDirty} onBasis={invoiceId => { setSupplierId(invoiceId); setVersion(v => v + 1); setDirty(false); setView('basis') }} /></div><div hidden={view !== 'basis'}><ProjectBillingFlow key={version} caseId={caseId} supplierInvoiceId={supplierId} active={view === 'basis'} onDirty={setBasisDirty} /></div><div hidden={view !== 'budget'}><ProjectBudget caseId={caseId} items={budgetItems} document={emptyCustomerOffer('Fiktiv budget')} locked={false} active={view === 'budget'} /></div><details><summary>Fiktiva testresultat</summary><pre aria-label="Fiktiva testresultat">{JSON.stringify({ calls, invoices: data.invoices, protectedProject }, null, 2)}</pre></details></main>
+  return <main className="gizmo-workspace" style={{ margin: 'auto', padding: 20 }}><h1>Testprojekt · Ekonomi</h1><div role="tablist" className="gizmo-register-tabs gizmo-payment-tabs">{['basis', 'supplier', 'budget'].map(key => <button className="gizmo-register-tab" key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)}>{key === 'basis' ? 'Fakturering' : key === 'budget' ? 'Budget' : 'Leverantörsfakturor'}</button>)}</div><span data-testid="dirty">{dirty || basisDirty ? 'dirty' : 'clean'}</span><div hidden={view !== 'supplier'}><ProjectSupplierInvoices caseId={caseId} items={[{ id: id(10), estimatedCost: 12000 }]} active={view === 'supplier'} onDirty={setDirty} basisBlocked={basisDirty} onBasis={(invoiceId, basisId) => { setSupplierId(invoiceId); setBasisId(basisId); setVersion(v => v + 1); setDirty(false); setView('basis') }} /></div><div hidden={view !== 'basis'}><ProjectBillingFlow key={version} caseId={caseId} supplierInvoiceId={supplierId} basisId={basisId} active={view === 'basis'} onDirty={setBasisDirty} /></div><div hidden={view !== 'budget'}><ProjectBudget caseId={caseId} items={budgetItems} document={emptyCustomerOffer('Fiktiv budget')} locked={false} active={view === 'budget'} /></div><details><summary>Fiktiva testresultat</summary><pre aria-label="Fiktiva testresultat">{JSON.stringify({ calls, invoices: data.invoices, protectedProject }, null, 2)}</pre></details></main>
 }
 createRoot(document.getElementById('root')!).render(<div className="uppdrag-scope"><App /></div>)

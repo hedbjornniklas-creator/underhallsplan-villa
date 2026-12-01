@@ -60,3 +60,11 @@ test('preferences are presentation-only, validated, and navigation and paging fo
   assert.match(css, /\.psi-invoice-list th,.psi-invoice-list td \{[^}]*height: 32px/)
   assert.match(css, /@media\(pointer:coarse\)/)
 })
+test('customer billing sorts by handling state without changing the invoices or saved amounts', () => {
+  const invoices = [invoice('3'), invoice('1'), invoice('2')], before = structuredClone(invoices)
+  const progress = { '1': { status: 'invoiced' }, '2': { status: 'reserved' }, '3': { status: 'unhandled' } }
+  assert.deepEqual(sortProjectInvoices(invoices, { field: 'billing', direction: 'asc', pageSize: 50 }, 'case', [], progress).map(i => i.id), ['3', '2', '1'])
+  assert.deepEqual(sortProjectInvoices(invoices, { field: 'billing', direction: 'desc', pageSize: 50 }, 'case', [], progress).map(i => i.id), ['1', '2', '3'])
+  assert.equal(readInvoiceListView({ field: 'billing' }).field, 'billing')
+  assert.deepEqual(invoices, before)
+})
