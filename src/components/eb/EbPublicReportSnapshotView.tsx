@@ -29,6 +29,8 @@ import {
   isEbReportSectionApplicable,
 } from '@/lib/eb/reportSectionRules'
 import {
+  EB_REPORT_VALUE_NOT_PROVIDED,
+  hasEbManualParticipantsText,
   isEbTestingDocumentationConclusion,
   normalizeEbTestingDocumentationText,
   withEbPhotoAppendixListing,
@@ -377,6 +379,8 @@ function SectionShell({
 
 function ContractParties({ report }: { report: EbInspectionReport }) {
   const vocabulary = resolveEbAgreementVocabulary(report.project.standardAgreement)
+  const agreementLine = report.project.standardAgreement?.trim() ? vocabulary.agreementLine : EB_REPORT_VALUE_NOT_PROVIDED
+  const contractDate = report.project.contractDate?.trim() || EB_REPORT_VALUE_NOT_PROVIDED
   const partyCards = [
     {
       label: vocabulary.clientLabel,
@@ -403,14 +407,18 @@ function ContractParties({ report }: { report: EbInspectionReport }) {
       <dl className="grid gap-4 sm:grid-cols-2">
         <div>
           <dt className="text-xs font-semibold uppercase tracking-[0.11em] text-slate-500">Avtalsform</dt>
-          <dd className="mt-1 text-base leading-7 text-slate-900">{vocabulary.agreementLine}</dd>
+          <dd className="mt-1 text-base leading-7 text-slate-900">{agreementLine}</dd>
+        </div>
+        <div>
+          <dt className="text-xs font-semibold uppercase tracking-[0.11em] text-slate-500">Avtalsdatum</dt>
+          <dd className="mt-1 text-base leading-7 text-slate-900">{contractDate}</dd>
         </div>
         <div>
           <dt className="text-xs font-semibold uppercase tracking-[0.11em] text-slate-500">
             Avtalade arbeten
           </dt>
           <dd className="mt-1 whitespace-pre-wrap text-base leading-7 text-slate-900">
-            {report.project.objectDescription?.trim() || '–'}
+            {report.project.objectDescription?.trim() || EB_REPORT_VALUE_NOT_PROVIDED}
           </dd>
         </div>
       </dl>
@@ -422,7 +430,7 @@ function ContractParties({ report }: { report: EbInspectionReport }) {
               <p className="text-xs font-semibold uppercase tracking-[0.11em] text-emerald-700">
                 {party.label}
               </p>
-              <p className="mt-2 font-semibold text-slate-950">{party.name?.trim() || 'Ej angiven'}</p>
+              <p className="mt-2 font-semibold text-slate-950">{party.name?.trim() || EB_REPORT_VALUE_NOT_PROVIDED}</p>
               {party.address ? <p className="mt-1 text-sm leading-6 text-slate-700">{party.address}</p> : null}
               {party.orgNo ? <p className="mt-1 text-sm text-slate-600">Org.nr {party.orgNo}</p> : null}
             </div>
@@ -434,6 +442,7 @@ function ContractParties({ report }: { report: EbInspectionReport }) {
 }
 
 function Participants({ report, section }: { report: EbInspectionReport; section: EbReportDraftSection }) {
+  const hasManualAttendanceText = hasEbManualParticipantsText(section)
   const present = report.participants.filter((participant) => participant.attended)
   const groups = [
     {
@@ -457,7 +466,7 @@ function Participants({ report, section }: { report: EbInspectionReport; section
   return (
     <div className="space-y-5">
       <SectionText section={section} />
-      <div className="grid gap-3 lg:grid-cols-3">
+      {groups.length > 0 || !hasManualAttendanceText ? <div className="grid gap-3 lg:grid-cols-3">
         {groups.map((group) => (
           <div key={group.label} className="rounded-xl border border-slate-200 bg-slate-50 p-4">
             <h3 className="text-xs font-semibold uppercase tracking-[0.11em] text-slate-500">{group.label}</h3>
@@ -479,7 +488,7 @@ function Participants({ report, section }: { report: EbInspectionReport; section
         {groups.length === 0 ? (
           <p className="text-sm text-slate-600">Inga närvarande har angetts.</p>
         ) : null}
-      </div>
+      </div> : null}
     </div>
   )
 }

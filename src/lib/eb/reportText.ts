@@ -1,4 +1,20 @@
 export const EB_PHOTO_APPENDIX_LABEL = 'Bilaga 1 – Fotobilaga'
+export const EB_REPORT_VALUE_NOT_PROVIDED = 'Har inte angetts'
+export const EB_PARTICIPANTS_INTRO_TEXT = 'Vid besiktningen var parterna representerade av:'
+
+/** Saved attendance prose is independent of the structured participant roster.
+ * Do not infer people/presence from it, or contradict it with an empty-roster message.
+ * The untouched standard introduction alone does not count as entered attendance.
+ */
+export function hasEbManualParticipantsText(section: {
+  contentMode?: 'editable' | 'mixed' | 'structured' | null
+  text: string
+}) {
+  if (section.contentMode !== 'mixed' && section.contentMode !== 'editable') return false
+  const normalized = (value: string) => value.trim().replace(/\s+/g, ' ').replace(/[\s:.;–—-]+$/, '').toLocaleLowerCase('sv-SE')
+  const text = normalized(section.text)
+  return Boolean(text) && text !== normalized(EB_PARTICIPANTS_INTRO_TEXT)
+}
 
 const LEGACY_TESTING_DOCUMENTATION_REPLACEMENTS: Array<[string, string]> = [
   [

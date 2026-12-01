@@ -11,7 +11,7 @@ import {
   isEbPreliminaryInspection,
   isEbReportSectionApplicable,
 } from '@/lib/eb/reportSectionRules'
-import { EB_PHOTO_APPENDIX_LABEL } from '@/lib/eb/reportText'
+import { EB_PHOTO_APPENDIX_LABEL, EB_REPORT_VALUE_NOT_PROVIDED } from '@/lib/eb/reportText'
 import {
   ebApprovalStatusLabel,
   normalizeEbApprovalStatus,
@@ -6253,15 +6253,16 @@ function ebContractPartiesReportText(round: EbInspectionRound) {
   const vocabulary = resolveEbAgreementVocabulary(round.project.standardAgreement)
 
   return reportList([
-    `Avtalsform: ${vocabulary.agreementLine}`,
+    `Avtalsform: ${normalizeText(round.project.standardAgreement) ? vocabulary.agreementLine : EB_REPORT_VALUE_NOT_PROVIDED}`,
+    `Avtalsdatum: ${normalizeText(round.project.contractDate) ?? EB_REPORT_VALUE_NOT_PROVIDED}`,
     'Parter',
     reportList([
-      `${vocabulary.clientLabel}: ${normalizeText(round.project.clientName) ?? '-'}`,
+      `${vocabulary.clientLabel}: ${normalizeText(round.project.clientName) ?? EB_REPORT_VALUE_NOT_PROVIDED}`,
       `Adress: ${normalizeText(round.project.clientAddress) ?? '-'}`,
       `Adress: ${addressCityLine(round.project.clientPostalCode, round.project.clientCity)}`,
     ]),
     reportList([
-      `${vocabulary.contractorLabel}: ${normalizeText(round.project.contractorName) ?? '-'}`,
+      `${vocabulary.contractorLabel}: ${normalizeText(round.project.contractorName) ?? EB_REPORT_VALUE_NOT_PROVIDED}`,
       `Adress: ${normalizeText(round.project.contractorAddress) ?? '-'}`,
       `Adress: ${addressCityLine(round.project.contractorPostalCode, round.project.contractorCity)}`,
       `Org.nr: ${normalizeText(round.project.contractorOrgNo) ?? '-'}`,
@@ -6288,16 +6289,21 @@ function isOfferAgreement(standardAgreement: string | null | undefined) {
 }
 
 function ebAgreementScopeLine(round: EbInspectionRound) {
-  const dateText = round.project.contractDate ?? 'datum ej angivet'
+  const dateText = normalizeText(round.project.contractDate)
+  const agreement = normalizeText(round.project.standardAgreement)
+  // Missing contract details cannot establish a written or signed agreement.
+  if (!agreement || !dateText) {
+    return reportList([
+      `Avtalsform: ${agreement ? resolveEbAgreementVocabulary(agreement).agreementLine : EB_REPORT_VALUE_NOT_PROVIDED}`,
+      `Avtalsdatum: ${dateText ?? EB_REPORT_VALUE_NOT_PROVIDED}`,
+    ])
+  }
   if (isOfferAgreement(round.project.standardAgreement)) {
     return `Arbetenas omfattning framgår av offert daterad ${dateText}.`
   }
 
-  const agreement = normalizeText(round.project.standardAgreement)
-  if (!agreement || classifyEbAgreement(agreement) === 'unspecified') {
-    return agreement
-      ? `Arbetenas omfattning framgår av parternas skriftliga avtal, ${agreement}, daterat ${dateText}.`
-      : `Arbetenas omfattning framgår av parternas skriftliga avtal daterat ${dateText}.`
+  if (classifyEbAgreement(agreement) === 'unspecified') {
+    return `Arbetenas omfattning framgår av parternas skriftliga avtal, ${agreement}, daterat ${dateText}.`
   }
   if (agreement.toLocaleLowerCase('sv-SE').includes('konsumententreprenad')) {
     return `Arbetenas omfattning framgår av parternas skriftliga konsumententreprenadavtal daterat ${dateText}.`

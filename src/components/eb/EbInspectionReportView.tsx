@@ -28,6 +28,9 @@ import {
   isEbReportSectionIntegrated,
 } from '@/lib/eb/reportSectionRules'
 import {
+  EB_PARTICIPANTS_INTRO_TEXT,
+  EB_REPORT_VALUE_NOT_PROVIDED,
+  hasEbManualParticipantsText,
   isEbTestingDocumentationConclusion,
   normalizeEbTestingDocumentationText,
   withEbPhotoAppendixListing,
@@ -324,6 +327,8 @@ function PartyLabel({
 
 function ContractPartiesReport({ report }: { report: EbInspectionReport }) {
   const vocabulary = resolveEbAgreementVocabulary(report.project.standardAgreement)
+  const agreementLine = report.project.standardAgreement?.trim() ? vocabulary.agreementLine : EB_REPORT_VALUE_NOT_PROVIDED
+  const contractDate = report.project.contractDate?.trim() || EB_REPORT_VALUE_NOT_PROVIDED
   const agreedWorks = report.project.objectDescription?.trim()
   const clientName = report.project.clientName?.trim()
   const clientAddress = report.project.clientAddress?.trim()
@@ -344,11 +349,15 @@ function ContractPartiesReport({ report }: { report: EbInspectionReport }) {
     <div className="text-[10.5pt] leading-[1.35] text-black">
       <div className="grid grid-cols-[62mm_1fr] gap-x-4">
         <div>Avtalsform:</div>
-        <div>{vocabulary.agreementLine}</div>
+        <div>{agreementLine}</div>
+      </div>
+      <div className="mt-2 grid grid-cols-[62mm_1fr] gap-x-4">
+        <div>Avtalsdatum:</div>
+        <div>{contractDate}</div>
       </div>
       <div className="mt-2 grid grid-cols-[62mm_1fr] gap-x-4">
         <div>Avtalade arbeten:</div>
-        <div className="whitespace-pre-wrap">{agreedWorks || '-'}</div>
+        <div className="whitespace-pre-wrap">{agreedWorks || EB_REPORT_VALUE_NOT_PROVIDED}</div>
       </div>
 
       <div className="mt-2 underline">Parter:</div>
@@ -358,7 +367,7 @@ function ContractPartiesReport({ report }: { report: EbInspectionReport }) {
           <dt>
             <PartyLabel type="client" fallback={vocabulary.clientLabel} />
           </dt>
-          <dd>{clientName || 'Ej angiven'}</dd>
+          <dd>{clientName || EB_REPORT_VALUE_NOT_PROVIDED}</dd>
         </div>
         {clientAddress ? (
           <div className="grid grid-cols-[62mm_1fr] gap-x-4">
@@ -377,7 +386,7 @@ function ContractPartiesReport({ report }: { report: EbInspectionReport }) {
           <dt>
             <PartyLabel type="contractor" fallback={vocabulary.contractorLabel} />
           </dt>
-          <dd>{contractorName || 'Ej angiven'}</dd>
+          <dd>{contractorName || EB_REPORT_VALUE_NOT_PROVIDED}</dd>
         </div>
         {contractorAddress ? (
           <div className="grid grid-cols-[62mm_1fr] gap-x-4">
@@ -514,6 +523,7 @@ function ParticipantsReport({
   report: EbInspectionReport
   section: EbInspectionReport['reportDraft']['sections'][number]
 }) {
+  const hasManualAttendanceText = hasEbManualParticipantsText(section)
   const presentParticipants = report.participants.filter((participant) => participant.attended)
   const clientParticipants = presentParticipants.filter((participant) => isParticipantForParty(participant, 'client'))
   const contractorParticipants = presentParticipants.filter((participant) =>
@@ -534,10 +544,10 @@ function ParticipantsReport({
     <ReportSection title={section.title} headingMarker>
       <div className="text-[10.5pt] leading-[1.35] text-black">
         <div className="mb-2">
-          {section.contentMode === 'mixed' ? (
+          {section.contentMode === 'mixed' || section.contentMode === 'editable' ? (
             <EditableReportText text={section.text} />
           ) : (
-            <p>Vid besiktningen var parterna representerade av:</p>
+            <p>{EB_PARTICIPANTS_INTRO_TEXT}</p>
           )}
         </div>
         {participantGroups.length > 0 ? (
@@ -553,9 +563,9 @@ function ParticipantsReport({
               </div>
             ))}
           </dl>
-        ) : (
+        ) : !hasManualAttendanceText ? (
           <p>Inga närvarande har angetts.</p>
-        )}
+        ) : null}
       </div>
     </ReportSection>
   )
