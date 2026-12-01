@@ -21,9 +21,29 @@ leverantörsfakturor utan ny registrering, lagring eller kunddelning.
 - Saknade mängder, kostnader och priser förblir okända. Noll kronor bevaras.
   Ett fast pris på projektnivå räknas en gång och fördelas inte godtyckligt
   på åtgärder. Oklara val/ÄTA blir inte automatiskt beställd intäkt.
-- Ofördelade och separata kostnader redovisas och hindrar ett missvisande
-  komplett projektresultat. Utfall avser leverantörsfakturor, inte automatiskt
+- Ofördelade och separata kostnader redovisas och markerar resultatet som
+  preliminärt. De läggs inte ovanpå kalkylen. Utfall avser leverantörsfakturor, inte automatiskt
   eget arbete, alla återstående kostnader eller bokförd slutvinst.
+
+## Ofullständiga Kalkyler
+
+Beslut 1 december 2026: ofullständigt underlag får inte dölja kända summor.
+Alla kända kostnadsrader och kundprisdelar summeras även när andra saknas.
+Helt saknade belopp visas med streck, inte som noll. Ett känt nollbelopp
+fortsätter att vara noll. Okända delar får inte fyllas från ny kalkyl i ett
+låst avtal, och pris inväntas förblir oprissatt.
+
+När delar saknas visas **Summa kända belopp**, **Preliminärt resultat** och
+**Preliminär marginal**. Resultatet är summan av kända kundpriser minus summan
+av kända kalkylkostnader, inte en prognos för ännu oprissatta delar. Antal
+åtgärder med saknade eller ofullständiga priser/kostnader visas. Ofullständiga
+radbelopp markeras **Delvis · känt underlag**. Om ingen kostnad alls är känd
+beräknas inget resultat; en saknad kostnad antas inte vara noll.
+
+Ett befintligt kundpris på projektnivå räknas fortfarande en gång, även om
+åtgärdskalkyler är ofullständiga. Därför kan projektresultatet skilja sig från
+summan av de individuella radresultaten. Alternativa offerter summeras inte.
+Detta är en läsande översikt och ändrar inga kundpriser eller kalkylrader.
 
 ## Läsläge Efter Avtalslåsning
 

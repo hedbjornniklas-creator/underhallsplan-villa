@@ -29,8 +29,42 @@ test('invoice actuals respect credits, project shares, voids and unassigned/ÄTA
   const invoices = [invoice(70000), invoice(10000, 'credit'), { ...invoice(99999), approvalStatus: 'void' }, { ...invoice(123), allocations: [{ caseId: 'other', itemId: 'one', amountOre: 123 }] }]
   assert.equal(projectBudget([item()], fixed(), true, invoices, 'project').actualOre, 60000)
   const b = projectBudget([item()], fixed(), true, [...invoices, invoice(5000, 'invoice', null)], 'project')
-  assert.equal(b.actualOre, 65000); assert.equal(b.resultOre, null)
+  assert.equal(b.actualOre, 65000); assert.equal(b.resultOre, 95000); assert.equal(b.partial, true)
   assert.deepEqual(b.unassigned, [{ id: 'common', actualOre: 5000 }])
+})
+
+test('known lines and moments remain in sums when other prices or quantities are missing', () => {
+  const incomplete = item('two'); incomplete.costLines.push({ ...incomplete.costLines[0], unitCost: null })
+  const missing = item('three'); missing.costLines[0].quantity = null
+  const b = projectBudget([item(), incomplete, missing], draft(), false, [], 'project')
+  assert.equal(b.costOre, 210000); assert.equal(b.priceOre, 231000); assert.equal(b.resultOre, 21000)
+  assert.equal(b.partial, true); assert.equal(b.missingCosts, 2); assert.equal(b.missingPrices, 2)
+  assert.equal(b.rows[1].costOre, 105000); assert.equal(b.rows[1].priceOre, 115500)
+  assert.equal(b.rows[2].costOre, null); assert.equal(b.rows[2].priceOre, null)
+})
+
+test('known frozen prices still sum while an unpriced part remains unknown, without live fallback', () => {
+  const d = fixed(); d.contractPricing.rows.push({ ...d.contractPricing.rows[0], id: 'r2', sourceItemId: 'two', amountOre: null })
+  const b = projectBudget([item(), item('two')], d, true, [], 'project')
+  assert.equal(b.priceOre, 200000); assert.equal(b.pricePartial, true)
+  assert.equal(b.rows[1].priceOre, null); assert.equal(b.costOre, 210000)
+  assert.equal(b.resultOre, -10000); assert.equal(b.partial, true)
+})
+
+test('a project-level fixed amount is counted once even with incomplete internal estimates', () => {
+  const d = { ...draft(), baseAmountOre: 500000, pricingMode: 'total' }
+  const missing = item('two'); missing.costLines[0].unitCost = null
+  const b = projectBudget([item(), missing], d, true, [], 'project')
+  assert.equal(b.priceOre, 400000); assert.equal(b.costOre, 105000); assert.equal(b.resultOre, 295000)
+  assert.equal(b.pricePartial, false); assert.equal(b.costPartial, true); assert.equal(b.partial, true)
+})
+
+test('no known cost is not zero cost, but a real zero remains valid', () => {
+  const missing = item(); missing.costLines[0].unitCost = null
+  const b = projectBudget([missing], fixed(), true, [], 'project')
+  assert.equal(b.priceOre, 200000); assert.equal(b.costOre, null); assert.equal(b.resultOre, null)
+  const zero = item(); zero.costLines[0].unitCost = 0
+  assert.equal(projectBudget([zero], fixed(0), true, [], 'project').resultOre, 0)
 })
 test('a fixed project total is counted once and not invented as a price per moment', () => {
   const d = { ...draft(), baseAmountOre: 500000, pricingMode: 'total' }
