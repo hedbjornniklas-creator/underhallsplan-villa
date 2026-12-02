@@ -96,6 +96,7 @@ const REPORT_DOCUMENT_TITLES: Record<EbInspectionReport['inspection']['variant']
   FB: 'Utlåtande över förbesiktning',
   EB: 'Utlåtande över efterbesiktning',
   GB: 'Utlåtande över garantibesiktning',
+  P59: 'Utlåtande över § 59-besiktning',
   KSB: 'Utlåtande över kompletterande slutbesiktning',
   SAB: 'Utlåtande över särskild besiktning',
 }
@@ -312,7 +313,10 @@ function isParticipantFor(
   return role.includes('entrepren') || role.includes('hantverk') || role.includes('näringsidk')
 }
 
-function markerExplanation(marker: EbInspectionReport['markers'][number]) {
+function markerExplanation(marker: EbInspectionReport['markers'][number], inspectionVariant?: string | null) {
+  if (inspectionVariant === 'P59' && marker.key === 'B') {
+    return 'Anger ett förhållande som beställaren påtalat men som besiktningsmannen inte bedömt som fel som entreprenören ansvarar för.'
+  }
   const explanations: Record<string, string> = {
     E: 'Besiktningsmannen bedömer entreprenören ansvarig för felet.',
     B: 'Besiktningsmannen bedömer inte entreprenören ansvarig. Avhjälpande kräver en särskild överenskommelse eller beställning.',
@@ -741,7 +745,7 @@ function DefectsAndNotes({
               {markers.map((marker) => (
                 <div key={marker.key} className="rounded-xl border border-slate-200 bg-white p-3">
                   <dt className="font-semibold text-emerald-800">{marker.key} · {marker.label}</dt>
-                  <dd className="mt-1 text-sm leading-6 text-slate-700">{markerExplanation(marker)}</dd>
+                  <dd className="mt-1 text-sm leading-6 text-slate-700">{markerExplanation(marker, report.inspection.variant)}</dd>
                 </div>
               ))}
             </dl>
@@ -965,7 +969,8 @@ function SectionContent({
         }
       : null
   const reclamationWarranty =
-    section.key === 'reclamation_notice' && section.contentMode === 'mixed'
+    section.key === 'reclamation_notice' && section.contentMode === 'mixed' &&
+    (report.inspection.variant !== 'P59' || Boolean(report.inspection.warrantyEndDate?.trim() && report.inspection.warrantyScope?.trim()))
       ? {
           date: report.inspection.warrantyEndDate?.trim() || null,
           scope: report.inspection.warrantyScope?.trim() || null,
@@ -993,7 +998,7 @@ function SectionContent({
       {reclamationWarranty ? (
         reclamationWarranty.date && reclamationWarranty.scope ? (
           <ul className="list-disc pl-6 text-sm leading-6 text-slate-800">
-            <li>{reclamationWarranty.date} för {reclamationWarranty.scope}</li>
+            <li>{report.inspection.variant === 'P59' ? 'Särskild varugaranti: ' : null}{reclamationWarranty.date} för {reclamationWarranty.scope}</li>
           </ul>
         ) : (
           <p className="text-sm text-slate-600">Ingen särskild varugaranti har angetts.</p>

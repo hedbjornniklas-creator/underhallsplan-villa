@@ -4,6 +4,8 @@ import test from 'node:test'
 import ts from 'typescript'
 // @ts-expect-error Native Node tests use explicit TypeScript extensions.
 import { applyEbInspectionReusePlan, assertEbInspectionReuseEligible, assertEbInspectionReuseReport, buildEbInspectionReusePlan, parseEbInspectionReuseSource } from '../src/lib/eb/inspectionReuse.ts'
+// @ts-expect-error Native Node tests use explicit TypeScript extensions.
+import { isEbSection59Inspection } from '../src/lib/eb/section59.ts'
 import type { CreateEbInspectionInput, EbInspectionReport, EbProjectListItem } from '../src/lib/eb/server'
 
 const lockedAt = '2026-10-01T10:00:00Z'
@@ -228,7 +230,7 @@ function creationFixture() {
       assert.ok(report.inspection.reportLockedAt); return structuredClone(report)
     },
     getEbInspectionReportFromSnapshot: (value: { report?: EbInspectionReport }) => value.report ?? null,
-    assertEbInspectionReuseEligible, assertEbInspectionReuseReport, buildEbInspectionReusePlan, applyEbInspectionReusePlan,
+    assertEbInspectionReuseEligible, assertEbInspectionReuseReport, buildEbInspectionReusePlan, applyEbInspectionReusePlan, isEbSection59Inspection,
     mapParticipant: (row: Row) => ({ ...report.participants[0], id: row.id, phone: row.phone, email: row.email }),
     randomUUID: () => `new-${++settings.nextId}`, EB_NOTE_IMAGE_BUCKET: 'inspection-images',
   }

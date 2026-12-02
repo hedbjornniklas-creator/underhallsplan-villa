@@ -4723,6 +4723,11 @@ export default function EbInspectionRoundClient({
     )
     if (section.key === 'previous_inspections_tests') return (
       <fieldset disabled={isLocked}>
+        {round.inspection.variant === 'P59' ? (
+          <p className="mb-3 text-sm leading-6 text-gray-600">
+            Ange datumet då entreprenaden godkändes vid slutbesiktningen och kontrollera det mot det tidigare utlåtandet. Om slutbesiktning inte har gjorts lägger du i stället till en rad för arbetenas avslutande med datum. Registrera eventuell efterbesiktning separat.
+          </p>
+        ) : null}
         <PreviousInspectionsEditor
           rows={inspectionForm.previousInspections}
           onChange={(rows) => updateInspectionField('previousInspections', rows)}

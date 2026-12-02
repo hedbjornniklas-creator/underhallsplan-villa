@@ -527,10 +527,17 @@ export default function EbInspectionReportDraftClient({ initialReport }: Props) 
                 className={fieldClassName()}
               />
             )}
-            <PreviousInspectionsEditor
-              rows={structuredForm.previousInspections}
-              onChange={(rows) => updateStructuredField('previousInspections', rows)}
-            />
+            <div className="md:col-span-2 xl:col-span-4">
+              {initialReport.inspection.variant === 'P59' ? (
+                <p className="mb-3 text-sm leading-6 text-gray-600">
+                  Ange datumet för godkänd slutbesiktning enligt det tidigare utlåtandet. Om slutbesiktning saknas anges i stället arbetenas avslutande som en egen rad med datum.
+                </p>
+              ) : null}
+              <PreviousInspectionsEditor
+                rows={structuredForm.previousInspections}
+                onChange={(rows) => updateStructuredField('previousInspections', rows)}
+              />
+            </div>
             {supportsFinalDecision ? (
               <>
                 <div className="md:col-span-2 xl:col-span-4">

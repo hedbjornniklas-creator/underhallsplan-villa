@@ -13,6 +13,13 @@ import {
 } from '@/lib/eb/reportSectionRules'
 import { EB_PHOTO_APPENDIX_LABEL, EB_REPORT_VALUE_NOT_PROVIDED } from '@/lib/eb/reportText'
 import {
+  EB_SECTION_59_RECLAMATION_TEXT,
+  EB_SECTION_59_SCOPE_TEXT,
+  ebSection59NoteMarkers,
+  ebSection59PreviousInspectionDefaults,
+  isEbSection59Inspection,
+} from '@/lib/eb/section59'
+import {
   ebApprovalStatusLabel,
   normalizeEbApprovalStatus,
   toEbApprovalStatusStorageValue,
@@ -34,7 +41,7 @@ import {
 import { getEbInspectionReportFromSnapshot } from '@/lib/eb/reportSnapshot'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 
-export type EbInspectionVariant = 'SLB' | 'FB' | 'EB' | 'GB' | 'KSB' | 'SAB'
+export type EbInspectionVariant = 'SLB' | 'FB' | 'EB' | 'GB' | 'P59' | 'KSB' | 'SAB'
 export type EbInspectorAppointedBy = 'client' | 'parties_jointly' | 'contractor'
 export type { EbApprovalStatus } from '@/lib/eb/approvalStatus'
 export type EbPartyKey = 'client' | 'contractor' | 'other'
@@ -1241,6 +1248,7 @@ const VARIANT_LABELS: Record<EbInspectionVariant, string> = {
   FB: 'Förbesiktning',
   EB: 'Efterbesiktning',
   GB: 'Garantibesiktning',
+  P59: 'Tvåårsbesiktning (§ 59)',
   KSB: 'Kompletterande slutbesiktning',
   SAB: 'Särskild besiktning',
 }
@@ -1587,6 +1595,9 @@ function resolvePreviousInspectionsForProject(
   inspections: EbInspectionSummary[]
 ): EbPreviousInspectionItem[] {
   const rows = normalizePreviousInspections(inspection.previousInspections)
+  if (isEbSection59Inspection(inspection.variant)) {
+    return rows.length > 0 ? rows : ebSection59PreviousInspectionDefaults()
+  }
   if (rows.some(hasPreviousInspectionValue)) return rows
 
   const preInspection = inspections
@@ -3516,7 +3527,7 @@ export async function getEbInspectionRound(input: {
   readOnly?: boolean
 }): Promise<EbInspectionRound> {
   const { project, inspection } = await getEbInspectionRoundBase(input)
-  const [disciplines, markers, statuses, remediationAssignees, suggestions, checkpoints] = await Promise.all([
+  const [disciplines, storedMarkers, statuses, remediationAssignees, suggestions, checkpoints] = await Promise.all([
     listEbDisciplines(input),
     listEbNoteMarkers(),
     listEbNoteStatuses(),
@@ -3530,6 +3541,7 @@ export async function getEbInspectionRound(input: {
       readOnly: input.readOnly,
     }),
   ])
+  const markers = ebSection59NoteMarkers(storedMarkers, inspection.variant)
   const [notes, images, projectAttachments] = await Promise.all([
     listEbNotes({
       ...input,
@@ -4899,6 +4911,10 @@ export async function createEbInspectionForProject(
     throw new Error('EB_PROJECT_NOT_FOUND')
   }
 
+  if (isEbSection59Inspection(input.variant) && shouldUseEbTemplateCheckpoints(project)) {
+    throw new Error('Tvåårsbesiktning (§ 59) använder den vanliga entreprenadmallen, inte dräneringskontrollistan.')
+  }
+
   const propertyId = await resolveProjectPropertyId(project)
   if (['archived', 'arkiverad', 'cancelled', 'canceled', 'avbokad', 'avbruten'].includes(project.status?.trim().toLowerCase() || '')) {
     throw new Error('EB_PROJECT_CLOSED')
@@ -4918,7 +4934,9 @@ export async function createEbInspectionForProject(
   const sequenceNo =
     project.inspections.reduce((max, inspection) => Math.max(max, inspection.sequenceNo), 0) + 1
   const parentInspectionId =
-    normalizeText(input.parentInspectionId) ?? project.inspections.at(-1)?.inspectionId ?? null
+    explicitParentId ?? (isEbSection59Inspection(input.variant)
+      ? null
+      : project.inspections.at(-1)?.inspectionId ?? null)
   const variantLabel = getEbInspectionVariantLabel(input.variant)
 
   try {
@@ -5414,12 +5432,13 @@ async function buildEbNoteContext(input: {
   projectId: string
   inspectionId: string
 }) {
-  await getEbInspectionRoundBase(input)
-  const [disciplines, markers, statuses] = await Promise.all([
+  const { inspection } = await getEbInspectionRoundBase(input)
+  const [disciplines, storedMarkers, statuses] = await Promise.all([
     listEbDisciplines(input),
     listEbNoteMarkers(),
     listEbNoteStatuses(),
   ])
+  const markers = ebSection59NoteMarkers(storedMarkers, inspection.variant)
   const disciplinesById = new Map(disciplines.map((discipline) => [discipline.id, discipline]))
   const markersByKey = new Map(markers.map((marker) => [marker.key, marker]))
   const statusesByKey = new Map(statuses.map((status) => [status.key, status]))
@@ -6101,6 +6120,7 @@ function hasText(value: string | null | undefined) {
 }
 
 function ebScopeReportText(round: EbInspectionRound) {
+  if (isEbSection59Inspection(round.inspection.variant)) return EB_SECTION_59_SCOPE_TEXT
   if (shouldUseEbTemplateCheckpoints(round.project)) {
     return [
       'Besiktningen omfattar avtalade dräneringsarbeten och fuktskydd vid grund/källarvägg i den omfattning som varit åtkomlig vid besiktningen.',
@@ -6313,6 +6333,7 @@ function ebAgreementScopeLine(round: EbInspectionRound) {
 }
 
 function ebReclamationNoticeReportText(round: EbInspectionRound) {
+  if (isEbSection59Inspection(round.inspection.variant)) return EB_SECTION_59_RECLAMATION_TEXT
   const agreementCategory = classifyEbAgreement(round.project.standardAgreement)
   if (agreementCategory === 'consumer') {
     return 'För denna konsumententreprenad gäller konsumenttjänstlagens regler om reklamation samt villkoren i det avtal som parterna har ingått. Konsumenten ska reklamera fel till näringsidkaren inom skälig tid efter att felet märkts eller borde ha märkts. En reklamation inom två månader anses alltid ha skett i rätt tid.'
@@ -6478,6 +6499,7 @@ function buildEbReportDraft(input: {
   const existingByKey = new Map(storedDraft.sections.map((section) => [section.key, section]))
   const noteCount = round.notes.length
   const checkpointCount = round.checkpoints.length
+  const section59 = isEbSection59Inspection(round.inspection.variant)
   const sectionApplicable = (sectionKey: string) =>
     isEbReportSectionApplicable({
       sectionKey,
@@ -6508,6 +6530,17 @@ function buildEbReportDraft(input: {
   const testingDocumentationText = ebStandardText('EB_REPORT_TESTING_DOCUMENTATION')
   const hasReviewedDocuments = inspectionDocuments.some((document) => document.status === 'present')
   const hasDocumentRemarks = inspectionDocuments.some((document) => document.status !== 'na')
+  const testingDocumentationRelevant = sectionApplicable('testing_documentation') &&
+    (!section59 || hasReviewedDocuments)
+  const hasContractDocumentInput = Boolean(
+    normalizeText(round.project.standardAgreement) ||
+    round.project.contractDate ||
+    includedAgreementItems.length > 0 ||
+    includedAgreementAttachments ||
+    normalizeText(round.project.agreementNote)
+  )
+  const contractDocumentsRelevant = sectionApplicable('contract_documents') &&
+    (!section59 || hasContractDocumentInput)
   const photoAppendixNoteIds = new Set(
     shouldUseEbTemplateCheckpoints(round.project)
       ? round.checkpoints.map((checkpoint) => checkpoint.noteId).filter((noteId): noteId is string => Boolean(noteId))
@@ -6631,8 +6664,8 @@ function buildEbReportDraft(input: {
       title: 'Tidigare besiktningar och provningar',
       sbrPoint: '9',
       source: 'manual',
-      status: hasPreviousInspectionRows ? 'complete' : 'not_applicable',
-      isRelevant: hasPreviousInspectionRows,
+      status: hasPreviousInspectionRows ? 'complete' : section59 ? 'missing' : 'not_applicable',
+      isRelevant: section59 || hasPreviousInspectionRows,
       text: ebPreviousInspectionsReportText(round),
       updatedAt: null,
     },
@@ -6641,12 +6674,12 @@ function buildEbReportDraft(input: {
       title: 'Provning, dokumentation',
       sbrPoint: '9',
       source: 'manual',
-      status: !sectionApplicable('testing_documentation')
+      status: !testingDocumentationRelevant
         ? 'not_applicable'
         : hasReviewedDocuments || hasDocumentRemarks
           ? 'complete'
           : 'draft',
-      isRelevant: sectionApplicable('testing_documentation'),
+      isRelevant: testingDocumentationRelevant,
       text: testingDocumentationText,
       updatedAt: null,
     },
@@ -6656,13 +6689,15 @@ function buildEbReportDraft(input: {
       sbrPoint: '10',
       source: 'project',
       status:
-        round.project.contractDate ||
-        includedAgreementItems.length > 0 ||
-        includedAgreementAttachments ||
-        normalizeText(round.project.agreementNote)
-        ? 'complete'
-        : 'draft',
-      isRelevant: sectionApplicable('contract_documents'),
+        section59 && !contractDocumentsRelevant
+          ? 'not_applicable'
+          : round.project.contractDate ||
+              includedAgreementItems.length > 0 ||
+              includedAgreementAttachments ||
+              normalizeText(round.project.agreementNote)
+            ? 'complete'
+            : 'draft',
+      isRelevant: contractDocumentsRelevant,
       text: contractDocuments,
       updatedAt: null,
     },
@@ -6684,8 +6719,8 @@ function buildEbReportDraft(input: {
       title: 'Delar besiktigade endast genom handling',
       sbrPoint: '12',
       source: 'manual',
-      status: 'complete',
-      isRelevant: true,
+      status: section59 ? 'not_applicable' : 'complete',
+      isRelevant: !section59,
       text: ebStandardText('EB_REPORT_DOCUMENTATION_ONLY'),
       updatedAt: null,
     },

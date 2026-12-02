@@ -12,6 +12,7 @@ const VARIANT_NAMES: Record<string, string> = {
   FB: 'förbesiktning',
   EB: 'efterbesiktning',
   GB: 'garantibesiktning',
+  P59: 'tvåårsbesiktning (§ 59)',
   KSB: 'kompletterande slutbesiktning',
   SAB: 'särskild besiktning',
 }

@@ -35,6 +35,7 @@ const VARIANTS: Array<{ value: EbInspectionVariant; label: string }> = [
   { value: 'FB', label: 'Förbesiktning' },
   { value: 'EB', label: 'Efterbesiktning' },
   { value: 'GB', label: 'Garantibesiktning' },
+  { value: 'P59', label: 'Tvåårsbesiktning (§ 59)' },
   { value: 'KSB', label: 'Kompletterande slutbesiktning' },
   { value: 'SAB', label: 'Särskild besiktning' },
 ]
@@ -75,6 +76,9 @@ export default function EbNewInspectionDialog({ open, projects, initialProjectId
   const dedicatedReuse = Boolean(initialSourceInspectionId)
   const showProjectSelection = allowProjectSelection && !dedicatedReuse
   const selectedProject = savedProject ?? projects.find(project => project.id === projectId) ?? null
+  const usesDrainageTemplate = (mode === 'new' && !savedProject
+    ? projectForm.projectTemplateKey
+    : selectedProject?.projectTemplateKey) === 'drainage_foundation'
   const previousInspections = mode === 'existing' ? selectedProject?.inspections ?? [] : []
   const selectedSource = previousInspections.find(previous => previous.inspectionId === inspection.parentInspectionId) ?? null
   const canReuse = inspection.variant === 'SLB' && selectedSource !== null && canReusePreviousFinalInspection(selectedSource)
@@ -176,6 +180,10 @@ export default function EbNewInspectionDialog({ open, projects, initialProjectId
     if (submittingRef.current) return
     if (mode === 'existing' && !selectedProject) {
       setError('Välj entreprenad för besiktningen.')
+      return
+    }
+    if (inspection.variant === 'P59' && usesDrainageTemplate) {
+      setError('Tvåårsbesiktning (§ 59) använder den vanliga entreprenadmallen, inte dräneringskontrollistan.')
       return
     }
     if (reusePreviousInspection && !canReuse) {
@@ -291,20 +299,37 @@ export default function EbNewInspectionDialog({ open, projects, initialProjectId
                 <select value={inspection.variant} onChange={event => {
                   const variant = event.target.value as EbInspectionVariant
                   resetReuseOptions()
-                  setInspection(current => ({ ...current, variant, parentInspectionId: current.parentInspectionId || (selectedProject ? latestInspection(selectedProject)?.inspectionId : '') || '' }))
-                }} className={inputClassName}>{VARIANTS.map(variant => <option key={variant.value} value={variant.value}>{variant.label}</option>)}</select>
+                  setInspection(current => ({
+                    ...current,
+                    variant,
+                    parentInspectionId: variant === 'P59'
+                      ? [...previousInspections]
+                        .filter(previous => previous.variant === 'SLB' && previous.approvalStatus === 'approved' && previous.reportLockedAt)
+                        .sort((a, b) => b.sequenceNo - a.sequenceNo)[0]?.inspectionId ?? ''
+                      : current.parentInspectionId || (selectedProject ? latestInspection(selectedProject)?.inspectionId : '') || '',
+                  }))
+                }} className={inputClassName}>{VARIANTS.map(variant => <option key={variant.value} value={variant.value} disabled={variant.value === 'P59' && usesDrainageTemplate}>{variant.label}</option>)}</select>
               </label> : null}
               {!dedicatedReuse && previousInspections.length ? <label className="block min-w-0 text-sm font-medium text-slate-700">Tidigare besiktning
                 <select value={inspection.parentInspectionId} onChange={event => {
                   updateInspection('parentInspectionId', event.target.value)
                   resetReuseOptions()
                 }} className={inputClassName}>
+                  {inspection.variant === 'P59' ? <option value="">Ange tidigare besiktning eller datum i Granska</option> : null}
                   {[...previousInspections].sort((a, b) => b.sequenceNo - a.sequenceNo).map(previous => <option key={previous.inspectionId} value={previous.inspectionId}>{previous.variantLabel} {previous.sequenceNo}{previous.date ? ` · ${previous.date}` : ''}{previous.approvalStatus === 'not_approved' ? ' · Ej godkänd' : ''}</option>)}
                 </select>
               </label> : null}
               <label className="block min-w-0 text-sm font-medium text-slate-700">Datum<input type="date" value={inspection.inspectionDate} onChange={event => updateInspection('inspectionDate', event.target.value)} className={inputClassName} /></label>
               <label className="block min-w-0 text-sm font-medium text-slate-700">Tid<input type="time" value={inspection.inspectionTime} onChange={event => updateInspection('inspectionTime', event.target.value)} className={inputClassName} /></label>
             </div>
+            {usesDrainageTemplate ? (
+              <p className="mt-3 text-sm leading-6 text-slate-600">Tvåårsbesiktning (§ 59) använder den vanliga entreprenadmallen, inte dräneringskontrollistan.</p>
+            ) : null}
+            {inspection.variant === 'P59' ? (
+              <p className="mt-3 text-sm leading-6 text-slate-600">
+                För uppförande eller tillbyggnad av en- eller tvåbostadshus enligt 59 § konsumenttjänstlagen. Avser fel som har visat sig inom tvåårsperioden, inte en vanlig badrumsrenovering eller garantibesiktning enligt AB 04/ABT 06. Kontrollera datumet för godkänd slutbesiktning under Tidigare besiktningar i Granska. Om slutbesiktning saknas anges i stället när arbetena avslutades.
+              </p>
+            ) : null}
             {!dedicatedReuse && canReuse ? (
               <fieldset className="mt-4 min-w-0 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4">
                 <legend className="px-1 text-sm font-semibold text-emerald-950">Underlag från tidigare slutbesiktning</legend>
@@ -356,7 +381,7 @@ export default function EbNewInspectionDialog({ open, projects, initialProjectId
 
         <footer className="sticky bottom-0 flex flex-col-reverse gap-2 border-t border-slate-200 bg-white px-5 py-4 sm:flex-row sm:justify-end sm:px-6">
           <button type="button" onClick={handleClose} disabled={submitting} className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 disabled:opacity-40">Avbryt</button>
-          <button type="submit" disabled={submitting} className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60">{submitting ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}{submitting ? 'Skapar besiktning …' : 'Skapa besiktning'}</button>
+          <button type="submit" disabled={submitting || (inspection.variant === 'P59' && usesDrainageTemplate)} className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60">{submitting ? <Loader2 size={17} className="animate-spin" aria-hidden="true" /> : <Plus size={17} aria-hidden="true" />}{submitting ? 'Skapar besiktning …' : 'Skapa besiktning'}</button>
         </footer>
       </form>
     </dialog>

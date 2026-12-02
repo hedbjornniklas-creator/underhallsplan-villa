@@ -154,6 +154,7 @@ const REPORT_DOCUMENT_TITLES: Record<EbInspectionReport['inspection']['variant']
   FB: 'UTLÅTANDE ÖVER FÖRBESIKTNING',
   EB: 'UTLÅTANDE ÖVER EFTERBESIKTNING',
   GB: 'UTLÅTANDE ÖVER GARANTIBESIKTNING',
+  P59: 'UTLÅTANDE ÖVER § 59-BESIKTNING',
   KSB: 'UTLÅTANDE ÖVER KOMPLETTERANDE SLUTBESIKTNING',
   SAB: 'UTLÅTANDE ÖVER SÄRSKILD BESIKTNING',
 }
@@ -804,7 +805,10 @@ function usedReportMarkers(report: EbInspectionReport) {
     .sort((left, right) => left.sortOrder - right.sortOrder)
 }
 
-function markerExplanation(marker: EbInspectionReport['markers'][number]) {
+function markerExplanation(marker: EbInspectionReport['markers'][number], inspectionVariant?: string | null) {
+  if (inspectionVariant === 'P59' && marker.key === 'B') {
+    return 'Anger ett förhållande som beställaren påtalat men som besiktningsmannen inte bedömt som fel som entreprenören ansvarar för.'
+  }
   const explanations: Record<string, string> = {
     E: 'Anger att besiktningsmannen bedömer entreprenören ansvarig för felet.',
     B: 'Anger att besiktningsmannen inte bedömer entreprenören ansvarig för förhållandet. Avhjälpande kräver särskild överenskommelse eller beställning.',
@@ -1125,11 +1129,11 @@ function ReclamationNoticeReport({
         <EditableReportText text={section.text} />
         {warrantyEndDate && warrantyScope ? (
           <ul className="list-disc pl-7">
-            <li>{warrantyEndDate} för {warrantyScope}</li>
+            <li>{report.inspection.variant === 'P59' ? 'Särskild varugaranti: ' : null}{warrantyEndDate} för {warrantyScope}</li>
           </ul>
-        ) : (
+        ) : report.inspection.variant !== 'P59' ? (
           <p>Ingen särskild varugaranti har angetts.</p>
-        )}
+        ) : null}
       </div>
     </ReportSection>
   )
@@ -1251,7 +1255,7 @@ function DefectsConditionsReport({
                     {markers.map((marker) => (
                       <div key={marker.key} className="grid grid-cols-[22mm_1fr] gap-x-4">
                         <dt className="font-bold">{marker.key}</dt>
-                        <dd>{markerExplanation(marker)}</dd>
+                        <dd>{markerExplanation(marker, report.inspection.variant)}</dd>
                         {marker.key === 'N' && showDeduction ? (
                           <DeductionNotesList
                             report={report}
@@ -1279,7 +1283,7 @@ function DefectsConditionsReport({
                 {markers.map((marker) => (
                   <div key={marker.key} className="grid grid-cols-[22mm_1fr] gap-x-4">
                     <dt className="pl-[16mm] font-bold">{marker.key}</dt>
-                    <dd>{markerExplanation(marker)}</dd>
+                    <dd>{markerExplanation(marker, report.inspection.variant)}</dd>
                     {marker.key === 'N' && showDeduction ? (
                       <DeductionNotesList
                         report={report}

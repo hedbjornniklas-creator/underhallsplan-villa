@@ -1385,6 +1385,11 @@ function InspectionDetailsDialog({
                 role="tabpanel"
                 aria-labelledby="inspection-details-tab-previous"
               >
+                {inspection.variant === 'P59' ? (
+                  <p className="mb-3 text-sm leading-6 text-gray-600">
+                    Ange datumet för godkänd slutbesiktning enligt det tidigare utlåtandet. Om slutbesiktning saknas anges i stället arbetenas avslutande som en egen rad med datum.
+                  </p>
+                ) : null}
                 <PreviousInspectionsEditor
                   rows={form.previousInspections}
                   onChange={(rows) => updateField('previousInspections', rows)}

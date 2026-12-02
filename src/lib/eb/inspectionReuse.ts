@@ -24,7 +24,7 @@ export function parseEbInspectionReuseSource(value: unknown): EbInspectionReuseS
   const source = value as Record<string, unknown>
   if (typeof source.inspectionId !== 'string' || !source.inspectionId ||
       typeof source.noteId !== 'string' || !source.noteId ||
-      !['SLB', 'FB', 'EB', 'GB', 'KSB', 'SAB'].includes(String(source.variant)) ||
+      !['SLB', 'FB', 'EB', 'GB', 'P59', 'KSB', 'SAB'].includes(String(source.variant)) ||
       typeof source.sequenceNo !== 'number' || !Number.isInteger(source.sequenceNo) || source.sequenceNo < 1) return null
   return {
     inspectionId: source.inspectionId,

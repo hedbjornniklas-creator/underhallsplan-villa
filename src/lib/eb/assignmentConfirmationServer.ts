@@ -182,6 +182,9 @@ function defaultUnderlyingContract(project: EbProjectListItem, type: EbAssignmen
 
 function defaultScope(project: EbProjectListItem, inspection: EbInspectionSummary) {
   const object = project.contractName || project.title
+  if (inspection.variant === 'P59') {
+    return `Tvåårsbesiktning enligt 59 § konsumenttjänstlagen av ${object}. Uppdraget avser fel i småhusentreprenaden som har visat sig inom två år från godkänd slutbesiktning eller, om slutbesiktning inte har gjorts, från arbetenas avslutande. Omfattning och avgränsningar fastställs utifrån avtal och överenskommet underlag. Kontroll av tidigare noterade fel ingår inte som efterbesiktning om inte ett separat sådant uppdrag avtalas.`
+  }
   return `${inspection.variantLabel} av ${object}. Besiktningen omfattar de entreprenaddelar som framgår av kontraktshandlingarna och överenskommet underlag.`
 }
 
