@@ -16,6 +16,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import Protected from '@/components/Protected'
+import TuHelp from '@/components/tu/TuHelp'
 import TuAssignmentScheduleEditor from '@/components/tu/TuAssignmentScheduleEditor'
 import type { AssignmentDetails } from '@/lib/assignments/server'
 import type { TuReportTemplateOption } from '@/lib/tu/server'
@@ -157,6 +158,7 @@ export default function TuAssignmentDetailPage() {
                   </p>
                 ) : null}
               </div>
+              <TuHelp context="assignment" />
               {assignment ? (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-semibold text-violet-900">

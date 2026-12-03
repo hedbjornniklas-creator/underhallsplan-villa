@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import GettingStarted from '@/components/besiktapp/GettingStarted'
+import TuHelp from './TuHelp'
 import AssignmentCustomerSelector, {
   type AssignmentCustomerBinding,
 } from '@/components/customers/AssignmentCustomerSelector'
@@ -758,16 +758,19 @@ export default function TuDashboardClient({
     <Protected>
       <main className="obo-home min-h-screen">
         <div className="obo-home-inner mx-auto w-full p-4 md:p-6">
-          <GettingStarted module="tu" onStart={() => openCreationDialog('scratch')} heading={<>
-            <Link href="/dashboard-v1" aria-label="Tillbaka" title="Tillbaka"
-              className="inline-flex items-center justify-center rounded border border-gray-300 bg-white text-gray-700">
-              <ArrowLeft size={20} aria-hidden />
-            </Link>
-            <div className="min-w-0 flex-1">
-              <h1>Tekniska utredningar</h1>
-              <p className="mt-1 text-sm text-gray-600">{organizationName || 'Vald arbetsorganisation'}</p>
-            </div>
-          </>} />
+          <section className="obo-home-guide">
+            <header className="obo-home-heading flex items-center gap-3">
+              <Link href="/dashboard-v1" aria-label="Tillbaka" title="Tillbaka"
+                className="inline-flex items-center justify-center rounded border border-gray-300 bg-white text-gray-700">
+                <ArrowLeft size={20} aria-hidden />
+              </Link>
+              <div className="min-w-0 flex-1">
+                <h1>Tekniska utredningar</h1>
+                <p className="mt-1 text-sm text-gray-600">{organizationName || 'Vald arbetsorganisation'}</p>
+              </div>
+              <TuHelp context="overview" />
+            </header>
+          </section>
 
           <section className="obh" aria-label="TU-åtgärder">
             <div className="obh-actions">
@@ -979,10 +982,11 @@ function DialogShell({
         className="fixed inset-0 m-auto max-h-[92dvh] w-[calc(100%-1rem)] max-w-3xl overflow-auto rounded-lg border border-violet-100 bg-white p-4 shadow-2xl backdrop:bg-slate-950/55 sm:p-5"
       >
         <header className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
-          <div>
+          <div className="min-w-0 flex-1">
             <h2 id={titleId} className="text-lg font-semibold text-slate-950">{title}</h2>
             <p className="mt-1 text-sm text-slate-600">{subtitle}</p>
           </div>
+          <TuHelp context="assignment" />
           <button
             type="button"
             onClick={onClose}

@@ -1,5 +1,6 @@
 'use client'
 
+import TuHelp from './TuHelp'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
@@ -2462,13 +2463,16 @@ export default function TuInvestigationEditorClient({
     <main className="min-h-screen bg-violet-50/40" inert={previewOpening} aria-busy={previewOpening}>
       <div className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-5 md:px-6">
         <header className="space-y-4 border-b border-violet-100 pb-4">
-          <Link
-            href={organizationUrl('/tu', investigation.orgId)}
-            className="inline-flex items-center gap-2 text-sm font-medium text-violet-800 hover:text-violet-950"
-          >
-            <ArrowLeft size={16} aria-hidden />
-            Till TU-översikten
-          </Link>
+          <div className="flex items-center justify-between gap-3">
+            <Link
+              href={organizationUrl('/tu', investigation.orgId)}
+              className="inline-flex items-center gap-2 text-sm font-medium text-violet-800 hover:text-violet-950"
+            >
+              <ArrowLeft size={16} aria-hidden />
+              Till TU-översikten
+            </Link>
+            <TuHelp context={aiWorkflowEnabled ? workspaceView : 'report'} />
+          </div>
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.18em] text-violet-700">TU-utlåtande</p>
