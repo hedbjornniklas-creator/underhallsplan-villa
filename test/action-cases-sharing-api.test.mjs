@@ -7,6 +7,7 @@ import * as sharing from '../src/lib/action-cases/customerSharing.ts'
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const ctx={orgId:id(1),userId:id(2)},caseId=id(3)
 function load(path,deps) {
+  deps = { './sharePointPilotConfig': { sharePointPilotAvailable: () => false }, ...deps }
   const m={exports:{}};new Function('require','module','exports',ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(name=>{assert.ok(name in deps,name);return deps[name]},m,m.exports);return m.exports
 }
 function harness() {

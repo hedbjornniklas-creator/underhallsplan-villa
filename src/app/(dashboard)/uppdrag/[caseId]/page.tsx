@@ -45,11 +45,12 @@ export default async function ProjectPage({ params, searchParams }: {
     getProjectSwitchOptions(ctx).then(projects => ({ projects, error: null }))
       .catch(() => ({ projects: [], error: 'Projektlistan kunde inte hämtas.' })),
   ])
+  const fileLibraryPilot = org.role === 'admin' && workspace.cases.some(item => item.id === caseId && item.fileLibraryPilot === true)
   return <UppdragScope><div className="gizmo-workspace">
     {peopleResult.unavailable && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Kontaktlistan kunde inte hämtas. Mottagare kan fortfarande anges manuellt.</p>}
     {company.unavailable && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Entreprenörens företagsuppgifter kunde inte hämtas. De kan fyllas i under Avtal.</p>}
     <ActionCaseProject key={caseId} caseId={caseId} initialWorkspace={workspace} initialOffer={offerResult.data} initialOfferError={offerResult.error} projectOptions={projectOptions.projects} projectOptionsError={projectOptions.error}
-      initialView={parseProjectView((await searchParams).view)} people={peopleResult.people} issuerName={company.data?.name ?? organization.data?.name ?? ''} replyEmail={profile.data?.email ?? ''}
+      initialView={parseProjectView((await searchParams).view, fileLibraryPilot)} fileLibraryPilot={fileLibraryPilot} people={peopleResult.people} issuerName={company.data?.name ?? organization.data?.name ?? ''} replyEmail={profile.data?.email ?? ''}
       contractorSource={{ companyName: company.data?.name ?? organization.data?.name ?? '',
         organizationNumber: company.data?.organizationNumber ?? '', street: company.data?.address ?? '',
         postalCode: company.data?.postalCode ?? '', city: company.data?.city ?? '',

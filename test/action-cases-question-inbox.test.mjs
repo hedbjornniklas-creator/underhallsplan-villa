@@ -133,9 +133,9 @@ test('canonical full-page question retains existing autosave, communication, pri
   assert.doesNotMatch(read('src/lib/action-cases/questionInboxServer.ts'), /\.insert\(|\.update\(|\.rpc\(|sendTask|storage\.from/)
 })
 
-test('actual project controller opens a canonical deep link and returns to the correct list without writing', () => {
+test('actual project controller handles question links and keeps the optional pilot out of ordinary files', () => {
   const original = globalThis.window
-  const run = fromTodo => {
+  const run = (fromTodo, fileLibraryPilot) => {
     const states = [], refs = [], effects = [], memos = []; let si, ri, ei, mi, tree, changed
     const same = (a, b) => a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i]))
     const react = {
@@ -148,6 +148,7 @@ test('actual project controller opens a canonical deep link and returns to the c
     const location = { get search() { return url.search }, get pathname() { return url.pathname }, get href() { return url.href }, set href(value) { url = new URL(value, url) } }
     globalThis.window = { location, history: { state: {}, replaceState(_state, _title, value) { url = new URL(value, url) } }, addEventListener() {}, removeEventListener() {} }
     const deps = { react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
+      'next/dynamic': { default: () => 'ProjectFileLibrary' },
       '@/components/ui/AppToastProvider': { useToast: () => ({}) },
       './ProjectSaveProtection': { useProjectSaveNavigation: () => null, useProjectSaveProtection() {} },
       '@/lib/action-cases/projectNavigation': navigation, '@/lib/action-cases/contractWork': { sharedWorkScopeKey: () => '' },
@@ -157,11 +158,16 @@ test('actual project controller opens a canonical deep link and returns to the c
     new Function('require', 'module', 'exports', compiled)(name => deps[name] || {}, module, module.exports)
     for (let n = 0; n < 10; n++) {
       si = ri = ei = mi = 0; changed = false
-      tree = module.exports.ProjectContent({ caseId, initialWorkspace: { cases: [{ id: caseId, title: 'Fictional', items: [], attachments: [], status: 'in_progress' }] }, initialOffer: null, initialView: 'questions', locate: {} })
+      tree = module.exports.ProjectContent({ caseId, initialWorkspace: { cases: [{ id: caseId, title: 'Fictional', items: [], attachments: [], status: 'in_progress' }] }, initialOffer: null, initialView: 'questions', fileLibraryPilot, locate: {} })
       for (const effect of effects) if (effect.pending) { effect.pending = false; effect.fn() }
       if (!changed) break
     }
     const nodes = tree => !tree || typeof tree !== 'object' ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)]
+    const tabs = nodes(tree).filter(n => n.props?.role === 'tab').map(n => n.props['data-project-tab'])
+    assert.ok(tabs.includes('files'))
+    assert.equal(tabs.includes('filePilot'), fileLibraryPilot)
+    if (fileLibraryPilot) assert.equal(tabs.indexOf('filePilot'), tabs.indexOf('files') + 1)
+    assert.ok(!nodes(tree).some(n => n.type === 'ProjectFileLibrary'))
     const editor = nodes(tree).find(n => n.type === 'ProjectQuestions').props
     assert.equal(editor.openRequest.id, questionId); assert.equal(editor.active, true); assert.equal(editor.returnToTodo, fromTodo)
     editor.onOpened(questionId); assert.equal(new URL(location.href).searchParams.get('question'), questionId)
@@ -170,5 +176,5 @@ test('actual project controller opens a canonical deep link and returns to the c
     assert.equal(new URL(location.href).searchParams.get('view'), fromTodo ? 'current' : 'questions')
     assert.equal(new URL(location.href).searchParams.has('question'), false)
   }
-  try { run(true); run(false) } finally { globalThis.window = original }
+  try { run(true, false); run(false, true) } finally { globalThis.window = original }
 })

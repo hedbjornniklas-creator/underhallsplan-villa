@@ -10,6 +10,9 @@ test('project views are allowlisted and URLs retain the project identity', () =>
   assert.equal(navigation.projectUrl('project-a'), '/uppdrag/project-a')
   assert.equal(navigation.projectUrl('project-a', 'payments'), '/uppdrag/project-a?view=payments')
   assert.equal(navigation.projectUrl('../other', 'files'), '/uppdrag/..%2Fother?view=files')
+  assert.equal(navigation.parseProjectView('filePilot'), 'overview')
+  assert.equal(navigation.parseProjectView('filePilot', true), 'filePilot')
+  assert.equal(navigation.projectUrl('project-a', 'filePilot'), '/uppdrag/project-a?view=filePilot')
 })
 
 test('questions follow the schedule in project navigation without changing deep links', () => {
@@ -43,7 +46,7 @@ function loadPage(path, deps) {
   return loaded.exports.default
 }
 const id = '00000000-0000-4000-8000-000000000001'
-function setup({ authorized = true, found = true, offerFails = false, companyFails = false, switcherFails = false, workspaceWait } = {}) {
+function setup({ authorized = true, found = true, offerFails = false, companyFails = false, switcherFails = false, workspaceWait, role = 'admin', fileLibraryPilot = false, view = 'payments' } = {}) {
   const calls = []
   const page = loadPage('../src/app/(dashboard)/uppdrag/[caseId]/page.tsx', {
     'next/navigation': { notFound: () => { throw new Error('NOT_FOUND') }, redirect: (path) => { throw new Error('REDIRECT:' + path) } },
@@ -51,9 +54,9 @@ function setup({ authorized = true, found = true, offerFails = false, companyFai
     '@/components/tasks/UppdragScope': () => {},
     '@/lib/auth/returnPath': { authLoginUrl: (path) => `/login?redirect=${encodeURIComponent(path)}` },
     '@/lib/auth/serverRecovery': { currentAuthReturnPath: async (fallback) => fallback },
-    '@/lib/assignments/server': { requireOrgContext: async () => ({ orgId: 'org-a', userId: 'user-a', role: 'admin' }) },
+    '@/lib/assignments/server': { requireOrgContext: async () => ({ orgId: 'org-a', userId: 'user-a', role }) },
     '@/lib/access/server': { requireModuleAccess: async (scope) => { calls.push(['access', scope]); if (!authorized) throw new Error('DENIED') } },
-    '@/lib/action-cases/server': { getActionCaseWorkspace: async (ctx, caseId) => { calls.push(['workspace', ctx, caseId]); await workspaceWait; return { cases: found ? [{ id: caseId }] : [] } } },
+    '@/lib/action-cases/server': { getActionCaseWorkspace: async (ctx, caseId) => { calls.push(['workspace', ctx, caseId]); await workspaceWait; return { cases: found ? [{ id: caseId, fileLibraryPilot }] : [] } } },
     '@/lib/action-cases/customerOffersServer': { getCustomerOfferWorkspace: async (ctx, caseId) => { calls.push(['offer', ctx, caseId]); if (offerFails) throw new Error('unavailable'); return { revision: 1 } } },
     '@/lib/tasks/server': { getTaskPeople: async (ctx) => { calls.push(['people', ctx]); return [] } },
     '@/lib/action-cases/projectSwitcherServer': { getProjectSwitchOptions: async ctx => { calls.push(['switcher', ctx]); if (switcherFails) throw Error('unavailable'); return [{ id, title: 'Testprojekt', status: 'in_progress' }] } },
@@ -64,8 +67,19 @@ function setup({ authorized = true, found = true, offerFails = false, companyFai
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) }) }) },
     '@/lib/action-cases/projectNavigation': navigation,
   })
-  return { page, calls, run: () => page({ params: Promise.resolve({ caseId: id }), searchParams: Promise.resolve({ view: 'payments' }) }) }
+  return { page, calls, run: () => page({ params: Promise.resolve({ caseId: id }), searchParams: Promise.resolve({ view }) }) }
 }
+
+test('only an administrator in the bound pilot can open a direct pilot link', async () => {
+  for (const [fileLibraryPilot, role, allowed] of [[true, 'admin', true], [true, 'member', false], [false, 'admin', false]]) {
+    const result = await setup({ view: 'filePilot', fileLibraryPilot, role }).run()
+    const project = result.props.children.props.children[2]
+    assert.equal(project.props.fileLibraryPilot, allowed)
+    assert.equal(project.props.initialView, allowed ? 'filePilot' : 'overview')
+  }
+  const result = await setup({ view: 'files', fileLibraryPilot: true }).run()
+  assert.equal(result.props.children.props.children[2].props.initialView, 'files')
+})
 
 test('project page checks module access before loading organization-scoped data', async () => {
   const { run, calls } = setup()

@@ -1,13 +1,14 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import PendingLink from '@/components/ui/PendingLink'
 import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, MessageSquare, NotebookPen, Pencil, Save, Share2, WalletCards, Wrench, X } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import type { ActionCaseWorkspace, ActionCaseAttachmentView, ActionCaseStatus } from '@/lib/action-cases/contracts'
 import type { TaskPerson } from '@/lib/tasks/contracts'
 import type { CustomerOfferWorkspace } from '@/lib/action-cases/customerOffers'
-import { parseProjectView, projectUrl, type ProjectView } from '@/lib/action-cases/projectNavigation'
+import { parseProjectView, projectFilePilotView, projectUrl, type ProjectView } from '@/lib/action-cases/projectNavigation'
 import ActionCaseWorkspaceTools from './ActionCaseWorkspace'
 import CustomerOfferEditor, { type CustomerEditorView } from './CustomerOfferEditor'
 import ProjectScheduleEditor from './ProjectScheduleEditor'
@@ -39,16 +40,19 @@ const sections = [
   { key: 'files', label: 'Bilder och filer', icon: FolderOpen },
   { key: 'sharing', label: 'Delning', icon: Share2 },
 ] as const
+const filePilotTab = { key: projectFilePilotView, label: 'Projektfiler (pilot)', icon: FolderOpen } as const
+const ProjectFileLibrary = dynamic(() => import('./ProjectFileLibrary'))
 const offerViews: Partial<Record<ProjectView, CustomerEditorView>> = { offer: 'edit', contract: 'contract', choices: 'planning', payments: 'payments', review: 'document', offerReview: 'offerDocument' }
 const projectViews: Record<CustomerEditorView, ProjectView> = { edit: 'offer', contract: 'contract', planning: 'choices', payments: 'payments', customer: 'customer', document: 'review', offerDocument: 'offerReview' }
 const nameIconButton = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#D5DCDD] bg-white disabled:opacity-50'
 
-function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferError, initialView = 'overview', people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
+function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
   caseId: string
   initialWorkspace: ActionCaseWorkspace
   initialOffer: CustomerOfferWorkspace | null
   initialOfferError?: string | null
   initialView?: ProjectView
+  fileLibraryPilot?: boolean
   people?: TaskPerson[]
   issuerName: string
   replyEmail: string
@@ -76,6 +80,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const [customerSelectionPending, setCustomerSelectionPending] = useState(false), [customerSelectionDirty, setCustomerSelectionDirty] = useState(false)
   const [offerDirty, setOfferDirty] = useState(false)
   const [workBusy, setWorkBusy] = useState(false)
+  const [pilotFilesBusy, setPilotFilesBusy] = useState(false)
   const [workDirty, setWorkDirty] = useState(false)
   const [workOpenRequest, setWorkOpenRequest] = useState<{ itemId: string; token: string } | null>(null)
   const [scheduleDirty, setScheduleDirty] = useState(false)
@@ -138,7 +143,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
     setSharedSchedule([])
     setCustomerRefresh((value) => value + 1)
   }, [])
-  const [view, setView] = useState(initialView)
+  const [view, setView] = useState(() => parseProjectView(initialView, fileLibraryPilot))
   const displayedView = useRef(view)
   useEffect(() => { displayedView.current = view }, [view])
   const heading = useRef<HTMLHeadingElement>(null)
@@ -184,14 +189,14 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   useEffect(() => {
     const onBack = () => {
       if (window.location.pathname !== `/uppdrag/${caseId}`) return
-      const next = parseProjectView(new URLSearchParams(window.location.search).get('view'))
+      const next = parseProjectView(new URLSearchParams(window.location.search).get('view'), fileLibraryPilot)
       window.history.replaceState(window.history.state, '', projectUrl(caseId, displayedView.current))
       const change = () => { setView(next); window.history.replaceState(window.history.state, '', projectUrl(caseId, next)) }
       if (protectNavigation) void protectNavigation(change); else change()
     }
     window.addEventListener('popstate', onBack)
     return () => window.removeEventListener('popstate', onBack)
-  }, [caseId, protectNavigation])
+  }, [caseId, fileLibraryPilot, protectNavigation])
   useEffect(() => {
     if (previousView.current === view) return
     previousView.current = view
@@ -222,7 +227,8 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   }
   const contract = accepted ?? published ?? paper
   const currentSection = view === 'review' ? 'contract' : view === 'offerReview' ? 'offer' : view
-  const sectionLabel = view === 'customer' ? 'Visa som beställare' : view === 'review' ? 'Granska avtal' : view === 'offerReview' ? 'Granska offert' : sections.find((item) => item.key === view)?.label
+  const visibleSections = fileLibraryPilot ? [...sections.slice(0, -1), filePilotTab, sections[sections.length - 1]] : sections
+  const sectionLabel = view === 'customer' ? 'Visa som beställare' : view === 'review' ? 'Granska avtal' : view === 'offerReview' ? 'Granska offert' : visibleSections.find((item) => item.key === view)?.label
   const open = (next: ProjectView, label: string) => <button className="gizmo-text-button" onClick={() => navigate(next)}>{label}<ArrowRight size={17} /></button>
   function openQuestion(id: string | null) {
     setQuestionOpenRequest(current => ({ id, token: (current?.token ?? 0) + 1 }))
@@ -257,19 +263,19 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
         if (event.altKey || event.ctrlKey || event.metaKey) return
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
-        const index = sections.findIndex((section) => section.key === currentSection)
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? sections.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + sections.length) % sections.length
-        keyboardTabChange.current = sections[next].key !== currentSection
-        navigate(sections[next].key)
-        event.currentTarget.querySelector<HTMLElement>(`[data-project-tab="${sections[next].key}"]`)?.focus()
+        const index = visibleSections.findIndex((section) => section.key === currentSection)
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? visibleSections.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + visibleSections.length) % visibleSections.length
+        keyboardTabChange.current = visibleSections[next].key !== currentSection
+        navigate(visibleSections[next].key)
+        event.currentTarget.querySelector<HTMLElement>(`[data-project-tab="${visibleSections[next].key}"]`)?.focus()
       }}>
-        {sections.map(({ key, label, icon: Icon }) => <a className="gizmo-register-tab" role="tab" data-project-tab={key} key={key} href={projectUrl(caseId, key)} aria-selected={currentSection === key} tabIndex={currentSection === key ? 0 : -1}
+        {visibleSections.map(({ key, label, icon: Icon }) => <a className="gizmo-register-tab" role="tab" data-project-tab={key} key={key} href={projectUrl(caseId, key)} aria-selected={currentSection === key} tabIndex={currentSection === key ? 0 : -1}
           id={`project-tab-${key}`} aria-controls={`project-content-${caseId}`} aria-current={currentSection === key ? 'page' : undefined}
           onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key) } }}><Icon size={18} /><span>{label}</span></a>)}
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
         <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
-          completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
+          completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
           questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} sharingDirty={sharingDirty} onManagerChanged={managerChanged} onNavigate={navigate} onQuestion={openQuestion}
           senderControls={offer && <><ProjectCustomerPresentation key={`customer:${senderReset}`} caseId={caseId} workspace={offer} active={view === 'overview'} locked={senderLocked}
             blocked={sharedSettingBlocked || senderPending || Boolean(published)} onPending={setCustomerSelectionPending} onDirty={setCustomerSelectionDirty} onApplied={applyProjectSender} onReload={reloadProjectSender} />
@@ -286,6 +292,10 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
         <ActionCaseWorkspaceTools initialWorkspace={initialWorkspace} initialError={null} caseId={caseId} people={people}
           customerRefresh={customerRefresh} openWorkRequest={workOpenRequest}
           section={view === 'work' || view === 'files' ? view : 'hidden'} onWorkspaceChange={setWorkspace} onBusyChange={setWorkBusy} onDirtyChange={setWorkDirty} />
+        {fileLibraryPilot && view === projectFilePilotView && <section aria-label={filePilotTab.label}>
+          <div className="gizmo-section-heading"><h2>{filePilotTab.label}</h2></div>
+          <ProjectFileLibrary key={caseId} caseId={caseId} onBusyChange={setPilotFilesBusy} />
+        </section>}
         <div hidden={!offerViews[view] || view === 'offer' || view === 'offerReview'}>
           {initialOffer ? <CustomerOfferEditor key={`contract:${senderReset}`} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
             embedded draftTarget="contract" linkedRevision={Math.max(0, ...project.items.map(item => item.contractWork?.revision ?? 0))} offerItems={estimate?.draft.items ?? []} active={Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview'} view={view !== 'offer' && view !== 'offerReview' ? offerViews[view] ?? 'contract' : 'contract'} onViewChange={navigateOffer} onWorkspaceChange={receiveContract} onCustomerChanged={customerChanged} onDirtyChange={setOfferDirty} sharedSchedule={sharedSchedule} sourcePending={workDirty || workBusy || scheduleDirty} />

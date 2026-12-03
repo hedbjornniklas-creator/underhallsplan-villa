@@ -1,10 +1,12 @@
 import type { ActionCaseView } from './contracts'
 
 export const projectViews = ['overview', 'work', 'offer', 'contract', 'choices', 'payments', 'schedule', 'questions', 'diary', 'files', 'sharing', 'customer', 'review', 'offerReview'] as const
-export type ProjectView = typeof projectViews[number]
+export const projectFilePilotView = 'filePilot'
+export type ProjectView = typeof projectViews[number] | typeof projectFilePilotView
 
-export function parseProjectView(value: string | null | undefined): ProjectView {
-  return projectViews.includes(value as ProjectView) ? value as ProjectView : 'overview'
+export function parseProjectView(value: string | null | undefined, fileLibraryPilot = false): ProjectView {
+  if (value === projectFilePilotView) return fileLibraryPilot ? value : 'overview'
+  return projectViews.includes(value as typeof projectViews[number]) ? value as ProjectView : 'overview'
 }
 
 export function projectUrl(caseId: string, view: ProjectView = 'overview') {

@@ -185,6 +185,7 @@ export type ActionCaseAttachmentView = {
 }
 
 export type ActionCaseView = {
+  fileLibraryPilot?: boolean
   quotePackages?: import('./quotePackages').QuotePackageView[]
   id: string
   title: string

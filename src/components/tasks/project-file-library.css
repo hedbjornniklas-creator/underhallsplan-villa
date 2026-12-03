@@ -1,0 +1,57 @@
+.gizmo-file-library { color: var(--uppdrag-ink); min-width: 0; }
+.gfl-toolbar, .gfl-tools, .gfl-actions, .gfl-footer, .gfl-status, .gfl-breadcrumbs, .gfl-breadcrumbs > span { display: flex; align-items: center; gap: 8px; }
+.gfl-toolbar { flex-wrap: wrap; justify-content: space-between; padding: 12px 0; }
+.gfl-search { display: flex; align-items: center; gap: 8px; min-width: 170px; flex: 1; max-width: 340px; border: 1px solid var(--uppdrag-control); border-radius: 4px; padding: 0 10px; }
+.gfl-search input { width: 100%; min-width: 0; min-height: 36px !important; border: 0; background: transparent; outline-offset: 3px; }
+.gizmo-file-library button, .gfl-dialog button, .gfl-footer a, .gfl-actions a { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; border: 1px solid var(--uppdrag-line); border-radius: 4px; background: transparent; padding: 5px 9px; font-size: 13px; }
+.gizmo-file-library button:disabled, .gfl-dialog button:disabled { opacity: .45; cursor: default; }
+.gizmo-file-library button:not(:disabled):hover, .gfl-dialog button:not(:disabled):hover, .gfl-footer a:hover, .gfl-actions a:hover { background: var(--uppdrag-row-hover); }
+.gizmo-file-library .gfl-primary, .gfl-dialog .gfl-primary { background: var(--uppdrag-ink); color: white; border-color: var(--uppdrag-ink); }
+.gizmo-file-library .gfl-primary:not(:disabled):hover, .gfl-dialog .gfl-primary:not(:disabled):hover { background: var(--uppdrag-hover); }
+.gfl-breadcrumbs { flex-wrap: wrap; gap: 3px; padding: 6px 0; }
+.gfl-breadcrumbs button { border-color: transparent; min-height: 30px; text-align: left; overflow-wrap: anywhere; }
+.gfl-breadcrumbs [aria-current] { font-weight: 600; }
+.gfl-status { font-size: 12px; color: var(--uppdrag-muted); min-height: 30px; overflow-wrap: anywhere; }
+.gfl-error { color: var(--uppdrag-error); background: var(--uppdrag-error-bg); padding: 9px 12px; font-size: 13px; overflow-wrap: anywhere; }
+.gfl-drop { border-top: 1px solid var(--uppdrag-line); border-bottom: 1px solid var(--uppdrag-line); }
+.gfl-drop table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+.gfl-drop th { text-align: left; font-weight: 600; background: var(--uppdrag-table-head); padding: 8px; }
+.gfl-drop td { padding: 3px 8px; border-top: 1px solid var(--uppdrag-line); vertical-align: middle; }
+.gfl-drop tr:hover td { background: var(--uppdrag-row-hover); }
+.gfl-drop th:first-child { width: auto; }
+.gfl-drop th:last-child { width: 156px; }
+.gfl-drop .gfl-modified { width: 105px; white-space: nowrap; }
+.gfl-drop .gfl-size { width: 85px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.gfl-drop .gfl-entry { padding: 0; width: 100%; min-width: 0; min-height: 34px; justify-content: flex-start; border: 0; text-align: left; background: transparent; }
+.gfl-entry > svg { flex-shrink: 0; color: var(--uppdrag-muted); }
+.gfl-entry > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gfl-entry .gfl-folder-icon { color: var(--uppdrag-link); }
+.gfl-thumbnail { width: 30px; height: 30px; position: relative; flex-shrink: 0; }
+.gfl-actions { justify-content: flex-end; gap: 2px; }
+.gfl-actions button, .gfl-actions a { width: 32px; height: 32px; padding: 0; border-color: transparent; }
+.gfl-empty { padding: 32px 12px; text-align: center; color: var(--uppdrag-muted); }
+.gfl-footer { justify-content: space-between; padding: 9px 0; gap: 12px; font-size: 12px; }
+.gfl-footer a { border: 0; color: var(--uppdrag-link); }
+.gfl-dialog { width: min(460px, calc(100% - 24px)); max-height: calc(100dvh - 40px); overflow-y: auto; padding: 20px; border: 1px solid var(--uppdrag-line); border-radius: 6px; color: var(--uppdrag-ink); background: white; }
+.gfl-dialog::backdrop { background: rgb(0 0 0 / .45); }
+.gfl-dialog header, .gfl-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.gfl-dialog h3 { font-size: 17px; font-weight: 600; }
+.gfl-dialog header { margin-bottom: 16px; }
+.gfl-dialog footer { justify-content: flex-end; margin-top: 20px; }
+.gfl-dialog label { display: grid; gap: 6px; font-size: 13px; }
+.gfl-dialog input { width: 100%; min-height: 40px; border: 1px solid var(--uppdrag-control); border-radius: 4px; padding: 7px 10px; }
+.gfl-dialog-file { overflow-wrap: anywhere; }
+.gfl-destinations { display: grid; gap: 3px; }
+.gfl-destinations button { justify-content: flex-start; overflow-wrap: anywhere; text-align: left; }
+.gfl-destinations button > svg { flex-shrink: 0; }
+.gfl-hint { color: var(--uppdrag-muted); font-size: 13px; margin-top: 10px; }
+@media (max-width: 650px) {
+  .gfl-search { max-width: none; flex-basis: 100%; }
+  .gfl-tools { justify-content: flex-end; width: 100%; }
+  .gfl-drop .gfl-modified, .gfl-drop .gfl-size { display: none; }
+  .gfl-drop th:last-child { width: 144px; }
+  .gfl-drop th, .gfl-drop td { padding-left: 4px; padding-right: 4px; }
+  .gizmo-file-library .gfl-actions button, .gizmo-file-library .gfl-actions a { width: 34px; min-height: 44px; height: 44px; }
+  .gizmo-file-library .gfl-entry { min-height: 44px; }
+  .gfl-footer { flex-wrap: wrap; }
+}

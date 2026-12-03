@@ -20,6 +20,7 @@ import { readCustomerVisibility, requireCustomerSection } from './customerSharin
 import { contractWorkError, getContractWorkLinks } from './contractWorkServer'
 import { calculationData, sameCalculationVersion, type CalculationEdit, type CalculationSaveResult } from './calculationSave'
 import { offerId } from './customerOffers'
+import { sharePointPilotAvailable } from './sharePointPilotConfig'
 
 type Context = { orgId: string; userId: string }
 
@@ -293,6 +294,7 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
   }
 
   const views: ActionCaseView[] = (cases ?? []).map((row) => ({
+    ...(row.title === 'TEST - Gizmo projektfiler' && sharePointPilotAvailable(context.orgId, row.id, context.userId) ? { fileLibraryPilot: true } : {}),
     id: row.id,
     title: row.title,
     customerName: row.customer_name,
