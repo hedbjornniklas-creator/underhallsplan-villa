@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { contractWorkPriceInput } from '../src/lib/action-cases/contractWork.ts'
 import { offerId } from '../src/lib/action-cases/customerOffers.ts'
+import { workReadinessCommand } from '../src/lib/action-cases/workReadiness.ts'
 
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`
 function load(path,deps){
@@ -43,7 +44,7 @@ test('preflight prevents AI and mail side effects for direct, line-derived and g
   assert.equal(h.calls.length,before)
 })
 test('HTTP rejects locked mutations before running AI, writing or emailing, and price revisions map to conflicts',async()=>{
-  const calls=[], deps=Object.fromEntries(['server','costingAiAlerts','quotesServer','quoteRequestsServer','workPartsServer','quotePackagesServer','rfqDeliveryServer','scopeDraft','costCompletionServer','projectCustomerPricingServer'].map(n=>[`@/lib/action-cases/${n}`,{}]))
+  const calls=[], deps=Object.fromEntries(['server','costingAiAlerts','quotesServer','quoteRequestsServer','workPartsServer','quotePackagesServer','rfqDeliveryServer','scopeDraft','costCompletionServer','projectCustomerPricingServer','workReadiness'].map(n=>[`@/lib/action-cases/${n}`,{}]))
   const api=load('src/app/api/action-cases/route.ts',{...deps,'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},'@/lib/access/server':{requireModuleAccess:async()=>{}},'@/lib/assignments/server':{requireOrgContext:async()=>ctx},
     '@/lib/action-cases/costingAiServer':{generateActionCaseCosts:async()=>calls.push('ai')},
     '@/lib/action-cases/contractWorkServer':{assertContractWorkMutation:async(_,action)=>{if(action!=='update_contract_work_price')throw Error('ACTION_CASE_CONTRACT_LOCKED')},writeContractWorkPrice:async()=>{throw Error('CUSTOMER_OFFER_STALE')}}})
@@ -53,4 +54,34 @@ test('HTTP rejects locked mutations before running AI, writing or emailing, and 
     assert.match((await response.json()).error,/låst|ändrats/)
   }
   assert.deepEqual(calls,[])
+})
+
+test('cost type HTTP write keeps the lock guard and returns a small receipt without reading the full workspace', async () => {
+  const calls = []
+  const receipt = { caseId: id(3), item: { id: id(4), materialPriceReady: true }, caseStatus: 'quote_ready' }
+  let locked = true
+  const api = load('src/app/api/action-cases/route.ts', new Proxy({
+    'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    '@/lib/access/server': { requireModuleAccess: async () => {} },
+    '@/lib/assignments/server': { requireOrgContext: async () => ctx },
+    '@/lib/action-cases/workReadiness': { workReadinessCommand },
+    '@/lib/action-cases/contractWorkServer': { assertContractWorkMutation: async (_, action, payload) => {
+      assert.equal(action, 'update_item'); assert.equal(payload.caseId, id(3)); calls.push('guard')
+      if (locked) throw Error('ACTION_CASE_CONTRACT_LOCKED')
+    } },
+    '@/lib/action-cases/server': {
+      async updateActionCaseItem(_, command, expectedCaseId) { calls.push('update'); assert.equal(expectedCaseId, id(3)); assert.equal(command.materialPriceReady, true); assert.equal('price' in command, false); return receipt },
+      async getActionCaseWorkspace() { calls.push('workspace'); throw Error('Unexpected full workspace read') },
+    },
+  }, { has: () => true, get: (target, key) => target[key] ?? {} }))
+  const send = origin => api.POST(new Request('https://example.test/api/action-cases', { method: 'POST', headers: { origin }, body: JSON.stringify({ action: 'save_item_readiness', payload: {
+    caseId: id(3), itemId: id(4), field: 'materialPriceReady', value: true, expectedUpdatedAt: '2026-12-04T10:00:00Z', price: 999,
+  } }) }))
+  assert.equal((await send('https://elsewhere.test')).status, 403)
+  assert.equal((await send('https://example.test')).status, 409)
+  locked = false
+  const response = await send('https://example.test')
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), receipt)
+  assert.deepEqual(calls, ['guard', 'guard', 'update'])
 })

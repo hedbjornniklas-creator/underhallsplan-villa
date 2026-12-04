@@ -142,10 +142,14 @@ try {
     assert.equal(await page.$eval('[aria-label="Redigera Montering"]', node => node.disabled), true)
     assert.equal(await page.$eval('.gizmo-cost-row-quotes > button', node => node.disabled), true)
     await button('Avbryt').click()
-    await page.locator('[aria-label="Ta bort rad: Montering"]').click()
+    const trash = '[aria-label="Ta bort rad: Montering"]'
+    await page.$eval(trash, node => node.scrollIntoView({ block: 'center' }))
+    const before = await page.$eval(trash, node => ({ left: node.getBoundingClientRect().left, top: node.getBoundingClientRect().top }))
+    await page.locator(trash).click()
     assert.equal(item.costLines.length, 2)
-    const adjacent = await page.$eval('.gizmo-cost-row-confirm', node => node.previousElementSibling.classList.contains('gizmo-cost-row-delete') && node.getBoundingClientRect().left >= node.previousElementSibling.getBoundingClientRect().right)
+    const adjacent = await page.$eval('.gizmo-cost-row-confirm', node => node.previousElementSibling.classList.contains('gizmo-cost-row-delete') && node.getBoundingClientRect().right <= node.previousElementSibling.getBoundingClientRect().left)
     assert.equal(adjacent, true)
+    assert.deepEqual(await page.$eval(trash, node => ({ left: node.getBoundingClientRect().left, top: node.getBoundingClientRect().top })), before)
     await page.locator('#action-item-title').click()
     assert.equal(await page.$('.gizmo-cost-row-confirm'), null); assert.equal(item.costLines.length, 2)
     await page.locator('[aria-label="Ta bort rad: Montering"]').click(); await page.keyboard.press('Escape')
@@ -154,6 +158,17 @@ try {
     await page.waitForFunction(() => JSON.parse(document.querySelector('[data-testid="saved-item"]').textContent).costLines.length === 1)
     assert.equal(item.scope, 'Oförändrad omfattning'); assert.equal(item.costLines[0].unitCost, 0); assert.equal(mutations, 0)
     await noOverflow(); console.log(`Passed calculation row at ${width}px`)
+  }
+  for (const width of [344, 1365, 390]) {
+    reset()
+    item.costLines[0] = { ...item.costLines[0], description: 'En avsiktligt lång kalkylrad för att prova att listan inte växer när beskrivningen är lång', quantity: null, unitCost: null }
+    item.costLines[1].reservePercent = 5
+    await page.setViewport({ width, height: 980 }); await page.goto(url, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.gizmo-cost-summary')
+    const heights = await page.$$eval('.gizmo-cost-summary', rows => rows.map(row => row.getBoundingClientRect().height))
+    assert.equal(heights.length, 2)
+    assert.ok(Math.max(...heights) - Math.min(...heights) < 1, `Different row heights at ${width}px: ${heights}`)
+    await noOverflow()
   }
   reset()
   item.costLines[0] = { ...item.costLines[0], pricingMethod: 'quotes', category: 'subcontractor', unit: 'uppdrag', quantity: 1, unitCost: 3000, selectedQuoteId: id(5), quotes: [{ id: id(5), supplierName: 'Testleverantör', amount: 3000, checked: true, coveredLineIds: [], deliveryStatus: 'draft', scopeSnapshot: item.scope, descriptionSnapshot: 'Montering' }] }

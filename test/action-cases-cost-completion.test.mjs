@@ -33,7 +33,7 @@ test('server uses only the dedicated completion RPC, with session organization a
 test('completion API requires Uppdrag access and returns conflicts without replaying prices', async () => {
   for (const failure of [null, 'UNAUTHORIZED', 'MODULE_ACCESS_REQUIRED', 'ACTION_CASE_ITEM_STALE', 'ACTION_CASES_SCHEMA_REQUIRED']) {
     const calls=[]
-    const unused = Object.fromEntries(['server','costingAiServer','costingAiAlerts','quotesServer','quoteRequestsServer','workPartsServer','quotePackagesServer','rfqDeliveryServer','scopeDraft'].map(name => [`@/lib/action-cases/${name}`,{}]))
+    const unused = Object.fromEntries(['server','costingAiServer','costingAiAlerts','quotesServer','quoteRequestsServer','workPartsServer','quotePackagesServer','rfqDeliveryServer','scopeDraft','workReadiness'].map(name => [`@/lib/action-cases/${name}`,{}]))
     const route = load('../src/app/api/action-cases/route.ts', { ...unused,
       'next/server': {NextResponse:{json:(data,init)=>Response.json(data,init)}},
       '@/lib/assignments/server': {requireOrgContext:async()=>{if(failure==='UNAUTHORIZED')throw Error(failure);return {orgId:id(1),userId:id(2)}}},

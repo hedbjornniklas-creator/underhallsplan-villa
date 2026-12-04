@@ -812,16 +812,16 @@ export async function deleteActionCaseItem(context: Context, payload: Record<str
   }
 }
 
-export async function updateActionCaseItem(context: Context, payload: Record<string, unknown>) {
+export async function updateActionCaseItem(context: Context, payload: Record<string, unknown>, expectedCaseId?: string) {
   const itemId = text(payload.itemId)
   if (!itemId) throw new Error('ACTION_CASE_ITEM_REQUIRED')
   const admin = createSupabaseAdminClient()
-  const { data: existing, error: readError } = await admin
+  const itemQuery = admin
     .from('action_case_items')
     .select('*')
     .eq('id', itemId)
     .eq('org_id', context.orgId)
-    .single()
+  const { data: existing, error: readError } = await (expectedCaseId ? itemQuery.eq('action_case_id', expectedCaseId) : itemQuery).single()
   if (readError || !existing) throw new Error('ACTION_CASE_ITEM_UPDATE_FAILED')
 
   const patch: Record<string, unknown> = { updated_by: context.userId }

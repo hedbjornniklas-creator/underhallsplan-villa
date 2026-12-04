@@ -20,6 +20,7 @@ import ActionCaseContractPrice from './ActionCaseContractPrice'
 import ActionCaseCustomerPricing from './ActionCaseCustomerPricing'
 import type { CustomerPricingEntry } from './useProjectCustomerPricingAutosave'
 import type { ProjectCustomerPricing } from '@/lib/action-cases/projectCustomerPricing'
+import type { WorkReadinessField } from '@/lib/action-cases/workReadiness'
 import { contractWorkFields } from '@/lib/action-cases/contractWork'
 import { overlayCalculation, type CalculationEdit } from '@/lib/action-cases/calculationSave'
 import type { useActionCalculationAutosave, CalculationEntry } from './useActionCalculationAutosave'
@@ -42,6 +43,7 @@ type Props = {
   busy: boolean
   onClose: () => void
   onSave: (payload: Record<string, unknown>) => Promise<boolean>
+  onReadinessChange?: (field: WorkReadinessField, value: boolean) => Promise<boolean>
   scopeSave?: ScopeSaveState
   scopeBlocked: boolean
   calculation?: ReturnType<typeof useActionCalculationAutosave>
@@ -145,7 +147,7 @@ function Proposal({ proposal, stale, busy, onApply }: {
   </section>
 }
 
-export default function ActionCaseItemSheet({ item, caseId, projectTitle, deliveryAddress, attachments = [], participants = [], initialCostLineId, initialTab, onRequest, onOpenRequest, busy, onClose, onSave, scopeSave, scopeBlocked, calculation, customerPricingEntry, onCustomerPricingChange, onCustomerPricingRetry, onCustomerPricingReload, onReloadCalculation, onScopeChange, onScopeFlush, onScopeRetry, onDirtyChange, onDelete, onCostAction }: Props) {
+export default function ActionCaseItemSheet({ item, caseId, projectTitle, deliveryAddress, attachments = [], participants = [], initialCostLineId, initialTab, onRequest, onOpenRequest, busy, onClose, onSave, onReadinessChange, scopeSave, scopeBlocked, calculation, customerPricingEntry, onCustomerPricingChange, onCustomerPricingRetry, onCustomerPricingReload, onReloadCalculation, onScopeChange, onScopeFlush, onScopeRetry, onDirtyChange, onDelete, onCostAction }: Props) {
   const dialog = useRef<HTMLDivElement>(null)
   const backdropPress = useRef(false)
   const tabId = useId()
@@ -164,6 +166,9 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   const [deleting, setDeleting] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
   const [pending, setPending] = useState(false)
+  const readinessInFlight = useRef(false)
+  const [readinessDraft, setReadinessDraft] = useState<{ field: WorkReadinessField; value: boolean } | null>(null)
+  const [readinessError, setReadinessError] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   useEffect(() => {
     if (confirmDelete) { deleteConfirmation.current?.scrollIntoView({ block: 'nearest' }); deleteConfirmation.current?.focus({ preventScroll: true }) }
@@ -239,6 +244,16 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
     if (busy || locked || inFlight.current) return false
     inFlight.current = true; setPending(true)
     try { return await work() } finally { inFlight.current = false; setPending(false) }
+  }
+  const changeReadiness = async (field: WorkReadinessField, value: boolean) => {
+    if (mutationBlocked || dirty || costDirty || readinessInFlight.current) return
+    readinessInFlight.current = true; setReadinessDraft({ field, value }); setReadinessError(false)
+    try {
+      const saved = onReadinessChange ? await onReadinessChange(field, value)
+        : await onSave({ [field]: value, ...(field === 'ownLaborReady' ? { requiresSubcontractor: false } : {}) })
+      setReadinessError(!saved)
+    } catch { setReadinessError(true) }
+    finally { readinessInFlight.current = false; setReadinessDraft(null) }
   }
   const close = async () => {
     if (working || navigating.current) return
@@ -359,7 +374,14 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
           {generating ? <p role="status" aria-live="polite" className="mt-3 flex items-center gap-2 text-sm text-violet-800"><Loader2 size={16} className="shrink-0 animate-spin" />AI bearbetar omfattningen. Befintliga kalkylrader är oförändrade.</p> : null}
           {item.costSuggestion && !generating && !locked ? <Proposal key={item.costSuggestion.id} proposal={item.costSuggestion} stale={stale || dirty} busy={working || costDirty} onApply={(lineIds) => run(() => onCostAction('apply_cost_suggestions', { suggestionId: item.costSuggestion!.id, lineIds }))} /> : null}
           {advanced === 'parts' && <div className="gizmo-cost-advanced"><ActionCaseWorkParts parts={parts} expectedUpdatedAt={item.updatedAt} busy={mutationBlocked || (!calculation && (dirty || Boolean(editing))) || quoteEditing || bulkEditing} calculation={calculation} itemId={item.id} filter={activePartFilter} onFilter={filterParts} onEditing={setPartEditing} onAction={(payload) => run(() => onCostAction('work_part', payload))} /></div>}
-          {advanced === 'categories' && <fieldset className="gizmo-cost-advanced gizmo-cost-readiness" disabled={mutationBlocked || dirty || costDirty}><legend>Kostnadsslag</legend>{groups.map((group) => item.costLines.some(line => (group.categories as readonly string[]).includes(line.category)) ? <span key={group.key}>{group.title}: finns i kalkylen</span> : <label key={group.key}><input type="checkbox" checked={item[group.ready]} onChange={(e) => void run(() => onSave(group.key === 'own_labor' ? { ownLaborReady: e.target.checked, requiresSubcontractor: false } : { [group.ready]: e.target.checked }))} />{group.title}: ej aktuellt</label>)}</fieldset>}
+          {advanced === 'categories' && <fieldset className="gizmo-cost-advanced gizmo-cost-readiness" disabled={mutationBlocked || dirty || costDirty || Boolean(readinessDraft)}>
+            <legend>Kostnadsslag</legend>
+            <div className="gizmo-cost-readiness-options">{groups.map((group) => item.costLines.some(line => (group.categories as readonly string[]).includes(line.category)) ? <span key={group.key}>{group.title}: finns i kalkylen</span> : <label key={group.key}>
+              <input type="checkbox" checked={readinessDraft?.field === group.ready ? readinessDraft.value : item[group.ready]} onChange={event => void changeReadiness(group.ready, event.target.checked)} />{group.title}: ej aktuellt
+            </label>)}</div>
+            {readinessDraft && <p role="status" className="gizmo-cost-readiness-status">Sparar kostnadsslag…</p>}
+            {readinessError && <p role="alert" className="gizmo-cost-readiness-status text-rose-700">Kunde inte spara kostnadsslaget. Försök igen.</p>}
+          </fieldset>}
           {selectMode && !locked && <ActionCaseWorkSelection lines={visibleLines.filter(line => ['own_labor', 'subcontractor'].includes(line.category))} selectedIds={selectedLineIds} parts={parts} expectedUpdatedAt={item.updatedAt} busy={working || dirty || Boolean(editing) || quoteEditing || partEditing} onSelect={(ids) => setSelectedLineIds(current => [...current.filter(id => !visibleLines.some(line => ['own_labor', 'subcontractor'].includes(line.category) && line.id === id)), ...ids])} onEditing={setBulkEditing} onAction={(payload) => run(() => onCostAction('work_part', payload))} />}
           <div className="gizmo-cost-table-wrap"><table className="gizmo-cost-table" aria-label="Kalkylrader" aria-describedby={incomplete ? `${tabId}-cost-warning` : undefined}><colgroup>{selectMode && <col data-column="select" />}<col data-column="done" /><col /><col data-column="quantity" /><col data-column="cost" /><col data-column="markup" /><col data-column="price" /></colgroup>
             <thead><tr>{selectMode && <th className="gizmo-cost-check"><label><input type="checkbox" aria-label="Markera alla synliga kalkylrader" disabled={working || dirty || costDirty || !visibleLines.length} checked={Boolean(visibleLines.length) && visibleLines.every(line => selectedLineIds.includes(line.id))} ref={node => { if (node) node.indeterminate = visibleLines.some(line => selectedLineIds.includes(line.id)) && !visibleLines.every(line => selectedLineIds.includes(line.id)) }} onChange={e => selectLines(visibleLines.map(line => line.id), e.target.checked)} /></label></th>}<th scope="col" className="gizmo-cost-check">Klar</th><th scope="col">Kalkylrad</th><th scope="col" data-number>Mängd / enhet</th><th scope="col" data-number>Kostnad exkl. moms</th><th scope="col" data-number>Entreprenörsarvode</th><th scope="col" data-number>Kundpris exkl. moms</th></tr></thead>
@@ -376,9 +398,16 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                 const quotesId = `${editorId}-quotes`
                 const rowEntries = ['line', 'markup', 'complete'].map(key => calculation?.states[`${key}:${line.id}`]).filter((entry): entry is CalculationEntry => Boolean(entry))
                 const rowEntry = rowEntries.find(entry => entry.status === 'error' || entry.status === 'invalid') ?? rowEntries.find(entry => entry.status !== 'saved') ?? rowEntries[0]
+                const description = line.description || 'Ny kalkylrad'
+                const quoteNote = line.coveredByQuoteId ? 'Ingår i vald offert' : groupQuote ? 'Grupppris' : null
+                const quantity = line.quantity === null ? (quotePriced ? `— ${line.unit}` : 'Mängd saknas') : `${line.quantity.toLocaleString('sv-SE', { maximumFractionDigits: 10 })} ${line.unit}`
+                const cost = line.coveredByQuoteId ? 'Ingår' : rowTotals.internalCost === null && line.unitCost === null ? 'Pris saknas' : amount(rowTotals.internalCost)
+                const reserve = !line.coveredByQuoteId && line.reservePercent ? `${line.reservePercent.toLocaleString('sv-SE')} %` : null
+                const fee = line.coveredByQuoteId ? 'Ingår' : `${line.markupPercent.toLocaleString('sv-SE')} %`
+                const customerPrice = line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.customerPrice)
                 const closeLine = () => { setEditing(null); setQuoteLineId(null); setLineDirty(false); setDeleting(null) }
                 const completeLocked = mutationBlocked || dirty || costDirty || (!calculation && Boolean(editing)) || quotePriced || !['scope_needed', 'pricing_needed', 'waiting_subcontractor', 'ready_for_quote'].includes(item.status) || (!line.verified && (line.quantity === null || line.unitCost === null))
-                return <Fragment key={line.id}><tr data-select-mode={selectMode} data-open={open} data-selected={selectedLineIds.includes(line.id)} data-toggle-row={!toggleBlocked || undefined} onClick={event => {
+                return <Fragment key={line.id}><tr className="gizmo-cost-summary" data-select-mode={selectMode} data-open={open} data-selected={selectedLineIds.includes(line.id)} data-toggle-row={!toggleBlocked || undefined} onClick={event => {
                   if (!toggleBlocked && !(event.target as Element).closest('button,input,select,label,textarea,a')) toggleLine(line, quotePriced)
                 }}>
                   {selectMode && <td className="gizmo-cost-check"><label><input type="checkbox" name="costLineSelection" aria-label={`Markera ${line.description}`} checked={selectedLineIds.includes(line.id)} disabled={working || dirty || costDirty} onChange={e => selectLines([line.id], e.target.checked)} /></label></td>}
@@ -387,16 +416,22 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                     if (calculation) changeCalculation(`line:${line.id}`, entry?.edit.operation === 'line' && entry.status !== 'saved' ? 'line' : 'complete', entry?.edit.operation === 'line' && entry.status !== 'saved' ? { ...entry.edit.data, verified: e.target.checked } : { id: line.id, complete: e.target.checked }, true)
                     else void run(() => onCostAction('set_cost_line_complete', { costLineId: line.id, complete: e.target.checked, expectedUpdatedAt: item.updatedAt }))
                   }} /></label></td>
-                  <td className="gizmo-cost-name"><button type="button" id={`${editorId}-toggle`} className="gizmo-cost-name-toggle" disabled={toggleBlocked} aria-label={`${locked ? 'Visa' : 'Redigera'} ${line.description || 'Ny kalkylrad'}`} aria-expanded={open} aria-controls={open ? editorId : undefined} onClick={() => toggleLine(line, quotePriced)}>{line.description || 'Ny kalkylrad'}</button>{line.coveredByQuoteId ? <small>Ingår i vald offert</small> : groupQuote ? <small>Grupppris</small> : line.quantity === null ? <small>Mängd saknas</small> : line.unitCost === null ? <small>Pris saknas</small> : null}{!open && rowEntry && <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation?.retry(rowEntry.edit.key)} />}</td>
-                  <td data-number data-label="Mängd / enhet"><span>{line.quantity === null ? '—' : line.quantity.toLocaleString('sv-SE', { maximumFractionDigits: 10 })} {line.unit}</span></td>
-                  <td data-number data-label="Kostnad exkl. moms"><span>{line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.internalCost)}{!line.coveredByQuoteId && Boolean(line.reservePercent) && <small className="block whitespace-normal text-xs text-[#596368]">Kalkylreserv {line.reservePercent!.toLocaleString('sv-SE')} %</small>}</span></td>
-                  <td data-number data-label="Entreprenörsarvode"><span>{line.coveredByQuoteId ? 'Ingår' : `${line.markupPercent.toLocaleString('sv-SE')} %`}</span></td>
-                  <td data-number data-label="Kundpris exkl. moms"><span>{line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.customerPrice)}</span></td>
+                  <td className="gizmo-cost-name"><div className="gizmo-cost-name-content">
+                    <button type="button" id={`${editorId}-toggle`} className="gizmo-cost-name-toggle" title={description} disabled={toggleBlocked} aria-label={`${locked ? 'Visa' : 'Redigera'} ${description}`} aria-expanded={open} aria-controls={open ? editorId : undefined} onClick={() => toggleLine(line, quotePriced)}>{description}</button>
+                    {quoteNote && <small title={quoteNote}>{quoteNote}</small>}
+                    {!open && rowEntry && rowEntry.status !== 'saved' && <CalculationSaveStatus compact entry={rowEntry} onRetry={() => calculation?.retry(rowEntry.edit.key)} />}
+                  </div></td>
+                  <td data-number data-label="Mängd / enhet"><span title={line.quantity === null && line.unit ? `${quantity} (${line.unit})` : quantity}>{quantity}</span></td>
+                  <td data-number data-label="Kostnad exkl. moms"><span title={reserve ? `${cost} · Kalkylreserv ${reserve}` : cost}>{cost}{reserve && <small className="gizmo-cost-reserve"> · reserv {reserve}</small>}</span></td>
+                  <td data-number data-label="Entreprenörsarvode"><span title={fee}>{fee}</span></td>
+                  <td data-number data-label="Kundpris exkl. moms"><span title={customerPrice}>{customerPrice}</span></td>
                 </tr>{open && <tr className="gizmo-cost-detail"><td colSpan={columns}>
                   <div id={editorId}>
                   <div className="gizmo-cost-row-header">
+                    <div className="gizmo-cost-row-info">
                     <button type="button" className="gizmo-cost-row-toggle" disabled={toggleBlocked} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}><ChevronDown size={17} />{locked ? 'Visa kalkylrad · läsläge' : 'Redigera kalkylrad'}</button>
                     {quoteEditing ? <span role="status" className="text-xs text-[#596368]">Offert ej sparad</span> : calculation ? <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation.retry(rowEntry?.edit.key ?? `line:${line.id}`)} /> : <span role="status" className="text-xs text-[#596368]">{lineDirty ? 'Inte sparat' : 'Sparat'}</span>}
+                    </div>
                     {!deleteLocked && !locked && <div className="gizmo-cost-row-delete-controls" ref={deleting === line.id ? rowDelete : undefined}>
                       <button type="button" className="gizmo-cost-row-delete" title="Ta bort rad" aria-label={`Ta bort rad: ${line.description || 'Ny kalkylrad'}`} aria-expanded={deleting === line.id} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => setDeleting(previous => previous === line.id ? null : line.id)}><Trash2 size={16} /></button>
                       {deleting === line.id && <button type="button" className="gizmo-cost-row-confirm" aria-label={`Radera kalkylrad: ${line.description || 'Ny kalkylrad'}`} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => {

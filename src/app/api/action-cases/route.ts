@@ -29,6 +29,7 @@ import { handleWorkPartAction } from '@/lib/action-cases/workPartsServer'
 import { handleQuotePackageAction } from '@/lib/action-cases/quotePackagesServer'
 import { revokeRfqDelivery } from '@/lib/action-cases/rfqDeliveryServer'
 import { scopeSavePayload } from '@/lib/action-cases/scopeDraft'
+import { workReadinessCommand } from '@/lib/action-cases/workReadiness'
 import { setCostLineComplete } from '@/lib/action-cases/costCompletionServer'
 import { assertContractWorkMutation, writeContractWorkPrice } from '@/lib/action-cases/contractWorkServer'
 import { saveProjectCustomerPricing } from '@/lib/action-cases/projectCustomerPricingServer'
@@ -171,7 +172,12 @@ export async function POST(request: Request) {
     const action = typeof body.action === 'string' ? body.action : ''
     const payload = body.payload && typeof body.payload === 'object' ? body.payload as Record<string, unknown> : {}
     const ctx = await context()
-    if (['save_calculation', 'save_project_customer_pricing'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Begäran måste komma från samma webbplats.' }, { status: 403 })
+    if (['save_calculation', 'save_item_readiness', 'save_project_customer_pricing'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Begäran måste komma från samma webbplats.' }, { status: 403 })
+    if (action === 'save_item_readiness') {
+      const command = workReadinessCommand(payload)
+      await assertContractWorkMutation(ctx, 'update_item', command)
+      return NextResponse.json(await updateActionCaseItem(ctx, command, command.caseId))
+    }
     await assertContractWorkMutation(ctx, action, payload)
     if (action === 'save_item_scope') return NextResponse.json(await saveActionCaseScope(ctx, scopeSavePayload(payload)))
     if (action === 'save_calculation') return NextResponse.json(await saveActionCaseCalculation(ctx, payload))

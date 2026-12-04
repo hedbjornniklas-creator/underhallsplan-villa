@@ -62,7 +62,7 @@ test('autosave feedback stays in a fixed drawer slot, with recoverable errors on
   assert.match(workspace, /const save = scopeAutosave.states\[item.id\]/)
   assert.match(workspace, /save\?\.status === 'error' \? 'Kunde inte spara'/)
   assert.match(workspace, /save && !save.draft.title.trim\(\) \? 'Rubrik saknas'/)
-  assert.match(workspace, /saveIssue \? 'Öppna för att spara'/)
+  assert.match(workspace, /workItemGuidance\(item, saveIssue\)/)
   assert.match(workspace, /onError: \(message\) => toast.error\(message\)/)
   const status = sheet.match(/<div role="status"[^>]*data-testid="scope-save-status"[\s\S]*?<\/div>/)?.[0]
   assert.ok(status)

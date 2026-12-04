@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import postcss from 'postcss'
+import ts from 'typescript'
+import * as domain from '../src/lib/action-cases/domain.ts'
+import { workReadinessCommand } from '../src/lib/action-cases/workReadiness.ts'
 
 const source = readFileSync(new URL('../src/components/tasks/ActionCaseWorkspace.tsx', import.meta.url), 'utf8')
 const css = postcss.parse(readFileSync(new URL('../src/components/tasks/uppdrag-theme.css', import.meta.url), 'utf8'))
@@ -15,8 +18,57 @@ test('action rows remain native buttons in a named list and expose the open dial
   assert.match(source, /<ul className="gizmo-work-rows" aria-label="Projektets åtgärder">/)
   assert.match(source, /<li key=\{item.id\}><button type="button" onClick=\{\(\) => selectWorkItem\(item.id\)\}/)
   assert.match(source, /aria-haspopup="dialog" aria-expanded=\{selectedItem\?\.id === item.id\}/)
-  assert.match(source, /saveIssue \? 'Öppna för att spara'/)
+  assert.match(source, /workItemGuidance\(item, saveIssue\)/)
   assert.match(source, /saveIssue \?\? ITEM_STATUS\[item.status\]/)
+})
+
+const guidanceModule = { exports: {} }
+const guidanceSource = readFileSync(new URL('../src/lib/action-cases/workItemGuidance.ts', import.meta.url), 'utf8')
+const guidanceCode = ts.transpileModule(guidanceSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+new Function('require', 'module', 'exports', guidanceCode)(name => { assert.equal(name, './domain'); return domain }, guidanceModule, guidanceModule.exports)
+const { workItemGuidance } = guidanceModule.exports
+const complete = { scope: 'Kalkylunderlag', ownLaborReady: true, materialPriceReady: true, wasteSolutionReady: true,
+  costLines: [{ quantity: 1, unitCost: 0, markupPercent: 0, verified: true }] }
+
+test('work guidance distinguishes missing categories from checked rows and explains both options', () => {
+  const waste = workItemGuidance({ ...complete, wasteSolutionReady: false })
+  assert.equal(waste.label, 'Välj avfallslösning')
+  assert.match(waste.reason, /trots att alla befintliga kalkylrader är klara/)
+  assert.match(waste.recommendation, /lägg till en rad för Avfall, Transport eller Övrigt och klarmarkera/)
+  assert.match(waste.recommendation, /Övrigt: ej aktuellt.*bara om kostnaden inte ska räknas här/)
+  const material = workItemGuidance({ ...complete, materialPriceReady: false })
+  assert.equal(material.label, 'Kontrollera material och priser')
+  assert.match(material.recommendation, /lägg till det som Material/)
+  assert.match(material.recommendation, /Material: ej aktuellt/)
+  assert.equal(workItemGuidance(complete).label, 'Kalkylunderlaget är komplett')
+})
+
+test('existing precedence keeps unsaved and missing row data ahead of category advice', () => {
+  const item = { ...complete, materialPriceReady: false, costLines: [{ quantity: null, unitCost: null, markupPercent: 0, verified: false }] }
+  assert.equal(workItemGuidance(item).label, 'Komplettera mängd på 1 rad')
+  assert.equal(workItemGuidance(item, 'Rubrik saknas').label, 'Öppna för att spara')
+  assert.equal(workItemGuidance(item, 'Sparar kalkyl').label, 'Ändringar sparas i bakgrunden')
+  assert.equal(workItemGuidance({ ...item, contractWork: { locked: true, differences: [] } }, 'Sparar kalkyl').label, 'Ingår i låst avtal')
+})
+
+test('guidance works with mouse and keyboard without becoming an extra control or resizing the row', () => {
+  assert.match(source, /aria-describedby=\{hintId\}/)
+  assert.match(source, /id=\{hintId\} hidden/)
+  assert.match(source, /matches\(':focus-visible'\)/)
+  assert.match(source, /onPointerEnter=/)
+  assert.match(source, /event\.key === 'Escape'\) setWorkHint\(null\)/)
+  assert.equal(declarations('.gizmo-work-hint').position, 'absolute')
+})
+
+test('readiness command writes only the selected Boolean and keeps both identity and version checks', () => {
+  const payload = { caseId: '00000000-0000-4000-8000-000000000001', itemId: '00000000-0000-4000-8000-000000000002', expectedUpdatedAt: '2026-12-04T10:00:00Z' }
+  assert.deepEqual(workReadinessCommand({ ...payload, field: 'materialPriceReady', value: true, status: 'ready_for_quote', unitCost: 0 }), { ...payload, materialPriceReady: true })
+  assert.deepEqual(workReadinessCommand({ ...payload, field: 'ownLaborReady', value: false }), { ...payload, ownLaborReady: false, requiresSubcontractor: false })
+  assert.throws(() => workReadinessCommand({ ...payload, field: 'unitCost', value: true }), /ACTION_INVALID/)
+  assert.throws(() => workReadinessCommand({ ...payload, field: 'materialPriceReady', value: 'true' }), /ACTION_INVALID/)
+  assert.throws(() => workReadinessCommand({ ...payload, field: 'wasteSolutionReady', value: true, expectedUpdatedAt: '' }), /ITEM_STALE/)
+  const api = readFileSync(new URL('../src/app/api/action-cases/route.ts', import.meta.url), 'utf8')
+  assert.match(api, /if \(action === 'save_item_readiness'\) \{\s*const command = workReadinessCommand\(payload\)\s*await assertContractWorkMutation\(ctx, 'update_item', command\)\s*return NextResponse\.json\(await updateActionCaseItem\(ctx, command, command\.caseId\)\)/)
 })
 
 test('table header and rows share aligned tracks while header tone and straight dividers distinguish them', () => {

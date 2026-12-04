@@ -355,7 +355,7 @@ test('row header carries autosave feedback and confirmed deletion; errors remain
   const removed=[],retried=[],entry={edit:{key:'line:line',itemId:'item',operation:'line',data:{}},status:'error',error:'Testfel'}
   const h=sheetHarness({initialCostLineId:'line',item:costItem([testLine()]),calculation:{states:{'line:line':entry},retry:key=>retried.push(key),removeLine:(...args)=>removed.push(args)}})
   const status=h.find(n=>n.type==='CalculationSaveStatus'&&n.props.entry===entry)
-  assert.ok(h.find(n=>n.props.className==='gizmo-cost-row-header').props.children.includes(status))
+  assert.ok(h.find(n=>n.props.className==='gizmo-cost-row-info').props.children.includes(status))
   const remove=h.find(n=>n.props['aria-label']==='Ta bort rad: Puts')
   remove.props.onClick();h.render();assert.deepEqual(removed,[])
   const confirm=()=>h.find(n=>n.props['aria-label']==='Radera kalkylrad: Puts')
@@ -363,11 +363,39 @@ test('row header carries autosave feedback and confirmed deletion; errors remain
   h.pointerDown(); h.clickBackdrop(); h.render(); assert.deepEqual(removed,[]); assert.equal(h.result.closes,0)
   assert.equal(h.nodes().some(n=>n.props['aria-label']==='Radera kalkylrad: Puts'),false)
   h.find(n=>n.props['aria-label']==='Redigera Puts').props.onClick();h.render()
-  h.find(n=>n.type==='CalculationSaveStatus').props.onRetry();assert.deepEqual(retried,['line:line'])
+  h.find(n=>n.type==='CalculationSaveStatus' && n.props.compact).props.onRetry();assert.deepEqual(retried,['line:line'])
   h.find(n=>n.props['aria-label']==='Redigera Puts').props.onClick();h.render()
   h.find(n=>n.props['aria-label']==='Ta bort rad: Puts').props.onClick();h.render()
   confirm().props.onClick();h.render()
   assert.deepEqual(removed,[['item','line',h.props.item.updatedAt]])
+})
+
+test('compact rows put missing data in its own cells and do not render a saved badge', () => {
+  const entry = { edit: { key: 'line:line', itemId: 'item', operation: 'line', data: {} }, status: 'saved' }
+  const title = 'Ett långt kalkylradsnamn som fortfarande kan läsas i sin helhet'
+  const h = sheetHarness({ initialTab: 'cost', item: costItem([testLine({ description: title, quantity: null, unitCost: null })]), calculation: { states: { 'line:line': entry } } })
+  assert.equal(h.find(n => n.props.className === 'gizmo-cost-name-toggle').props.title, title)
+  assert.equal(h.find(n => n.props['data-label'] === 'Mängd / enhet').props.children.props.children, 'Mängd saknas')
+  assert.equal(h.find(n => n.props['data-label'] === 'Kostnad exkl. moms').props.children.props.children[0], 'Pris saknas')
+  assert.equal(h.nodes().some(n => n.type === 'CalculationSaveStatus'), false)
+})
+
+test('changing a cost type stays local while saving and restores the checkbox after failure', async () => {
+  const calls = []
+  let finish
+  const h = sheetHarness({ initialTab: 'cost', item: { ...costItem([testLine({ category: 'own_labor' })]), materialPriceReady: false },
+    onReadinessChange: (field, value) => { calls.push([field, value]); return new Promise(resolve => { finish = resolve }) } })
+  h.find(n => n.type === 'button' && n.props.children?.includes?.('Kostnadsslag')).props.onClick(); h.render()
+  const material = () => h.find(n => n.type === 'label' && n.props.children.includes('Material')).props.children[0]
+  material().props.onChange({ target: { checked: true } }); h.render()
+  assert.deepEqual(calls, [['materialPriceReady', true]])
+  assert.equal(material().props.checked, true)
+  assert.equal(h.find(n => n.type === 'fieldset' && n.props.className?.includes('gizmo-cost-readiness')).props.disabled, true)
+  assert.equal(h.find(n => n.props['aria-label'] === 'Stäng åtgärd').props.disabled, false)
+  assert.equal(h.tab('Omfattning').props.disabled, false)
+  finish(false); await new Promise(resolve => setImmediate(resolve)); h.render()
+  assert.equal(material().props.checked, false)
+  assert.match(h.find(n => n.props.role === 'alert' && n.props.className?.includes('gizmo-cost-readiness')).props.children, /Kunde inte spara/)
 })
 
 test('locked contract moments are read-only but keep help, material selection and purchase printing available',async()=>{

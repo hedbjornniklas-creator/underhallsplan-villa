@@ -220,7 +220,7 @@ test('the price RPC uses session actor and organization, validates before writin
 
 test('the new HTTP write requires same-origin and module access before the canonical save path', async () => {
   const ctx = { orgId: randomUUID(), userId: randomUUID() }, calls = []
-  const deps = Object.fromEntries(['server','costingAiServer','costingAiAlerts','quotesServer','quoteRequestsServer','workPartsServer','quotePackagesServer','rfqDeliveryServer','scopeDraft','costCompletionServer'].map(name => [`@/lib/action-cases/${name}`, {}]))
+  const deps = Object.fromEntries(['server','costingAiServer','costingAiAlerts','quotesServer','quoteRequestsServer','workPartsServer','quotePackagesServer','rfqDeliveryServer','scopeDraft','costCompletionServer','workReadiness'].map(name => [`@/lib/action-cases/${name}`, {}]))
   const route = load('src/app/api/action-cases/route.ts', { ...deps,
     'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
     '@/lib/access/server': { requireModuleAccess: async () => calls.push('access') }, '@/lib/assignments/server': { requireOrgContext: async () => ctx },

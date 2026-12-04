@@ -26,11 +26,13 @@ import ActionCaseImageBank from './ActionCaseImageBank'
 import { isImageAttachment } from '@/lib/action-cases/attachmentImages'
 import ActionCaseItemSheet from './ActionCaseItemSheet'
 import ActionCaseRequestSheet, { ActionCaseRequestsPanel } from './ActionCaseQuoteRequests'
-import { actionCaseItemCompletion, actionCaseCostCoverage } from '@/lib/action-cases/domain'
+import { actionCaseItemCompletion } from '@/lib/action-cases/domain'
+import { workItemGuidance } from '@/lib/action-cases/workItemGuidance'
 import type { TaskPerson } from '@/lib/tasks/contracts'
 import ActionCaseProjectList from './ActionCaseProjectList'
 import { projectUrl } from '@/lib/action-cases/projectNavigation'
-import { mergeScopeSave } from '@/lib/action-cases/scopeDraft'
+import { mergeScopeSave, type ActionScopeSaveResult } from '@/lib/action-cases/scopeDraft'
+import type { WorkReadinessField } from '@/lib/action-cases/workReadiness'
 import { useActionScopeAutosave } from './useActionScopeAutosave'
 import { useActionCalculationAutosave } from './useActionCalculationAutosave'
 import { useProjectCustomerPricingAutosave } from './useProjectCustomerPricingAutosave'
@@ -61,22 +63,6 @@ const ITEM_STATUS: Record<ActionCaseItemView['status'], string> = {
 }
 const sumFormat = new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' })
 const sumLabel = (value: number | null) => value === null ? 'Ej beräknat' : sumFormat.format(value / 100)
-
-function nextAction(item: ActionCaseItemView) {
-  if (!item.scope?.trim()) return 'Beskriv arbetets omfattning'
-  if (item.lumpSum) return item.lumpSum.customerPrice === null ? 'Ange samlat kundpris' : item.lumpSum.verified ? 'Klar' : 'Markera priset som klart'
-  if (item.costLines.length) {
-    const coverage = actionCaseCostCoverage(item.costLines)
-    if (coverage.missingQuantity) return `Komplettera mängd på ${coverage.missingQuantity} rader`
-    if (coverage.missingPrice) return `Inhämta pris för ${coverage.missingPrice} rader`
-    if (coverage.unchecked) return `${coverage.unchecked} ${coverage.unchecked === 1 ? 'kalkylrad' : 'kalkylrader'} kvar att klarmarkera`
-  }
-  if (!item.ownLaborReady) return 'Beräkna eget arbete'
-  if (!item.materialPriceReady) return 'Kontrollera material och priser'
-  if (item.requiresSubcontractor && !item.subcontractorPriceReady) return 'Begär eller registrera UE-pris'
-  if (!item.wasteSolutionReady) return 'Välj avfallslösning'
-  return 'Färdigställ kalkylen'
-}
 
 function completion(item: ActionCaseItemView) {
   return actionCaseItemCompletion(item)
@@ -346,6 +332,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+  const [workHint, setWorkHint] = useState<{ id: string; source: 'pointer' | 'keyboard' } | null>(null)
   const [handledWorkRequest, setHandledWorkRequest] = useState<string | null>(null)
   const [itemDirty, setItemDirty] = useState(false)
   const [initialCostLineId, setInitialCostLineId] = useState<string>()
@@ -353,6 +340,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const [creating, setCreating] = useState(false)
   const [newItemTitle, setNewItemTitle] = useState('')
   const running = useRef(false)
+  const readinessRunning = useRef(false), [readinessSaving, setReadinessSaving] = useState(false)
   const openingCreatedProject = useRef(false)
   const workspaceRef = useRef(workspace)
   const coordinate = useActionSaveCoordinator()
@@ -381,14 +369,21 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const selectedCase = savedCase ? { ...savedCase, items: savedCase.items.map(item => overlayCalculation(item, edits)) } : null
   const requestedWork = section === 'work' && openWorkRequest?.token !== handledWorkRequest ? openWorkRequest : null
   const selectedItem = selectedCase?.items.find(item => item.id === (requestedWork?.itemId ?? selectedItemId)) ?? null
-  const selectWorkItem = (id: string | null) => { setHandledWorkRequest(openWorkRequest?.token ?? null); setSelectedItemId(id) }
+  const activeWorkId = selectedItem?.id
+  const selectWorkItem = (id: string | null) => { setWorkHint(null); setHandledWorkRequest(openWorkRequest?.token ?? null); setSelectedItemId(id) }
+  useEffect(() => {
+    if (!workHint || section !== 'work' || activeWorkId) return
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') setWorkHint(null) }
+    window.addEventListener('keydown', dismiss)
+    return () => window.removeEventListener('keydown', dismiss)
+  }, [workHint, section, activeWorkId])
   const forgetSavedScope = useRef(scopeAutosave.forgetSaved)
   forgetSavedScope.current = scopeAutosave.forgetSaved
   const forgetSavedCalculation = useRef(calculation.forgetSaved), loadedCustomerRefresh = useRef(0)
   const forgetSavedCustomerPricing = useRef(customerPricing.forgetSaved); forgetSavedCustomerPricing.current = customerPricing.forgetSaved
   forgetSavedCalculation.current = calculation.forgetSaved
   useEffect(() => {
-    if (!customerRefresh || loadedCustomerRefresh.current === customerRefresh || scopeAutosave.hasUnsaved || calculation.hasUnsaved || customerPricing.hasUnsaved || itemDirty || uploading || running.current) return
+    if (!customerRefresh || loadedCustomerRefresh.current === customerRefresh || readinessRunning.current || scopeAutosave.hasUnsaved || calculation.hasUnsaved || customerPricing.hasUnsaved || itemDirty || uploading || running.current) return
     const controller = new AbortController()
     running.current = true
     setBusy(true)
@@ -411,9 +406,9 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
       } finally { if (!controller.signal.aborted) { running.current = false; setBusy(false) } }
     })()
     return () => { controller.abort(); running.current = false }
-  }, [customerRefresh, onWorkspaceChange, toast, scopeAutosave.hasUnsaved, calculation.hasUnsaved, customerPricing.hasUnsaved, itemDirty, uploading])
+  }, [customerRefresh, onWorkspaceChange, toast, scopeAutosave.hasUnsaved, calculation.hasUnsaved, customerPricing.hasUnsaved, itemDirty, uploading, readinessSaving])
   const [writePending, setWritePending] = useState(false)
-  const guarded = writePending || uploading || scopeAutosave.hasUnsaved || calculation.hasUnsaved || customerPricing.hasUnsaved || itemDirty || Boolean(newItemTitle.trim())
+  const guarded = writePending || readinessSaving || uploading || scopeAutosave.hasUnsaved || calculation.hasUnsaved || customerPricing.hasUnsaved || itemDirty || Boolean(newItemTitle.trim())
   useEffect(() => { onBusyChange?.(busy || uploading || scopeAutosave.isSaving || calculation.isSaving || customerPricing.isSaving) }, [busy, uploading, scopeAutosave.isSaving, calculation.isSaving, customerPricing.isSaving, onBusyChange])
   useEffect(() => { onDirtyChange?.(guarded) }, [guarded, onDirtyChange])
   const titles = (ids: string[]) => [...new Set(ids)].map(id => selectedCase?.items.find(item => item.id === id)?.title || 'Nytt moment').join(', ')
@@ -426,6 +421,30 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   useProjectSaveProtection({ label: 'Projektarbete · Ny åtgärd', pending: Boolean(newItemTitle.trim()) && !openingCreatedProject.current, detail: newItemTitle, view: 'work' })
   useProjectSaveProtection({ label: 'Bilder och filer · Uppladdning', pending: uploading, view: 'files', detail: 'Filer laddas upp. Vänta tills uppladdningen är klar.' })
   useProjectSaveProtection({ label: 'Projektarbete · Sparning', pending: writePending && !openingCreatedProject.current, view: 'work', detail: 'Åtgärden behöver bekräftas innan du lämnar sidan.' })
+  useProjectSaveProtection({ label: 'Projektarbete · Kostnadsslag', pending: readinessSaving, view: 'work', detail: 'Kostnadsslaget sparas.' })
+  async function saveReadiness(itemId: string, field: WorkReadinessField, value: boolean) {
+    if (!caseId || readinessRunning.current || running.current) return false
+    readinessRunning.current = true; setReadinessSaving(true)
+    try {
+      await coordinate(async () => {
+        const current = workspaceRef.current?.cases.find(project => project.id === caseId)?.items.find(item => item.id === itemId)
+        if (!current) throw new Error('Momentet kunde inte hittas.')
+        const response = await fetch('/api/action-cases', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'save_item_readiness', payload: { caseId, itemId, expectedUpdatedAt: current.updatedAt, field, value } }) })
+        const result: ActionScopeSaveResult & { caseId?: string; error?: string } = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Kostnadsslaget kunde inte sparas.')
+        if (result.caseId !== caseId || result.item?.id !== itemId || !sameCalculationVersion(result.item.updatedAt, result.item.updatedAt)
+          || !['quote_ready', 'pricing'].includes(result.caseStatus)) throw new Error('Sparningen kunde inte bekräftas. Uppdatera projektet och kontrollera valet.')
+        rebaseScope.current(itemId, current.updatedAt, result.item.updatedAt)
+        calculation.rebase(itemId, current.updatedAt, result.item.updatedAt)
+        if (workspaceRef.current) receive(mergeScopeSave(workspaceRef.current, result))
+      })
+      return true
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Kostnadsslaget kunde inte sparas.')
+      return false
+    } finally { readinessRunning.current = false; setReadinessSaving(false) }
+  }
   const action = async (name: string, payload: Record<string, unknown>, successMessage?: string | null): Promise<ActionResult | null> => {
     if (running.current) return null
     running.current = true
@@ -495,10 +514,22 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
           : calculationEntries.some(entry => entry.status === 'pending' || entry.status === 'saving') ? 'Sparar kalkyl' : null
         const sum = workItemSum(item, basis)
         const excluded = ['cancelled', 'declined'].includes(item.status)
-        return <li key={item.id}><button type="button" onClick={() => selectWorkItem(item.id)} className="gizmo-work-row" aria-haspopup="dialog" aria-expanded={selectedItem?.id === item.id}>
-          <strong>{item.title}</strong><span>{item.contractWork?.locked ? item.contractWork.differences.length ? 'Befintlig skillnad mot avtalet' : 'Ingår i låst avtal' : saveIssue === 'Sparar kalkyl' ? 'Ändringar sparas i bakgrunden' : saveIssue ? 'Öppna för att spara' : completion(item) === 100 ? 'Kalkylunderlaget är komplett' : nextAction(item)}</span><span>{item.contractWork?.locked ? 'Låst' : saveIssue ?? ITEM_STATUS[item.status]}</span>
+        const guidance = workItemGuidance(item, saveIssue)
+        const hintId = `gizmo-work-guidance-${item.id}`
+        const showHint = section === 'work' && !activeWorkId && workHint?.id === item.id
+        return <li key={item.id}><button type="button" onClick={() => selectWorkItem(item.id)} className="gizmo-work-row" aria-haspopup="dialog" aria-expanded={selectedItem?.id === item.id} aria-describedby={hintId}
+          onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setWorkHint({ id: item.id, source: 'keyboard' }) }}
+          onBlur={() => setWorkHint(current => current?.id === item.id ? null : current)}>
+          <strong>{item.title}</strong>
+          <span className="gizmo-work-need" onPointerEnter={event => {
+            if (event.pointerType !== 'touch') setWorkHint(current => current?.id === item.id ? current : { id: item.id, source: 'pointer' })
+          }} onPointerLeave={() => setWorkHint(current => current?.id === item.id && current.source === 'pointer' ? null : current)}>
+            <span className="gizmo-work-need-label">{guidance.label}</span>
+            {showHint && <span className="gizmo-work-hint" aria-hidden="true"><span>{guidance.reason}</span>{guidance.recommendation && <span>{guidance.recommendation}</span>}</span>}
+          </span>
+          <span>{item.contractWork?.locked ? 'Låst' : saveIssue ?? ITEM_STATUS[item.status]}</span>
           <span className="gizmo-work-amount"><span className="gizmo-work-amount-label">{vatText('Kalkyl inkl. moms')}</span><b>{sumLabel(sum.amountOre)}</b>{excluded ? <small>Ej i totalsumman</small> : sum.partial && sum.amountOre !== null ? <small>Preliminärt</small> : null}</span><ChevronRight size={18} aria-hidden="true" />
-        </button></li>
+        </button><span id={hintId} hidden>{guidance.reason} {guidance.recommendation}</span></li>
       })}</ul>
       {!selectedCase.items.length && <p className="gizmo-empty">Inga åtgärder ännu.</p>}
       <div className="gizmo-work-total" aria-label="Projektarbetets totalsumma"><div><strong>{vatText(projectSum.partial ? 'Preliminärt kalkylerat kundpris inkl. moms' : 'Totalt kalkylerat kundpris inkl. moms')}</strong>{projectSum.incompleteItems > 0 && <small>{projectSum.incompleteItems} {projectSum.incompleteItems === 1 ? 'åtgärd har' : 'åtgärder har'} ofullständig kalkyl</small>}</div><strong>{sumLabel(projectSum.amountOre)}</strong></div>
@@ -558,6 +589,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
       onScopeRetry={() => scopeAutosave.retry(selectedItem.id)}
       onClose={() => { scopeAutosave.flush(selectedItem.id); selectWorkItem(null); setInitialCostLineId(undefined) }}
       onSave={async (payload) => Boolean(await action('update_item', { itemId: selectedItem.id, expectedUpdatedAt: selectedItem.updatedAt, ...payload }))}
+      onReadinessChange={(field, value) => saveReadiness(selectedItem.id, field, value)}
       onDelete={async () => {
         const deleted = Boolean(await action('delete_item', { caseId: selectedCase.id, itemId: selectedItem.id, expectedUpdatedAt: selectedItem.updatedAt }, 'Åtgärden togs bort.'))
         if (deleted) { selectWorkItem(null); setInitialCostLineId(undefined) }
