@@ -55,9 +55,16 @@ test('guidance works with mouse and keyboard without becoming an extra control o
   assert.match(source, /aria-describedby=\{hintId\}/)
   assert.match(source, /id=\{hintId\} hidden/)
   assert.match(source, /matches\(':focus-visible'\)/)
-  assert.match(source, /onPointerEnter=/)
   assert.match(source, /event\.key === 'Escape'\) setWorkHint\(null\)/)
   assert.equal(declarations('.gizmo-work-hint').position, 'absolute')
+})
+
+test('only the guidance label opens a pointer hint and the label has no underline', () => {
+  assert.match(source, /<span className="gizmo-work-need">\s*<span className="gizmo-work-need-label" onPointerEnter=\{[\s\S]*?onPointerLeave=\{[^\n]*\}>\{guidance\.label\}<\/span>/)
+  const label = declarations('.gizmo-work-need-label')
+  assert.equal(label.display, 'inline')
+  assert.equal(label['text-decoration'], 'none')
+  assert.equal(declarations('.gizmo-work-hint')['pointer-events'], 'none')
 })
 
 test('readiness command writes only the selected Boolean and keeps both identity and version checks', () => {

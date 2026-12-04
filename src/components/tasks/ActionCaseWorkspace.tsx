@@ -521,10 +521,10 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
           onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setWorkHint({ id: item.id, source: 'keyboard' }) }}
           onBlur={() => setWorkHint(current => current?.id === item.id ? null : current)}>
           <strong>{item.title}</strong>
-          <span className="gizmo-work-need" onPointerEnter={event => {
-            if (event.pointerType !== 'touch') setWorkHint(current => current?.id === item.id ? current : { id: item.id, source: 'pointer' })
-          }} onPointerLeave={() => setWorkHint(current => current?.id === item.id && current.source === 'pointer' ? null : current)}>
-            <span className="gizmo-work-need-label">{guidance.label}</span>
+          <span className="gizmo-work-need">
+            <span className="gizmo-work-need-label" onPointerEnter={event => {
+              if (event.pointerType !== 'touch') setWorkHint(current => current?.id === item.id ? current : { id: item.id, source: 'pointer' })
+            }} onPointerLeave={() => setWorkHint(current => current?.id === item.id && current.source === 'pointer' ? null : current)}>{guidance.label}</span>
             {showHint && <span className="gizmo-work-hint" aria-hidden="true"><span>{guidance.reason}</span>{guidance.recommendation && <span>{guidance.recommendation}</span>}</span>}
           </span>
           <span>{item.contractWork?.locked ? 'Låst' : saveIssue ?? ITEM_STATUS[item.status]}</span>
