@@ -15,6 +15,7 @@ const messages: Record<string, [number, string]> = {
   FILE_LIBRARY_UPLOAD: [400, 'Välj en bild, PDF, Word-, Excel- eller textfil, högst 25 MB.'],
   FILE_LIBRARY_CONFLICT: [409, 'Filen har ändrats eller namnet används redan. Uppdatera listan innan du försöker igen.'],
   FILE_LIBRARY_CONFIRM: [400, 'Bekräfta att filen ska tas bort.'], FILE_LIBRARY_FOLDER_DELETE: [409, 'Mappar kan inte raderas i filpiloten.'],
+  FILE_LIBRARY_UNINITIALIZED: [404, 'Projektmappen är inte skapad.'], FILE_LIBRARY_DELETE_DISABLED: [403, 'Radering är avstängd i filpiloten.'],
   FILE_LIBRARY_NOT_FOUND: [404, 'Filen eller mappen finns inte längre på samma plats. Uppdatera listan.'],
   FILE_LIBRARY_BUSY: [503, 'Microsoft är tillfälligt upptaget. Vänta en stund och uppdatera listan innan du försöker igen.'],
   FILE_LIBRARY_CLOSED: [409, 'Projektet är avslutat. Filerna är skrivskyddade.'],

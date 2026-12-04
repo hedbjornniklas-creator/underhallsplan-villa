@@ -213,7 +213,7 @@ test('Klar remains separate from bulk selection, actual missing amounts and quot
   assert.equal(h.find(n=>n.props['aria-label']==='Markera Puts').props.checked,true)
 })
 
-test('pencil opens details without a false dirty warning; actual manual edits are protected', () => {
+test('the accessible row name opens details without a false dirty warning', () => {
   const h=sheetHarness({initialCostLineId:'none',item:costItem([testLine()])})
   h.find(n=>n.props['aria-label']==='Redigera Puts').props.onClick(); h.render()
   assert.ok(h.find(n=>typeof n.type==='function' && n.type.name==='CostLineForm'))
@@ -299,15 +299,18 @@ test('purchase action cannot bypass a pending row edit', () => {
   assert.equal(h.nodes().some(n => n.type === 'ActionCasePurchaseList'), false)
 })
 
-test('pencil and compact heading both close the same row without changing any prices', () => {
+test('the entire row opens and closes, but controls do not toggle the row', () => {
   const calls=[], h=sheetHarness({initialCostLineId:'none',item:costItem([testLine()]),onCostAction:(...args)=>calls.push(args)})
-  const pencil=()=>h.find(n=>n.props['aria-label']==='Redigera Puts')
-  pencil().props.onClick(); h.render()
+  const name=()=>h.find(n=>n.props['aria-label']==='Redigera Puts')
+  const row=()=>h.find(n=>n.type==='tr' && n.props['data-toggle-row'])
+  row().props.onClick({target:{closest:()=>({})}}); h.render(); assert.equal(name().props['aria-expanded'],false)
+  row().props.onClick({target:{closest:()=>null}}); h.render()
   const heading=h.find(n=>n.type==='button' && n.props.children?.includes?.('Redigera kalkylrad'))
-  assert.equal(heading.props['aria-controls'],pencil().props['aria-controls'])
-  heading.props.onClick(); h.render(); assert.equal(pencil().props['aria-expanded'],false)
-  pencil().props.onClick(); h.render(); pencil().props.onClick(); h.render()
-  assert.equal(pencil().props['aria-expanded'],false)
+  assert.equal(heading.props['aria-controls'],name().props['aria-controls'])
+  heading.props.onClick(); h.render(); assert.equal(name().props['aria-expanded'],false)
+  name().props.onClick(); h.render(); row().props.onClick({target:{closest:()=>null}}); h.render()
+  assert.equal(name().props['aria-expanded'],false)
+  assert.equal(h.nodes().some(n=>n.type==='icon:Pencil'),false)
   assert.equal(h.result.confirmations,0); assert.deepEqual(calls,[])
   assert.doesNotMatch(source,/Stäng rad|Stäng detaljer/)
 })
@@ -355,12 +358,15 @@ test('row header carries autosave feedback and confirmed deletion; errors remain
   assert.ok(h.find(n=>n.props.className==='gizmo-cost-row-header').props.children.includes(status))
   const remove=h.find(n=>n.props['aria-label']==='Ta bort rad: Puts')
   remove.props.onClick();h.render();assert.deepEqual(removed,[])
-  h.find(n=>n.type==='button'&&n.props.children==='Avbryt').props.onClick();h.render();assert.deepEqual(removed,[])
+  const confirm=()=>h.find(n=>n.props['aria-label']==='Radera kalkylrad: Puts')
+  assert.ok(h.find(n=>n.props.className==='gizmo-cost-row-delete-controls').props.children.includes(confirm()))
+  h.pointerDown(); h.clickBackdrop(); h.render(); assert.deepEqual(removed,[]); assert.equal(h.result.closes,0)
+  assert.equal(h.nodes().some(n=>n.props['aria-label']==='Radera kalkylrad: Puts'),false)
   h.find(n=>n.props['aria-label']==='Redigera Puts').props.onClick();h.render()
   h.find(n=>n.type==='CalculationSaveStatus').props.onRetry();assert.deepEqual(retried,['line:line'])
   h.find(n=>n.props['aria-label']==='Redigera Puts').props.onClick();h.render()
   h.find(n=>n.props['aria-label']==='Ta bort rad: Puts').props.onClick();h.render()
-  h.find(n=>n.type==='button'&&n.props.children==='Ta bort').props.onClick();h.render()
+  confirm().props.onClick();h.render()
   assert.deepEqual(removed,[['item','line',h.props.item.updatedAt]])
 })
 

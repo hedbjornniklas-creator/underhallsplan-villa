@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import PendingLink from '@/components/ui/PendingLink'
-import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, MessageSquare, NotebookPen, Pencil, Save, Share2, WalletCards, Wrench, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, MessageSquare, NotebookPen, Pencil, Save, Settings2, Share2, WalletCards, Wrench, X } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import type { ActionCaseWorkspace, ActionCaseAttachmentView, ActionCaseStatus } from '@/lib/action-cases/contracts'
 import type { TaskPerson } from '@/lib/tasks/contracts'
@@ -17,6 +17,7 @@ import type { ContractContractor } from '@/lib/action-cases/customerContractPart
 import { activeSigningVersion } from '@/lib/action-cases/contractSigning'
 import ProjectQuestions, { type QuestionOpenRequest } from './ProjectQuestions'
 import ProjectOverview from './ProjectOverview'
+import ProjectManagerField from './ProjectManagerField'
 import ProjectCustomerSharing from './ProjectCustomerSharing'
 import ProjectDiary from './ProjectDiary'
 import { sharedWorkScopeKey } from '@/lib/action-cases/contractWork'
@@ -29,6 +30,7 @@ import type { ProjectSwitchOption } from '@/lib/action-cases/projectSwitcher'
 
 const sections = [
   { key: 'overview', label: 'Översikt', icon: LayoutDashboard },
+  { key: 'properties', label: 'Projektegenskaper', icon: Settings2 },
   { key: 'work', label: 'Projektarbete', icon: Wrench },
   { key: 'offer', label: 'Offert', icon: FileText },
   { key: 'contract', label: 'Avtal', icon: FilePenLine },
@@ -146,7 +148,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const [view, setView] = useState(() => parseProjectView(initialView, fileLibraryPilot))
   const displayedView = useRef(view)
   useEffect(() => { displayedView.current = view }, [view])
-  const heading = useRef<HTMLHeadingElement>(null)
+  const header = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null)
   const previousView = useRef(view)
   const keyboardTabChange = useRef(false)
   const storedProject = workspace.cases.find((item) => item.id === caseId)!
@@ -157,7 +159,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
     if (renameOpen) { wasRenaming.current = true; nameInput.current?.focus(); nameInput.current?.select() }
     else if (wasRenaming.current) { wasRenaming.current = false; renameButton.current?.focus() }
   }, [renameOpen])
-  useProjectSaveProtection({ label: 'Projektnamn', pending: renameDirty || renameBusy, detail: renameBusy ? 'Namnbytet sparas.' : 'Det nya namnet är inte sparat.', view: 'overview' })
+  useProjectSaveProtection({ label: 'Projektnamn', pending: renameDirty || renameBusy, detail: renameBusy ? 'Namnbytet sparas.' : 'Det nya namnet är inte sparat.', view: 'properties' })
   function closeRename() {
     if (renameRunning.current) return
     setRenameOpen(false); setRenameError(''); renameButton.current?.focus()
@@ -202,7 +204,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
     previousView.current = view
     if (keyboardTabChange.current) { keyboardTabChange.current = false; return }
     heading.current?.focus({ preventScroll: true })
-    heading.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
+    header.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }, [view])
   const accepted = offer?.offers.find((item) => item.status === 'accepted')
   const published = offer?.offers.find((item) => item.status === 'published')
@@ -235,28 +237,14 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
     navigate('questions')
   }
   return <CustomerPriceDisplay value={offer?.customerPresentation?.value}><main className="gizmo-project-page">
-    <header className="gizmo-project-header">
-      <div className="gizmo-project-navigation">
-      <PendingLink autoPending icon={<ArrowLeft size={17} />} pendingLabel="Öppnar projektlistan…" className="gizmo-back" href="/uppdrag?view=projects" onClick={(event) => {
+    <header ref={header} className="gizmo-project-header">
+      <h1 ref={heading} tabIndex={-1} className="sr-only">{project.title}</h1>
+      <PendingLink autoPending icon={<ArrowLeft size={17} aria-hidden="true" />} title="Alla projekt" aria-label="Alla projekt" pendingLabel="Öppnar projektlistan…" className="gizmo-back" href="/uppdrag?view=projects" onClick={(event) => {
         if (protectNavigation && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); void protectNavigation(() => { window.location.href = '/uppdrag?view=projects' }) }
       }}>Alla projekt</PendingLink>
-      <ProjectSwitcher current={project} projects={projectOptions} error={projectOptionsError} />
-      </div>
-      <div className="gizmo-project-title"><div className="flex-1"><p className="gizmo-eyebrow">Gizmo · Projekt</p><div className="flex min-w-0 items-start gap-2"><h1 ref={heading} tabIndex={-1} className="min-w-0 break-words">{project.title}</h1><button ref={renameButton} type="button" className={nameIconButton} aria-label="Byt projektnamn" title="Byt projektnamn" aria-expanded={renameOpen} aria-controls="project-name-form" disabled={renameBusy} onClick={() => {
-        if (renameOpen) closeRename()
-        else { setNameDraft(project.title); setRenameError(''); setRenameOpen(true) }
-      }}><Pencil size={17} /></button></div>
-        {renameOpen && <form id="project-name-form" className="mt-3 max-w-xl" aria-label="Byt projektnamn" aria-busy={renameBusy} onSubmit={(event) => { event.preventDefault(); void saveName() }} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); closeRename() } }}>
-          <label className="block text-sm" htmlFor="project-name-input">Projektnamn</label>
-          <div className="mt-1 flex flex-wrap gap-2"><input ref={nameInput} id="project-name-input" className="min-h-11 min-w-0 flex-1 rounded-md border border-[#D5DCDD] bg-white px-3 text-base sm:text-sm" maxLength={250} required value={nameDraft} disabled={renameBusy} onChange={(event) => { setNameDraft(event.target.value); setRenameError('') }} />
-            <button type="submit" className="gizmo-button" disabled={renameBusy || !nameDraft.trim() || nameDraft.trim().length > 250}>{renameBusy ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}Spara</button>
-            <button type="button" className={nameIconButton} aria-label="Avbryt namnbyte" title="Avbryt" disabled={renameBusy} onClick={closeRename}><X size={17} /></button>
-          </div>
-          <div className="mt-1 min-h-5 text-sm">{renameError ? <p role="alert" className="text-rose-700">{renameError}</p> : renameBusy ? <p role="status">Sparar…</p> : null}</div>
-        </form>}
-        <p className="gizmo-address"><MapPin size={16} />{project.propertyAddress}</p></div>
-        <button className="gizmo-button" aria-pressed={view === 'customer'} onClick={() => navigate(view === 'customer' ? 'overview' : 'customer')}><Eye size={18} />{view === 'customer' ? 'Till intern vy' : 'Visa som beställare'}</button>
-      </div>
+      <ProjectSwitcher current={project} projects={projectOptions} error={projectOptionsError} compact />
+      {project.propertyAddress && project.propertyAddress.trim() !== project.title.trim() && <p className="gizmo-address" title={project.propertyAddress}><MapPin size={16} aria-hidden="true" /><span>{project.propertyAddress}</span></p>}
+      <button type="button" className="gizmo-button gizmo-project-preview" title={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-label={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-pressed={view === 'customer'} onClick={() => navigate(view === 'customer' ? 'overview' : 'customer')}><Eye size={18} aria-hidden="true" /><span>{view === 'customer' ? 'Till intern vy' : 'Visa som beställare'}</span></button>
     </header>
     <div className="gizmo-project-layout">
       <nav className="gizmo-register-tabs gizmo-project-tabs" role="tablist" aria-label="Projektnavigering" onKeyDown={(event) => {
@@ -276,15 +264,34 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
         <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
           completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
-          questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} sharingDirty={sharingDirty} onManagerChanged={managerChanged} onNavigate={navigate} onQuestion={openQuestion}
-          senderControls={offer && <><ProjectCustomerPresentation key={`customer:${senderReset}`} caseId={caseId} workspace={offer} active={view === 'overview'} locked={senderLocked}
+          questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} />
+        <section className="gizmo-project-properties" hidden={view !== 'properties'}>
+          <div className="gizmo-section-heading"><h2>Projektegenskaper</h2></div>
+          <div className="gizmo-property-name">
+            <h3>Projektnamn</h3>
+            <div className="gizmo-property-name-current"><span>{project.title}</span><button ref={renameButton} type="button" className={nameIconButton} aria-label="Byt projektnamn" title="Byt projektnamn" aria-expanded={renameOpen} disabled={renameBusy} onClick={() => {
+              if (renameOpen) closeRename()
+              else { setNameDraft(project.title); setRenameError(''); setRenameOpen(true) }
+            }}><Pencil size={17} aria-hidden="true" /></button></div>
+            {renameOpen && <form className="mt-2 max-w-xl" aria-label="Byt projektnamn" aria-busy={renameBusy} onSubmit={(event) => { event.preventDefault(); void saveName() }} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); closeRename() } }}>
+              <label className="sr-only" htmlFor="project-name-input">Nytt projektnamn</label>
+              <div className="flex flex-wrap gap-2"><input ref={nameInput} id="project-name-input" className="min-h-11 min-w-0 flex-1 rounded-md border border-[#D5DCDD] bg-white px-3 text-base sm:text-sm" maxLength={250} required value={nameDraft} disabled={renameBusy} onChange={(event) => { setNameDraft(event.target.value); setRenameError('') }} />
+                <button type="submit" className="gizmo-button" disabled={renameBusy || !nameDraft.trim() || nameDraft.trim().length > 250}>{renameBusy ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}Spara</button>
+                <button type="button" className={nameIconButton} aria-label="Avbryt namnbyte" title="Avbryt" disabled={renameBusy} onClick={closeRename}><X size={17} /></button>
+              </div>
+              {renameError ? <p role="alert" className="mt-1 text-sm text-rose-700">{renameError}</p> : renameBusy ? <p className="mt-1 text-sm" role="status">Sparar…</p> : null}
+            </form>}
+          </div>
+          <ProjectManagerField key={`manager:${caseId}`} caseId={caseId} active={view === 'properties'} disabled={questionsDirty || sharingDirty} onChanged={managerChanged} />
+          {offer ? <><ProjectCustomerPresentation key={`customer:${senderReset}`} caseId={caseId} workspace={offer} active={view === 'properties'} locked={senderLocked}
             blocked={sharedSettingBlocked || senderPending || Boolean(published)} onPending={setCustomerSelectionPending} onDirty={setCustomerSelectionDirty} onApplied={applyProjectSender} onReload={reloadProjectSender} />
           <details className="gizmo-home-manager"><summary>Projektets avsändarprofil · {offer.draft.senderProfile?.name ?? issuerName}{senderLocked ? ' · Låst' : ''}</summary>
             {senderLocked ? <p className="py-3 text-sm">{offer.draft.senderProfile?.legalName ?? issuerName}{offer.draft.senderProfile && <> · {offer.draft.senderProfile.organizationNumber}</>}</p> : <CustomerContractSenderProfile project caseId={caseId} organizationId={offer.customerLink?.organizationId}
-              selected={offer.draft.senderProfile ?? null} revision={offer.revision} currentCompanyName={issuerName} active={view === 'overview'}
+              selected={offer.draft.senderProfile ?? null} revision={offer.revision} currentCompanyName={issuerName} active={view === 'properties'}
               blockedReason={senderBlocked ? 'Vänta tills pågående ändringar är sparade innan du byter avsändarprofil.' : published ? 'Återkalla det utskickade avtalet innan du byter avsändarprofil.' : null}
               onPendingChange={setSenderPending} onApplied={applyProjectSender} onReload={reloadProjectSender} />}
-          </details></>} />
+          </details></> : <p className="gizmo-secondary py-3" role="status">Beställare, moms och avsändarprofil kunde inte hämtas.</p>}
+        </section>
         {/* Keep the existing editors mounted so switching sections cannot discard drafts or uploads. */}
         <ProjectQuestions caseId={caseId} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
         <ProjectDiary key={caseId} caseId={caseId} active={view === 'diary'} refreshKey={questionsRefresh} onDirty={setDiaryDirty} />

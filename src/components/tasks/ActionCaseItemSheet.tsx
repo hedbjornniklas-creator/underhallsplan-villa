@@ -2,7 +2,7 @@
 
 import { Fragment, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, Calculator, Check, ChevronDown, ClipboardList, Eye, ListChecks, Loader2, LockKeyhole, Mail, MoreHorizontal, Pencil, Plus, Printer, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { BookOpen, Calculator, Check, ChevronDown, ClipboardList, ListChecks, Loader2, LockKeyhole, Mail, MoreHorizontal, Plus, Printer, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import type { ActionCaseCostLineView, ActionCaseCostSuggestion, ActionCaseItemView, ActionCaseView } from '@/lib/action-cases/contracts'
 import { actionCaseCostCoverage, calculateActionCaseCostTotals } from '@/lib/action-cases/domain'
 import { normalizeCostLine } from '@/lib/action-cases/costing'
@@ -150,6 +150,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   const backdropPress = useRef(false)
   const tabId = useId()
   const deleteConfirmation = useRef<HTMLElement>(null)
+  const rowDelete = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
   const [tab, setTab] = useState<'scope' | 'cost' | 'instructions'>(initialCostLineId ? 'cost' : initialTab ?? 'scope')
   const instructions = useRef<WorkInstructionsHandle>(null), navigating = useRef(false)
@@ -197,8 +198,10 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   const displayedTotals = incomplete ? { internalCost: coverage.knownTotals.internalCost ?? 0, customerPrice: coverage.knownTotals.customerPrice ?? 0 } : totals
   const stale = Boolean(item.costSuggestion && item.costSuggestion.sourceUpdatedAt !== item.updatedAt)
   const costSaves = Object.values(calculation?.states ?? {}).filter(entry => entry.edit.itemId === item.id && entry.status !== 'saved')
+  const costSaveErrors = costSaves.filter(entry => entry.status === 'error')
+  const costInvalid = costSaves.some(entry => entry.status === 'invalid')
   const visibleLines = item.costLines.filter((line) => !['own_labor', 'subcontractor'].includes(line.category) || !activePartFilter || (activePartFilter === UNASSIGNED_WORK ? !getWorkPartId(line) : getWorkPartId(line) === activePartFilter))
-  const columns = selectMode ? 8 : 7
+  const columns = selectMode ? 7 : 6
   const tool = (action: () => void) => { tools.current?.removeAttribute('open'); action() }
   const changeCalculation = (key: string, operation: CalculationEdit['operation'], data: Record<string, unknown>, immediate = false) => {
     if (!locked && !busy) calculation?.change({ key, itemId: item.id, operation, data }, item.updatedAt, immediate)
@@ -251,7 +254,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
     navigating.current = true; setPending(true)
     try {
       if (instructions.current && !await instructions.current.flush() && !instructions.current.canRecover?.()) return
-      onScopeFlush(); setTab(next)
+      onScopeFlush(); setDeleting(null); setTab(next)
     } finally { navigating.current = false; setPending(false) }
   }
   const generate = () => void run(async () => {
@@ -259,8 +262,14 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
     try { return await onCostAction('generate_cost_suggestions', {}) } finally { setGenerating(false) }
   })
   if (typeof document === 'undefined') return null
+  const scopeStatus = <div role="status" aria-live="polite" aria-atomic="true" data-testid="scope-save-status" className="flex min-w-0 items-center gap-2 text-xs text-slate-600">
+    {scopeSave?.status === 'error' ? <><span className="min-w-0 truncate" title={scopeSave.error}>Kunde inte spara</span><button type="button" className="h-8 shrink-0 underline" onClick={onScopeRetry}>Försök igen</button></> : !title.trim() ? <span>Rubrik saknas. Inte sparat.</span> : scopeSave && scopeSave.status !== 'saved' ? <><Loader2 size={14} className="shrink-0 animate-spin" />Sparar omfattning…</> : <><Check size={14} className="shrink-0" />Omfattning sparad</>}
+  </div>
   return createPortal(<div className="uppdrag-scope gizmo-dialog-scope fixed inset-0 z-50 flex justify-end bg-black/40" data-testid="action-item-backdrop"
-    onPointerDown={(event) => { backdropPress.current = event.target === event.currentTarget && event.button === 0 }}
+    onPointerDown={(event) => {
+      backdropPress.current = !deleting && event.target === event.currentTarget && event.button === 0
+      if (deleting && !rowDelete.current?.contains(event.target as Node)) setDeleting(null)
+    }}
     onPointerCancel={() => { backdropPress.current = false }}
     onClick={(event) => {
       // Releasing a text selection outside the sheet must not close it.
@@ -269,7 +278,11 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
       if (outside) close()
     }}>
     <div ref={dialog} role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="action-item-title" className={`h-dvh w-full max-w-3xl bg-white text-slate-950 shadow-2xl outline-none ${tab === 'cost' ? 'gizmo-cost-sheet' : ''}`} onKeyDown={(event) => {
-      if (event.key === 'Escape') { event.preventDefault(); close() }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        if (deleting) { rowDelete.current?.querySelector('button')?.focus(); setDeleting(null) }
+        else void close()
+      }
       if (event.key !== 'Tab') return
       const controls = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]') ?? []).filter((node) => node.tabIndex >= 0 && node.getClientRects().length)
       const first = controls[0], last = controls.at(-1)
@@ -277,13 +290,8 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }}>
     <div className="flex h-full flex-col">
-      <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-6">
+      <header className="gizmo-item-header shrink-0 border-b border-slate-200 px-4 pt-3 sm:px-6">
         <div className="min-w-0"><p className="text-xs font-semibold text-violet-700">Åtgärd</p><h2 id="action-item-title" className="mt-1 break-words text-xl font-semibold">{item.title}</h2></div>
-        <div className="flex shrink-0 gap-2">
-          {onDelete && <button type="button" className={`${secondary} h-11 w-11 px-0 text-rose-700`} aria-label="Ta bort åtgärd" title={locked ? 'Momentet ingår i ett låst avtal' : 'Ta bort åtgärd'} disabled={mutationBlocked || costDirty || dirty} onClick={() => setConfirmDelete(true)}><Trash2 size={18} /></button>}
-          <button type="button" className={`${secondary} h-11 w-11 px-0`} aria-label="Stäng åtgärd" title="Stäng" disabled={working} onClick={close}><X size={20} /></button>
-        </div>
-      </header>
       <div role="tablist" aria-label="Åtgärdens innehåll" className="gizmo-register-tabs gizmo-item-tabs" onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -294,6 +302,11 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
       }}>
         {([['scope', 'Omfattning', ClipboardList], ['cost', 'Kalkyl', Calculator], ...(caseId ? [['instructions', 'Instruktioner', BookOpen] as const] : [])] as const).map(([key, label, Icon]) => <button key={key} type="button" role="tab" id={`${tabId}-${key}`} aria-controls={`${tabId}-panel`} aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} disabled={(costDirty || working) && tab !== key} onClick={() => void selectTab(key)} className="gizmo-register-tab"><Icon size={17} aria-hidden="true" />{label}</button>)}
       </div>
+        <div className="gizmo-item-header-actions flex shrink-0 gap-2">
+          {onDelete && <button type="button" className={`${secondary} h-11 w-11 px-0 text-rose-700`} aria-label="Ta bort åtgärd" title={locked ? 'Momentet ingår i ett låst avtal' : 'Ta bort åtgärd'} disabled={mutationBlocked || costDirty || dirty} onClick={() => setConfirmDelete(true)}><Trash2 size={18} /></button>}
+          <button type="button" className={`${secondary} h-11 w-11 px-0`} aria-label="Stäng åtgärd" title="Stäng" disabled={working} onClick={close}><X size={20} /></button>
+        </div>
+      </header>
       <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
         {item.contractWork && (locked || item.contractWork.price.editable || item.contractWork.customerPricing?.terms) && <div className="mb-4 border-l-2 border-[#3D6763] bg-[#EDF1F0] p-3 text-sm" role="status">
           <strong className="flex items-center gap-2">{locked && <LockKeyhole size={16} />}{locked ? `Ingår i låst avtal · version ${item.contractWork.version}` : 'Kopplad till Avtal'}</strong>
@@ -348,8 +361,8 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
           {advanced === 'parts' && <div className="gizmo-cost-advanced"><ActionCaseWorkParts parts={parts} expectedUpdatedAt={item.updatedAt} busy={mutationBlocked || (!calculation && (dirty || Boolean(editing))) || quoteEditing || bulkEditing} calculation={calculation} itemId={item.id} filter={activePartFilter} onFilter={filterParts} onEditing={setPartEditing} onAction={(payload) => run(() => onCostAction('work_part', payload))} /></div>}
           {advanced === 'categories' && <fieldset className="gizmo-cost-advanced gizmo-cost-readiness" disabled={mutationBlocked || dirty || costDirty}><legend>Kostnadsslag</legend>{groups.map((group) => item.costLines.some(line => (group.categories as readonly string[]).includes(line.category)) ? <span key={group.key}>{group.title}: finns i kalkylen</span> : <label key={group.key}><input type="checkbox" checked={item[group.ready]} onChange={(e) => void run(() => onSave(group.key === 'own_labor' ? { ownLaborReady: e.target.checked, requiresSubcontractor: false } : { [group.ready]: e.target.checked }))} />{group.title}: ej aktuellt</label>)}</fieldset>}
           {selectMode && !locked && <ActionCaseWorkSelection lines={visibleLines.filter(line => ['own_labor', 'subcontractor'].includes(line.category))} selectedIds={selectedLineIds} parts={parts} expectedUpdatedAt={item.updatedAt} busy={working || dirty || Boolean(editing) || quoteEditing || partEditing} onSelect={(ids) => setSelectedLineIds(current => [...current.filter(id => !visibleLines.some(line => ['own_labor', 'subcontractor'].includes(line.category) && line.id === id)), ...ids])} onEditing={setBulkEditing} onAction={(payload) => run(() => onCostAction('work_part', payload))} />}
-          <div className="gizmo-cost-table-wrap"><table className="gizmo-cost-table" aria-label="Kalkylrader" aria-describedby={incomplete ? `${tabId}-cost-warning` : undefined}><colgroup>{selectMode && <col data-column="select" />}<col data-column="done" /><col /><col data-column="quantity" /><col data-column="cost" /><col data-column="markup" /><col data-column="price" /><col data-column="edit" /></colgroup>
-            <thead><tr>{selectMode && <th className="gizmo-cost-check"><label><input type="checkbox" aria-label="Markera alla synliga kalkylrader" disabled={working || dirty || costDirty || !visibleLines.length} checked={Boolean(visibleLines.length) && visibleLines.every(line => selectedLineIds.includes(line.id))} ref={node => { if (node) node.indeterminate = visibleLines.some(line => selectedLineIds.includes(line.id)) && !visibleLines.every(line => selectedLineIds.includes(line.id)) }} onChange={e => selectLines(visibleLines.map(line => line.id), e.target.checked)} /></label></th>}<th scope="col" className="gizmo-cost-check">Klar</th><th scope="col">Kalkylrad</th><th scope="col" data-number>Mängd / enhet</th><th scope="col" data-number>Kostnad exkl. moms</th><th scope="col" data-number>Entreprenörsarvode</th><th scope="col" data-number>Kundpris exkl. moms</th><th scope="col"><span className="sr-only">Redigera</span></th></tr></thead>
+          <div className="gizmo-cost-table-wrap"><table className="gizmo-cost-table" aria-label="Kalkylrader" aria-describedby={incomplete ? `${tabId}-cost-warning` : undefined}><colgroup>{selectMode && <col data-column="select" />}<col data-column="done" /><col /><col data-column="quantity" /><col data-column="cost" /><col data-column="markup" /><col data-column="price" /></colgroup>
+            <thead><tr>{selectMode && <th className="gizmo-cost-check"><label><input type="checkbox" aria-label="Markera alla synliga kalkylrader" disabled={working || dirty || costDirty || !visibleLines.length} checked={Boolean(visibleLines.length) && visibleLines.every(line => selectedLineIds.includes(line.id))} ref={node => { if (node) node.indeterminate = visibleLines.some(line => selectedLineIds.includes(line.id)) && !visibleLines.every(line => selectedLineIds.includes(line.id)) }} onChange={e => selectLines(visibleLines.map(line => line.id), e.target.checked)} /></label></th>}<th scope="col" className="gizmo-cost-check">Klar</th><th scope="col">Kalkylrad</th><th scope="col" data-number>Mängd / enhet</th><th scope="col" data-number>Kostnad exkl. moms</th><th scope="col" data-number>Entreprenörsarvode</th><th scope="col" data-number>Kundpris exkl. moms</th></tr></thead>
             <tbody>{!visibleLines.length && <tr><td colSpan={columns} className="gizmo-cost-empty">Inga kalkylrader.</td></tr>}{visibleLines.map((line) => {
                 const groupQuote = groupPriceForLine(line, item)
                 const coveringQuote = coveringQuoteForLine(line, item)
@@ -365,25 +378,33 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                 const rowEntry = rowEntries.find(entry => entry.status === 'error' || entry.status === 'invalid') ?? rowEntries.find(entry => entry.status !== 'saved') ?? rowEntries[0]
                 const closeLine = () => { setEditing(null); setQuoteLineId(null); setLineDirty(false); setDeleting(null) }
                 const completeLocked = mutationBlocked || dirty || costDirty || (!calculation && Boolean(editing)) || quotePriced || !['scope_needed', 'pricing_needed', 'waiting_subcontractor', 'ready_for_quote'].includes(item.status) || (!line.verified && (line.quantity === null || line.unitCost === null))
-                return <Fragment key={line.id}><tr data-select-mode={selectMode} data-open={open} data-selected={selectedLineIds.includes(line.id)}>
+                return <Fragment key={line.id}><tr data-select-mode={selectMode} data-open={open} data-selected={selectedLineIds.includes(line.id)} data-toggle-row={!toggleBlocked || undefined} onClick={event => {
+                  if (!toggleBlocked && !(event.target as Element).closest('button,input,select,label,textarea,a')) toggleLine(line, quotePriced)
+                }}>
                   {selectMode && <td className="gizmo-cost-check"><label><input type="checkbox" name="costLineSelection" aria-label={`Markera ${line.description}`} checked={selectedLineIds.includes(line.id)} disabled={working || dirty || costDirty} onChange={e => selectLines([line.id], e.target.checked)} /></label></td>}
                   <td className="gizmo-cost-check gizmo-cost-done"><label title={quotePriced ? 'Styrs av valt offertunderlag' : line.quantity === null || line.unitCost === null ? 'Ange mängd och pris' : 'Klar'}><input type="checkbox" aria-label={`Klar: ${line.description}`} checked={line.verified || Boolean(line.coveredByQuoteId)} disabled={completeLocked} onChange={e => {
                     const entry = calculation?.states[`line:${line.id}`]
                     if (calculation) changeCalculation(`line:${line.id}`, entry?.edit.operation === 'line' && entry.status !== 'saved' ? 'line' : 'complete', entry?.edit.operation === 'line' && entry.status !== 'saved' ? { ...entry.edit.data, verified: e.target.checked } : { id: line.id, complete: e.target.checked }, true)
                     else void run(() => onCostAction('set_cost_line_complete', { costLineId: line.id, complete: e.target.checked, expectedUpdatedAt: item.updatedAt }))
                   }} /></label></td>
-                  <td className="gizmo-cost-name"><strong>{line.description || 'Ny kalkylrad'}</strong>{line.coveredByQuoteId ? <small>Ingår i vald offert</small> : groupQuote ? <small>Grupppris</small> : line.quantity === null ? <small>Mängd saknas</small> : line.unitCost === null ? <small>Pris saknas</small> : null}{!open && rowEntry && <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation?.retry(rowEntry.edit.key)} />}</td>
+                  <td className="gizmo-cost-name"><button type="button" id={`${editorId}-toggle`} className="gizmo-cost-name-toggle" disabled={toggleBlocked} aria-label={`${locked ? 'Visa' : 'Redigera'} ${line.description || 'Ny kalkylrad'}`} aria-expanded={open} aria-controls={open ? editorId : undefined} onClick={() => toggleLine(line, quotePriced)}>{line.description || 'Ny kalkylrad'}</button>{line.coveredByQuoteId ? <small>Ingår i vald offert</small> : groupQuote ? <small>Grupppris</small> : line.quantity === null ? <small>Mängd saknas</small> : line.unitCost === null ? <small>Pris saknas</small> : null}{!open && rowEntry && <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation?.retry(rowEntry.edit.key)} />}</td>
                   <td data-number data-label="Mängd / enhet"><span>{line.quantity === null ? '—' : line.quantity.toLocaleString('sv-SE', { maximumFractionDigits: 10 })} {line.unit}</span></td>
                   <td data-number data-label="Kostnad exkl. moms"><span>{line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.internalCost)}{!line.coveredByQuoteId && Boolean(line.reservePercent) && <small className="block whitespace-normal text-xs text-[#596368]">Kalkylreserv {line.reservePercent!.toLocaleString('sv-SE')} %</small>}</span></td>
                   <td data-number data-label="Entreprenörsarvode"><span>{line.coveredByQuoteId ? 'Ingår' : `${line.markupPercent.toLocaleString('sv-SE')} %`}</span></td>
                   <td data-number data-label="Kundpris exkl. moms"><span>{line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.customerPrice)}</span></td>
-                  <td className="gizmo-cost-edit"><button type="button" id={`${editorId}-toggle`} className={`${secondary} h-11 w-11 px-0`} disabled={toggleBlocked} title={open ? 'Fäll ihop kalkylrad' : locked ? 'Visa kalkylrad · låst för redigering' : 'Redigera kalkylrad'} aria-label={`${locked ? 'Visa' : 'Redigera'} ${line.description || 'Ny kalkylrad'}`} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}>{locked ? <Eye size={16} /> : <Pencil size={16} />}</button></td>
                 </tr>{open && <tr className="gizmo-cost-detail"><td colSpan={columns}>
                   <div id={editorId}>
                   <div className="gizmo-cost-row-header">
                     <button type="button" className="gizmo-cost-row-toggle" disabled={toggleBlocked} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}><ChevronDown size={17} />{locked ? 'Visa kalkylrad · läsläge' : 'Redigera kalkylrad'}</button>
                     {quoteEditing ? <span role="status" className="text-xs text-[#596368]">Offert ej sparad</span> : calculation ? <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation.retry(rowEntry?.edit.key ?? `line:${line.id}`)} /> : <span role="status" className="text-xs text-[#596368]">{lineDirty ? 'Inte sparat' : 'Sparat'}</span>}
-                    {!deleteLocked && !locked && <button type="button" className="gizmo-cost-row-delete" title="Ta bort rad" aria-label={`Ta bort rad: ${line.description || 'Ny kalkylrad'}`} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => setDeleting(line.id)}><Trash2 size={16} /></button>}
+                    {!deleteLocked && !locked && <div className="gizmo-cost-row-delete-controls" ref={deleting === line.id ? rowDelete : undefined}>
+                      <button type="button" className="gizmo-cost-row-delete" title="Ta bort rad" aria-label={`Ta bort rad: ${line.description || 'Ny kalkylrad'}`} aria-expanded={deleting === line.id} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => setDeleting(previous => previous === line.id ? null : line.id)}><Trash2 size={16} /></button>
+                      {deleting === line.id && <button type="button" className="gizmo-cost-row-confirm" aria-label={`Radera kalkylrad: ${line.description || 'Ny kalkylrad'}`} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => {
+                        if (mutationBlocked || dirty || quoteEditing) return
+                        if (calculation) { calculation.removeLine(item.id, line.id, item.updatedAt); closeLine(); selectLines([line.id], false); return }
+                        void run(() => onCostAction('delete_cost_line', { costLineId: line.id })).then(saved => { if (saved) { closeLine(); selectLines([line.id], false) } })
+                      }}>Radera</button>}
+                    </div>}
                   </div>
                   {(!quotePriced || locked) && <CostLineForm key={line.id} initial={line} category={line.category} embedded readOnly={locked} onDirty={locked ? undefined : setLineDirty} busy={mutationBlocked || quoteEditing || (!calculation && dirty)} auto={locked ? undefined : lineAuto(line)} onCancel={closeLine} onSave={payload => run(() => onCostAction('update_cost_line', payload))} />}
                   {quotePriced && <p className="py-2 text-sm text-[#596368]">{groupQuote ? 'Ingår i grupppris' : coveringQuote || line.coveredByQuoteId ? 'Ingår i vald offert' : line.selectedQuoteId ? 'Vald leverantörsoffert används i kalkylen' : 'Ingen leverantörsoffert vald'}</p>}
@@ -394,14 +415,10 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                     </div>
                   </section>}
                   {line.sourceUrl && /^https?:\/\//i.test(line.sourceUrl) && <div className="gizmo-cost-detail-actions"><a className={secondary} href={line.sourceUrl} target="_blank" rel="noreferrer">Öppna priskälla</a></div>}
-                  {deleting === line.id && !deleteLocked && <div className="gizmo-cost-detail-actions"><span>Ta bort raden och osparade ändringar?</span><button type="button" disabled={working} className={secondary} onClick={() => setDeleting(null)}>Avbryt</button><button type="button" disabled={working || (!calculation && dirty)} className={`${secondary} text-rose-700`} onClick={() => {
-                    if (calculation) { calculation.removeLine(item.id, line.id, item.updatedAt); closeLine(); selectLines([line.id], false); return }
-                    void run(() => onCostAction('delete_cost_line', { costLineId: line.id })).then(saved => { if (saved) { closeLine(); selectLines([line.id], false) } })
-                  }}>Ta bort</button></div>}
                   </div>
                 </td></tr>}</Fragment>
               })}</tbody>
-            <tfoot><tr><td colSpan={selectMode ? 4 : 3}>{incomplete ? activePartFilter ? 'Preliminär summa hela åtgärden' : 'Preliminär summa' : activePartFilter ? 'Summa hela åtgärden' : 'Summa'}</td><td data-number data-label="Kostnad exkl. moms"><span>{amount(displayedTotals.internalCost)}</span></td><td className="gizmo-cost-total-spacer" /><td data-number data-label="Kundpris exkl. moms"><span>{amount(displayedTotals.customerPrice)}</span></td><td className="gizmo-cost-total-spacer" /></tr></tfoot>
+            <tfoot><tr><td colSpan={selectMode ? 4 : 3}>{incomplete ? activePartFilter ? 'Preliminär summa hela åtgärden' : 'Preliminär summa' : activePartFilter ? 'Summa hela åtgärden' : 'Summa'}</td><td data-number data-label="Kostnad exkl. moms"><span>{amount(displayedTotals.internalCost)}</span></td><td className="gizmo-cost-total-spacer" /><td data-number data-label="Kundpris exkl. moms"><span>{amount(displayedTotals.customerPrice)}</span></td></tr></tfoot>
           </table></div>
           {incomplete && <p className="gizmo-cost-warning" id={`${tabId}-cost-warning`} role="status"><strong>Ofullständig kalkyl.</strong> {[coverage.missingQuantity ? `${coverage.missingQuantity} ${coverage.missingQuantity === 1 ? 'rad saknar' : 'rader saknar'} mängd` : '', coverage.missingPrice ? `${coverage.missingPrice} ${coverage.missingPrice === 1 ? 'rad saknar' : 'rader saknar'} pris` : ''].filter(Boolean).join(' · ')}. Summan omfattar bara rader med både mängd och pris. {coverage.knownTotals.customerPrice === null ? 'Inga rader kan räknas ut ännu.' : 'Belopp på 0 kr räknas med.'}</p>}
           {editing && !editing.line && <div className="mt-4"><CostLineForm key={`new-${editing.category}`} category={editing.category} busy={mutationBlocked || dirty} onDirty={setLineDirty} onCancel={() => { setEditing(null); setLineDirty(false) }} onSave={payload => run(async () => { const saved = await onCostAction('create_cost_line', payload); if (saved && payload.pricingMethod === 'quotes') setQuoteLineId(String(payload.costLineId)); return saved })} /></div>}
@@ -412,27 +429,30 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
         </>}
       </div>
       <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6">
-        {tab !== 'instructions' && <div role="status" aria-live="polite" aria-atomic="true" data-testid="scope-save-status" className={`${tab === 'cost' ? 'mb-2 ' : ''}flex h-8 min-w-0 items-center gap-2 text-xs text-slate-600`}>
-          {scopeSave?.status === 'error' ? <><span className="min-w-0 truncate" title={scopeSave.error}>Kunde inte spara</span><button type="button" className="h-8 shrink-0 underline" onClick={onScopeRetry}>Försök igen</button></> : !title.trim() ? <span className="truncate">Rubrik saknas. Inte sparat.</span> : scopeSave && scopeSave.status !== 'saved' ? <><Loader2 size={14} className="shrink-0 animate-spin" />Sparar omfattning…</> : <><Check size={14} className="shrink-0" />Omfattning sparad</>}
-        </div>}
+        {tab === 'scope' && scopeStatus}
         {tab === 'instructions' && <div className="flex justify-end"><button type="button" className={secondary} disabled={working} onClick={() => void close()}><Check size={16} />Stäng åtgärd</button></div>}
         {tab === 'cost' && <>
-          {onCustomerPricingChange && <p role="status" className="mb-2 text-xs">{locked ? 'Kundprisvillkoren är låsta' : customerPricingEntry?.status === 'error' ? 'Kundprisvillkor inte sparade' : customerPricingEntry && customerPricingEntry.status !== 'saved' ? 'Sparar kundprisvillkor…' : customerPricingEntry || item.contractWork?.customerPricing?.terms ? 'Kundprisvillkor sparade' : 'Kundprisvillkor inte angivna'}</p>}
-          {calculation && <div className="mb-2 flex min-h-8 flex-wrap items-center gap-2 text-xs" aria-label="Kalkylens sparstatus" role="status">
-            <span>{costSaves.some(entry => entry.status === 'error') ? 'Kunde inte spara kalkylen' : costSaves.some(entry => entry.status === 'invalid') ? 'Ofullständigt utkast · Inte sparat' : costSaves.length ? 'Sparar kalkylen…' : 'Kalkylen sparad'}</span>
-            {costSaves.filter(entry => entry.status === 'error').map(entry => <span key={entry.edit.key} className="basis-full text-rose-700"><span role="alert">{entry.error}</span><button type="button" className="ml-2 min-h-8 underline" onClick={() => calculation.retry(entry.edit.key)}>Försök igen</button></span>)}
-            {costSaves.some(entry => entry.status === 'error' || entry.status === 'invalid') && onReloadCalculation && <button type="button" className="min-h-8 underline" disabled={working || calculation.isSaving || dirty} onClick={() => void onReloadCalculation()}>Hämta sparad kalkyl</button>}
+          {calculation && (costSaveErrors.length > 0 || costInvalid) && <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+            {costSaveErrors.map(entry => <span key={entry.edit.key} className="basis-full text-rose-700"><span role="alert">{entry.error}</span><button type="button" className="ml-2 min-h-8 underline" onClick={() => calculation.retry(entry.edit.key)}>Försök igen</button></span>)}
+            {onReloadCalculation && <button type="button" className="min-h-8 underline" disabled={working || calculation.isSaving || dirty} onClick={() => void onReloadCalculation()}>Hämta sparad kalkyl</button>}
           </div>}
           {item.lumpSum && <div className="grid grid-cols-2 gap-3"><div><span className="text-xs text-slate-500">Intern kostnad, exkl. moms</span><strong className="block text-lg">{totals.internalCost === null ? 'Ej angiven' : amount(totals.internalCost)}</strong></div><div><span className="text-xs text-slate-500">Kundpris, exkl. moms</span><strong className="block text-lg">{amount(totals.customerPrice)}</strong></div></div>}
-          <p role="status" className="mt-1 text-xs text-slate-600">{item.lumpSum ? item.lumpSum.verified ? 'Klar' : item.lumpSum.customerPrice === null ? 'Pris saknas' : 'Inte klar' : !item.costLines.length ? 'Kalkyl saknas' : [`${item.costLines.filter(line => line.verified || line.coveredByQuoteId).length} av ${item.costLines.length} rader klara`, coverage.missingQuantity ? `${coverage.missingQuantity} saknar mängd` : '', coverage.missingPrice ? `${coverage.missingPrice} saknar pris` : ''].filter(Boolean).join(' · ')}</p>
           {selectedLines.length > 30 && onRequest ? <p role="status" className="mt-2 text-xs text-amber-800">{selectedLines.length} valda. Välj högst 30 kalkylrader per offertförfrågan.</p> : null}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
+          <div className="gizmo-cost-footer-row">
+            <div className="gizmo-cost-footer-status">
+              {scopeStatus}
+              {onCustomerPricingChange && <p role="status">{locked ? 'Kundprisvillkoren är låsta' : customerPricingEntry?.status === 'error' ? 'Kundprisvillkor inte sparade' : customerPricingEntry && customerPricingEntry.status !== 'saved' ? 'Sparar kundprisvillkor…' : customerPricingEntry || item.contractWork?.customerPricing?.terms ? 'Kundprisvillkor sparade' : 'Kundprisvillkor inte angivna'}</p>}
+              {calculation && <p role="status" aria-label="Kalkylens sparstatus">{costSaveErrors.length ? 'Kunde inte spara kalkylen' : costInvalid ? 'Ofullständigt utkast · Inte sparat' : costSaves.length ? 'Sparar kalkylen…' : 'Kalkylen sparad'}</p>}
+              <p role="status">{item.lumpSum ? item.lumpSum.verified ? 'Klar' : item.lumpSum.customerPrice === null ? 'Pris saknas' : 'Inte klar' : !item.costLines.length ? 'Kalkyl saknas' : [`${item.costLines.filter(line => line.verified || line.coveredByQuoteId).length} av ${item.costLines.length} rader klara`, coverage.missingQuantity ? `${coverage.missingQuantity} saknar mängd` : '', coverage.missingPrice ? `${coverage.missingPrice} saknar pris` : ''].filter(Boolean).join(' · ')}</p>
+            </div>
+            <div className="gizmo-cost-footer-actions">
             {selectMode && !item.lumpSum && <button type="button" className={secondary} disabled={working || dirty || costDirty || !selectedProducts.length} onClick={() => { if (!working && !dirty && !costDirty && selectedProducts.length) setPurchaseListOpen(true) }}><Printer size={17} />Beställningslista ({selectedProducts.length})</button>}
             {selectedLines.length > 0 && onRequest && !locked ? <>
               <button type="button" className={`${primary} min-w-0 flex-1 py-2`} disabled={working || dirty || costDirty || selectedLines.length > 30} onClick={() => { if (!working && !dirty && !costDirty && selectedLines.length <= 30) onRequest(selectedLines.map((line) => line.id)) }}><Mail size={17} className="shrink-0" /><span>Begär offert för valda ({selectedLines.length})</span></button>
               <button type="button" className={`${secondary} h-11 w-11 px-0`} title="Rensa val" aria-label="Rensa valda kalkylrader" disabled={working || dirty || costDirty} onClick={() => setSelectedLineIds([])}><X size={17} /></button>
             </> : null}
-            <button type="button" className={`${secondary} ${selectedLines.length && onRequest ? 'w-full sm:w-auto' : 'w-full'}`} disabled={working} onClick={close}><Check size={16} /> Stäng åtgärd</button>
+            <button type="button" className={secondary} disabled={working} onClick={close}><Check size={16} /> Stäng åtgärd</button>
+            </div>
           </div>
         </>}
       </footer>

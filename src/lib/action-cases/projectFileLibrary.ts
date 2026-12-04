@@ -7,8 +7,9 @@ export type LibraryEntry = {
 }
 export type LibraryListing = {
   folder: LibraryEntry; breadcrumbs: LibraryEntry[]; entries: LibraryEntry[]
-  readOnly: boolean; checkedAt: string
+  readOnly: boolean; checkedAt: string; canDelete?: boolean
 }
+export type LibrarySetup = { setupRequired: true; readOnly: boolean }
 export type LibraryCommand =
   | { operation: 'folder'; parentId: string; name: string }
   | { operation: 'rename'; id: string; name: string; etag: string }

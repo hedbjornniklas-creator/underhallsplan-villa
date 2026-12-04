@@ -20,7 +20,7 @@ const packages = compile('quotePackages', { './quotes': quotes, './quoteRequests
 const stamp = '2026-09-09T10:00:00.123456Z'
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
-async function workspace({ legacy = false, packageState = 'active', stalePart = false, regular = false, sourcePatch = {}, omitPart = false, delayReads = false, lockWait, lockError, contractLinks = {}, onRead = () => {} } = {}) {
+async function workspace({ legacy = false, packageState = 'active', stalePart = false, regular = false, sourcePatch = {}, omitPart = false, delayReads = false, lockWait, lockError, contractLinks = {}, onRead = () => {}, hostedFiles = () => false } = {}) {
   const tables = {
     action_cases: [{ id: id(1), org_id: id(9), title: 'Wall', customer_name: 'Customer', property_address: 'Address', status: 'quote_ready', created_at: stamp, updated_at: stamp }],
     action_case_items: [{ id: id(2), action_case_id: id(1), org_id: id(9), title: 'Wall', scope: 'Build wall', status: 'ready_for_quote', estimated_cost: 900, customer_price: 1080, sort_order: 100, updated_at: stamp }],
@@ -59,11 +59,22 @@ async function workspace({ legacy = false, packageState = 'active', stalePart = 
     return chain
   } }
   const server = compile('server', { '@/lib/supabase/admin': { createSupabaseAdminClient: () => admin }, './quotes': quotes,
+    './sharePointPilotConfig': { sharePointPilotAvailable: () => false, sharePointProjectsAvailable: hostedFiles },
     './contractWorkServer': { getContractWorkLinks: async () => { onRead('contract_links'); await lockWait; if (lockError) throw new Error(lockError); return contractLinks } },
     './quoteRequests': requests, './quotePackages': packages, './domain': domain, './rfqDelivery': rfq, './lumpSum': lumpSum })
   const data = await server.getActionCaseWorkspace({ orgId: id(9), userId: id(10) })
   return { data, reads, maxConcurrentReads }
 }
+
+test('ordinary projects expose hosted files only for an explicitly enabled account', async t => {
+  const flag = 'GIZMO_SHAREPOINT_PROJECTS_ENABLED', previous = process.env[flag]
+  t.after(() => { if (previous === undefined) delete process.env[flag]; else process.env[flag] = previous })
+  delete process.env[flag]
+  assert.equal((await workspace({ hostedFiles: () => true })).data.cases[0].fileLibraryPilot, undefined)
+  process.env[flag] = 'true'
+  assert.equal((await workspace()).data.cases[0].fileLibraryPilot, undefined)
+  assert.equal((await workspace({ hostedFiles: (orgId, userId) => orgId === id(9) && userId === id(10) })).data.cases[0].fileLibraryPilot, true)
+})
 
 test('independent workspace reads overlap after the organization-scoped project lookup', async () => {
   const { data, reads, maxConcurrentReads } = await workspace({ delayReads: true })

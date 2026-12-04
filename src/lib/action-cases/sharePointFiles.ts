@@ -16,11 +16,21 @@ export function trustedSharePointUrl(value: unknown, host: string) {
   if (url.protocol !== 'https:' || url.hostname !== host || url.port || url.username || url.password) return fail('FILE_LIBRARY_PROVIDER')
   return url.href
 }
-export function createSharePointFiles(binding: SharePointPilotBinding, deps: { fetch?: typeof fetch } = {}) {
+type SharePointLocation = Pick<SharePointPilotBinding, 'tenantId' | 'clientId' | 'siteId' | 'siteHost' | 'driveId' | 'rootId'> & { projectId?: string }
+type SharePointCredential = { clientSecret: string } | { acquireAccessToken: () => Promise<string> }
+export function createSharePointFiles(binding: SharePointLocation & SharePointCredential, deps: { fetch?: typeof fetch } = {}) {
   const transport = deps.fetch ?? fetch
+  if (binding.projectId !== undefined && !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(binding.projectId)) return fail('FILE_LIBRARY_INVALID')
+  const projectFolder = binding.projectId ? `projekt-${binding.projectId.toLowerCase()}` : null
   let token: string | null = null, verified = false
   async function accessToken() {
     if (token) return token
+    if ('acquireAccessToken' in binding) {
+      const acquired = await binding.acquireAccessToken()
+      if (!acquired || /\s/.test(acquired)) return fail('FILE_LIBRARY_AUTH')
+      token = acquired
+      return token
+    }
     const response = await transport(`https://login.microsoftonline.com/${binding.tenantId}/oauth2/v2.0/token`, {
       method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(20000),
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -45,12 +55,14 @@ export function createSharePointFiles(binding: SharePointPilotBinding, deps: { f
     return response
   }
   const itemPath = (id: string) => `/drives/${encodeURIComponent(binding.driveId)}/items/${encodeURIComponent(libraryId(id))}`
-  async function item(id: string): Promise<DriveItem> {
-    const result = await (await request(`${itemPath(id)}?$select=${SELECT}`)).json() as DriveItem
+  function checkedItem(result: DriveItem, id: string): DriveItem {
     if (result.id !== id || !result.name || result.remoteItem || result.deleted || result.malware
       || (result.parentReference?.driveId && result.parentReference.driveId !== binding.driveId)) return fail('FILE_LIBRARY_FORBIDDEN')
     trustedSharePointUrl(result.webUrl, binding.siteHost)
     return result
+  }
+  async function item(id: string): Promise<DriveItem> {
+    return checkedItem(await (await request(`${itemPath(id)}?$select=${SELECT}`)).json(), id)
   }
   async function verify() {
     if (verified) return
@@ -58,23 +70,57 @@ export function createSharePointFiles(binding: SharePointPilotBinding, deps: { f
     const drive = await (await request(`/drives/${encodeURIComponent(binding.driveId)}?$select=id,webUrl,driveType`)).json()
     const siteUrl = trustedSharePointUrl(site.webUrl, binding.siteHost).replace(/\/$/, '')
     if (site.id !== binding.siteId || drive.id !== binding.driveId || drive.driveType !== 'documentLibrary'
-      || new URL(siteUrl).pathname.toLowerCase() !== '/sites/gizmofilpilot'
+      || new URL(siteUrl).pathname.toLowerCase() !== (projectFolder ? '/sites/gizmoprojektfiler' : '/sites/gizmofilpilot')
       || !trustedSharePointUrl(drive.webUrl, binding.siteHost).startsWith(siteUrl + '/')) return fail('FILE_LIBRARY_FORBIDDEN')
     const root = await item(binding.rootId)
-    if (!root.folder) return fail('FILE_LIBRARY_FORBIDDEN')
+    const driveUrl = trustedSharePointUrl(drive.webUrl, binding.siteHost).replace(/\/$/, '')
+    const rootUrl = trustedSharePointUrl(root.webUrl, binding.siteHost).replace(/\/$/, '')
+    if (!root.folder || (rootUrl !== driveUrl && !rootUrl.startsWith(driveUrl + '/'))) return fail('FILE_LIBRARY_FORBIDDEN')
     verified = true
   }
-  // Resolve ancestry for every operation: a known ID may have moved outside the pilot since the last read.
-  async function scoped(id: string): Promise<DriveItem[]> {
+
+  function verifyProjectFolder(row: DriveItem) {
+    if (!row.folder || row.name !== projectFolder || row.parentReference?.id !== binding.rootId || row.parentReference.driveId !== binding.driveId) return fail('FILE_LIBRARY_FORBIDDEN')
+    return row
+  }
+  async function projectRoot() {
     await verify()
+    if (!projectFolder) return null
+    try {
+      const row = await (await request(`${itemPath(binding.rootId)}:/${encodeURIComponent(projectFolder)}?$select=${SELECT}`)).json() as DriveItem
+      return verifyProjectFolder(checkedItem(row, libraryId(row.id)))
+    } catch (error) {
+      if (error instanceof Error && error.message === 'FILE_LIBRARY_NOT_FOUND') return null
+      throw error
+    }
+  }
+  async function initialize() {
+    if (!projectFolder) return fail('FILE_LIBRARY_FORBIDDEN')
+    if (await projectRoot()) return
+    try {
+      await request(`${itemPath(binding.rootId)}/children`, { method: 'POST', body: JSON.stringify({ name: projectFolder, folder: {}, '@microsoft.graph.conflictBehavior': 'fail' }) })
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'FILE_LIBRARY_CONFLICT') throw error
+    }
+    if (!await projectRoot()) return fail('FILE_LIBRARY_PROVIDER')
+  }
+  // Resolve ancestry for every operation: a known ID may have moved outside the pilot since the last read.
+  async function scoped(id: string | null): Promise<DriveItem[]> {
+    const root = await projectRoot()
+    if (projectFolder && !root) return fail('FILE_LIBRARY_UNINITIALIZED')
+    const rootId = root?.id ?? binding.rootId
     const chain: DriveItem[] = [], seen = new Set<string>()
-    let current = libraryId(id)
+    let current = libraryId(id ?? rootId)
     for (let depth = 0; depth < 40; depth++) {
       if (seen.has(current)) return fail('FILE_LIBRARY_FORBIDDEN')
       seen.add(current)
       const entry = await item(current)
       chain.unshift(entry)
-      if (entry.id === binding.rootId) return chain
+      if (entry.id === rootId) {
+        if (projectFolder) verifyProjectFolder(entry)
+        return chain
+      }
+      if (entry.id === binding.rootId) return fail('FILE_LIBRARY_FORBIDDEN')
       if (!entry.parentReference?.id) return fail('FILE_LIBRARY_FORBIDDEN')
       current = entry.parentReference.id
     }
@@ -84,8 +130,8 @@ export function createSharePointFiles(binding: SharePointPilotBinding, deps: { f
     return { id: row.id, name: row.name, kind: row.folder ? 'folder' : 'file', size: row.size ?? 0,
       contentType: row.file?.mimeType ?? '', etag: row.eTag ?? '', webUrl: trustedSharePointUrl(row.webUrl, binding.siteHost), modifiedAt: row.lastModifiedDateTime ?? '' }
   }
-  async function list(folderId: string) {
-    const chain = await scoped(folderId), folder = chain.at(-1)!
+  async function list(id: string | null) {
+    const chain = await scoped(id), folder = chain.at(-1)!, folderId = folder.id
     if (!folder.folder) return fail('FILE_LIBRARY_INVALID')
     const entries = new Map<string, LibraryEntry>()
     let next = `${GRAPH}${itemPath(folderId)}/children?$select=${SELECT}&$top=200`
@@ -114,12 +160,12 @@ export function createSharePointFiles(binding: SharePointPilotBinding, deps: { f
         return { entry: view(row) }
       }
       const session = await (await request(`${itemPath(parent.id)}:/${encodeURIComponent(action.name)}:/createUploadSession`, {
-        method: 'POST', body: JSON.stringify({ item: { name: action.name, '@microsoft.graph.conflictBehavior': 'fail' }, fileSize: action.size }),
+        method: 'POST', body: JSON.stringify({ item: { '@microsoft.graph.conflictBehavior': 'fail' } }),
       })).json()
       return { upload: { url: trustedSharePointUrl(session.uploadUrl, binding.siteHost), expiresAt: session.expirationDateTime } }
     }
     const chain = await scoped(action.id), target = chain.at(-1)!
-    if (target.id === binding.rootId) return fail('FILE_LIBRARY_FORBIDDEN')
+    if (chain.length === 1) return fail('FILE_LIBRARY_FORBIDDEN')
     if (!target.eTag || target.eTag !== action.etag) return fail('FILE_LIBRARY_CONFLICT')
     if (action.operation === 'delete') {
       // The pilot never recursively deletes folders or alters shared/contract originals.
@@ -164,5 +210,5 @@ export function createSharePointFiles(binding: SharePointPilotBinding, deps: { f
     })
     return { file: view(row), stream }
   }
-  return { list, command, content }
+  return { list, command, content, initialize }
 }

@@ -6,8 +6,8 @@ import { projectSwitchGroups, type ProjectSwitchOption } from '@/lib/action-case
 import { projectUrl } from '@/lib/action-cases/projectNavigation'
 import { useProjectSaveNavigation } from './ProjectSaveProtection'
 
-export default function ProjectSwitcher({ current, projects, error, onNavigate }: {
-  current: ProjectSwitchOption; projects: ProjectSwitchOption[]; error?: string | null; onNavigate?: (url: string) => void
+export default function ProjectSwitcher({ current, projects, error, onNavigate, compact = false }: {
+  current: ProjectSwitchOption; projects: ProjectSwitchOption[]; error?: string | null; onNavigate?: (url: string) => void; compact?: boolean
 }) {
   const protect = useProjectSaveNavigation(), labelId = useId(), running = useRef(false)
   const [checking, setChecking] = useState(false), [leaving, setLeaving] = useState(false), [failure, setFailure] = useState('')
@@ -27,7 +27,7 @@ export default function ProjectSwitcher({ current, projects, error, onNavigate }
     finally { running.current = false; setChecking(false) }
   }
   return <div className="gizmo-project-switcher">
-    <label id={labelId} htmlFor={`${labelId}-select`}>Byt projekt</label>
+    <label id={labelId} htmlFor={`${labelId}-select`} className={compact ? 'sr-only' : undefined}>Byt projekt</label>
     <div className="gizmo-project-switcher-control">
       <select id={`${labelId}-select`} aria-labelledby={labelId} value={current.id} title={current.title} disabled={checking || leaving || Boolean(error)} onChange={event => {
         const id = event.target.value

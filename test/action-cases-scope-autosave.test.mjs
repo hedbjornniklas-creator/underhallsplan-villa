@@ -50,7 +50,7 @@ test('the drawer reuses the parent-owned autosave queue and never waits before o
   assert.match(hook, /useAutosaveQueue/)
   assert.match(hook, /scopeDraftFingerprint\(current.draft\) === scopeDraftFingerprint\(submitted.draft\)/)
   assert.match(hook, /expectedUpdatedAt: result.item.updatedAt/)
-  assert.match(sheet, /onScopeFlush\(\); setTab\(next\)/)
+  assert.match(sheet, /onScopeFlush\(\); setDeleting\(null\); setTab\(next\)/)
   assert.doesNotMatch(sheet, /Gå till kalkyl|Spara och gå till kalkyl/)
   assert.match(api, /if \(action === 'save_item_scope'\) return NextResponse.json\(await saveActionCaseScope\(ctx, scopeSavePayload\(payload\)\)\)/)
 })
@@ -66,7 +66,8 @@ test('autosave feedback stays in a fixed drawer slot, with recoverable errors on
   assert.match(workspace, /onError: \(message\) => toast.error\(message\)/)
   const status = sheet.match(/<div role="status"[^>]*data-testid="scope-save-status"[\s\S]*?<\/div>/)?.[0]
   assert.ok(status)
-  assert.match(status, /flex h-8 min-w-0 items-center/)
+  assert.match(status, /flex min-w-0 items-center/)
+  assert.match(sheet, /className="gizmo-cost-footer-status">\s*\{scopeStatus\}/)
   assert.doesNotMatch(status, /flex-wrap|min-h-/)
   assert.match(status, /onClick=\{onScopeRetry\}/)
   for (const label of ['Sparar omfattning', 'Omfattning sparad', 'Kunde inte spara', 'Rubrik saknas']) assert.ok(status.includes(label))

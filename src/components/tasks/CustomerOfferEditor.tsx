@@ -436,7 +436,7 @@ export default function CustomerOfferEditor({
   useProjectSaveProtection({ label: draftTarget === 'offer' ? 'Offert' : 'Avtalsutkast', pending: dirty || autosave.isSaving || autosave.state?.status === 'error' || Boolean(documentRecovery),
     detail: documentRecovery ? 'Ett lokalt handlingsutkast behöver granskas.' : autosave.state?.errorMessage || pendingChanges.join(', ') || 'Ändringar väntar på sparning.',
     view: draftTarget === 'offer' ? 'offer' : 'contract', flush: async () => !documentRecovery && await autosave.flush() })
-  useProjectSaveProtection({ label: 'Projektets avsändarprofil', pending: senderPending, view: 'overview', detail: 'Profilbytet är inte bekräftat.' })
+  useProjectSaveProtection({ label: 'Projektets avsändarprofil', pending: senderPending, view: embedded ? 'properties' : 'contract', detail: 'Profilbytet är inte bekräftat.' })
   const signedUploadAttempt = useRef<SignedContractUploadAttempt | null>(null)
   async function action(
     operation: string,

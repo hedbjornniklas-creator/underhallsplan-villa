@@ -7,7 +7,7 @@ import { questionUuid, questionTaskReplyMutation } from '../src/lib/action-cases
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const ctx = { orgId: id(1), userId: id(2) }, caseId = id(3), questionId = id(4)
 function load(path, deps) {
-  deps = { './sharePointPilotConfig': { sharePointPilotAvailable: () => false }, ...deps }
+  deps = { './sharePointPilotConfig': { sharePointPilotAvailable: () => false, sharePointProjectsAvailable: () => false }, ...deps }
   const m = { exports: {} }, source = readFileSync(new URL(path, import.meta.url),'utf8')
   new Function('require','module','exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(key=>{ assert.ok(key in deps,key); return deps[key] },m,m.exports)
   return m.exports

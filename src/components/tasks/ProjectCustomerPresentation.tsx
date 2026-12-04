@@ -18,7 +18,7 @@ export default function ProjectCustomerPresentation({ caseId, workspace, locked,
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [confirm, setConfirm] = useState(false), [attempt, setAttempt] = useState(0)
   const pendingRequest = useRef<{ key: string; payload: Record<string, unknown> } | null>(null)
   const dirty = JSON.stringify(value) !== JSON.stringify(fallback) || Boolean(customerId)
-  useProjectSaveProtection({ label: 'Beställartyp och momsvisning', pending: dirty || busy, view: 'overview', detail: busy ? 'Projektets beställarval sparas.' : 'Ditt val är inte sparat.' })
+  useProjectSaveProtection({ label: 'Beställartyp och momsvisning', pending: dirty || busy, view: 'properties', detail: busy ? 'Projektets beställarval sparas.' : 'Ditt val är inte sparat.' })
   useEffect(() => { onPending(busy); return () => onPending(false) }, [busy, onPending])
   useEffect(() => { onDirty(dirty); return () => onDirty(false) }, [dirty, onDirty])
   useEffect(() => {

@@ -24,7 +24,7 @@ test('assignment input binds both versions and exact identities, strips spoofed 
   for (const fileIds of [[id(8),id(8)],Array.from({length:21},(_,n)=>id(n+100)),['bad']]) assert.throws(()=>questionModel.questionAssignmentMutation({...send,fileIds}),/FILES/)
 })
 function load(path,deps) {
-  deps = { './sharePointPilotConfig': { sharePointPilotAvailable: () => false }, ...deps }
+  deps = { './sharePointPilotConfig': { sharePointPilotAvailable: () => false, sharePointProjectsAvailable: () => false }, ...deps }
   deps = { './questionInboxServer': { loadQuestionInbox: async () => [] }, '@/lib/tasks/conversation': { taskEventAuthorSide: (event, viewer) => event.actor_type === 'system' ? 'system' : event.actor_profile_id === viewer.profileId ? 'self' : 'other' }, ...deps }
   const code=ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const m={exports:{}};new Function('require','module','exports',code)(key=>{assert.ok(key in deps,key);return key === './projectQuestions' ? { ...questionModel, ...deps[key] } : deps[key]},m,m.exports);return m.exports

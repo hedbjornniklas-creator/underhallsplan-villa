@@ -33,7 +33,7 @@ function View() {
     <nav className="my-4 flex gap-2"><button className="gizmo-button" onClick={() => setActive(true)}>Översikt</button><button className="gizmo-button" onClick={() => setActive(false)}>Annan flik</button></nav>
     <details><summary>Fiktiva testverktyg</summary><button className="gizmo-button" onClick={() => inspect(n => n + 1)}>Läs antal hämtningar</button><button className="gizmo-button" onClick={() => { failNext = true; setRefreshKey(n => n + 1) }}>Testa hämtningsfel</button><button className="gizmo-button" onClick={() => setRefreshKey(n => n + 1)}>Ändra refreshnyckel</button><output>Frågor: {counts.questions} · Tidsplan: {counts.schedule}</output></details>
     {!active && <p>Annan flik · översikten finns kvar monterad.</p>}
-    <ProjectOverview project={project} offer={offer} active={active} refreshKey={refreshKey} questionsDirty={false} sharingDirty={false} completionBlocked={false} onManagerChanged={() => setRefreshKey(n => n + 1)} onNavigate={() => {}} onQuestion={() => {}} onStatus={() => {}} onCompletionDirty={() => {}} />
+    <ProjectOverview project={project} offer={offer} active={active} refreshKey={refreshKey} questionsDirty={false} completionBlocked={false} onNavigate={() => {}} onQuestion={() => {}} onStatus={() => {}} onCompletionDirty={() => {}} />
   </main></UppdragScope>
 }
 createRoot(document.getElementById('root')!).render(<View />)

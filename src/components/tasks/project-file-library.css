@@ -45,6 +45,12 @@
 .gfl-destinations button { justify-content: flex-start; overflow-wrap: anywhere; text-align: left; }
 .gfl-destinations button > svg { flex-shrink: 0; }
 .gfl-hint { color: var(--uppdrag-muted); font-size: 13px; margin-top: 10px; }
+.gfl-pdf-dialog { width: min(1050px, calc(100% - 24px)); padding: 12px; }
+.gfl-pdf-dialog header { margin-bottom: 8px; }
+.gfl-pdf-dialog h3 { min-width: 0; overflow-wrap: anywhere; }
+.gfl-pdf-dialog .gfl-actions { flex-shrink: 0; }
+.gfl-pdf-dialog .supplier-pdf-preview { height: min(72dvh, 810px); max-height: none; }
+.gfl-pdf-dialog .supplier-pdf-toolbar button { min-width: 32px; }
 @media (max-width: 650px) {
   .gfl-search { max-width: none; flex-basis: 100%; }
   .gfl-tools { justify-content: flex-end; width: 100%; }
@@ -54,4 +60,5 @@
   .gizmo-file-library .gfl-actions button, .gizmo-file-library .gfl-actions a { width: 34px; min-height: 44px; height: 44px; }
   .gizmo-file-library .gfl-entry { min-height: 44px; }
   .gfl-footer { flex-wrap: wrap; }
+  .gfl-pdf-dialog .supplier-pdf-toolbar button { width: 36px; height: 36px; }
 }

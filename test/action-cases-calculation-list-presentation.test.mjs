@@ -9,7 +9,8 @@ test('calculation quantity and unit are read directly for every cost category wi
   assert.match(view, /data-label="Mängd \/ enhet"/)
   assert.match(view, /line\.quantity === null \? '—' : line\.quantity\.toLocaleString/)
   assert.match(view, /maximumFractionDigits: 10 \}\)\} \{line\.unit\}/)
-  assert.match(view, /const columns = selectMode \? 8 : 7/)
+  assert.match(view, /const columns = selectMode \? 7 : 6/)
+  assert.doesNotMatch(view, /data-column="edit"/)
   assert.match(view, /colSpan=\{selectMode \? 4 : 3\}/)
 })
 

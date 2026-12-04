@@ -30,8 +30,9 @@ export default function ProjectManagerField({ caseId, active, disabled = false, 
     } catch (e) { setError(e instanceof Error ? e.message : 'Sparningen misslyckades.') }
     finally { running.current = false; setBusy(false) }
   }
-  return <section className="gizmo-overview-row" aria-label="Projektansvarig">
-    <div className="w-full max-w-xl"><h3>Projektansvarig</h3>
+  return <details className="gizmo-home-manager">
+    <summary>Projektansvarig · {data ? data.managerName || 'Ej utsedd' : error ? 'Kunde inte hämtas' : 'Hämtar…'}</summary>
+    <div className="w-full max-w-xl pb-3">
       {data?.canEdit ? <div className="mt-2 flex flex-wrap items-center gap-2">
         <select aria-label="Projektansvarig" className="min-h-11 min-w-0 max-w-full flex-1 rounded-md border border-[#D5DCDD] bg-white px-3 text-sm" value={value} disabled={busy || disabled} onChange={e => { setValue(e.target.value); setError(''); setNotice('') }}>
           <option value="">Ej utsedd</option>
@@ -42,5 +43,5 @@ export default function ProjectManagerField({ caseId, active, disabled = false, 
       </div> : <p>{data ? data.managerName || 'Ej utsedd' : error ? '' : 'Hämtar…'}</p>}
       {error && <p className="mt-2 text-sm text-rose-700" role="alert">{error}</p>}{notice && <p className="mt-2 text-sm" role="status">{notice}</p>}
     </div>
-  </section>
+  </details>
 }

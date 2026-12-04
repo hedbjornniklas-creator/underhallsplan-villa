@@ -7,11 +7,12 @@ import { libraryCommand, FILE_PILOT_PROJECT_TITLE, type LibraryEntry, type Libra
 import { parseProjectView, projectFilePilotView } from '@/lib/action-cases/projectNavigation'
 
 const caseId = '00000000-0000-4000-8000-000000000099', key = 'gizmo-file-library-pilot-v1'
+const live = document.body.hasAttribute('data-live-pilot')
 type Row = LibraryEntry & { parentId: string | null }
 const row = (id: string, name: string, parentId: string | null, kind: 'folder' | 'file', contentType = ''): Row => ({ id, name, parentId, kind, contentType, size: kind === 'file' ? 35000 : 0, modifiedAt: '2026-12-02T09:30:00Z', etag: 'v1', webUrl: '#' })
 const initial: Row[] = [row('root', FILE_PILOT_PROJECT_TITLE, null, 'folder'), row('underlag', 'Underlag och ritningar', 'root', 'folder'), row('bilder', 'Bilder', 'root', 'folder'), row('instruktioner', 'Instruktioner', 'root', 'folder'), row('arbete', 'Arbetsdokument', 'root', 'folder'),
   row('plan', 'Planritning - test.pdf', 'underlag', 'file', 'application/pdf'), row('foto', 'Arbetsplats - test.jpg', 'bilder', 'file', 'image/jpeg'), row('notering', 'Arbetsberedning - test.txt', 'root', 'file', 'text/plain')]
-let state: Row[] = JSON.parse(localStorage.getItem(key) || 'null') || initial
+let state: Row[] = live ? [] : JSON.parse(localStorage.getItem(key) || 'null') || initial
 let failNext = false, writes = 0
 const uploads = new Map<string, { name: string; size: number; contentType: string; parentId: string; received: number }>()
 const originalFetch = window.fetch.bind(window)
@@ -24,7 +25,7 @@ function listing(folder: string): LibraryListing {
   while (breadcrumbs[0].parentId) breadcrumbs.unshift(state.find(entry => entry.id === breadcrumbs[0].parentId)!)
   return { folder: current, breadcrumbs, entries: state.filter(entry => entry.parentId === folder).sort((a,b) => Number(b.kind === 'folder') - Number(a.kind === 'folder') || a.name.localeCompare(b.name, 'sv')), readOnly: false, checkedAt: new Date().toISOString() }
 }
-window.fetch = async (target, options) => {
+if (!live) window.fetch = async (target, options) => {
   const url = new URL(String(target), location.href)
   if (url.hostname === 'fictional.sharepoint.com' && options?.method === 'PUT') {
     const upload = uploads.get(url.pathname), range = /bytes (\d+)-(\d+)\/(\d+)/.exec(String(new Headers(options.headers).get('content-range')))
@@ -70,7 +71,7 @@ function View() {
     return () => { window.removeEventListener('pilot-change', update); window.removeEventListener('storage', update) }
   }, [])
   return <UppdragScope><main className="gizmo-workspace" style={{ maxWidth: 1200, margin: '0 auto', padding: 18 }}>
-    <p className="text-sm text-slate-500">Gizmo · Fiktiv pilot · Ingen Microsoft-anslutning</p>
+    <p className="text-sm text-slate-500">{live ? 'Gizmo · Lokalt SharePoint-test · Endast testfil' : 'Gizmo · Fiktiv pilot · Ingen Microsoft-anslutning'}</p>
     <h1 className="mt-2 text-xl font-semibold">{FILE_PILOT_PROJECT_TITLE}</h1>
     <nav className="gizmo-register-tabs gizmo-project-tabs my-5" aria-label="Projektnavigering" role="tablist" onKeyDown={event => {
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
@@ -86,13 +87,13 @@ function View() {
     <section id="file-pilot-panel" role="tabpanel" aria-label={pilotOpen ? 'Projektfiler (pilot)' : 'Bilder och filer'}>
       {pilotOpen ? <ProjectFileLibrary key={reset} caseId={caseId} /> : <p className="text-sm">Inga ordinarie projektfiler i det fiktiva testprojektet.</p>}
     </section>
-    <details className="mt-8 border-t border-slate-200 pt-3 text-sm"><summary>Testverktyg</summary><div className="mt-3 flex flex-wrap gap-2">
+    {!live && <details className="mt-8 border-t border-slate-200 pt-3 text-sm"><summary>Testverktyg</summary><div className="mt-3 flex flex-wrap gap-2">
       <button className="gizmo-button" onClick={() => { failNext = true }}>Nästa sparning misslyckas</button>
       <button className="gizmo-button" onClick={() => { const entry = state.find(entry => entry.id === 'notering'); if (entry) { entry.etag = crypto.randomUUID(); entry.name = 'Ändrad i Utforskaren.txt'; persist() } }}>Simulera ändring i Utforskaren</button>
       <button className="gizmo-button" onClick={() => { state = structuredClone(initial); writes = 0; persist(); setReset(value => value + 1) }}>Återställ test</button>
       <button className="gizmo-button" onClick={() => render(value => value + 1)}>Läs teststatus</button>
       <output data-testid="pilot-writes">{writes} filåtgärder · 0 projektändringar · 0 utskick</output>
-    </div></details>
+    </div></details>}
   </main></UppdragScope>
 }
 createRoot(document.getElementById('root')!).render(<View />)

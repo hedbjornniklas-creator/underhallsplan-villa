@@ -165,6 +165,12 @@ test('actual project controller handles question links and keeps the optional pi
     const nodes = tree => !tree || typeof tree !== 'object' ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)]
     const tabs = nodes(tree).filter(n => n.props?.role === 'tab').map(n => n.props['data-project-tab'])
     assert.ok(tabs.includes('files'))
+    assert.equal(tabs[tabs.indexOf('overview') + 1], 'properties')
+    const header = nodes(tree).find(n => n.props?.className === 'gizmo-project-header')
+    const properties = nodes(tree).find(n => n.props?.className === 'gizmo-project-properties')
+    assert.equal(properties.props.hidden, true)
+    assert.equal(nodes(header).some(n => n.props?.['aria-label'] === 'Byt projektnamn'), false)
+    assert.ok(nodes(properties).some(n => n.props?.['aria-label'] === 'Byt projektnamn'))
     assert.equal(tabs.includes('filePilot'), fileLibraryPilot)
     if (fileLibraryPilot) assert.equal(tabs.indexOf('filePilot'), tabs.indexOf('files') + 1)
     assert.ok(!nodes(tree).some(n => n.type === 'ProjectFileLibrary'))

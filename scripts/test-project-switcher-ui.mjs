@@ -7,7 +7,7 @@ import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import puppeteer from 'puppeteer-core'
 const require=createRequire(import.meta.url),{webpack}=require('next/dist/compiled/webpack/webpack')
-const output=resolve('tmp/project-switcher-ui'),evidence='C:/Users/hedbj/underhallsplan-villa/output/gizmo-project-switcher-20261116'
+const output=resolve('tmp/project-switcher-ui'),evidence=resolve(process.env.GIZMO_PROJECT_EVIDENCE ?? 'C:/Users/hedbj/underhallsplan-villa/output/gizmo-project-switcher-20261116')
 await mkdir(output,{recursive:true});await mkdir(evidence,{recursive:true})
 await new Promise((done,fail)=>webpack({mode:'development',devtool:false,plugins:[new webpack.DefinePlugin({'process.env':JSON.stringify({NODE_ENV:'development'})})],entry:resolve('test/fixtures/project-switcher-view.tsx'),output:{path:output,filename:'view.js'},resolve:{extensions:['.tsx','.ts','.js'],alias:{'@':resolve('src')}},module:{rules:[{test:/\.tsx?$/,exclude:/node_modules/,use:resolve('test/helpers/transpile-loader.mjs')},{test:/\.css$/,type:'asset/source'}]}},(error,stats)=>error||stats.hasErrors()?fail(error||Error(stats.toString('errors-only'))):done()))
 const raw=(await readFile('src/app/globals.css','utf8')).replace('@import "tailwindcss";','@import "tailwindcss" source(none);\n@source "../components/tasks";')
@@ -24,6 +24,7 @@ try{
  const url=()=>page.$eval('#navigation-result',node=>node.textContent)
  await page.setViewport({width:1280,height:900});await page.goto(base);await page.waitForSelector('.gizmo-project-switcher select')
  assert.equal(await page.$$eval('select option',nodes=>nodes.length),3)
+ assert.ok(await page.$$eval('.gizmo-project-header :is(.gizmo-back, select, .gizmo-address, .gizmo-project-preview)',nodes=>nodes.every(node=>Math.abs(node.getBoundingClientRect().top-nodes[0].getBoundingClientRect().top)<2)))
  await page.screenshot({path:join(evidence,'desktop.png'),clip:{x:0,y:0,width:1280,height:350}})
  await choose('two');await page.waitForFunction(()=>document.querySelector('#navigation-result').textContent==='/uppdrag/two')
  assert.equal(await page.$eval('select',node=>node.value),'two')

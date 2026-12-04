@@ -1,6 +1,6 @@
 import type { ActionCaseView } from './contracts'
 
-export const projectViews = ['overview', 'work', 'offer', 'contract', 'choices', 'payments', 'schedule', 'questions', 'diary', 'files', 'sharing', 'customer', 'review', 'offerReview'] as const
+export const projectViews = ['overview', 'properties', 'work', 'offer', 'contract', 'choices', 'payments', 'schedule', 'questions', 'diary', 'files', 'sharing', 'customer', 'review', 'offerReview'] as const
 export const projectFilePilotView = 'filePilot'
 export type ProjectView = typeof projectViews[number] | typeof projectFilePilotView
 
