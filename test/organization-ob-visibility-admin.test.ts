@@ -13,6 +13,7 @@ function load<T>(file: string, dependencies: Record<string, unknown>): T {
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', code)((key: string) => {
     if (Object.hasOwn(dependencies, key)) return dependencies[key]
+    if (key === '@/lib/organizations/supportedModules') return load('src/lib/organizations/supportedModules.ts', {})
     throw new Error(`Unexpected import ${key}`)
   }, mod, mod.exports)
   return mod.exports as T

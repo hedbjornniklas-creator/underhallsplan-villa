@@ -10,10 +10,11 @@ const MEMBER = '44444444-4444-4444-8444-444444444444'
 const REQUEST = '55555555-5555-4555-8555-555555555555'
 const OB = 'inspections'
 const TU = 'technical_investigations'
+const GIZMO = 'tasks'
 const permission = { productKey: 'hushub_admin', moduleKey: 'access_management', scopeType: 'global' }
-const createDraft = () => ({ moduleSetVersion: 2, requestId: REQUEST, name: ' Exempel AB ', organizationNumber: '559281-0823', adminProfileId: MEMBER, modules: [TU] })
-const modulesDraft = () => ({ moduleSetVersion: 2, expectedModules: [TU], modules: [] })
-const memberDraft = () => ({ moduleSetVersion: 2, profileId: MEMBER, expected: null, role: 'inspector', isActive: true, modules: [TU] })
+const createDraft = () => ({ moduleSetVersion: 3, requestId: REQUEST, name: ' Exempel AB ', organizationNumber: '559281-0823', adminProfileId: MEMBER, modules: [TU] })
+const modulesDraft = () => ({ moduleSetVersion: 3, expectedModules: [TU], modules: [] })
+const memberDraft = () => ({ moduleSetVersion: 3, profileId: MEMBER, expected: null, role: 'inspector', isActive: true, modules: [TU] })
 
 function load<T>(file: string, dependencies: Record<string, unknown>): T {
   const output = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), {
@@ -135,7 +136,7 @@ test('creation derives the actor from authentication and delegates one atomic or
   assert.equal(calls.events[0], 'permission')
   assert.deepEqual(calls.rpcs, [{ name: 'platform_organization_create', values: {
     p_actor: ACTOR, p_request_id: REQUEST,
-    p_values: { name: 'Exempel AB', organizationNumber: '559281-0823', adminProfileId: MEMBER, modules: [TU] },
+    p_values: { name: 'Exempel AB', organizationNumber: '559281-0823', adminProfileId: MEMBER, modules: [TU], moduleSetVersion: 3 },
   } }])
 })
 
@@ -143,9 +144,20 @@ test('module saves pass both exact organization and optimistic expected modules 
   const { domain, calls } = harness()
   await domain.savePlatformOrganizationModules(ORG, modulesDraft())
   assert.equal(calls.events[0], 'permission')
-  assert.deepEqual(calls.rpcs, [{ name: 'platform_organization_modules_save', values: {
-    p_actor: ACTOR, p_org: ORG, p_expected: [TU], p_modules: [],
+  assert.deepEqual(calls.rpcs, [{ name: 'platform_organization_modules_save_v3', values: {
+    p_actor: ACTOR, p_org: ORG, p_expected: [TU], p_modules: [], p_module_set_version: 3,
   } }])
+})
+
+test('central administration can select Gizmo alone with the versioned organization and member writers', async () => {
+  const { domain, calls } = harness()
+  await domain.savePlatformOrganizationModules(ORG, { moduleSetVersion: 3, expectedModules: [TU], modules: [GIZMO] })
+  await domain.savePlatformOrganizationMember(ORG, { ...memberDraft(), modules: [GIZMO] })
+  assert.deepEqual(calls.rpcs, [
+    { name: 'platform_organization_modules_save_v3', values: { p_actor: ACTOR, p_org: ORG, p_expected: [TU], p_modules: [GIZMO], p_module_set_version: 3 } },
+    { name: 'platform_organization_member_save', values: { p_actor: ACTOR, p_org: ORG, p_profile: MEMBER, p_expected: null,
+      p_values: { role: 'inspector', isActive: true, modules: [GIZMO], moduleSetVersion: 3 } } },
+  ])
 })
 
 test('member saves distinguish new membership from an optimistic edit without accepting a caller actor', async () => {
@@ -155,15 +167,15 @@ test('member saves distinguish new membership from an optimistic edit without ac
   await domain.savePlatformOrganizationMember(ORG, { ...memberDraft(), expected, role: 'admin' })
   assert.deepEqual(calls.rpcs, [
     { name: 'platform_organization_member_save', values: { p_actor: ACTOR, p_org: ORG, p_profile: MEMBER,
-      p_expected: null, p_values: { role: 'inspector', isActive: true, modules: [TU] } } },
+      p_expected: null, p_values: { role: 'inspector', isActive: true, modules: [TU], moduleSetVersion: 3 } } },
     { name: 'platform_organization_member_save', values: { p_actor: ACTOR, p_org: ORG, p_profile: MEMBER,
-      p_expected: expected, p_values: { role: 'admin', isActive: true, modules: [TU] } } },
+      p_expected: expected, p_values: { role: 'admin', isActive: true, modules: [TU], moduleSetVersion: 3 } } },
   ])
 })
 
-test('creation validates exact shape, IDs, company identity and the OB/TU-only module rollout', async () => {
+test('creation validates exact shape, IDs, company identity and the supported organization modules', async () => {
   const invalid = [
-    null, [], { moduleSetVersion: 2 }, { ...createDraft(), requestId: 'not-a-uuid' }, { ...createDraft(), adminProfileId: OTHER_ORG + 'junk' },
+    null, [], { moduleSetVersion: 3 }, { ...createDraft(), requestId: 'not-a-uuid' }, { ...createDraft(), adminProfileId: OTHER_ORG + 'junk' },
     { ...createDraft(), actorProfileId: ACTOR }, { ...createDraft(), p_actor: ACTOR },
     { ...createDraft(), name: ' ' }, { ...createDraft(), name: 'Company\u0000Name' },
     { ...createDraft(), organizationNumber: 5592810823 }, { ...createDraft(), organizationNumber: '559281082' },
@@ -184,19 +196,19 @@ test('creation, entitlement and member mutations normalize OB and TU sets while 
   await domain.savePlatformOrganizationMember(OTHER_ORG, { ...memberDraft(), modules: [TU, OB],
     expected: { role: 'inspector', isActive: true, modules: [TU, OB] } })
   assert.deepEqual((calls.rpcs[0].values.p_values as Row).modules, [OB, TU])
-  assert.deepEqual(calls.rpcs[1], { name: 'platform_organization_modules_save', values: {
-    p_actor: ACTOR, p_org: OTHER_ORG, p_expected: [OB, TU], p_modules: [OB],
+  assert.deepEqual(calls.rpcs[1], { name: 'platform_organization_modules_save_v3', values: {
+    p_actor: ACTOR, p_org: OTHER_ORG, p_expected: [OB, TU], p_modules: [OB], p_module_set_version: 3,
   } })
   assert.deepEqual(calls.rpcs[2], { name: 'platform_organization_member_save', values: {
     p_actor: ACTOR, p_org: OTHER_ORG, p_profile: MEMBER,
     p_expected: { role: 'inspector', isActive: true, modules: [OB, TU] },
-    p_values: { role: 'inspector', isActive: true, modules: [OB, TU] },
+    p_values: { role: 'inspector', isActive: true, modules: [OB, TU], moduleSetVersion: 3 },
   } })
-  assert.ok(calls.rpcs.every(call => !JSON.stringify(call.values).includes('moduleSetVersion')))
+  assert.ok(calls.rpcs.every(call => (call.values.p_values as Row | undefined)?.moduleSetVersion === 3 || call.values.p_module_set_version === 3))
 })
 
 test('cached TU-only central forms fail closed before RPC until they reload the module selection', async () => {
-  for (const version of [undefined, 1, '2', null]) {
+  for (const version of [undefined, 1, 2, '3', null]) {
     for (const [kind, input] of [['create', createDraft()], ['modules', modulesDraft()], ['member', memberDraft()]] as const) {
       const values: Row = { ...input, moduleSetVersion: version }
       if (version === undefined) delete values.moduleSetVersion
@@ -212,7 +224,7 @@ test('cached TU-only central forms fail closed before RPC until they reload the 
 test('a company may be created with no organization number and no operational module', async () => {
   const { domain, calls } = harness()
   await domain.createPlatformOrganization({ ...createDraft(), organizationNumber: null, modules: [] })
-  assert.deepEqual(calls.rpcs[0].values.p_values, { name: 'Exempel AB', organizationNumber: null, adminProfileId: MEMBER, modules: [] })
+  assert.deepEqual(calls.rpcs[0].values.p_values, { name: 'Exempel AB', organizationNumber: null, adminProfileId: MEMBER, modules: [], moduleSetVersion: 3 })
 })
 
 test('membership mutations refuse invalid roles, booleans, module scopes and stale-shape snapshots', async () => {
@@ -244,7 +256,7 @@ test('all scoped service entry points reject malformed organization IDs instead 
 })
 
 test('module saves require an exact optimistic request and cannot enable unimplemented modules', async () => {
-  for (const values of [{ moduleSetVersion: 2, modules: [TU] }, { moduleSetVersion: 2, expectedModules: [TU] }, { ...modulesDraft(), actorProfileId: ACTOR },
+  for (const values of [{ moduleSetVersion: 3, modules: [TU] }, { moduleSetVersion: 3, expectedModules: [TU] }, { ...modulesDraft(), actorProfileId: ACTOR },
     { ...modulesDraft(), expectedModules: [TU, TU] }, { ...modulesDraft(), modules: ['construction_inspections'] },
     { ...modulesDraft(), modules: [OB, OB] }, { ...modulesDraft(), expectedModules: [OB, 'admin'] }]) {
     const { domain, calls } = harness()
@@ -353,26 +365,26 @@ test('organization directory paginates past the first 500 rows and exposes only 
   assert.equal(calls.queries.find(query => query.table === 'profiles')?.ops.find(op => op.name === 'select')?.args[0], 'id,full_name,email')
 })
 
-test('two-module entitlement pagination uses a stable compound order and retains both module rows per organization', async () => {
+test('three-module entitlement pagination retains Gizmo across page boundaries in a stable compound order', async () => {
   const organizations = Array.from({ length: 501 }, (_, index) => ({ id: `organization-${String(index).padStart(4, '0')}`,
     name: `Organization ${index}`, organization_number: null }))
   const rows: Record<string, Row[]> = { organizations,
-    organization_enabled_modules: organizations.flatMap(org => [OB, TU].map(module_key => ({ org_id: org.id, module_key,
+    organization_enabled_modules: organizations.flatMap(org => [OB, TU, GIZMO].map(module_key => ({ org_id: org.id, module_key,
       is_active: module_key === OB || org.id !== 'organization-0250' }))),
   }
   const { domain, calls } = harness({ query: query => ({ data: filteredRows(rows[query.table] ?? [], query), error: null }) })
   const result = await domain.listPlatformOrganizations() as { organizations: Row[] }
   const middle = result.organizations.find(org => org.id === 'organization-0250')!
   assert.deepEqual(middle.modules, [OB])
-  assert.deepEqual(middle.managedModules, [OB, TU])
+  assert.deepEqual(middle.managedModules, [OB, TU, GIZMO])
   assert.equal(middle.tuManaged, true)
-  assert.deepEqual(result.organizations[500].modules, [OB, TU])
+  assert.deepEqual(result.organizations[500].modules, [OB, TU, GIZMO])
   const pages = calls.queries.filter(call => call.table === 'organization_enabled_modules')
-  assert.deepEqual(pages.map(page => page.ops.find(op => op.name === 'range')?.args), [[0, 499], [500, 999], [1000, 1499]])
+  assert.deepEqual(pages.map(page => page.ops.find(op => op.name === 'range')?.args), [[0, 499], [500, 999], [1000, 1499], [1500, 1999]])
   for (const page of pages) {
     assert.deepEqual(page.ops.filter(op => op.name === 'order').map(op => op.args[0]), ['org_id', 'module_key'])
     assert.ok(page.ops.some(op => op.name === 'in' && op.args[0] === 'module_key'
-      && JSON.stringify(op.args[1]) === JSON.stringify([OB, TU])))
+      && JSON.stringify(op.args[1]) === JSON.stringify([OB, TU, GIZMO])))
   }
 })
 

@@ -16,7 +16,7 @@ type InvitationPreview = {
 type PreviewResponse = { invitation: InvitationPreview; hasSession: boolean; requiresSignIn: boolean }
 const STORAGE_KEY = 'hushub:organization-invitation'
 const validToken = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value)
-const moduleLabel = (key: string) => ({ technical_investigations: 'TU – teknisk utredning', inspections: 'ÖB – överlåtelsebesiktning', construction_inspections: 'EB – entreprenadbesiktning' })[key] ?? key
+const moduleLabel = (key: string) => ({ technical_investigations: 'TU – teknisk utredning', inspections: 'ÖB – överlåtelsebesiktning', tasks: 'Gizmo – projekt och uppgifter', construction_inspections: 'EB – entreprenadbesiktning' })[key] ?? key
 const loginHref = '/login?next=%2Forganisation%2Finbjudan'
 
 export function invitationWorkspaceLinks(modules: string[], organizationId: string) {
@@ -132,6 +132,7 @@ export default function OrganizationInvitationAccept() {
       <p className="mt-2 text-sm text-slate-600">Inbjudan gäller {preview.fullName}, {preview.email}.</p>
       <p className="mt-3 flex items-center gap-1.5 text-sm font-medium text-indigo-700"><ShieldCheck size={16} aria-hidden />{preview.role === 'admin' ? 'Organisationsadministratör' : 'Medlem / besiktningsman'}</p>
       <ul className="mt-2 text-sm text-slate-600">{preview.modules.map(module => <li key={module}>{moduleLabel(module)}</li>)}</ul>
+      {preview.modules.includes('tasks') && <p className="mt-3 text-sm text-slate-600">Gizmo ger tillgång till organisationens projekt och kalkyler.</p>}
     </div>}
     {preview && !organizationId && <>
       <p className="public-auth-intro">Ditt HusHub-konto kan användas i flera organisationer. Använd ditt befintliga konto om det har samma inloggningsmejl som inbjudan. Dina andra medlemskap och roller finns kvar.</p>

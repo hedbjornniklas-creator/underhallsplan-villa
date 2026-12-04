@@ -9,6 +9,7 @@ import { Building2, CheckCircle2, ImagePlus, Plug, Plus, RefreshCw, Save, UserRo
 import FortnoxConnectionCard from '@/components/settings/FortnoxConnectionCard'
 import OrganizationSenderProfiles from './OrganizationSenderProfiles'
 import type { OrganizationAdministrationWorkspace, OrganizationProfileValues } from '@/lib/organizations/administrationTypes'
+import { ORGANIZATION_MODULE_SET_VERSION } from '@/lib/organizations/supportedModules'
 
 type Role = 'admin' | 'inspector'
 type OrganizationProfile = OrganizationProfileValues
@@ -20,12 +21,13 @@ type Tab = 'organization' | 'sender-profiles' | 'members' | 'integrations'
 const WORK_MODULES = [
   { key: 'inspections', label: 'ÖB – överlåtelsebesiktning' },
   { key: 'technical_investigations', label: 'TU – teknisk utredning' },
+  { key: 'tasks', label: 'Gizmo – projekt och uppgifter' },
 ] as const
 const inputClass = 'mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-950 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-50 disabled:text-slate-600'
 const primaryClass = 'inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50'
 const secondaryClass = 'inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50'
 const roleLabel = (role: Role) => role === 'admin' ? 'Organisationsadministratör' : 'Medlem / besiktningsman'
-const moduleLabel = (key: string) => ({ technical_investigations: 'TU', inspections: 'ÖB', construction_inspections: 'EB', moisture_safety: 'Fuktsäkerhet' })[key] ?? key
+const moduleLabel = (key: string) => ({ technical_investigations: 'TU', inspections: 'ÖB', tasks: 'Gizmo', construction_inspections: 'EB', moisture_safety: 'Fuktsäkerhet' })[key] ?? key
 
 function profileValues(organization: OrganizationSettingsWorkspace['organization']): OrganizationProfile {
   return { name: organization.name, organizationNumber: organization.organizationNumber ?? '', address: organization.address ?? '', postalCode: organization.postalCode ?? '', city: organization.city ?? '', website: organization.website ?? '', logoPath: organization.logoPath, reportFooterText: organization.reportFooterText ?? '' }
@@ -228,7 +230,7 @@ function OrganizationMembers({ orgId, viewerProfileId, disabled }: { orgId: stri
     event.preventDefault()
     if (role === 'inspector' && invitationModules.length === 0) return
     requestId.current ??= crypto.randomUUID()
-    void action({ action: 'create', moduleSetVersion: 2, requestId: requestId.current, fullName: fullName.trim(), email: email.trim(), role, modules: invitationModules })
+    void action({ action: 'create', moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION, requestId: requestId.current, fullName: fullName.trim(), email: email.trim(), role, modules: invitationModules })
   }
   const invitationModules = WORK_MODULES.filter(module => selectedModules.includes(module.key) && data?.enabledModules.includes(module.key)).map(module => module.key)
   const pending = data?.invitations.filter(invitation => invitation.status === 'pending') ?? []
@@ -242,7 +244,8 @@ function OrganizationMembers({ orgId, viewerProfileId, disabled }: { orgId: stri
         <div className="grid gap-4 sm:grid-cols-2"><label className="text-sm font-medium text-slate-700">Roll<select value={role} onChange={event => { setRole(event.target.value as Role); requestId.current = null }} disabled={disabled || busy || loading} className={inputClass}><option value="inspector">Medlem / besiktningsman</option><option value="admin">Organisationsadministratör</option></select></label><fieldset><legend className="text-sm font-medium text-slate-700">Arbetsområden i den här organisationen</legend>{WORK_MODULES.map(module => {
           const enabled = Boolean(data?.enabledModules.includes(module.key))
           return <label key={module.key} className="mt-1.5 flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-sm text-slate-700"><input type="checkbox" checked={selectedModules.includes(module.key) && enabled} disabled={disabled || busy || loading || !enabled} onChange={event => { setSelectedModules(current => event.target.checked ? [...current.filter(key => key !== module.key), module.key] : current.filter(key => key !== module.key)); requestId.current = null }} className="h-4 w-4 accent-indigo-600" /><span>{module.label}{!loading && !enabled && <span className="block text-xs text-slate-500">Inte aktiverat för organisationen</span>}</span></label>
-        })}<p className="mt-1 text-xs leading-5 text-slate-500">Välj minst ett arbetsområde för en besiktningsman. HusHub-administratören aktiverar organisationens moduler. EB ansluts senare.</p></fieldset></div>
+        })}<p className="mt-1 text-xs leading-5 text-slate-500">Välj minst ett arbetsområde för en medlem. HusHub-administratören aktiverar organisationens moduler. EB ansluts senare.</p></fieldset></div>
+        {invitationModules.includes('tasks') && <p className="text-sm leading-6 text-slate-600">Gizmo ger tillgång till organisationens projekt och kalkyler.</p>}
         {role === 'admin' && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">En organisationsadministratör kan ändra företagsuppgifter, hantera Fortnox och administrera medlemmar.</p>}
         <button type="submit" className={primaryClass} disabled={disabled || busy || loading || (role === 'inspector' && invitationModules.length === 0) || !fullName.trim() || !email.trim()}><UserRoundPlus size={17} aria-hidden />{busy ? 'Arbetar…' : 'Skicka inbjudan'}</button>
       </form>
@@ -288,7 +291,7 @@ export function MemberEditor({ member, orgId, isSelf, enabledModules, disabled, 
     if (disabled || inFlight.current) return
     inFlight.current = true; setBusy(true); setError('')
     try {
-      await requestJson('/api/organizations/members', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orgId, moduleSetVersion: 2, profileId: member.profileId, role, isActive, modules: isActive ? modules.filter(key => WORK_MODULES.some(module => module.key === key)) : [] }) })
+      await requestJson('/api/organizations/members', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orgId, moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION, profileId: member.profileId, role, isActive, modules: isActive ? modules.filter(key => WORK_MODULES.some(module => module.key === key)) : [] }) })
       onDirtyChange?.(member.profileId, false)
       if (isSelf && (role !== member.role || isActive !== member.isActive)) { router.refresh(); return }
       await onSaved()
@@ -301,6 +304,7 @@ export function MemberEditor({ member, orgId, isSelf, enabledModules, disabled, 
     <div className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-xs font-medium text-slate-600">Roll för {member.displayName || member.email}<select value={role} onChange={event => setRole(event.target.value as Role)} disabled={disabled || busy} className={inputClass}><option value="inspector">Medlem / besiktningsman</option><option value="admin">Organisationsadministratör</option></select></label><label className="text-xs font-medium text-slate-600">Medlemskap<select value={isActive ? 'active' : 'inactive'} onChange={event => { const active = event.target.value === 'active'; setActive(active); if (!active) setModules([]) }} disabled={disabled || busy} className={inputClass}><option value="active">Aktivt</option><option value="inactive">Avaktiverat</option></select></label></div>
     <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><fieldset className="flex flex-wrap gap-4"><legend className="mb-2 text-xs font-medium text-slate-600">Arbetsområden i den här organisationen</legend>{WORK_MODULES.map(module => <label key={module.key} className="flex items-center gap-2 text-sm text-slate-700"><input type="checkbox" className="h-4 w-4 accent-indigo-600" checked={modules.includes(module.key)} disabled={disabled || busy || !isActive || (!enabledModules.includes(module.key) && !modules.includes(module.key))} onChange={event => setModules(current => event.target.checked ? [...current.filter(key => key !== module.key), module.key] : current.filter(key => key !== module.key))} />{moduleLabel(module.key)}</label>)}</fieldset><button type="submit" className={secondaryClass} disabled={!dirty || disabled || busy}>{busy ? 'Sparar…' : 'Spara medlem'}</button></div>
     {!isActive && <p className="mt-2 text-xs text-slate-500">Arbetsområden tas bort när medlemskapet avaktiveras. Välj dem på nytt om medlemmen aktiveras igen.</p>}
+    {isActive && modules.includes('tasks') && <p className="mt-2 text-xs text-slate-500">Gizmo ger tillgång till organisationens projekt och kalkyler.</p>}
     {otherModules.length > 0 && <p className="mt-2 text-xs text-slate-500">Övriga befintliga arbetsområden: {otherModules.map(moduleLabel).join(', ')}</p>}
     {error && <p role="alert" className="mt-3 rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
   </form>

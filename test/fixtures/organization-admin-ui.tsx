@@ -6,7 +6,7 @@ import type { OrganizationAdministrationWorkspace } from '@/lib/organizations/ad
 
 const orgId = '00000000-0000-4000-8000-000000000001'
 const params = new URLSearchParams(location.search)
-const enabledModules = params.has('no-modules') ? [] : params.has('ob-only') ? ['inspections'] : params.has('both') ? ['inspections', 'technical_investigations'] : ['technical_investigations']
+const enabledModules = params.has('no-modules') ? [] : params.has('gizmo-only') ? ['tasks'] : params.has('all-modules') ? ['inspections', 'technical_investigations', 'tasks'] : params.has('ob-only') ? ['inspections'] : params.has('both') ? ['inspections', 'technical_investigations'] : ['technical_investigations']
 const calls: { url: string; body: Record<string, unknown> }[] = []
 Object.assign(window, { organizationUiCalls: calls })
 let accepted = false

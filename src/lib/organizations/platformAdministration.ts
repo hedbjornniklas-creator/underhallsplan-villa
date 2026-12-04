@@ -6,7 +6,7 @@ import {
   parsePlatformOrganizationMember, parsePlatformOrganizationModules,
   type PlatformOrganizationDirectory, type PlatformOrganizationDetail,
 } from '@/lib/organizations/platformAdministrationTypes'
-import { ORGANIZATION_MODULE_OPTIONS, SUPPORTED_ORGANIZATION_MODULES } from '@/lib/organizations/supportedModules'
+import { ORGANIZATION_MODULE_OPTIONS, ORGANIZATION_MODULE_SET_VERSION, SUPPORTED_ORGANIZATION_MODULES } from '@/lib/organizations/supportedModules'
 
 type DbError = { code?: string; message?: string } | null
 const ACCESS = { productKey: 'hushub_admin', moduleKey: 'access_management', scopeType: 'global' } as const
@@ -102,7 +102,7 @@ export async function getPlatformOrganization(orgId: unknown): Promise<PlatformO
     const moduleKey = relation(grant.module).key
     if (relation(grant.product).key !== 'dashboard' || relation(grant.role).key !== 'inspector' ||
         !SUPPORTED_ORGANIZATION_MODULES.some(key => key === moduleKey) ||
-        (moduleKey === 'inspections' && !managedModules.includes('inspections')) ||
+        (moduleKey !== 'technical_investigations' && !managedModules.some(key => key === moduleKey)) ||
         (grant.expires_at && !(Date.parse(grant.expires_at) > now))) continue
     const current = memberModules.get(grant.profile_id) ?? new Set<string>()
     current.add(moduleKey as string)
@@ -127,7 +127,7 @@ export async function createPlatformOrganization(value: unknown) {
   const context = await requireModuleAccess(ACCESS)
   const { requestId, ...values } = parsePlatformOrganizationCreate(value)
   const { data, error } = await createSupabaseAdminClient().rpc('platform_organization_create', {
-    p_actor: context.identity.profileId, p_request_id: requestId, p_values: values,
+    p_actor: context.identity.profileId, p_request_id: requestId, p_values: { ...values, moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION },
   })
   check(error)
   if (data?.saved !== true || typeof data.organizationId !== 'string') throw new Error('ORG_REQUEST_FAILED')
@@ -138,8 +138,8 @@ export async function savePlatformOrganizationModules(orgId: unknown, value: unk
   const context = await requireModuleAccess(ACCESS)
   const id = parsePlatformOrganizationId(orgId)
   const { expectedModules, modules } = parsePlatformOrganizationModules(value)
-  const { data, error } = await createSupabaseAdminClient().rpc('platform_organization_modules_save', {
-    p_actor: context.identity.profileId, p_org: id, p_expected: expectedModules, p_modules: modules,
+  const { data, error } = await createSupabaseAdminClient().rpc('platform_organization_modules_save_v3', {
+    p_actor: context.identity.profileId, p_org: id, p_expected: expectedModules, p_modules: modules, p_module_set_version: ORGANIZATION_MODULE_SET_VERSION,
   })
   check(error)
   if (data?.saved !== true) throw new Error('ORG_REQUEST_FAILED')
@@ -151,7 +151,7 @@ export async function savePlatformOrganizationMember(orgId: unknown, value: unkn
   const id = parsePlatformOrganizationId(orgId)
   const { profileId, expected, ...values } = parsePlatformOrganizationMember(value)
   const { data, error } = await createSupabaseAdminClient().rpc('platform_organization_member_save', {
-    p_actor: context.identity.profileId, p_org: id, p_profile: profileId, p_expected: expected, p_values: values,
+    p_actor: context.identity.profileId, p_org: id, p_profile: profileId, p_expected: expected, p_values: { ...values, moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION },
   })
   check(error)
   if (data?.saved !== true) throw new Error('ORG_REQUEST_FAILED')

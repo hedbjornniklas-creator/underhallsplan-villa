@@ -2,11 +2,13 @@
 
 import Link from 'next/link'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ORGANIZATION_MODULE_SET_VERSION } from '@/lib/organizations/supportedModules'
 
 const TU = 'technical_investigations'
 const MODULE_OPTIONS = [
   { key: 'inspections', short: 'ÖB', label: 'Överlåtelsebesiktning (ÖB)' },
   { key: TU, short: 'TU', label: 'Tekniska utredningar (TU)' },
+  { key: 'tasks', short: 'Gizmo', label: 'Gizmo – projekt och uppgifter' },
 ] as const
 type Role = 'admin' | 'inspector'
 type User = { id: string; fullName: string | null; email: string | null }
@@ -28,13 +30,13 @@ export function sameMember(a: MemberDraft, b: MemberDraft) { return a.role === b
 function memberDraft(member: Member): MemberDraft { return { role: member.role, isActive: member.isActive, modules: [...member.modules] } }
 function roleLabel(role: Role) { return role === 'admin' ? 'Organisationsadministratör' : 'Medlem / besiktningsman' }
 function userLabel(user: User) { return `${user.fullName || user.email || user.id}${user.fullName && user.email ? ` · ${user.email}` : ''}` }
-export function moduleLabel(modules: string[]) { return MODULE_OPTIONS.filter(module => modules.includes(module.key)).map(module => module.label).join(', ') || 'Inga ÖB- eller TU-behörigheter' }
+export function moduleLabel(modules: string[]) { return MODULE_OPTIONS.filter(module => modules.includes(module.key)).map(module => module.label).join(', ') || 'Inga arbetsbehörigheter' }
 export function toggleModule(modules: string[], key: string, enabled: boolean) { return enabled ? [...new Set([...modules, key])] : modules.filter((value) => value !== key) }
 function managedModules(organization: Organization) { return organization.managedModules ?? (organization.tuManaged ? [TU] : []) }
 export function moduleTransitions(organization: Organization, modules: string[]) {
   const managed = managedModules(organization)
-  // TU is established on every save for backwards compatibility. An absent OB
-  // management row stays absent until OB is explicitly selected and enabled.
+  // TU is established on every save for backwards compatibility. Absent ÖB and
+  // Gizmo management rows stay absent until their module is explicitly enabled.
   return {
     initialized: MODULE_OPTIONS.filter(module => !managed.includes(module.key) && (module.key === TU || modules.includes(module.key))),
     disabled: MODULE_OPTIONS.filter(module => !modules.includes(module.key) && (organization.modules.includes(module.key) || (module.key === TU && !managed.includes(TU)))),
@@ -207,11 +209,11 @@ export default function OrganizationAdministrationClient() {
     if (!create || busy) return
     const admin = index?.users.find((user) => user.id === create.adminProfileId)
     if (!admin || !create.name.trim()) return
-    if (!window.confirm(`Skapa organisationen ${create.name.trim()} (${create.organizationNumber.trim() || 'organisationsnummer saknas'})?\n\nFörsta organisationsadministratör: ${userLabel(admin)}.\nOrganisationens moduler: ${moduleLabel(create.modules)}.\nAdministratören får ingen ÖB- eller TU-behörighet automatiskt; de tilldelas separat.\n\nAdministratören kan hantera företagets uppgifter, medlemmar och Fortnox. Ingen global HusHub-adminbehörighet tilldelas.`)) return
+    if (!window.confirm(`Skapa organisationen ${create.name.trim()} (${create.organizationNumber.trim() || 'organisationsnummer saknas'})?\n\nFörsta organisationsadministratör: ${userLabel(admin)}.\nOrganisationens moduler: ${moduleLabel(create.modules)}.\nAdministratören får inga arbetsbehörigheter automatiskt; de tilldelas separat.\n\nAdministratören kan hantera företagets uppgifter, medlemmar och Fortnox. Ingen global HusHub-adminbehörighet tilldelas.`)) return
     setBusy(true); setError(''); setNotice('')
     setCreateAttempted(true)
     try {
-      const result = await api<{ saved: true; organizationId: string }>('/api/admin/organizations', { method: 'POST', body: JSON.stringify({ ...create, moduleSetVersion: 2, name: create.name.trim(), organizationNumber: create.organizationNumber.trim() || null }) })
+      const result = await api<{ saved: true; organizationId: string }>('/api/admin/organizations', { method: 'POST', body: JSON.stringify({ ...create, moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION, name: create.name.trim(), organizationNumber: create.organizationNumber.trim() || null }) })
       setCreate(null)
       selectedRef.current = result.organizationId
       setSelectedId(result.organizationId)
@@ -227,7 +229,7 @@ export default function OrganizationAdministrationClient() {
     setBusy(true); setError(''); setNotice('')
     const id = detail.organization.id
     try {
-      await api(`/api/admin/organizations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ moduleSetVersion: 2, expectedModules: detail.organization.modules, modules }) })
+      await api(`/api/admin/organizations/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION, expectedModules: detail.organization.modules, modules }) })
       setNotice('Organisationens moduler har sparats.')
       await Promise.all([loadIndex(), loadDetail(id)])
     } catch (error) { setError(message(error)) }
@@ -250,7 +252,7 @@ export default function OrganizationAdministrationClient() {
     setBusy(true); setError(''); setNotice('')
     const id = detail.organization.id
     try {
-      await api(`/api/admin/organizations/${encodeURIComponent(id)}/members`, { method: 'POST', body: JSON.stringify({ profileId, expected, ...draft, moduleSetVersion: 2 }) })
+      await api(`/api/admin/organizations/${encodeURIComponent(id)}/members`, { method: 'POST', body: JSON.stringify({ profileId, expected, ...draft, moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION }) })
       setNotice(`Medlemskapet för ${name} har sparats i ${detail.organization.name}.`)
       // Other unsaved member drafts are not silently discarded by the refresh.
       const retained = Object.fromEntries(Object.entries(drafts).filter(([key, value]) => key !== profileId && detail.members.some((member) => member.profileId === key && !sameMember(memberBaselines[key] ?? member, value))))
@@ -325,7 +327,7 @@ export default function OrganizationAdministrationClient() {
             <label className="block text-sm font-medium">Organisationsnummer <span className="font-normal text-stone-500">(valfritt)</span><input className={input} maxLength={20} placeholder="XXXXXX-XXXX" value={create.organizationNumber} onChange={(event) => changeCreate({ organizationNumber: event.target.value })} /></label>
             <UserSelect users={index?.users ?? []} value={create.adminProfileId} onChange={(value) => changeCreate({ adminProfileId: value })} label="Första organisationsadministratör" />
             {MODULE_OPTIONS.map(module => <label key={module.key} className="flex items-start gap-3 rounded-2xl bg-stone-50 p-4 text-sm"><input className="mt-1 size-4" type="checkbox" checked={create.modules.includes(module.key)} onChange={(event) => changeCreate({ modules: toggleModule(create.modules, module.key, event.target.checked) })} /><span><strong className="block">Aktivera {module.label} för organisationen</strong><span className="mt-1 block text-stone-600">Ger inte administratören {module.short}-behörighet automatiskt. Tilldela den separat under Medlemmar efter att organisationen har skapats.</span></span></label>)}
-            <p className="text-sm text-stone-500">Här hanteras ÖB och TU. EB och övriga moduler lämnas oförändrade.</p>
+            <p className="text-sm text-stone-500">Här hanteras ÖB, TU och Gizmo. EB och övriga moduler lämnas oförändrade.</p>
             </fieldset>
             <button type="submit" className={primary}>{busy ? 'Skapar…' : createAttempted ? 'Försök skapa igen med samma uppgifter' : 'Granska och skapa organisation'}</button>
           </fieldset></form>
@@ -346,6 +348,7 @@ export default function OrganizationAdministrationClient() {
             {unmanagedModules.length > 0 && <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Äldre modulhantering: organisationsstyrt val för {unmanagedModules.map(module => module.short).join(' och ')} är ännu inte fastställt. Äldre behörigheter kan finnas. Arbetsområden behöver aktiveras här innan du tilldelar dem till medlemmar.{unmanagedModules.some(module => module.key === 'inspections') && ' ÖB lämnas i äldre hantering om du inte väljer att aktivera ÖB. En ändring av TU påverkar inte detta.'}</p>}
             <fieldset disabled={busy}>
               {MODULE_OPTIONS.map(module => <label key={module.key} className="mt-4 flex items-center gap-3 text-sm font-medium"><input className="size-4" type="checkbox" checked={modules.includes(module.key)} onChange={(event) => setModules(toggleModule(modules, module.key, event.target.checked))} />{module.label}</label>)}
+              {modules.includes('tasks') && <p className="mt-3 text-sm text-stone-600">Gizmo ger tillgång till organisationens projekt och kalkyler. Tilldela behörigheten separat till varje medlem.</p>}
               {needsModuleSave && moduleTransition.disabled.length > 0 && <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">När du sparar tas {moduleTransition.disabled.map(module => module.short).join(' och ')}-behörigheter bort i denna organisation. Väntande inbjudningar som innehåller något av dessa arbetsområden återkallas i sin helhet. Skicka en ny inbjudan vid behov. Vid återaktivering behöver medlemmarna tilldelas arbetsområdet igen.</p>}
               {(memberDirty || addDirty) && needsModuleSave && <p className="mt-3 text-sm text-amber-800">Spara eller återställ dina medlemsändringar innan du sparar organisationsmodulen.</p>}
               <div className="mt-4 flex flex-wrap gap-3"><button className={primary} onClick={() => void saveModules()} disabled={!needsModuleSave || memberDirty || addDirty}>{moduleTransition.initialized.length ? 'Granska och fastställ modulval' : 'Granska och spara moduler'}</button>{moduleDirty && <button className={button} onClick={() => setModules([...detail.organization.modules])}>Återställ modulval</button>}</div>
@@ -372,7 +375,8 @@ export default function OrganizationAdministrationClient() {
                     </div>
                     {MODULE_OPTIONS.filter(module => !enabledModules.includes(module.key)).map(module => <p key={module.key} className="text-xs text-stone-500">{module.short} måste först aktiveras och sparas för organisationen.</p>)}
                     {draft.role === 'admin' && <p className="text-xs text-stone-600">Organisationsadministratören kan hantera företagets uppgifter, Fortnox och medlemmar.</p>}
-                    {!draft.isActive && <p className="text-xs text-stone-600">Ett inaktivt medlemskap saknar arbetsbehörigheter. ÖB och TU tilldelas inte automatiskt när medlemskapet aktiveras igen.</p>}
+                    {draft.isActive && draft.modules.includes('tasks') && <p className="text-xs text-stone-600">Gizmo ger tillgång till organisationens projekt och kalkyler.</p>}
+                    {!draft.isActive && <p className="text-xs text-stone-600">Ett inaktivt medlemskap saknar arbetsbehörigheter. ÖB, TU och Gizmo tilldelas inte automatiskt när medlemskapet aktiveras igen.</p>}
                     <div className="flex flex-wrap gap-3"><button className={primary} disabled={!changed || moduleDirty} onClick={() => void saveMember(member.profileId, draft, member)}>Granska och spara medlem</button>{changed && <button className={button} onClick={() => { update(memberDraft(member)); setMemberBaselines((current) => ({ ...current, [member.profileId]: memberDraft(member) })) }}>Återställ medlem</button>}</div>
                   </fieldset>
                 </article>
@@ -389,6 +393,7 @@ export default function OrganizationAdministrationClient() {
                 <UserSelect key={detail.organization.id} users={availableUsers} value={addProfileId} onChange={setAddProfileId} label="Användare att lägga till" />
                 <label className="block text-sm font-medium">Roll i organisationen<select className={input} value={addDraft.role} onChange={(event) => setAddDraft((current) => ({ ...current, role: event.target.value as Role }))}><option value="inspector">Medlem / besiktningsman</option><option value="admin">Organisationsadministratör</option></select></label>
                 {MODULE_OPTIONS.map(module => <label key={module.key} className="flex items-center gap-2 text-sm"><input className="size-4" type="checkbox" disabled={!enabledModules.includes(module.key)} checked={addDraft.modules.includes(module.key)} onChange={(event) => setAddDraft((current) => ({ ...current, modules: toggleModule(current.modules, module.key, event.target.checked) }))} />Tilldela {module.short}-behörighet</label>)}
+                {addDraft.modules.includes('tasks') && <p className="text-xs text-stone-600">Gizmo ger tillgång till organisationens projekt och kalkyler.</p>}
                 {MODULE_OPTIONS.filter(module => !enabledModules.includes(module.key)).map(module => <p key={module.key} className="text-xs text-stone-500">{module.short} är inte aktiverat för organisationen.</p>)}
                 <div className="flex flex-wrap gap-3"><button type="submit" className={primary} disabled={!addProfileId || moduleDirty}>Granska och lägg till medlem</button>{addDirty && <button type="button" className={button} onClick={() => { setAddProfileId(''); setAddDraft({ role: 'inspector', isActive: true, modules: [] }) }}>Återställ ny medlem</button>}</div>
               </fieldset>
