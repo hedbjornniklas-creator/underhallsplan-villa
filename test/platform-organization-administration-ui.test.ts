@@ -10,6 +10,7 @@ function load<T>(path: string, dependencies: Record<string, unknown>): T {
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', compiled)((name: string) => {
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
+    if (name === '@/lib/organizations/supportedModules') return load('src/lib/organizations/supportedModules.ts', {})
     throw new Error(`Unexpected import ${name}`)
   }, mod, mod.exports)
   return mod.exports as T
@@ -21,6 +22,9 @@ test('organization admin page requires explicit global access-management gate', 
   const page = load<{ default: () => Promise<unknown> }>('src/app/(app)/admin/access/organisations/page.tsx', {
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'next/navigation': { redirect: () => { throw new Error('REDIRECT') } },
     '@/lib/access/server': { requireModuleAccess: async (scope: unknown) => { calls.push(scope) } },
+    '@/components/auth/DashboardAccessRecovery': { default: 'Recovery' },
+    '@/lib/auth/returnPath': { authLoginUrl: () => { throw new Error('Unexpected login recovery') } },
+    '@/lib/auth/serverRecovery': { currentAuthReturnPath: async () => '/admin/access/organisations', authRecoveryReason: () => { throw new Error('Unexpected access recovery') } },
     './OrganizationAdministrationClient': { default: 'Client' },
   })
   await page.default()
@@ -61,7 +65,7 @@ test('write UI remains explicit, preserves optimistic baselines and freezes crea
   assert.match(ui, /Väntande inbjudningar som innehåller något av dessa arbetsområden återkallas i sin helhet/)
   assert.match(ui, /EB och övriga moduler lämnas oförändrade/)
   assert.match(ui, /Ingen e-post skickas här/)
-  assert.equal((ui.match(/moduleSetVersion: 2/g) ?? []).length, 3)
+  assert.equal((ui.match(/moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION/g) ?? []).length, 3)
 })
 
 test('central admin lists and toggles OB and TU independently without losing the other module', () => {
@@ -70,6 +74,7 @@ test('central admin lists and toggles OB and TU independently without losing the
   })
   assert.equal(ui.moduleLabel(['inspections']), 'Överlåtelsebesiktning (ÖB)')
   assert.equal(ui.moduleLabel(['technical_investigations']), 'Tekniska utredningar (TU)')
+  assert.equal(ui.moduleLabel(['tasks']), 'Gizmo – projekt och uppgifter')
   assert.match(ui.moduleLabel(['inspections', 'technical_investigations']), /ÖB.*TU/)
   assert.deepEqual(ui.toggleModule(['technical_investigations'], 'inspections', true), ['technical_investigations', 'inspections'])
   assert.deepEqual(ui.toggleModule(['inspections', 'technical_investigations'], 'inspections', false), ['technical_investigations'])
@@ -90,6 +95,22 @@ test('module-disable confirmation identifies scoped revocation and mixed invitat
   const legacy = ui.moduleChangeWarning({ modules: ['technical_investigations'], managedModules: ['technical_investigations'], tuManaged: true }, ['inspections', 'technical_investigations'])
   assert.match(legacy, /Fastställ organisationsstyrning för ÖB/)
   assert.doesNotMatch(legacy, /behörigheter i denna organisation tas bort/)
+})
+
+test('Gizmo organization management is explicit and disabling it preserves the other module selections', () => {
+  const ui = load<{
+    moduleChangeWarning: (organization: object, modules: string[]) => string
+    moduleTransitions: (organization: object, modules: string[]) => { initialized: { key: string }[]; disabled: { key: string }[] }
+  }>(uiPath, { react: {}, 'react/jsx-runtime': {}, 'next/link': {} })
+  const legacy = { modules: ['technical_investigations'], managedModules: ['technical_investigations'], tuManaged: true }
+  assert.deepEqual(ui.moduleTransitions(legacy, ['technical_investigations']).initialized, [])
+  assert.deepEqual(ui.moduleTransitions(legacy, ['technical_investigations', 'tasks']).initialized.map(module => module.key), ['tasks'])
+  const enabled = { modules: ['inspections', 'technical_investigations', 'tasks'], managedModules: ['inspections', 'technical_investigations', 'tasks'], tuManaged: true }
+  const remaining = ['inspections', 'technical_investigations']
+  assert.deepEqual(ui.moduleTransitions(enabled, remaining).disabled.map(module => module.key), ['tasks'])
+  const warning = ui.moduleChangeWarning(enabled, remaining)
+  assert.match(warning, /Gizmo-behörigheter i denna organisation tas bort/)
+  assert.doesNotMatch(warning, /ÖB-behörigheter i denna organisation tas bort|TU-behörigheter i denna organisation tas bort/)
 })
 
 test('TU-only saves leave absent OB management untouched without false warnings or perpetually enabled save', () => {
@@ -133,7 +154,7 @@ test('organization invitations retain least privilege defaults and an explicit O
   assert.doesNotMatch(ui, /key: 'construction_inspections'/)
   assert.match(ui, /role === 'inspector' && invitationModules\.length === 0/)
   assert.match(ui, /Använd personens befintliga inloggningsmejl/)
-  assert.equal((ui.match(/moduleSetVersion: 2/g) ?? []).length, 2)
+  assert.equal((ui.match(/moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION/g) ?? []).length, 2)
 })
 
 test('sender profile administration has its own organization-scoped tab without document mutations', () => {
@@ -145,7 +166,7 @@ test('sender profile administration has its own organization-scoped tab without 
   assert.doesNotMatch(sender, /from\(['"](?:assignments|action_cases|assignment_links|inspection_report_links)['"]\)/)
 })
 
-test('member editor clears OB and TU on deactivation, does not resurrect them, and submits an inactive empty grant list', async () => {
+test('member editor clears OB, TU and Gizmo on deactivation, does not resurrect them, and submits an inactive empty grant list', async () => {
   type UiNode = { type: unknown; props: Record<string, unknown> }
   const values: unknown[] = []
   let hookIndex = 0
@@ -158,12 +179,13 @@ test('member editor clears OB and TU on deactivation, does not resurrect them, a
         return [values[index], (next: unknown) => { values[index] = typeof next === 'function' ? next(values[index]) : next }]
       },
       useRef: (current: unknown) => ({ current }), useEffect: () => undefined,
+      useCallback: (callback: unknown) => callback,
     },
     'react/jsx-runtime': { jsx, jsxs: jsx }, 'next/link': {}, 'next/navigation': { useRouter: () => ({ refresh: () => undefined }) },
     'lucide-react': {}, '@/components/settings/FortnoxConnectionCard': {},
     './OrganizationSenderProfiles': { default: 'OrganizationSenderProfiles' },
   })
-  const member = { profileId: 'colleague', displayName: 'Kollega', email: 'colleague@example.test', role: 'inspector', isActive: true, modules: ['inspections', 'technical_investigations'] }
+  const member = { profileId: 'colleague', displayName: 'Kollega', email: 'colleague@example.test', role: 'inspector', isActive: true, modules: ['inspections', 'technical_investigations', 'tasks'] }
   const render = () => { hookIndex = 0; return ui.MemberEditor({ member, orgId: 'org-a', isSelf: false, enabledModules: member.modules, disabled: false, onSaved: async () => undefined }) }
   function nodes(node: unknown): UiNode[] {
     if (Array.isArray(node)) return node.flatMap(nodes)
@@ -177,7 +199,7 @@ test('member editor clears OB and TU on deactivation, does not resurrect them, a
     ;(control.props.onChange as (event: { target: { value: string } }) => void)({ target: { value: active ? 'active' : 'inactive' } })
   }
   let tree = render()
-  assert.equal(checkboxes(tree).length, 2)
+  assert.equal(checkboxes(tree).length, 3)
   assert.ok(checkboxes(tree).every(node => node.props.checked === true))
   activate(tree, false)
   tree = render()
@@ -191,10 +213,11 @@ test('member editor clears OB and TU on deactivation, does not resurrect them, a
   const requests: { url: unknown; options?: RequestInit }[] = []
   globalThis.fetch = async (url, options) => { requests.push({ url, options }); return new Response('{}', { status: 200 }) }
   try {
-    await (tree.props.onSubmit as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault: () => undefined })
+    const form = nodes(tree).find(node => node.type === 'form')!
+    await (form.props.onSubmit as (event: { preventDefault: () => void }) => Promise<void>)({ preventDefault: () => undefined })
     assert.equal(requests.length, 1)
     assert.equal(requests[0].url, '/api/organizations/members')
     assert.equal(requests[0].options?.method, 'PATCH')
-    assert.deepEqual(JSON.parse(String(requests[0].options?.body)), { orgId: 'org-a', moduleSetVersion: 2, profileId: 'colleague', role: 'inspector', isActive: false, modules: [] })
+    assert.deepEqual(JSON.parse(String(requests[0].options?.body)), { orgId: 'org-a', moduleSetVersion: 3, profileId: 'colleague', role: 'inspector', isActive: false, modules: [] })
   } finally { globalThis.fetch = originalFetch }
 })

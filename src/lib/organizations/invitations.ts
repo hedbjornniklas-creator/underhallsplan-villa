@@ -5,7 +5,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import { requireOrganizationAdmin } from '@/lib/organizations/administration'
 import { isOrganizationUuid } from '@/lib/organizations/administrationHttp'
-import { ORGANIZATION_MODULE_OPTIONS, parseOrganizationModules, requireOrganizationModuleSetVersion, organizationModuleNames } from '@/lib/organizations/supportedModules'
+import { ORGANIZATION_MODULE_OPTIONS, ORGANIZATION_MODULE_SET_VERSION, parseOrganizationModules, requireOrganizationModuleSetVersion, organizationModuleNames } from '@/lib/organizations/supportedModules'
 
 const TABLE = 'organization_invitations'
 const SAFE_COLUMNS = 'id,email,full_name,org_id,role,modules,status,expires_at,revision,notification_state,created_at'
@@ -100,7 +100,7 @@ export async function listOrganizationMembers(orgId: string) {
   check(cards.error)
   check(acceptedInvitations.error)
   const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : null
-  const managedOb = (managed.data ?? []).some(row => row.module_key === 'inspections')
+  const managedModules = new Set((managed.data ?? []).map(row => row.module_key))
   const now = Date.now()
   return memberRows.map(row => {
     const card = (cards.data ?? []).find(card => card.profile_id === row.profile_id)
@@ -111,10 +111,10 @@ export async function listOrganizationMembers(orgId: string) {
     email: text(relation(row.profile).email) ?? text(invitation?.email) ?? text(card?.email),
     role: row.role as Role,
     isActive: row.is_active as boolean,
-    // Unmanaged OB grants are not an editable selection yet. The SQL writer
-    // preserves them while TU is edited, until OB activation has been reviewed.
+    // Keep legacy grants outside this editor until the organization explicitly
+    // adopts management of that module. Its SQL writer preserves those grants.
     modules: row.is_active ? ORGANIZATION_MODULE_OPTIONS.filter(module =>
-      (module.key !== 'inspections' || managedOb) && (grants.data ?? []).some(grant =>
+      (module.key === 'technical_investigations' || managedModules.has(module.key)) && (grants.data ?? []).some(grant =>
         grant.profile_id === row.profile_id && relation(grant.product).key === 'dashboard' &&
         relation(grant.module).key === module.key && relation(grant.role).key === 'inspector' &&
         (!grant.expires_at || Date.parse(grant.expires_at) > now))).map(module => module.key) : [],
@@ -191,7 +191,7 @@ export async function createOrganizationInvitation(orgId: string, values: Record
   const token = randomBytes(32).toString('hex')
   const result = await createSupabaseAdminClient().rpc('organization_invitation_create', {
     p_actor: context.profileId, p_org: context.organization.id,
-    p_values: { ...draft, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 7 * DAY).toISOString() },
+    p_values: { ...draft, moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 7 * DAY).toISOString() },
   })
   check(result.error)
   if (!result.data?.id) throw new Error('ORG_REQUEST_FAILED')
@@ -225,7 +225,7 @@ export async function updateOrganizationMember(orgId: string, values: Record<str
   if (modules.some(module => !context.modules.includes(module))) throw new Error('ORG_MODULE_NOT_ENABLED')
   const result = await createSupabaseAdminClient().rpc('organization_member_update', {
     p_actor: context.profileId, p_org: context.organization.id, p_profile: profileId,
-    p_values: { role, modules, isActive: values.isActive },
+    p_values: { role, modules, isActive: values.isActive, moduleSetVersion: ORGANIZATION_MODULE_SET_VERSION },
   })
   check(result.error)
   if (result.data?.saved !== true) throw new Error('ORG_REQUEST_FAILED')

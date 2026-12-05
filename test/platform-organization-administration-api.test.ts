@@ -9,10 +9,11 @@ const MEMBER = '33333333-3333-4333-8333-333333333333'
 const REQUEST = '44444444-4444-4444-8444-444444444444'
 const OB = 'inspections'
 const TU = 'technical_investigations'
+const GIZMO = 'tasks'
 const permission = { productKey: 'hushub_admin', moduleKey: 'access_management', scopeType: 'global' }
-const createDraft = { moduleSetVersion: 2, requestId: REQUEST, name: 'Exempel AB', organizationNumber: null, adminProfileId: MEMBER, modules: [TU] }
-const modulesDraft = { moduleSetVersion: 2, expectedModules: [TU], modules: [] }
-const memberDraft = { moduleSetVersion: 2, profileId: MEMBER, expected: null, role: 'inspector', isActive: true, modules: [TU] }
+const createDraft = { moduleSetVersion: 3, requestId: REQUEST, name: 'Exempel AB', organizationNumber: null, adminProfileId: MEMBER, modules: [TU] }
+const modulesDraft = { moduleSetVersion: 3, expectedModules: [TU], modules: [] }
+const memberDraft = { moduleSetVersion: 3, profileId: MEMBER, expected: null, role: 'inspector', isActive: true, modules: [TU] }
 
 function load<T>(file: string, dependencies: Record<string, unknown>): T {
   const output = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), {
@@ -134,8 +135,8 @@ test('central organization routes forward the exact organization and validated o
   assert.deepEqual(h.gates, Array(8).fill(permission))
 })
 
-test('central mutation routes accept OB alone and combined OB/TU but reject EB or duplicate module selection', async () => {
-  for (const modules of [[OB], [TU, OB]]) {
+test('central mutation routes accept Gizmo alone and combined supported modules but reject EB or duplicates', async () => {
+  for (const modules of [[OB], [TU, OB], [GIZMO], [GIZMO, TU, OB]]) {
     const h = harness()
     const responses = [
       await h.index.POST(request('POST', { ...createDraft, modules }), context()),
@@ -162,7 +163,7 @@ test('central mutation routes accept OB alone and combined OB/TU but reject EB o
 })
 
 test('cached TU-only central forms receive a private reload-required conflict before service mutation', async () => {
-  for (const version of [undefined, 1, '2']) {
+  for (const version of [undefined, 1, 2, '3']) {
     const h = harness()
     const inputs = [createDraft, modulesDraft, memberDraft].map(input => {
       const value: Record<string, unknown> = { ...input, moduleSetVersion: version }

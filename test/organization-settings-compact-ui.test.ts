@@ -19,6 +19,7 @@ function load<T>(path: string, dependencies: Record<string, unknown>): T {
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', compiled)((name: string) => {
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
+    if (name === '@/lib/organizations/supportedModules') return load('src/lib/organizations/supportedModules.ts', {})
     throw new Error(`Unexpected import ${name}`)
   }, mod, mod.exports)
   return mod.exports as T
@@ -108,6 +109,8 @@ test('organization page renders only the compact settings navigation', async () 
     'react/jsx-runtime': { jsx, jsxs: jsx },
     'next/link': { default: 'a' },
     'next/navigation': { redirect: () => { throw new Error('Unexpected redirect') } },
+    '@/lib/auth/returnPath': { authLoginUrl: () => { throw new Error('Unexpected login recovery') } },
+    '@/lib/auth/serverRecovery': { currentAuthReturnPath: async () => '/settings/organisation' },
     '@/components/organizations/OrganizationSettingsClient': { default: ui.component },
     '@/components/settings/SettingsNav': { default: 'nav' },
     '@/lib/organizations/administration': {

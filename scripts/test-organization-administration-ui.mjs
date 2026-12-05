@@ -33,7 +33,7 @@ const server = createServer((request, response) => {
 await new Promise(ok => server.listen(0, '127.0.0.1', ok))
 if (process.argv.includes('--serve-only')) {
   console.log(`Synthetic organization UI: http://127.0.0.1:${server.address().port}/?both`)
-  console.log('Modes: ?ob-only, ?both, ?no-modules, ?invitation&ob-only#invite=<64 lowercase a characters>. No external API traffic or real writes.')
+  console.log('Modes: ?ob-only, ?both, ?gizmo-only, ?all-modules, ?no-modules, ?invitation&gizmo-only#invite=<64 lowercase a characters>. No external API traffic or real writes.')
   await new Promise(() => {})
 }
 let browser
@@ -114,7 +114,7 @@ try {
   assert.equal(sent.body.role, 'inspector')
   assert.deepEqual(sent.body.modules, ['technical_investigations'])
   assert.equal(sent.body.orgId, '00000000-0000-4000-8000-000000000001')
-  assert.equal(sent.body.moduleSetVersion, 2)
+  assert.equal(sent.body.moduleSetVersion, 3)
   console.log('PASS invitation defaults to organisation-scoped member with TU only')
 
   await field('Namn', 'Administrativ kollega')

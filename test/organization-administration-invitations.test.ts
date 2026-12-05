@@ -12,8 +12,9 @@ const REQUEST = '55555555-5555-4555-8555-555555555555'
 const TOKEN = 'ab'.repeat(32)
 const OB = 'inspections'
 const TU = 'technical_investigations'
+const GIZMO = 'tasks'
 const parsedDraft = { requestId: REQUEST, email: 'member@example.test', fullName: 'Anna Medlem', role: 'inspector', modules: [TU] }
-const draft = { ...parsedDraft, moduleSetVersion: 2 }
+const draft = { ...parsedDraft, moduleSetVersion: 3 }
 const row = { id: INVITE, org_id: ORG, email: draft.email, full_name: draft.fullName, role: 'inspector', modules: [TU],
   status: 'pending', expires_at: new Date(Date.now() + 86400000).toISOString(), revision: 0, notification_state: 'pending',
   organization: { name: 'Exempel AB' } }
@@ -132,10 +133,10 @@ test('private organization errors never expose provider diagnostics or untrusted
   assert.equal((await outdated.json()).code, 'ORG_MODULE_SELECTION_REFRESH_REQUIRED')
 })
 
-test('draft accepts canonical OB and TU sets and rejects duplicates, unsupported modules, elevated roles or invalid versions', async () => {
+test('draft accepts canonical OB, TU and Gizmo sets and rejects duplicates, unsupported modules, elevated roles or invalid versions', async () => {
   const { domain, calls } = harness()
   assert.deepEqual(domain.parseOrganizationInvitationDraft({ ...draft, email: ' Member@Example.Test ' }), { ...parsedDraft, email: 'member@example.test' })
-  for (const modules of [[OB], [TU], [OB, TU], [TU, OB]]) {
+  for (const modules of [[OB], [TU], [OB, TU], [TU, OB], [GIZMO], [GIZMO, TU, OB]]) {
     assert.deepEqual(domain.parseOrganizationInvitationDraft({ ...draft, modules }), { ...parsedDraft, modules: [...modules].sort() })
   }
   assert.deepEqual(domain.parseOrganizationInvitationDraft({ ...draft, role: 'admin', modules: [] }), { ...parsedDraft, role: 'admin', modules: [] })
@@ -149,9 +150,9 @@ test('draft accepts canonical OB and TU sets and rejects duplicates, unsupported
   assert.deepEqual(calls.rpc, [])
 })
 
-test('stale TU-only invitation and member forms cannot silently remove newly supported OB selections', async () => {
-  for (const version of [undefined, 1, '2', null]) {
-    const { domain, calls } = harness({ modules: [OB, TU] })
+test('stale OB/TU invitation and member forms cannot silently remove Gizmo selections', async () => {
+  for (const version of [undefined, 1, 2, '3', null]) {
+    const { domain, calls } = harness({ modules: [OB, TU, GIZMO] })
     const staleDraft = { ...draft, moduleSetVersion: version }
     if (version === undefined) delete (staleDraft as Record<string, unknown>).moduleSetVersion
     assert.throws(() => domain.parseOrganizationInvitationDraft(staleDraft), /ORG_MODULE_SELECTION_REFRESH_REQUIRED/)
@@ -167,7 +168,7 @@ test('cross-organization and non-admin callers are rejected before service-role 
   const { domain, calls } = harness({ roleError: 'ORG_ADMIN_REQUIRED', modules: [OB, TU] })
   for (const operation of [() => domain.listOrganizationMembers(ORG), () => domain.listOrganizationInvitations(ORG),
     () => domain.createOrganizationInvitation(ORG, { ...draft, modules: [OB, TU] }),
-    () => domain.updateOrganizationMember(ORG, { moduleSetVersion: 2, profileId: MEMBER, role: 'admin', modules: [OB, TU], isActive: true })]) {
+    () => domain.updateOrganizationMember(ORG, { moduleSetVersion: 3, profileId: MEMBER, role: 'admin', modules: [OB, TU], isActive: true })]) {
     await assert.rejects(operation(), /ORG_ADMIN_REQUIRED/)
   }
   assert.equal(calls.contexts.length, 4)
@@ -177,24 +178,32 @@ test('cross-organization and non-admin callers are rejected before service-role 
 
 test('member updates derive actor and org from checked context and ignore browser actor claims', async () => {
   const { domain, calls } = harness({ rpc: () => ({ data: { saved: true }, error: null }) })
-  await domain.updateOrganizationMember(ORG, { moduleSetVersion: 2, profileId: MEMBER, actorProfileId: MEMBER, role: 'inspector', isActive: false, modules: [] })
-  assert.deepEqual(calls.rpc, [{ name: 'organization_member_update', values: { p_actor: ACTOR, p_org: ORG, p_profile: MEMBER, p_values: { role: 'inspector', isActive: false, modules: [] } } }])
+  await domain.updateOrganizationMember(ORG, { moduleSetVersion: 3, profileId: MEMBER, actorProfileId: MEMBER, role: 'inspector', isActive: false, modules: [] })
+  assert.deepEqual(calls.rpc, [{ name: 'organization_member_update', values: { p_actor: ACTOR, p_org: ORG, p_profile: MEMBER, p_values: { role: 'inspector', isActive: false, modules: [], moduleSetVersion: 3 } } }])
+})
+
+test('an ordinary member can receive only Gizmo without another module or a new account', async () => {
+  const { domain, calls } = harness({ modules: [GIZMO], rpc: () => ({ data: { saved: true }, error: null }) })
+  await domain.updateOrganizationMember(ORG, { moduleSetVersion: 3, profileId: MEMBER, role: 'inspector', isActive: true, modules: [GIZMO] })
+  assert.deepEqual(calls.rpc, [{ name: 'organization_member_update', values: { p_actor: ACTOR, p_org: ORG, p_profile: MEMBER,
+    p_values: { role: 'inspector', isActive: true, modules: [GIZMO], moduleSetVersion: 3 } } }])
+  assert.deepEqual(calls.accounts, [])
 })
 
 test('disabled organizational module cannot be granted by invitations or membership edits', async () => {
-  for (const [enabled, requested] of [[[], [OB]], [[], [TU]], [[TU], [OB]], [[OB], [TU]], [[TU], [OB, TU]], [[OB], [OB, TU]]] as string[][][]) {
+  for (const [enabled, requested] of [[[], [OB]], [[], [TU]], [[TU], [OB]], [[OB], [TU]], [[TU], [OB, TU]], [[OB], [OB, TU]], [[OB, TU], [GIZMO]], [[GIZMO], [OB]]] as string[][][]) {
     const { domain, calls } = harness({ modules: enabled })
     await assert.rejects(domain.createOrganizationInvitation(ORG, { ...draft, modules: requested }), /ORG_MODULE_NOT_ENABLED/)
-    await assert.rejects(domain.updateOrganizationMember(ORG, { moduleSetVersion: 2, profileId: MEMBER, role: 'inspector', isActive: true, modules: requested }), /ORG_MODULE_NOT_ENABLED/)
+    await assert.rejects(domain.updateOrganizationMember(ORG, { moduleSetVersion: 3, profileId: MEMBER, role: 'inspector', isActive: true, modules: requested }), /ORG_MODULE_NOT_ENABLED/)
     assert.deepEqual(calls.rpc, [])
   }
 })
 
 test('member update sends a sorted OB and TU set without touching another organization or accepting actor claims', async () => {
   const { domain, calls } = harness({ modules: [OB, TU], rpc: () => ({ data: { saved: true }, error: null }) })
-  await domain.updateOrganizationMember(ORG, { moduleSetVersion: 2, profileId: MEMBER, actorProfileId: MEMBER, role: 'inspector', isActive: true, modules: [TU, OB] })
+  await domain.updateOrganizationMember(ORG, { moduleSetVersion: 3, profileId: MEMBER, actorProfileId: MEMBER, role: 'inspector', isActive: true, modules: [TU, OB] })
   assert.deepEqual(calls.rpc, [{ name: 'organization_member_update', values: {
-    p_actor: ACTOR, p_org: ORG, p_profile: MEMBER, p_values: { role: 'inspector', isActive: true, modules: [OB, TU] },
+    p_actor: ACTOR, p_org: ORG, p_profile: MEMBER, p_values: { role: 'inspector', isActive: true, modules: [OB, TU], moduleSetVersion: 3 },
   } }])
 })
 
@@ -282,13 +291,13 @@ test('accepted invitation only fills missing identity and never supersedes a fil
   }
 })
 
-test('member editing hides unmanaged OB grants but keeps OB visible when explicitly managed even if disabled', async () => {
-  for (const [managedModules, expected] of [[[TU], [TU]], [[OB, TU], [OB, TU]]] as string[][][]) {
+test('member editing hides unmanaged OB and Gizmo grants until their management is explicitly enabled', async () => {
+  for (const [managedModules, expected] of [[[TU], [TU]], [[OB, TU], [OB, TU]], [[TU, GIZMO], [TU, GIZMO]], [[OB, TU, GIZMO], [OB, TU, GIZMO]]] as string[][][]) {
     const { domain, calls } = harness({ modules: [TU], query: call => ({ error: null,
       data: call.table === 'org_members'
         ? [{ profile_id: MEMBER, role: 'inspector', is_active: true, profile: { full_name: 'Anna', email: draft.email } }]
         : call.table === 'organization_enabled_modules' ? managedModules.map(module_key => ({ module_key }))
-        : [OB, TU].map(key => ({ profile_id: MEMBER, product: { key: 'dashboard' }, module: { key }, role: { key: 'inspector' }, expires_at: null })),
+        : [OB, TU, GIZMO].map(key => ({ profile_id: MEMBER, product: { key: 'dashboard' }, module: { key }, role: { key: 'inspector' }, expires_at: null })),
     }) })
     const members = await domain.listOrganizationMembers(ORG)
     assert.deepEqual(members[0].modules, expected)

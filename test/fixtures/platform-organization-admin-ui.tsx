@@ -6,7 +6,7 @@ import OrganizationAdministrationClient from '@/app/(app)/admin/access/organisat
 const params = new URLSearchParams(location.search)
 const TU = 'technical_investigations'
 const OB = 'inspections'
-const enabledModules = params.has('ob-only') ? [OB] : params.has('both') ? [OB, TU] : [TU]
+const enabledModules = params.has('gizmo-only') ? ['tasks'] : params.has('all-modules') ? [OB, TU, 'tasks'] : params.has('ob-only') ? [OB] : params.has('both') ? [OB, TU] : [TU]
 const calls: { url: string; method: string; body: Record<string, unknown> }[] = []
 Object.assign(window, { platformOrganizationUiCalls: calls })
 type Member = { profileId: string; displayName: string; email: string; role: 'admin' | 'inspector'; isActive: boolean; modules: string[] }
@@ -16,7 +16,7 @@ const members: Member[] = [
 ]
 const users = members.map((member) => ({ id: member.profileId, fullName: member.displayName, email: member.email })).concat([{ id: 'user-c', fullName: 'Cecilia Kollega', email: 'cecilia@example.test' }])
 const organizations: PlatformOrganizationDirectory['organizations'] = [
-  { id: 'org-a', name: 'BBSAB Test', organizationNumber: '559281-0823', modules: params.has('legacy') ? [] : [...enabledModules], managedModules: params.has('legacy') ? [] : [OB, TU], tuManaged: !params.has('legacy'), activeMemberCount: 2, activeAdminCount: 1 },
+  { id: 'org-a', name: 'BBSAB Test', organizationNumber: '559281-0823', modules: params.has('legacy') ? [] : [...enabledModules], managedModules: params.has('legacy') ? [] : [...new Set([OB, TU, ...enabledModules])], tuManaged: !params.has('legacy'), activeMemberCount: 2, activeAdminCount: 1 },
   { id: 'org-b', name: 'SVEA Test', organizationNumber: null, modules: [], managedModules: [OB, TU], tuManaged: true, activeMemberCount: 0, activeAdminCount: 0 },
 ]
 let changed = false
@@ -52,7 +52,7 @@ window.fetch = async (url, options) => {
     if (params.has('concurrent') && body.profileId === 'user-a') members[1].role = 'admin'
   } else {
     org.modules = body.modules as string[]
-    org.managedModules = [...new Set([...org.managedModules, TU, ...(org.modules.includes(OB) ? [OB] : [])])]
+    org.managedModules = [...new Set([...org.managedModules, TU, ...org.modules])]
     org.tuManaged = true
     members.forEach((member) => { member.modules = member.modules.filter(module => org.modules.includes(module)) })
   }

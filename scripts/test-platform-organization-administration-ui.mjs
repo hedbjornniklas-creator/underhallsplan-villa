@@ -28,7 +28,7 @@ const server = createServer((request, response) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
 if (process.argv.includes('--serve-only')) {
   console.log(`Synthetic platform organization UI: http://127.0.0.1:${server.address().port}/?both`)
-  console.log('Modes: ?ob-only, ?both, ?legacy. No external API traffic or real permission writes.')
+  console.log('Modes: ?ob-only, ?both, ?gizmo-only, ?all-modules, ?legacy. No external API traffic or real permission writes.')
   await new Promise(() => {})
 }
 let browser
@@ -74,7 +74,7 @@ try {
   page.once('dialog', (dialog) => dialog.dismiss())
   await clickText('Granska och skapa organisation')
   assert.equal((await writes()).length, 0)
-  page.once('dialog', async (dialog) => { assert.match(dialog.message(), /ingen ÖB- eller TU-behörighet automatiskt/); await dialog.accept() })
+  page.once('dialog', async (dialog) => { assert.match(dialog.message(), /inga arbetsbehörigheter automatiskt/); await dialog.accept() })
   await clickText('Granska och skapa organisation')
   await settled()
   const created = (await writes())[0]
@@ -168,7 +168,7 @@ try {
   await settled()
   const moduleWrite = (await writes())[0]
   assert.equal(moduleWrite.url, '/api/admin/organizations/org-a')
-  assert.deepEqual(moduleWrite.body, { moduleSetVersion: 2, expectedModules: ['technical_investigations'], modules: [] })
+  assert.deepEqual(moduleWrite.body, { moduleSetVersion: 3, expectedModules: ['technical_investigations'], modules: [] })
   console.log('PASS TU disable confirmation warns about invitations and uses expected scope')
 
   await open('?legacy')
@@ -178,8 +178,8 @@ try {
   page.once('dialog', async (dialog) => { assert.match(dialog.message(), /äldre globala behörigheter ger inte åtkomst här/); await dialog.accept() })
   await clickText('Granska och fastställ modulval')
   await settled()
-  assert.deepEqual((await writes())[0].body, { moduleSetVersion: 2, expectedModules: [], modules: [] })
-  assert.equal(await page.evaluate(() => document.body.textContent.includes('organisationsstyrt val för ÖB är ännu inte fastställt')), true)
+  assert.deepEqual((await writes())[0].body, { moduleSetVersion: 3, expectedModules: [], modules: [] })
+  assert.equal(await page.evaluate(() => document.body.textContent.includes('organisationsstyrt val för ÖB och Gizmo är ännu inte fastställt')), true)
   assert.ok(await page.$$eval('button', nodes => nodes.find(node => node.textContent.trim() === 'Granska och spara moduler').disabled), 'Unmanaged OB does not make unchanged TU perpetually saveable')
   console.log('PASS legacy organization can establish TU off while leaving absent OB management untouched')
 
@@ -189,7 +189,7 @@ try {
   page.once('dialog', (dialog) => dialog.accept())
   await clickText('Granska och lägg till medlem')
   await settled()
-  assert.deepEqual((await writes())[0].body, { profileId: 'user-c', expected: null, role: 'inspector', isActive: true, modules: [], moduleSetVersion: 2 })
+  assert.deepEqual((await writes())[0].body, { profileId: 'user-c', expected: null, role: 'inspector', isActive: true, modules: [], moduleSetVersion: 3 })
   console.log('PASS existing user addition has no default TU or administrator grant')
 
   await open('?both')
@@ -198,7 +198,7 @@ try {
   page.once('dialog', async dialog => { assert.match(dialog.message(), /ÖB-behörigheter i denna organisation tas bort/); assert.doesNotMatch(dialog.message(), /TU-behörigheter i denna organisation tas bort/); await dialog.accept() })
   await clickText('Granska och spara moduler')
   await settled()
-  assert.deepEqual((await writes())[0].body, { moduleSetVersion: 2, expectedModules: ['inspections', 'technical_investigations'], modules: ['technical_investigations'] })
+  assert.deepEqual((await writes())[0].body, { moduleSetVersion: 3, expectedModules: ['inspections', 'technical_investigations'], modules: ['technical_investigations'] })
   assert.equal(await page.$$eval('article:first-child label', nodes => nodes.find(node => node.textContent.trim() === 'TU-behörighet').querySelector('input').checked), true)
   console.log('PASS disabling OB preserves TU independently and warns about whole mixed invitation revocation')
 
