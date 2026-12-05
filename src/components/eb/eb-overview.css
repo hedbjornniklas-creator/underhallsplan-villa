@@ -25,7 +25,35 @@
 .eb-overview .obo-row-toggle[data-attention=true] { color:#785016; }
 .eb-overview .obo-table .obo-detail-row td { background:var(--eb-accent-subtle); }
 .eb-overview .obo-actions a { color:var(--eb-accent); }
-.eb-overview .obo-action-links { grid-template-columns:repeat(2,44px); }
+.eb-overview .obo-action-links { grid-template-columns:repeat(2,74px); }
+.eb-overview .obo-action-links :is(a,.eb-delivery-action) {
+  flex-direction:column;
+  justify-content:center;
+  gap:3px;
+  min-height:46px;
+  width:74px;
+  padding:2px 0;
+  font-size:12px;
+  line-height:15px;
+}
+.eb-overview .obo-action-links > a > span { display:block; min-width:0; max-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:center; }
+.eb-overview .eb-action-letter {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:22px;
+  height:22px;
+  flex:0 0 22px;
+  border:1px solid #c5ddcf;
+  border-radius:4px;
+  background:var(--eb-accent-soft);
+  color:var(--eb-accent);
+  font-size:13px;
+  line-height:1;
+  font-weight:700;
+}
+.eb-overview .obo-action-links > a > svg,
+.eb-overview .eb-delivery-action > svg { width:22px; height:22px; flex:0 0 22px; }
 .eb-overview .eb-project-link { grid-column:1; }
 .eb-overview .eb-name-link {
   display:flex;
@@ -39,6 +67,7 @@
   border-radius:3px;
 }
 .eb-overview .eb-name-link > span { display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.eb-overview .eb-inspection-name { font-weight:700; }
 .eb-overview .eb-name-link:is(:hover,:focus-visible) { color:var(--eb-accent-hover); text-decoration:underline; }
 .eb-overview .eb-reuse-action { color:var(--eb-accent); border:0; background:transparent; }
 .eb-overview .obo-table th:nth-child(3) { width:12%; }
@@ -47,11 +76,13 @@
 .eb-overview .obo-table th:nth-child(6) { width:6rem; }
 .eb-overview .obo-table th:nth-child(7) { width:8rem; }
 .eb-overview .obo-table th:nth-child(8) { width:3.5rem; }
-.eb-overview .obo-table th:nth-child(9) { width:9.5rem; }
+.eb-overview .obo-table th:nth-child(9) { width:10.5rem; }
 .eb-billing-unavailable { margin:.75rem 1rem; padding:.75rem; border:1px solid #e6cf90; background:#fffbeb; color:#70531d; border-radius:4px; font-size:.875rem; }
 .eb-overview .eb-time { display:block; font-size:.75rem; }
 .eb-overview .eb-delivery-action { display:inline-flex; align-items:center; justify-content:center; min-height:44px; width:44px; padding:0; border:0; color:var(--eb-accent); background:transparent; }
 .eb-overview .eb-delivery-action span { display:none; }
+.eb-overview .eb-delivery-action .eb-delivery-short-label { display:block; }
+.eb-overview .eb-delivery-action .eb-delivery-long-label { display:none; }
 .eb-detail-actions { display:flex; align-items:center; gap:1rem; flex-wrap:wrap; margin-top:1rem; }
 .eb-detail-actions :is(a,button) { display:inline-flex; align-items:center; gap:.5rem; min-height:44px; color:var(--eb-accent); }
 .eb-overview .eb-mobile-context { display:none; }
@@ -109,8 +140,10 @@
 @container ob-overview (width < 70rem) {
   .eb-overview .obo-table tr[data-marker=active] { border-left-color:var(--eb-accent); }
   .eb-overview .obo-table tr[data-marker=active] td:first-child { box-shadow:none; }
-  .eb-overview .eb-delivery-action { flex:1 1 9rem; width:auto; min-height:48px; justify-content:flex-start; gap:.5rem; font-size:.875rem; }
-  .eb-overview .eb-delivery-action span { display:block; }
+  .eb-overview .obo-action-links :is(a,.eb-delivery-action) { flex:1 1 9rem; flex-direction:row; width:auto; min-height:48px; justify-content:flex-start; gap:.5rem; padding:0; font-size:.875rem; line-height:1.5; }
+  .eb-overview .obo-action-links > a > span { overflow:visible; white-space:normal; overflow-wrap:anywhere; text-align:left; }
+  .eb-overview .eb-delivery-action .eb-delivery-short-label { display:none; }
+  .eb-overview .eb-delivery-action .eb-delivery-long-label { display:block; }
   .eb-overview .eb-mobile-context { display:block; padding:0 1rem 1rem; border-bottom:1px solid #d4dce4; }
   .eb-overview .eb-mobile-context td { display:flex; gap:1rem; flex-wrap:wrap; }
   .eb-mobile-context :is(a,button) { display:inline-flex; align-items:center; gap:.5rem; min-height:44px; color:var(--eb-accent); font-size:.875rem; }
