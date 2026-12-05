@@ -55,9 +55,16 @@ test('guidance works with mouse and keyboard without becoming an extra control o
   assert.match(source, /aria-describedby=\{hintId\}/)
   assert.match(source, /id=\{hintId\} hidden/)
   assert.match(source, /matches\(':focus-visible'\)/)
-  assert.match(source, /onPointerEnter=/)
   assert.match(source, /event\.key === 'Escape'\) setWorkHint\(null\)/)
   assert.equal(declarations('.gizmo-work-hint').position, 'absolute')
+})
+
+test('only the guidance label opens a pointer hint and the label has no underline', () => {
+  assert.match(source, /<span className="gizmo-work-need">\s*<span className="gizmo-work-need-label" onPointerEnter=\{[\s\S]*?onPointerLeave=\{[^\n]*\}>\{guidance\.label\}<\/span>/)
+  const label = declarations('.gizmo-work-need-label')
+  assert.equal(label.display, 'inline')
+  assert.equal(label['text-decoration'], 'none')
+  assert.equal(declarations('.gizmo-work-hint')['pointer-events'], 'none')
 })
 
 test('readiness command writes only the selected Boolean and keeps both identity and version checks', () => {
@@ -68,7 +75,7 @@ test('readiness command writes only the selected Boolean and keeps both identity
   assert.throws(() => workReadinessCommand({ ...payload, field: 'materialPriceReady', value: 'true' }), /ACTION_INVALID/)
   assert.throws(() => workReadinessCommand({ ...payload, field: 'wasteSolutionReady', value: true, expectedUpdatedAt: '' }), /ITEM_STALE/)
   const api = readFileSync(new URL('../src/app/api/action-cases/route.ts', import.meta.url), 'utf8')
-  assert.match(api, /if \(action === 'save_item_readiness'\) \{\s*const command = workReadinessCommand\(payload\)\s*await assertContractWorkMutation\(ctx, 'update_item', command\)\s*return NextResponse\.json\(await updateActionCaseItem\(ctx, command, command\.caseId\)\)/)
+  assert.match(api, /if \(action === 'save_item_readiness'\) \{\s*const command = workReadinessCommand\(payload\)\s*const links = await assertContractWorkMutation\(ctx, 'update_item', command\)\s*return NextResponse\.json\(await updateActionCaseItem\(ctx, command, command\.caseId, links\)\)/)
 })
 
 test('table header and rows share aligned tracks while header tone and straight dividers distinguish them', () => {

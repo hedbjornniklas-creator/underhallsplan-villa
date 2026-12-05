@@ -354,8 +354,8 @@
 .gizmo-work-row > strong { min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
 .gizmo-work-row > span { min-width: 0; color: var(--uppdrag-muted); overflow-wrap: anywhere; }
 .gizmo-work-need { position: relative; }
-.gizmo-work-need-label { text-decoration: underline dotted; text-underline-offset: 3px; }
-.gizmo-work-hint { position: absolute; z-index: 12; inset-block-start: 100%; inset-inline-start: 0; display: grid; gap: 7px; width: min(390px, calc(100vw - 72px)); padding: 10px 12px; border: 1px solid var(--uppdrag-line); border-radius: 6px; background: white; color: var(--uppdrag-ink); box-shadow: 0 3px 12px rgb(0 0 0 / .15); font-size: 13px; font-weight: 400; line-height: 1.5; white-space: normal; }
+.gizmo-work-need-label { display: inline; text-decoration: none; }
+.gizmo-work-hint { position: absolute; pointer-events: none; z-index: 12; inset-block-start: 100%; inset-inline-start: 0; display: grid; gap: 7px; width: min(390px, calc(100vw - 72px)); padding: 10px 12px; border: 1px solid var(--uppdrag-line); border-radius: 6px; background: white; color: var(--uppdrag-ink); box-shadow: 0 3px 12px rgb(0 0 0 / .15); font-size: 13px; font-weight: 400; line-height: 1.5; white-space: normal; }
 .gizmo-work-amount { text-align: right; font-variant-numeric: tabular-nums; }
 .gizmo-work-amount b { color: var(--uppdrag-ink); font-weight: 600; }
 .gizmo-work-amount small, .gizmo-work-total small { display: block; margin-top: 3px; color: var(--uppdrag-muted); font-size: 12px; font-weight: 400; }

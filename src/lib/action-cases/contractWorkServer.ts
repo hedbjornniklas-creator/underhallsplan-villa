@@ -53,4 +53,5 @@ export async function assertContractWorkMutation(ctx: Context, action: string, p
     contractWorkError(error); if (data) ids.add(data.action_case_item_id)
   }
   if ([...ids].some(id => links[id.toLowerCase()]?.locked)) throw new Error('ACTION_CASE_CONTRACT_LOCKED')
+  return links
 }

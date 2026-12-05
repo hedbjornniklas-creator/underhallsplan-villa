@@ -166,9 +166,9 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   const [deleting, setDeleting] = useState<string | null>(null)
   const [generating, setGenerating] = useState(false)
   const [pending, setPending] = useState(false)
-  const readinessInFlight = useRef(false)
-  const [readinessDraft, setReadinessDraft] = useState<{ field: WorkReadinessField; value: boolean } | null>(null)
-  const [readinessError, setReadinessError] = useState(false)
+  const readinessInFlight = useRef(new Set<WorkReadinessField>())
+  const [readinessDraft, setReadinessDraft] = useState<Partial<Record<WorkReadinessField, boolean>>>({})
+  const [readinessErrors, setReadinessErrors] = useState<WorkReadinessField[]>([])
   const [confirmDelete, setConfirmDelete] = useState(false)
   useEffect(() => {
     if (confirmDelete) { deleteConfirmation.current?.scrollIntoView({ block: 'nearest' }); deleteConfirmation.current?.focus({ preventScroll: true }) }
@@ -246,14 +246,23 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
     try { return await work() } finally { inFlight.current = false; setPending(false) }
   }
   const changeReadiness = async (field: WorkReadinessField, value: boolean) => {
-    if (mutationBlocked || dirty || costDirty || readinessInFlight.current) return
-    readinessInFlight.current = true; setReadinessDraft({ field, value }); setReadinessError(false)
+    if (mutationBlocked || dirty || costDirty || readinessInFlight.current.has(field)) return
+    readinessInFlight.current.add(field)
+    setReadinessDraft(current => ({ ...current, [field]: value }))
+    setReadinessErrors(current => current.filter(failed => failed !== field))
     try {
       const saved = onReadinessChange ? await onReadinessChange(field, value)
         : await onSave({ [field]: value, ...(field === 'ownLaborReady' ? { requiresSubcontractor: false } : {}) })
-      setReadinessError(!saved)
-    } catch { setReadinessError(true) }
-    finally { readinessInFlight.current = false; setReadinessDraft(null) }
+      if (!saved) setReadinessErrors(current => [...current, field])
+    } catch { setReadinessErrors(current => [...current, field]) }
+    finally {
+      readinessInFlight.current.delete(field)
+      setReadinessDraft(current => {
+        const next = { ...current }
+        delete next[field]
+        return next
+      })
+    }
   }
   const close = async () => {
     if (working || navigating.current) return
@@ -374,13 +383,13 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
           {generating ? <p role="status" aria-live="polite" className="mt-3 flex items-center gap-2 text-sm text-violet-800"><Loader2 size={16} className="shrink-0 animate-spin" />AI bearbetar omfattningen. Befintliga kalkylrader är oförändrade.</p> : null}
           {item.costSuggestion && !generating && !locked ? <Proposal key={item.costSuggestion.id} proposal={item.costSuggestion} stale={stale || dirty} busy={working || costDirty} onApply={(lineIds) => run(() => onCostAction('apply_cost_suggestions', { suggestionId: item.costSuggestion!.id, lineIds }))} /> : null}
           {advanced === 'parts' && <div className="gizmo-cost-advanced"><ActionCaseWorkParts parts={parts} expectedUpdatedAt={item.updatedAt} busy={mutationBlocked || (!calculation && (dirty || Boolean(editing))) || quoteEditing || bulkEditing} calculation={calculation} itemId={item.id} filter={activePartFilter} onFilter={filterParts} onEditing={setPartEditing} onAction={(payload) => run(() => onCostAction('work_part', payload))} /></div>}
-          {advanced === 'categories' && <fieldset className="gizmo-cost-advanced gizmo-cost-readiness" disabled={mutationBlocked || dirty || costDirty || Boolean(readinessDraft)}>
+          {advanced === 'categories' && <fieldset className="gizmo-cost-advanced gizmo-cost-readiness" disabled={mutationBlocked || dirty || costDirty}>
             <legend>Kostnadsslag</legend>
             <div className="gizmo-cost-readiness-options">{groups.map((group) => item.costLines.some(line => (group.categories as readonly string[]).includes(line.category)) ? <span key={group.key}>{group.title}: finns i kalkylen</span> : <label key={group.key}>
-              <input type="checkbox" checked={readinessDraft?.field === group.ready ? readinessDraft.value : item[group.ready]} onChange={event => void changeReadiness(group.ready, event.target.checked)} />{group.title}: ej aktuellt
+              <input type="checkbox" checked={readinessDraft[group.ready] ?? item[group.ready]} disabled={readinessDraft[group.ready] !== undefined} onChange={event => void changeReadiness(group.ready, event.target.checked)} />{group.title}: ej aktuellt
             </label>)}</div>
-            {readinessDraft && <p role="status" className="gizmo-cost-readiness-status">Sparar kostnadsslag…</p>}
-            {readinessError && <p role="alert" className="gizmo-cost-readiness-status text-rose-700">Kunde inte spara kostnadsslaget. Försök igen.</p>}
+            {Object.keys(readinessDraft).length > 0 && <p role="status" className="gizmo-cost-readiness-status">Sparar kostnadsslag…</p>}
+            {readinessErrors.length > 0 && <p role="alert" className="gizmo-cost-readiness-status text-rose-700">Kunde inte spara: {groups.filter(group => readinessErrors.includes(group.ready)).map(group => group.title).join(', ')}. Försök igen.</p>}
           </fieldset>}
           {selectMode && !locked && <ActionCaseWorkSelection lines={visibleLines.filter(line => ['own_labor', 'subcontractor'].includes(line.category))} selectedIds={selectedLineIds} parts={parts} expectedUpdatedAt={item.updatedAt} busy={working || dirty || Boolean(editing) || quoteEditing || partEditing} onSelect={(ids) => setSelectedLineIds(current => [...current.filter(id => !visibleLines.some(line => ['own_labor', 'subcontractor'].includes(line.category) && line.id === id)), ...ids])} onEditing={setBulkEditing} onAction={(payload) => run(() => onCostAction('work_part', payload))} />}
           <div className="gizmo-cost-table-wrap"><table className="gizmo-cost-table" aria-label="Kalkylrader" aria-describedby={incomplete ? `${tabId}-cost-warning` : undefined}><colgroup>{selectMode && <col data-column="select" />}<col data-column="done" /><col /><col data-column="quantity" /><col data-column="cost" /><col data-column="markup" /><col data-column="price" /></colgroup>

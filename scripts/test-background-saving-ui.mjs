@@ -28,8 +28,14 @@ item.costLines = [
   { id: randomUUID(), category: 'material', description: 'Isolering', quantity: 10, unit: 'st', unitCost: 100, markupPercent: 20 },
   { id: randomUUID(), category: 'own_labor', description: 'Montage', quantity: 8, unit: 'tim', unitCost: 500, markupPercent: 20 },
 ].map((line, index) => ({ ...line, vatRate: 25, priceSource: 'manual', quantityBasis: 'provided', sourceUrl: null, notes: null, verified: false, sourceCheckedAt: null, sortOrder: index + 1, pricingMethod: 'direct', updatedAt: item.updatedAt }))
+if (process.argv.includes('--readiness-scenario')) {
+  item.costLines = item.costLines.filter(line => line.category === 'own_labor')
+  item.materialPriceReady = false
+  item.wasteSolutionReady = false
+  item.contractWork = undefined
+}
 const history = [], completed = new Map()
-let stamp = 1, delay = 0, fail = false
+let stamp = 1, delay = 0, fail = false, workspaceReads = 0
 let schedule = { available: true, revision: 0, rows: [{ id: randomUUID(), title: 'Grund', phase: 'Mark', startDate: '', endDate: '', status: 'planned', sourceItemId: null }], sharedRows: [] }
 if (process.argv.includes('--schedule-gantt')) schedule.rows = [
   ['Mark och grund', '2026-11-02', '2026-11-13', 'completed'],
@@ -49,10 +55,10 @@ const server = createServer(async (request, response) => {
     if (path === '/uppdrag/brand/logo.svg' || path === '/uppdrag/brand/manrope.ttf') { response.writeHead(200, { 'Content-Type': path.endsWith('.svg') ? 'image/svg+xml' : 'font/ttf' }); response.end(await readFile(resolve('public', path.slice(1)))); return }
     if (path === '/view.js' || path === '/view.css') { response.writeHead(200, { 'Content-Type': path.endsWith('.js') ? 'text/javascript' : 'text/css' }); response.end(await readFile(resolve(output, path.slice(1)))); return }
     if (path === '/fixture') { send(workspace); return }
-    if (path === '/__test__/state') { send({ workspace, schedule, history }); return }
+    if (path === '/__test__/state') { send({ workspace, schedule, history, workspaceReads }); return }
     if (path === '/__test__/slow') { delay = 8000; send({ ok: true }); return }
     if (path === '/__test__/fail') { fail = true; send({ ok: true }); return }
-    if (request.method === 'GET' && path === '/api/action-cases') { send({ workspace }); return }
+    if (request.method === 'GET' && path === '/api/action-cases') { workspaceReads++; send({ workspace }); return }
     if (path.endsWith('/schedule') && request.method === 'GET') { send(schedule); return }
     if (request.method === 'POST') {
       let raw = ''; for await (const chunk of request) raw += chunk
@@ -68,6 +74,14 @@ const server = createServer(async (request, response) => {
         send(schedule); return
       }
       const p = body.payload
+      if (body.action === 'save_item_readiness') {
+        if (p.itemId !== item.id || p.caseId !== workspace.cases[0].id || p.expectedUpdatedAt !== item.updatedAt) { send({ error: 'Momentet har ändrats.' }, 409); return }
+        if (!['ownLaborReady', 'materialPriceReady', 'wasteSolutionReady'].includes(p.field) || typeof p.value !== 'boolean') { send({ error: 'Ogiltigt kostnadsslag.' }, 400); return }
+        item[p.field] = p.value
+        item.updatedAt = `2026-11-02T12:00:00.${String(++stamp).padStart(6,'0')}Z`
+        const { costLines, ...receiptItem } = item
+        send({ caseId: workspace.cases[0].id, item: receiptItem, caseStatus: 'pricing' }); return
+      }
       if (body.action === 'save_calculation') {
         if (completed.has(p.requestId)) { send(completed.get(p.requestId)); return }
         if (p.expectedUpdatedAt !== item.updatedAt) { send({ error: 'Momentet har ändrats. Dina ändringar är kvar.' }, 409); return }

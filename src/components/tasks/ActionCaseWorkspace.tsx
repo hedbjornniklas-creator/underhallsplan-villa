@@ -340,7 +340,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const [creating, setCreating] = useState(false)
   const [newItemTitle, setNewItemTitle] = useState('')
   const running = useRef(false)
-  const readinessRunning = useRef(false), [readinessSaving, setReadinessSaving] = useState(false)
+  const readinessRunning = useRef(0), [readinessSaving, setReadinessSaving] = useState(false)
   const openingCreatedProject = useRef(false)
   const workspaceRef = useRef(workspace)
   const coordinate = useActionSaveCoordinator()
@@ -423,8 +423,8 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   useProjectSaveProtection({ label: 'Projektarbete · Sparning', pending: writePending && !openingCreatedProject.current, view: 'work', detail: 'Åtgärden behöver bekräftas innan du lämnar sidan.' })
   useProjectSaveProtection({ label: 'Projektarbete · Kostnadsslag', pending: readinessSaving, view: 'work', detail: 'Kostnadsslaget sparas.' })
   async function saveReadiness(itemId: string, field: WorkReadinessField, value: boolean) {
-    if (!caseId || readinessRunning.current || running.current) return false
-    readinessRunning.current = true; setReadinessSaving(true)
+    if (!caseId || running.current) return false
+    if (readinessRunning.current++ === 0) setReadinessSaving(true)
     try {
       await coordinate(async () => {
         const current = workspaceRef.current?.cases.find(project => project.id === caseId)?.items.find(item => item.id === itemId)
@@ -443,7 +443,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Kostnadsslaget kunde inte sparas.')
       return false
-    } finally { readinessRunning.current = false; setReadinessSaving(false) }
+    } finally { if (--readinessRunning.current === 0) setReadinessSaving(false) }
   }
   const action = async (name: string, payload: Record<string, unknown>, successMessage?: string | null): Promise<ActionResult | null> => {
     if (running.current) return null
@@ -521,10 +521,10 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
           onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setWorkHint({ id: item.id, source: 'keyboard' }) }}
           onBlur={() => setWorkHint(current => current?.id === item.id ? null : current)}>
           <strong>{item.title}</strong>
-          <span className="gizmo-work-need" onPointerEnter={event => {
-            if (event.pointerType !== 'touch') setWorkHint(current => current?.id === item.id ? current : { id: item.id, source: 'pointer' })
-          }} onPointerLeave={() => setWorkHint(current => current?.id === item.id && current.source === 'pointer' ? null : current)}>
-            <span className="gizmo-work-need-label">{guidance.label}</span>
+          <span className="gizmo-work-need">
+            <span className="gizmo-work-need-label" onPointerEnter={event => {
+              if (event.pointerType !== 'touch') setWorkHint(current => current?.id === item.id ? current : { id: item.id, source: 'pointer' })
+            }} onPointerLeave={() => setWorkHint(current => current?.id === item.id && current.source === 'pointer' ? null : current)}>{guidance.label}</span>
             {showHint && <span className="gizmo-work-hint" aria-hidden="true"><span>{guidance.reason}</span>{guidance.recommendation && <span>{guidance.recommendation}</span>}</span>}
           </span>
           <span>{item.contractWork?.locked ? 'Låst' : saveIssue ?? ITEM_STATUS[item.status]}</span>

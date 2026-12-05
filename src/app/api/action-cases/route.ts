@@ -175,8 +175,8 @@ export async function POST(request: Request) {
     if (['save_calculation', 'save_item_readiness', 'save_project_customer_pricing'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Begäran måste komma från samma webbplats.' }, { status: 403 })
     if (action === 'save_item_readiness') {
       const command = workReadinessCommand(payload)
-      await assertContractWorkMutation(ctx, 'update_item', command)
-      return NextResponse.json(await updateActionCaseItem(ctx, command, command.caseId))
+      const links = await assertContractWorkMutation(ctx, 'update_item', command)
+      return NextResponse.json(await updateActionCaseItem(ctx, command, command.caseId, links))
     }
     await assertContractWorkMutation(ctx, action, payload)
     if (action === 'save_item_scope') return NextResponse.json(await saveActionCaseScope(ctx, scopeSavePayload(payload)))

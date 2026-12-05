@@ -382,20 +382,29 @@ test('compact rows put missing data in its own cells and do not render a saved b
 
 test('changing a cost type stays local while saving and restores the checkbox after failure', async () => {
   const calls = []
-  let finish
-  const h = sheetHarness({ initialTab: 'cost', item: { ...costItem([testLine({ category: 'own_labor' })]), materialPriceReady: false },
-    onReadinessChange: (field, value) => { calls.push([field, value]); return new Promise(resolve => { finish = resolve }) } })
+  const pending = new Map()
+  const h = sheetHarness({ initialTab: 'cost', item: { ...costItem([testLine({ category: 'own_labor' })]), materialPriceReady: false, wasteSolutionReady: false },
+    onReadinessChange: (field, value) => { calls.push([field, value]); return new Promise(resolve => pending.set(field, resolve)) } })
   h.find(n => n.type === 'button' && n.props.children?.includes?.('Kostnadsslag')).props.onClick(); h.render()
-  const material = () => h.find(n => n.type === 'label' && n.props.children.includes('Material')).props.children[0]
+  const checkbox = title => h.find(n => n.type === 'label' && n.props.children?.includes?.(title)).props.children[0]
+  const material = () => checkbox('Material'), waste = () => checkbox('Övrigt')
   material().props.onChange({ target: { checked: true } }); h.render()
   assert.deepEqual(calls, [['materialPriceReady', true]])
   assert.equal(material().props.checked, true)
-  assert.equal(h.find(n => n.type === 'fieldset' && n.props.className?.includes('gizmo-cost-readiness')).props.disabled, true)
+  assert.equal(material().props.disabled, true)
+  assert.equal(waste().props.disabled, false)
+  assert.equal(h.find(n => n.type === 'fieldset' && n.props.className?.includes('gizmo-cost-readiness')).props.disabled, false)
+  waste().props.onChange({ target: { checked: true } }); h.render()
+  assert.deepEqual(calls, [['materialPriceReady', true], ['wasteSolutionReady', true]])
   assert.equal(h.find(n => n.props['aria-label'] === 'Stäng åtgärd').props.disabled, false)
   assert.equal(h.tab('Omfattning').props.disabled, false)
-  finish(false); await new Promise(resolve => setImmediate(resolve)); h.render()
+  pending.get('materialPriceReady')(false); await new Promise(resolve => setImmediate(resolve)); h.render()
   assert.equal(material().props.checked, false)
-  assert.match(h.find(n => n.props.role === 'alert' && n.props.className?.includes('gizmo-cost-readiness')).props.children, /Kunde inte spara/)
+  assert.equal(waste().props.checked, true)
+  assert.equal(waste().props.disabled, true)
+  assert.match(h.find(n => n.props.role === 'alert' && n.props.className?.includes('gizmo-cost-readiness')).props.children.join(''), /Kunde inte spara: Material/)
+  pending.get('wasteSolutionReady')(true); await new Promise(resolve => setImmediate(resolve)); h.render()
+  assert.equal(waste().props.disabled, false)
 })
 
 test('locked contract moments are read-only but keep help, material selection and purchase printing available',async()=>{
