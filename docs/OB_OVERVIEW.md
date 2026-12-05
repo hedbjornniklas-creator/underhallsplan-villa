@@ -5,6 +5,14 @@ Implementerad 2026-09-23. Publiceringsunderlag och verifieringsgränser finns i
 
 ## Omfattning
 
+### Besiktningsåtgärder 2026-12-05 (lokalt)
+
+**Detaljer och åtgärder** innehåller även **Radera utkast**, **Arkivera
+besiktning** och **Återför från arkiv** för ägarens besiktningar. Detta är inte
+UB:s separata arkivåtgärder. Gemensamma server- och databasregler används även
+i den kvarvarande fastighetsvyn; historiska utlåtanden lämnas oförändrade.
+Se [regler, SQL och verifiering](OB_INSPECTION_LIFECYCLE.md).
+
 `/ob` har en gemensam lista, **ÖB-uppdrag**. Startsidan använder skapa-knappar
 och snabbskick i en dialog. Visitkortet är borttaget från startsidan, inte
 från profilen. Uppföljningen 2026-10-14 avvecklar de gamla generella listorna

@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
 import Protected from '@/components/Protected'
 import ObOrganizationBoundary, { useObOrganization, useObOrganizationSwitchGuard, withObOrganization } from '@/components/ob/ObOrganizationBoundary'
+import ObInspectionLifecycleActions from '@/components/ob/ObInspectionLifecycleActions'
 import { supabase } from '@/lib/supabaseClient'
 
 type Property = {
@@ -32,8 +33,9 @@ export default function PropertyInspectionsPage() {
 function PropertyInspectionsContent() {
   const { id: orgId } = useObOrganization()
   const [creating, setCreating] = useState(false)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
-  const mutating = creating || deletingId !== null
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [lifecycleBusy, setLifecycleBusy] = useState(false)
+  const mutating = creating || lifecycleBusy
   useObOrganizationSwitchGuard(false, mutating)
   const params = useParams()
   const router = useRouter()
@@ -107,25 +109,13 @@ function PropertyInspectionsContent() {
     } finally { setCreating(false) }
   }
 
-  const handleDelete = async (inspectionId: string) => {
-    if (mutating) return
-    const ok = confirm('Vill du verkligen radera denna besiktning?')
-    if (!ok) return
-
-    setDeletingId(inspectionId)
-    try {
-      const { error } = await supabase
-        .from('inspections')
-        .delete()
-        .eq('id', inspectionId)
-      if (error) throw error
-
-      // Ta bort endast den bekräftat raderade besiktningen ur listan.
-      setInspections(prev => prev.filter(i => i.id !== inspectionId))
-    } catch (error) {
-      console.error('Kunde inte radera besiktning:', error)
-      alert('Kunde inte radera besiktningen.')
-    } finally { setDeletingId(null) }
+  const refreshInspections = async () => {
+    const query = new URLSearchParams({ orgId, propertyId })
+    const response = await fetch(`/api/ob/inspections?${query}`, { cache: 'no-store' })
+    const body = await response.json()
+    if (!response.ok || !Array.isArray(body.inspections)) throw new Error(body.error || 'Kunde inte uppdatera besiktningarna.')
+    setInspections(body.inspections)
+    if (!body.inspections.some((inspection: Inspection) => inspection.id === expandedId)) setExpandedId(null)
   }
 
   const formatDate = (value: string | null) => {
@@ -295,13 +285,16 @@ function PropertyInspectionsContent() {
                               Ã–ppna
                             </Link>
                             <button
-                              onClick={() => void handleDelete(inspection.id)}
+                              onClick={() => setExpandedId(current => current === inspection.id ? null : inspection.id)}
                               disabled={mutating}
-                              className="text-sm text-red-600 hover:underline"
+                              aria-expanded={expandedId === inspection.id}
+                              className="text-sm text-blue-600 hover:underline"
                             >
-                              Radera
+                              Åtgärder
                             </button>
                           </div>
+                          {expandedId === inspection.id && <ObInspectionLifecycleActions inspectionId={inspection.id}
+                            orgId={orgId} address={property.address || property.name} onChanged={refreshInspections} onBusyChange={setLifecycleBusy} />}
                         </td>
                       </tr>
                     ))}

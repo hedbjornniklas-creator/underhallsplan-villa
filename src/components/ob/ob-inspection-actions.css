@@ -1,0 +1,20 @@
+.ob-inspection-actions { border-top: 1px solid #d4dce4; margin-top: 1rem; padding-top: .75rem; min-width: 0; font-size: .875rem; line-height: 1.5; letter-spacing: 0; }
+.ob-inspection-actions h3 { margin: 0 0 .5rem; font-size: .875rem; font-weight: 600; }
+.ob-inspection-actions p { margin: .5rem 0; color: #596571; overflow-wrap: anywhere; }
+.ob-inspection-action-buttons { display: flex; flex-wrap: wrap; gap: .75rem; }
+.ob-inspection-actions button { min-height: 44px; max-width: 100%; padding: .5rem .75rem; display: inline-flex; align-items: center; justify-content: center; gap: .5rem; border: 1px solid #c5cfda; border-radius: 4px; background: #fff; color: #245eb5; font: inherit; overflow-wrap: anywhere; }
+.ob-inspection-actions button svg { flex-shrink: 0; }
+.ob-inspection-actions button:focus-visible { outline: 2px solid #245eb5; outline-offset: 3px; }
+.ob-inspection-actions button:disabled { opacity: .55; cursor: not-allowed; }
+.ob-inspection-actions button[data-danger=true] { color: #a23140; }
+.ob-inspection-action-dialog { box-sizing: border-box; margin: auto; width: min(30rem, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow: hidden; padding: 1.25rem; border: 1px solid #d4dce4; border-radius: 8px; background: #fff; color: #25313b; font: inherit; }
+.ob-inspection-action-dialog[open] { display: flex; flex-direction: column; }
+.ob-inspection-action-dialog::backdrop { background: rgb(0 0 0 / .4); }
+.ob-inspection-action-dialog h3 { flex-shrink: 0; font-size: 1.125rem; overflow-wrap: anywhere; }
+.ob-inspection-action-dialog > p { flex-shrink: 0; }
+.ob-inspection-action-dialog p { margin: .75rem 0; }
+.ob-inspection-action-body { min-height: 0; overflow: auto; }
+.ob-inspection-action-footer { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .75rem; margin-top: 1.25rem; }
+.ob-inspection-action-footer button:last-child { background: #245eb5; border-color: #245eb5; color: #fff; }
+.ob-inspection-action-footer button[data-danger=true] { background: #a23140; border-color: #a23140; color: #fff; }
+@media (max-width: 600px) { .ob-inspection-actions button { min-height: 48px; } }

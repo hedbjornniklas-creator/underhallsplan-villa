@@ -5,6 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Download, FileCh
 import ActionButton from '@/components/ui/ActionButton'
 import PendingLink from '@/components/ui/PendingLink'
 import ObOverviewAssignmentActions from './ObOverviewAssignmentActions'
+import ObInspectionLifecycleActions from './ObInspectionLifecycleActions'
 import type { ObOverviewItem, ObOverviewPage, OverviewFilter, OverviewSort } from '@/lib/ob/overview'
 import './ob-overview.css'
 import './ob-billing-overview.css'
@@ -84,6 +85,8 @@ function OverviewRow({ item, onChanged }: { item: ObOverviewItem; onChanged: () 
         {item.attention.length > 0 && <div className="obo-detail-attention"><strong>Kräver åtgärd</strong>
           <ul className="obo-attention">{item.attention.map(reason => <li key={reason}>{reason}</li>)}</ul></div>}
         {item.assignment && item.canEdit !== false && <ObOverviewAssignmentActions assignment={item.assignment} address={item.address} orgId={orgId} onChanged={onChanged} />}
+        {item.id.startsWith('inspection:') && item.canEdit !== false && <ObInspectionLifecycleActions
+          inspectionId={item.id.slice('inspection:'.length)} orgId={orgId} address={item.address} onChanged={onChanged} />}
       </div>
     </td></tr>}
   </>

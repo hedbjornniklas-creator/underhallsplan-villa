@@ -9,14 +9,30 @@ import { overviewDemoItems } from './ob-overview-data'
 import { emptyObInspectionBilling, unavailableObInspectionBilling } from '../../src/lib/ob/billing'
 import { selectObOverview, type OverviewFilter, type OverviewSort } from '../../src/lib/ob/overview'
 import type { OverviewAssignment } from '../../src/lib/ob/overview'
+import type { InspectionLifecycle } from '../../src/lib/ob/inspectionLifecycle'
 
 declare global {
   interface Window {
     __obOverviewTest: { fail: boolean; empty: boolean; delay: number; reads: number; writes: number; urls: string[]; pageLengths: number[]; clockOffset: number; contextReads: number }
+    __obLifecycleQa: { requests: { url: string; body: Record<string, unknown> }[]; fail: boolean; conflict: boolean; delay: number }
   }
 }
 const state = new URL(location.href).searchParams.get('state')
 const assignmentChanges: Record<string, Partial<OverviewAssignment>> = {}
+const lifecycleChanges: Record<string, InspectionLifecycle> = {}
+const deletedInspections = new Set<string>()
+const previousStatus = new Map<string, string>()
+window.__obLifecycleQa = { requests: [], fail: false, conflict: false, delay: 0 }
+function demoLifecycle(id: string): InspectionLifecycle {
+  if (lifecycleChanges[id]) return lifecycleChanges[id]
+  const item = overviewDemoItems().find(item => item.id === `inspection:${id}`)
+  const current = new URLSearchParams(location.search).has('lifecycle') && id === 'legacy-7' ? 'draft'
+    : item?.inspection === 'Klar' ? 'completed' : item?.archived ? 'archived' : 'ongoing'
+  return { status: current, lockedAt: current === 'completed' ? '2026-11-07T10:00:00Z' : null, revision: 0,
+    canDeleteDraft: current === 'draft', deleteBlockedReason: current === 'draft' ? null : 'NOT_DRAFT',
+    canArchive: ['ongoing', 'completed'].includes(current), canRestore: false,
+    restoreBlockedReason: current === 'archived' ? 'PREVIOUS_STATUS_UNKNOWN' : null }
+}
 Object.assign(window, { overviewMutationQa: { requests: [], fail: false, delay: 0 } })
 window.__obOverviewTest = { fail: state === 'error', empty: state === 'empty', delay: 0, reads: 0, writes: 0, urls: [], pageLengths: [], clockOffset: 0, contextReads: 0 }
 const realNow = Date.now
@@ -40,6 +56,30 @@ window.fetch = async (input, init) => {
     card: new URLSearchParams(location.search).has('missing-profile') ? { displayName: '', email: '', companyName: '' } :
       { displayName: 'Testperson', email: 'test@example.invalid', companyName: selectedOrganization.name },
   } })
+  const lifecycleMatch = requestUrl.pathname.match(/^\/api\/ob\/inspections\/([^/]+)\/lifecycle$/)
+  if (lifecycleMatch) {
+    const id = lifecycleMatch[1]
+    if ((init?.method ?? 'GET') === 'GET') return Response.json({ lifecycle: demoLifecycle(id) })
+    if (init?.method !== 'POST' || !new URLSearchParams(location.search).has('lifecycle')) throw Error('Preview mutation blocked')
+    const qa = window.__obLifecycleQa
+    const body = JSON.parse(String(init.body))
+    qa.requests.push({ url: String(input), body })
+    await new Promise(resolve => setTimeout(resolve, qa.delay))
+    if (qa.fail) return Response.json({ error: 'Syntetiskt arkivfel. Inget ändrades.' }, { status: 503 })
+    if (qa.conflict) return Response.json({ error: 'Besiktningen har ändrats. Kontrollera åtgärden igen.' }, { status: 409 })
+    const current = demoLifecycle(id)
+    if (body.expectedRevision !== current.revision || body.expectedStatus !== current.status || body.expectedLockedAt !== current.lockedAt) {
+      return Response.json({ error: 'Versionen har ändrats.' }, { status: 409 })
+    }
+    if (body.action === 'delete_draft' && current.canDeleteDraft) { deletedInspections.add(id); return Response.json({ deleted: true }) }
+    if (body.action === 'archive' && current.canArchive) previousStatus.set(id, current.status!)
+    else if (!(body.action === 'restore' && current.canRestore)) return Response.json({ error: 'Åtgärden är inte tillåten.' }, { status: 409 })
+    const restoring = body.action === 'restore'
+    const next = { ...current, status: restoring ? previousStatus.get(id)! : 'archived', revision: current.revision + 1,
+      canArchive: restoring, canRestore: !restoring, restoreBlockedReason: null }
+    lifecycleChanges[id] = next
+    return Response.json({ deleted: false, lifecycle: next })
+  }
   if (requestUrl.pathname === '/api/ob/inspections' && init?.method === 'POST' && new URLSearchParams(location.search).has('actions')) {
     homeTest.requests.push({ url: String(input), body: JSON.parse(String(init.body)) })
     await new Promise(resolve => setTimeout(resolve, homeTest.delay))
@@ -77,7 +117,16 @@ window.fetch = async (input, init) => {
     ['inspection-3', { ...emptyObInspectionBilling(), invoiceNumber: 'MUST-NOT-SHOW-IN-LIST' }],
     ['legacy-0', emptyObInspectionBilling()], ['legacy-1', unavailableObInspectionBilling()],
   ]) : new Map()
-  const items = selectedOrganization.id === organizations[0].id ? overviewDemoItems(assignmentChanges, billingOverrides) : overviewDemoItems().slice(0, 1).map(item => ({ ...item, id: 'inspection:other-org', address: 'Hushub 1:s testuppdrag', customer: 'Testkund i Hushub 1' }))
+  const items = (selectedOrganization.id === organizations[0].id ? overviewDemoItems(assignmentChanges, billingOverrides) : overviewDemoItems().slice(0, 1).map(item => ({ ...item, id: 'inspection:other-org', address: 'Hushub 1:s testuppdrag', customer: 'Testkund i Hushub 1' })))
+    .filter(item => !deletedInspections.has(item.id.replace('inspection:', '')))
+  if (new URLSearchParams(location.search).has('lifecycle')) for (const item of items) {
+    if (!item.id.startsWith('inspection:')) continue
+    const id = item.id.slice('inspection:'.length)
+    const current = demoLifecycle(id)
+    item.inspection = current.status === 'draft' ? 'Utkast' : current.status === 'completed' ? 'Klar' : current.status === 'archived' ? 'Arkiverad' : 'Pågår'
+    item.archived = current.status === 'archived'; item.closed = item.archived || current.status === 'completed'
+    if (id === 'legacy-6') item.canEdit = false
+  }
   items.filter(item => item.inspection === 'Klar').forEach(item => {
     item.pdfHref = `/api/report-v2/${item.id.replace('inspection:', '')}/pdf`
   })
