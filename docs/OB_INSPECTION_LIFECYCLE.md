@@ -6,8 +6,9 @@ Användaren har beslutat att återinföra **Radera utkast**, **Arkivera besiktni
 och **Återför från arkiv** i den gemensamma ÖB-listan. Samma regler ska gälla
 i andra ingångar. Tidigare utlåtanden får inte påverkas.
 
-Status: implementerat lokalt. SQL och appversion är inte driftsatta genom detta
-arbete. Ingen kundbesiktning har arkiverats, återförts eller raderats.
+Status: SQL installerad i produktion 2026-12-05. Användaren har godkänt
+publicering av appversionen. Vercels status för publiceringscommiten är
+driftsättningskvittot. Ingen kundbesiktning har arkiverats, återförts eller raderats.
 
 ## Regler
 
@@ -81,8 +82,26 @@ besiktningsåtgärderna och de befintliga UB-åtgärderna är godkända vid 320,
 390 och 1280 px. Dialogernas skärmbilder är visuellt granskade, även med 200 %
 text. API- och SQL-testdata är syntetiska. TypeScript, riktad ESLint och
 `npm run build -- --webpack` är godkända (63 statiska sidor). Bygget använder
-Supabase-platshållare, inte produktionsuppgifter. Ingen inloggad
-produktionsverifiering eller produktions-SQL är gjord.
+Supabase-platshållare, inte produktionsuppgifter. Inget funktionellt slutprov
+som muterar en kundbesiktning ingår.
+
+## Produktions-SQL 2026-12-05
+
+Användaren beställde uttryckligen SQL-körning och publicering. Migreringen
+kördes i Supabase SQL Editor för `rfresrbuekidumbwzpcm` och svarade
+`Success. No rows returned`. Editorns hela innehåll kontrollerades mot den
+testade SQL-filen före den lyckade körningen.
+
+Före/efter-fingeravtryck är identiska för samtliga 61 ÖB/STATUS-besiktningar
+och 89 rapportposter, inklusive frysta payloads och PDF-metadata:
+
+- Besiktningar: `e27303c83c819df67806602cdcd80371`.
+- Rapportposter: `217638ae2e9baff2ac1f06f1e73cd649`.
+- Befintlig låsvakt matchade den granskade klassificeringsversionen före körning.
+- Efteråt finns 34 innehållsskydd. Klientroller kan varken läsa arkivtabellen
+  eller köra mutationskommandot; serverrollen kan köra kommandot.
+- Arkiv- och åtgärdslogg innehåller noll rader efter installationen. Ingen
+  befintlig besiktnings status ändrades för att testa publiceringen.
 
 Vid arbetets start fanns cirka 1,6 GB ledigt på C:, så inget stort bygge startades.
 När en senare kontroll visade cirka 50 GB ledigt genomfördes även produktionsbygget.
