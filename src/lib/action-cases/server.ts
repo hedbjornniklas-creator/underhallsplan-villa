@@ -812,7 +812,7 @@ export async function deleteActionCaseItem(context: Context, payload: Record<str
   }
 }
 
-export async function updateActionCaseItem(context: Context, payload: Record<string, unknown>, expectedCaseId?: string) {
+export async function updateActionCaseItem(context: Context, payload: Record<string, unknown>, expectedCaseId?: string, readinessLinks?: Awaited<ReturnType<typeof getContractWorkLinks>>) {
   const itemId = text(payload.itemId)
   if (!itemId) throw new Error('ACTION_CASE_ITEM_REQUIRED')
   const admin = createSupabaseAdminClient()
@@ -886,15 +886,12 @@ export async function updateActionCaseItem(context: Context, payload: Record<str
   if (!error && !updated && payload.expectedUpdatedAt) throw new Error('ACTION_CASE_ITEM_STALE')
   if (error || !updated) throw new Error('ACTION_CASE_ITEM_UPDATE_FAILED')
 
-  const { data: siblings } = await admin
+  const siblingStatuses = admin
     .from('action_case_items')
     .select('status')
     .eq('action_case_id', existing.action_case_id)
     .eq('org_id', context.orgId)
-  const allQuoteReady = Boolean(siblings?.length) && siblings!.every((item) => item.status === 'ready_for_quote')
-  await admin.from('action_cases').update({ status: allQuoteReady ? 'quote_ready' : 'pricing', updated_by: context.userId })
-    .eq('id', existing.action_case_id).eq('org_id', context.orgId).in('status', ['preparing', 'pricing', 'quote_ready'])
-  await admin.from('action_case_events').insert({
+  const event = admin.from('action_case_events').insert({
     org_id: context.orgId,
     action_case_id: existing.action_case_id,
     action_case_item_id: itemId,
@@ -902,8 +899,19 @@ export async function updateActionCaseItem(context: Context, payload: Record<str
     message: `Åtgärden uppdaterades till ${String(patch.status)}.`,
     performed_by: context.userId,
   })
+  const refreshStatus = async () => {
+    const { data: siblings } = await siblingStatuses
+    const status = siblings?.length && siblings.every(item => item.status === 'ready_for_quote') ? 'quote_ready' as const : 'pricing' as const
+    await admin.from('action_cases').update({ status, updated_by: context.userId })
+      .eq('id', existing.action_case_id).eq('org_id', context.orgId).in('status', ['preparing', 'pricing', 'quote_ready'])
+    return status
+  }
+  // Readiness does not change the contract link, and the database still
+  // checks its lock when updating the item.
+  const caseStatus = readinessLinks ? (await Promise.all([refreshStatus(), event]))[0] : await refreshStatus()
+  if (!readinessLinks) await event
+  const links = readinessLinks ?? await getContractWorkLinks(context, String(existing.action_case_id))
   const saved = mapItem(updated)
-  const links = await getContractWorkLinks(context, String(existing.action_case_id))
   return {
     caseId: String(existing.action_case_id),
     item: {
@@ -915,7 +923,7 @@ export async function updateActionCaseItem(context: Context, payload: Record<str
       materialPriceReady: saved.materialPriceReady, subcontractorPriceReady: saved.subcontractorPriceReady,
       wasteSolutionReady: saved.wasteSolutionReady, requiresSubcontractor: saved.requiresSubcontractor,
     },
-    caseStatus: allQuoteReady ? 'quote_ready' as const : 'pricing' as const,
+    caseStatus,
   }
 }
 

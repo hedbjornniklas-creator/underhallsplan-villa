@@ -58,6 +58,7 @@ test('HTTP rejects locked mutations before running AI, writing or emailing, and 
 
 test('cost type HTTP write keeps the lock guard and returns a small receipt without reading the full workspace', async () => {
   const calls = []
+  const precheckedLinks = { [id(4)]: { locked: false } }
   const receipt = { caseId: id(3), item: { id: id(4), materialPriceReady: true }, caseStatus: 'quote_ready' }
   let locked = true
   const api = load('src/app/api/action-cases/route.ts', new Proxy({
@@ -68,9 +69,10 @@ test('cost type HTTP write keeps the lock guard and returns a small receipt with
     '@/lib/action-cases/contractWorkServer': { assertContractWorkMutation: async (_, action, payload) => {
       assert.equal(action, 'update_item'); assert.equal(payload.caseId, id(3)); calls.push('guard')
       if (locked) throw Error('ACTION_CASE_CONTRACT_LOCKED')
+      return precheckedLinks
     } },
     '@/lib/action-cases/server': {
-      async updateActionCaseItem(_, command, expectedCaseId) { calls.push('update'); assert.equal(expectedCaseId, id(3)); assert.equal(command.materialPriceReady, true); assert.equal('price' in command, false); return receipt },
+      async updateActionCaseItem(_, command, expectedCaseId, links) { calls.push('update'); assert.equal(links, precheckedLinks); assert.equal(expectedCaseId, id(3)); assert.equal(command.materialPriceReady, true); assert.equal('price' in command, false); return receipt },
       async getActionCaseWorkspace() { calls.push('workspace'); throw Error('Unexpected full workspace read') },
     },
   }, { has: () => true, get: (target, key) => target[key] ?? {} }))
