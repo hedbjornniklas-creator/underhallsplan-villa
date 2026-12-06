@@ -25,6 +25,12 @@
 .gnf-access label { display: flex; gap: 5px; align-items: start; overflow-wrap: anywhere; }
 .gnf-editor { display: grid; gap: 10px; }
 .gnf-dialog { margin: auto; }
+.gnf-preview > header { display: grid; grid-template-columns: minmax(0, 1fr) auto 34px; gap: 8px; }
+.gnf-preview-actions, .gnf-preview-actions nav { display: flex; align-items: center; gap: 6px; }
+.gnf-preview-actions a, .gnf-preview-actions button, .gnf-preview .gnf-close { display: grid; place-items: center; width: 34px; height: 36px; padding: 0; border: 1px solid var(--uppdrag-line); border-radius: 4px; }
+.gnf-preview-actions a:hover { background: var(--uppdrag-row-hover); }
+.gnf-preview-position { min-width: 9ch; text-align: center; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gnf-preview-image { position: relative; height: min(72dvh, 810px); overflow: hidden; background: var(--uppdrag-table-head); }
 .gnf-editor .gnf-checkbox { display: flex; align-items: center; }
 .gnf-editor .gnf-checkbox input { width: auto; min-height: 0; }
 .gnf-editor footer { margin-top: 5px; }
@@ -33,4 +39,11 @@
   .gnf .gnf-mobile-revision { display: block; color: var(--uppdrag-muted); padding: 0 0 4px 23px; overflow-wrap: anywhere; }
   .gnf .gnf-tools { flex-wrap: wrap; }
   .gnf .gfl-entry > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+}
+@media (max-width: 580px) {
+  .gnf-preview > header { grid-template-columns: minmax(0, 1fr) 44px; }
+  .gnf-preview .gnf-close { grid-column: 2; grid-row: 1; }
+  .gnf-preview-actions { grid-column: 1 / -1; grid-row: 2; }
+  .gnf-preview-actions a, .gnf-preview-actions button, .gnf-preview .gnf-close { width: 44px; height: 44px; }
+  .gnf-preview-image { height: min(66dvh, 810px); }
 }

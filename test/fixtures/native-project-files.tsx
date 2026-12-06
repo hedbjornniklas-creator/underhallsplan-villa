@@ -10,6 +10,15 @@ const attachments: ActionCaseAttachmentView[] = ['A', 'B'].map((revision, n) => 
   title: null, type: 'document', fileName: `Koksritning-${revision}.pdf`, contentType: 'application/pdf',
   fileSizeBytes: 1200, grantedParticipantIds: [], createdAt: `2026-12-0${n + 1}T12:00:00Z`,
 }))
+attachments.push({
+  id: 'c0d0e0a0-0000-4000-8000-000000000004', actionCaseItemId: null, title: null,
+  type: 'document', fileName: 'Koksritning-Material.docx', contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  fileSizeBytes: 1200, grantedParticipantIds: [], createdAt: '2026-12-01T16:00:00Z',
+}, {
+  id: 'c0d0e0a0-0000-4000-8000-000000000005', actionCaseItemId: null, title: null,
+  type: 'image', fileName: 'Z-Detaljbild.png', contentType: 'image/png',
+  fileSizeBytes: 1200, grantedParticipantIds: [], createdAt: '2026-12-01T08:00:00Z',
+})
 const project: ActionCaseView = {
   id: caseId, title: 'Fiktivt köksprojekt', customerName: 'Testbeställare', customerEmail: null, customerPhone: null,
   propertyAddress: 'Fiktiv adress', sourceKind: 'manual', sourceReference: null, description: null, status: 'in_progress', siteVisitAt: null,

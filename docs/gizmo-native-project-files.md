@@ -15,6 +15,8 @@ Filer som redan har en arbetsplats behover inte laddas upp i den andra vyn.
   tas bort. Uppladdning i en mapp ateranvander den ordinarie uppladdningen. Om
   mappvalet inte kan sparas ligger den registrerade filen kvar i roten.
 - PDF och bild granskas i befintliga visare. Andra format kan laddas ned.
+  Filbladdringen anvander samma urval och sortering som listan och hoppar over
+  filer som inte kan forhandsvisas. PDF-sidbyte ar separat fran filbyte.
   Dagboksbilder visas fortsatt i den separata bildbanken, i sin ursprungliga
   ordning och utan att bli flyttbara projektbilagor.
 - Ritningsnummer och revision anges pa bilagan. En utsedd aktuell revision

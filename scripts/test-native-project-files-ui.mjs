@@ -9,6 +9,7 @@ import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import puppeteer from 'puppeteer-core'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import sharp from 'sharp'
 import { syncPdfJsAssets } from './sync-pdfjs-assets.mjs'
 
 const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
@@ -28,7 +29,9 @@ const pdf = await PDFDocument.create(), sheet = pdf.addPage([600, 420]), face = 
 sheet.drawText('A-40.1 | Test revision B', { x: 45, y: 360, size: 20, font: face })
 sheet.drawRectangle({ x: 70, y: 95, width: 440, height: 210, borderWidth: 3, borderColor: rgb(0.12, 0.18, 0.18), color: rgb(0.96, 0.98, 0.98) })
 sheet.drawRectangle({ x: 140, y: 130, width: 240, height: 70, borderWidth: 2, borderColor: rgb(0.12, 0.18, 0.18), color: rgb(0.85, 0.91, 0.90) })
+pdf.addPage([600, 420]).drawText('A-40.1 | Test page 2', { x: 45, y: 360, size: 20, font: face })
 const bytes = Buffer.from(await pdf.save())
+const imageBytes = await sharp({ create: { width: 640, height: 400, channels: 3, background: '#dceae6' } }).png().toBuffer()
 const index = { folders: [], files: [] }
 if (process.argv.includes('--serve')) {
   index.folders.push({ id: randomUUID(), parent_id: null, name: 'Ritningar' })
@@ -47,7 +50,7 @@ const server = createServer(async (req, res) => {
       if (!/^(?:(?:cmaps|standard_fonts|wasm|icc)\/)?[\w-]+(?:\.[\w-]+)+$/.test(asset)) { res.writeHead(404).end(); return }
       return send(extname(asset) === '.mjs' ? 'text/javascript' : extname(asset) === '.wasm' ? 'application/wasm' : 'application/octet-stream', await readFile(resolve(assets, asset)))
     }
-    if (url.pathname.includes('/attachments/')) return send('application/pdf', bytes)
+    if (url.pathname.includes('/attachments/')) return url.pathname.endsWith('000000000005') ? send('image/png', imageBytes) : send('application/pdf', bytes)
     if (url.pathname.endsWith('/native-files')) {
       if (req.method === 'GET') return json(index)
       const chunks = []; for await (const chunk of req) chunks.push(chunk)
@@ -89,6 +92,11 @@ try {
   }
   const aria = label => page.click(`[aria-label=${JSON.stringify(label)}]`)
   const rows = () => page.$$eval('tbody tr', elements => elements.map(el => el.textContent))
+  const previewPosition = () => page.$eval('.gnf-preview-position', node => node.textContent)
+  const previewFile = name => page.waitForFunction(name => document.querySelector('dialog[open] h3')?.textContent === name, {}, name)
+  const disabled = label => page.$eval(`dialog button[aria-label=${JSON.stringify(label)}]`, node => node.disabled)
+  const closePreview = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('dialog', { hidden: true }) }
+  const pdfPage = label => page.waitForFunction(label => document.querySelector('dialog canvas')?.getAttribute('aria-label') === label, {}, label)
   async function revision(file, value) {
     await aria(`Mer för ${file}`); await click('Ritning och revision')
     await page.type('dialog input[maxlength="80"]', 'A-40.1'); await page.type('dialog input[maxlength="40"]', value)
@@ -96,8 +104,29 @@ try {
     await page.waitForFunction(file => document.querySelectorAll('.gnf-current').length === 1 && document.querySelector('.gnf-current')?.closest('tr')?.innerText.includes(file), {}, file)
   }
   assert.ok((await rows())[0].includes('Koksritning-B.pdf'))
+  await aria('Förhandsvisa Koksritning-B.pdf')
+  await pdfPage('Koksritning-B.pdf, sida 1 av 2')
+  assert.equal(await previewPosition(), 'Fil 1 / 3')
+  assert.equal(await disabled('Föregående fil'), true)
+  await aria('Nästa PDF-sida'); await pdfPage('Koksritning-B.pdf, sida 2 av 2')
+  assert.equal(await previewPosition(), 'Fil 1 / 3')
+  await aria('Nästa fil'); await previewFile('Koksritning-A.pdf'); await pdfPage('Koksritning-A.pdf, sida 1 av 2')
+  await page.keyboard.press('ArrowRight'); await previewFile('Z-Detaljbild.png')
+  await page.waitForFunction(() => document.querySelector('dialog .gnf-preview-image img')?.naturalWidth === 640)
+  assert.equal(await previewPosition(), 'Fil 3 / 3')
+  assert.equal(await disabled('Nästa fil'), true)
+  assert.equal(await page.$eval('dialog a[aria-label="Ladda ned fil"]', node => new URL(node.href).searchParams.has('download')), true)
+  await aria('Föregående fil'); await previewFile('Koksritning-A.pdf'); await closePreview()
+
   await page.select('select[aria-label="Sortera filer"]', 'name')
   assert.ok((await rows())[0].includes('Koksritning-A.pdf'))
+  await page.type('[aria-label="Sök filer i projektet"]', 'Koksritning')
+  await aria('Förhandsvisa Koksritning-A.pdf'); await previewFile('Koksritning-A.pdf')
+  assert.equal(await previewPosition(), 'Fil 1 / 2')
+  await aria('Nästa fil'); await previewFile('Koksritning-B.pdf')
+  assert.equal(await disabled('Nästa fil'), true)
+  await closePreview()
+  await page.focus('[aria-label="Sök filer i projektet"]'); await page.keyboard.down('Control'); await page.keyboard.press('a'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace')
   await click('Ny mapp'); await page.type('dialog input', 'Ritningar'); await click('Spara', 'dialog button')
   await page.waitForSelector('nav [aria-current="location"]'); await click('Bilder och filer', 'nav button')
   await revision('Koksritning-A.pdf', 'A'); await revision('Koksritning-B.pdf', 'B')
@@ -109,8 +138,11 @@ try {
     const canvas = document.querySelector('dialog canvas')
     return canvas && canvas.width > 0 && canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) => i % 4 === 3 && value > 0)
   })
+  assert.equal(await previewPosition(), 'Fil 1 / 1')
+  assert.equal(await disabled('Föregående fil'), true)
+  assert.equal(await disabled('Nästa fil'), true)
   await page.screenshot({ path: resolve(output, 'pdf-desktop.png') })
-  await page.keyboard.press('Escape'); await page.waitForSelector('dialog', { hidden: true })
+  await closePreview()
   await page.reload({ waitUntil: 'networkidle0' }); await click('Aktuella ritningar')
   assert.equal((await rows()).length, 1); assert.ok((await rows())[0].includes('Koksritning-B.pdf'))
   await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
@@ -118,8 +150,12 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   assert.ok(await page.$eval('th:first-child', el => el.getBoundingClientRect().width > 220))
   await page.screenshot({ path: resolve(output, 'list-mobile.png') })
+  await aria('Förhandsvisa Koksritning-B.pdf'); await pdfPage('Koksritning-B.pdf, sida 1 av 2')
+  assert.equal(await previewPosition(), 'Fil 1 / 1')
+  assert.ok(await page.$eval('dialog', el => el.scrollWidth <= el.clientWidth + 1))
+  await page.screenshot({ path: resolve(output, 'pdf-mobile.png') })
   assert.deepEqual(errors, [])
-  console.log('Godkänt: mapp, filflytt, aktuell revision, beständig lista, sortering, renderad PDF och mobilbredd.')
+  console.log('Godkänt: fil- och PDF-bläddring, bilder, sortering, sökning, mapp- och revisionsfilter, gränser och mobilbredd.')
 } finally {
   await browser?.close()
   server.closeAllConnections(); server.close()

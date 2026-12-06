@@ -1,11 +1,11 @@
 'use client'
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { ChevronRight, Download, Ellipsis, FileText, Folder, FolderPlus, Image as ImageIcon, RefreshCw, Search, X } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { ChevronLeft, ChevronRight, Download, Ellipsis, ExternalLink, FileText, Folder, FolderPlus, Image as ImageIcon, RefreshCw, Search, X } from 'lucide-react'
 import type { ActionCaseAttachmentView, ActionCaseView } from '@/lib/action-cases/contracts'
 import { isImageAttachment } from '@/lib/action-cases/attachmentImages'
 import { drawingKey, nativeFolderTrail, type NativeFileCommand, type NativeFileIndex, type NativeFilePlacement, type NativeFolder } from '@/lib/action-cases/nativeProjectFiles'
-import ActionCaseImageViewer from './ActionCaseImageViewer'
+import { ActionCaseAttachmentImage, actionCaseImageUrl } from './ActionCaseImageViewer'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
 import './project-file-library.css'
 import './native-project-files.css'
@@ -16,6 +16,7 @@ const order = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
 const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' })
 const fileTitle = (file: ActionCaseAttachmentView) => file.title || file.fileName
 const isPdf = (file: ActionCaseAttachmentView) => file.contentType === 'application/pdf'
+const isPreviewable = (file: ActionCaseAttachmentView) => isPdf(file) || isImageAttachment(file)
 
 export async function writeNativeFile(caseId: string, command: NativeFileCommand): Promise<{ folderId?: string }> {
   const res = await fetch(`/api/action-cases/${caseId}/native-files`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command) })
@@ -24,17 +25,44 @@ export async function writeNativeFile(caseId: string, command: NativeFileCommand
   return body
 }
 
-function FileDialog({ title, children, onClose, pdf = false }: { title: string; children: ReactNode; onClose: () => void; pdf?: boolean }) {
+function FileDialog({ title, children, onClose, previewActions, onKeyDown }: {
+  title: string; children: ReactNode; onClose: () => void; previewActions?: ReactNode; onKeyDown?: (event: KeyboardEvent<HTMLDialogElement>) => void
+}) {
   const ref = useRef<HTMLDialogElement>(null), id = useId()
   useEffect(() => {
     const element = ref.current!, active = document.activeElement as HTMLElement | null
     element.showModal()
     return () => { element.close(); if (active?.isConnected) active.focus() }
   }, [])
-  return <dialog ref={ref} className={`gfl-dialog gnf-dialog${pdf ? ' gfl-pdf-dialog' : ''}`} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose() }}>
-    <header><h3 id={id}>{title}</h3><button type="button" title="Stäng" aria-label="Stäng" onClick={onClose}><X size={17} /></button></header>
+  return <dialog ref={ref} className={`gfl-dialog gnf-dialog${previewActions ? ' gfl-pdf-dialog gnf-preview' : ''}`} aria-labelledby={id} onCancel={e => { e.preventDefault(); onClose() }} onKeyDown={onKeyDown}>
+    <header><h3 id={id}>{title}</h3>{previewActions}<button className="gnf-close" type="button" title="Stäng" aria-label="Stäng" onClick={onClose}><X size={17} /></button></header>
     {children}
   </dialog>
+}
+
+function FilePreview({ files, position, caseId, onSelect, onClose }: {
+  files: ActionCaseAttachmentView[]; position: number; caseId: string; onSelect: (id: string) => void; onClose: () => void
+}) {
+  const file = files[position], prev = files[position - 1], next = files[position + 1]
+  const source = actionCaseImageUrl(caseId, file.id), pdf = isPdf(file)
+  function onKeyDown(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable=true]')) return
+    const neighbor = event.key === 'ArrowLeft' ? prev : event.key === 'ArrowRight' ? next : null
+    if (neighbor) { event.preventDefault(); onSelect(neighbor.id) }
+  }
+  return <FileDialog title={fileTitle(file)} onClose={onClose} onKeyDown={onKeyDown} previewActions={<div className="gnf-preview-actions">
+    <nav aria-label="Bläddra mellan filer">
+      <button type="button" title="Föregående fil" aria-label="Föregående fil" disabled={!prev} onClick={() => prev && onSelect(prev.id)}><ChevronLeft size={18} /></button>
+      <span className="gnf-preview-position" aria-live="polite">Fil {position + 1} / {files.length}</span>
+      <button type="button" title="Nästa fil" aria-label="Nästa fil" disabled={!next} onClick={() => next && onSelect(next.id)}><ChevronRight size={18} /></button>
+    </nav>
+    {!pdf && <a href={source} target="_blank" rel="noreferrer" title="Öppna original" aria-label="Öppna original"><ExternalLink size={17} /></a>}
+    <a href={`${source}?download=1`} title="Ladda ned fil" aria-label="Ladda ned fil"><Download size={17} /></a>
+  </div>}>
+    {pdf ? <SupplierInvoicePdfPreview key={file.id} source={source} label={fileTitle(file)} maxBytes={25 * 1024 * 1024} />
+      : <div className="gnf-preview-image"><ActionCaseAttachmentImage key={file.id} caseId={caseId} file={file} eager /></div>}
+  </FileDialog>
 }
 
 function FileEditor({ editor, folderId, folders, placements, onSave, onClose }: {
@@ -87,7 +115,7 @@ export default function NativeProjectFiles({ project, active, busy, folderId, re
 }) {
   const [index, setIndex] = useState<NativeFileIndex>(empty), [loading, setLoading] = useState(true), [loadError, setLoadError] = useState('')
   const [refresh, setRefresh] = useState(0), [query, setQuery] = useState(''), [sort, setSort] = useState('new'), [currentOnly, setCurrentOnly] = useState(false)
-  const [editor, setEditor] = useState<Editor | null>(null), [pdf, setPdf] = useState<ActionCaseAttachmentView | null>(null), [image, setImage] = useState<string | null>(null)
+  const [editor, setEditor] = useState<Editor | null>(null), [previewId, setPreviewId] = useState<string | null>(null)
   const [drawingFilter, setDrawingFilter] = useState<string | null>(null), [menu, setMenu] = useState<string | null>(null)
   const closed = project.status === 'completed' || project.status === 'cancelled'
   const folders = useMemo(() => new Map(index.folders.map(folder => [folder.id, folder])), [index.folders])
@@ -104,8 +132,9 @@ export default function NativeProjectFiles({ project, active, busy, folderId, re
     const haystack = [fileTitle(file), file.fileName, drawing, placement?.revision ?? ''].join(' ').toLowerCase()
     return terms.every(term => haystack.includes(term))
   }).sort((a, b) => (sort === 'name' ? 0 : sort === 'old' ? a.createdAt.localeCompare(b.createdAt) : b.createdAt.localeCompare(a.createdAt)) || order.compare(fileTitle(a), fileTitle(b)) || a.id.localeCompare(b.id))
-  const images = files.filter(isImageAttachment)
-  const url = (id: string) => `/api/action-cases/${project.id}/attachments/${id}`
+  const previewFiles = files.filter(isPreviewable)
+  const previewPosition = previewFiles.findIndex(file => file.id === previewId)
+  const url = (id: string) => actionCaseImageUrl(project.id, id)
   const canOrganize = !busy && !closed && !loading && !loadError
 
   useEffect(() => {
@@ -133,10 +162,6 @@ export default function NativeProjectFiles({ project, active, busy, folderId, re
     if (result.folderId) enter(result.folderId)
     else if (command.kind === 'remove-empty') enter(currentFolder?.parent_id ?? null)
     setRefresh(n => n + 1)
-  }
-  const showFile = (file: ActionCaseAttachmentView) => {
-    if (isPdf(file)) setPdf(file)
-    else if (isImageAttachment(file)) setImage(file.id)
   }
   if (!active) return null
   return <section className="gizmo-file-library gnf" aria-label="Gizmos filer">
@@ -171,7 +196,7 @@ export default function NativeProjectFiles({ project, active, busy, folderId, re
           const location = meta?.folder_id ? nativeFolderTrail(folders, meta.folder_id).map(part => part.name).join(' / ') : ''
           return <tr key={file.id}>
             <td><div className="gnf-name">
-              {isPdf(file) || isImageAttachment(file) ? <button className="gfl-entry" type="button" onClick={() => showFile(file)} aria-label={`Förhandsvisa ${fileName}`}>{name}</button> : <a className="gfl-entry" href={url(file.id) + '?download=1'}>{name}</a>}
+              {isPreviewable(file) ? <button className="gfl-entry" type="button" onClick={() => setPreviewId(file.id)} aria-label={`Förhandsvisa ${fileName}`}>{name}</button> : <a className="gfl-entry" href={url(file.id) + '?download=1'}>{name}</a>}
               {allFolders && location && <small className="gnf-location" title={location}>{location}</small>}
               {drawing && <small className="gnf-mobile-revision">{drawing} · {meta.revision ?? 'Ingen revision'} · {meta.is_current ? 'Aktuell' : 'Ej aktuell'}</small>}
             </div></td>
@@ -197,10 +222,6 @@ export default function NativeProjectFiles({ project, active, busy, folderId, re
       {!files.length && !subfolders.length && !loading && <p className="gfl-empty">{allFolders ? 'Inga träffar.' : 'Inga filer i mappen.'}</p>}
     </div>
     {editor && <FileEditor editor={editor} folderId={folder} folders={folders} placements={placements} onSave={save} onClose={() => setEditor(null)} />}
-    {pdf && <FileDialog title={fileTitle(pdf)} onClose={() => setPdf(null)} pdf>
-      <SupplierInvoicePdfPreview source={url(pdf.id)} label={fileTitle(pdf)} maxBytes={25 * 1024 * 1024} />
-      <footer className="gfl-footer"><a href={url(pdf.id) + '?download=1'}><Download size={16} />Ladda ned</a></footer>
-    </FileDialog>}
-    {image && images.some(item => item.id === image) && <ActionCaseImageViewer caseId={project.id} images={images} openedId={image} onOpen={setImage} onClose={() => setImage(null)} />}
+    {previewPosition >= 0 && <FilePreview caseId={project.id} files={previewFiles} position={previewPosition} onSelect={setPreviewId} onClose={() => setPreviewId(null)} />}
   </section>
 }
