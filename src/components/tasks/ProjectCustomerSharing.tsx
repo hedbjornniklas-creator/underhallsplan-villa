@@ -37,7 +37,7 @@ export default function ProjectCustomerSharing({ caseId, active, preview, refres
     return () => controller.abort()
   }, [active, refreshKey, load])
   useEffect(() => { onDirty(save.dirty || save.busy) }, [save.dirty, save.busy, onDirty])
-  useProjectSaveProtection({ label: 'Delning', pending: save.dirty || save.busy, view: 'sharing', detail: save.error || 'Ändrad synlighet väntar på sparning.', flush: save.flush })
+  useProjectSaveProtection({ label: 'Delning', pending: save.dirty || save.busy, view: 'properties', detail: save.error || 'Ändrad synlighet väntar på sparning.', flush: save.flush })
   useEffect(() => {
     if (!active || !preview || !recipientId || save.dirty || save.busy) return
     const controller = new AbortController(); setPortal(null); setPreviewError('')
@@ -52,7 +52,7 @@ export default function ProjectCustomerSharing({ caseId, active, preview, refres
     return () => controller.abort()
   }, [active, preview, recipientId, caseId, workspace?.revision, save.dirty, save.busy, previewRefresh])
   return <section hidden={!active} className="gizmo-sharing" aria-label={preview ? 'Visa som beställare' : 'Delning'}>
-    <header className="gizmo-section-heading"><h2>{preview ? 'Visa som beställare' : 'Delning'}</h2><div className="gizmo-sharing-commands">
+    <header className="gizmo-section-heading">{preview ? <h2>Visa som beställare</h2> : <h3 className="font-semibold">Delning</h3>}<div className="gizmo-sharing-commands">
       {!preview && <button type="button" className="gizmo-button" disabled={!workspace?.recipients.length || save.dirty || loading} onClick={onPreview}><Eye size={17} />Visa som beställare</button>}
       <button type="button" className="gizmo-button gizmo-icon-button" title="Hämta sparade inställningar" aria-label="Hämta sparade inställningar" disabled={save.busy || loading} onClick={() => { if (!save.dirty || window.confirm('Hämta sparade inställningar och kasta dina osparade val?')) void load() }}><RefreshCw size={17} /></button>
     </div></header>

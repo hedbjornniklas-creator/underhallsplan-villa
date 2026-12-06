@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import PendingLink from '@/components/ui/PendingLink'
-import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, MessageSquare, NotebookPen, Pencil, Save, Settings2, Share2, WalletCards, Wrench, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, MessageSquare, NotebookPen, Pencil, Save, Settings2, WalletCards, Wrench, X } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import type { ActionCaseWorkspace, ActionCaseAttachmentView, ActionCaseStatus } from '@/lib/action-cases/contracts'
 import type { TaskPerson } from '@/lib/tasks/contracts'
@@ -30,7 +30,6 @@ import type { ProjectSwitchOption } from '@/lib/action-cases/projectSwitcher'
 
 const sections = [
   { key: 'overview', label: 'Översikt', icon: LayoutDashboard },
-  { key: 'properties', label: 'Projektegenskaper', icon: Settings2 },
   { key: 'work', label: 'Projektarbete', icon: Wrench },
   { key: 'offer', label: 'Offert', icon: FileText },
   { key: 'contract', label: 'Avtal', icon: FilePenLine },
@@ -40,7 +39,7 @@ const sections = [
   { key: 'questions', label: 'Frågor och beslut', icon: MessageSquare },
   { key: 'diary', label: 'Dagbok', icon: NotebookPen },
   { key: 'files', label: 'Bilder och filer', icon: FolderOpen },
-  { key: 'sharing', label: 'Delning', icon: Share2 },
+  { key: 'properties', label: 'Projektegenskaper', icon: Settings2 },
 ] as const
 const filePilotTab = { key: projectFilePilotView, label: 'Projektfiler (pilot)', icon: FolderOpen } as const
 const ProjectFileLibrary = dynamic(() => import('./ProjectFileLibrary'))
@@ -265,6 +264,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
         <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
           completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
           questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} />
+        <div hidden={view !== 'properties' && view !== 'customer'}>
         <section className="gizmo-project-properties" hidden={view !== 'properties'}>
           <div className="gizmo-section-heading"><h2>Projektegenskaper</h2></div>
           <div className="gizmo-property-name">
@@ -292,10 +292,13 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
               onPendingChange={setSenderPending} onApplied={applyProjectSender} onReload={reloadProjectSender} />}
           </details></> : <p className="gizmo-secondary py-3" role="status">Beställare, moms och avsändarprofil kunde inte hämtas.</p>}
         </section>
+        <div className={view === 'properties' ? 'gizmo-project-properties mt-5' : undefined}>
+          <ProjectCustomerSharing key={caseId} caseId={caseId} active={view === 'properties' || view === 'customer'} preview={view === 'customer'} refreshKey={questionsRefresh} onDirty={setSharingDirty} onPreview={() => navigate('customer')} />
+        </div>
+        </div>
         {/* Keep the existing editors mounted so switching sections cannot discard drafts or uploads. */}
         <ProjectQuestions caseId={caseId} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
         <ProjectDiary key={caseId} caseId={caseId} active={view === 'diary'} refreshKey={questionsRefresh} onDirty={setDiaryDirty} />
-        <ProjectCustomerSharing key={caseId} caseId={caseId} active={view === 'sharing' || view === 'customer'} preview={view === 'customer'} refreshKey={questionsRefresh} onDirty={setSharingDirty} onPreview={() => navigate('customer')} />
         <ActionCaseWorkspaceTools initialWorkspace={initialWorkspace} initialError={null} caseId={caseId} people={people}
           customerRefresh={customerRefresh} openWorkRequest={workOpenRequest}
           section={view === 'work' || view === 'files' ? view : 'hidden'} onWorkspaceChange={setWorkspace} onBusyChange={setWorkBusy} onDirtyChange={setWorkDirty} />

@@ -13,6 +13,7 @@ test('project views are allowlisted and URLs retain the project identity', () =>
   assert.equal(navigation.parseProjectView('filePilot'), 'overview')
   assert.equal(navigation.parseProjectView('filePilot', true), 'filePilot')
   assert.equal(navigation.projectUrl('project-a', 'filePilot'), '/uppdrag/project-a?view=filePilot')
+  assert.equal(navigation.parseProjectView('sharing'), 'properties')
 })
 
 test('questions follow the schedule in project navigation without changing deep links', () => {
@@ -20,7 +21,9 @@ test('questions follow the schedule in project navigation without changing deep 
   const source = readFileSync(new URL('../src/components/tasks/ActionCaseProject.tsx', import.meta.url), 'utf8')
   const section = source.slice(source.indexOf('const sections = ['), source.indexOf('] as const'))
   const keys = [...section.matchAll(/key: '([^']+)'/g)].map(match => match[1])
-  assert.deepEqual(keys, ['overview', 'properties', 'work', 'offer', 'contract', 'choices', 'payments', 'schedule', 'questions', 'diary', 'files', 'sharing'])
+  assert.deepEqual(keys, ['overview', 'work', 'offer', 'contract', 'choices', 'payments', 'schedule', 'questions', 'diary', 'files', 'properties'])
+  assert.match(source, /\.\.\.sections\.slice\(0, -1\), filePilotTab, sections\[sections\.length - 1\]/)
+  assert.match(source, /<ProjectCustomerSharing[^>]+active=\{view === 'properties' \|\| view === 'customer'\}[^>]+preview=\{view === 'customer'\}/)
   assert.equal(navigation.projectUrl('project-a', 'properties'), '/uppdrag/project-a?view=properties')
   assert.equal(navigation.projectUrl('project-a', 'diary'), '/uppdrag/project-a?view=diary')
   assert.equal(navigation.projectUrl('project-a', 'questions'), '/uppdrag/project-a?view=questions')
