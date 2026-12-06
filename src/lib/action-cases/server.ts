@@ -668,13 +668,13 @@ export async function deleteActionCaseAttachment(context: Context, payload: Reco
   if (!attachment.question_id) await admin.from('action_case_events').insert({ org_id: context.orgId, action_case_id: caseId, event_type: 'attachment_deleted', message: `Filen togs bort: ${attachment.file_name}.`, performed_by: context.userId })
 }
 
-export async function createActionCaseAttachmentUrl(context: Context, caseId: string, attachmentId: string) {
+export async function createActionCaseAttachmentUrl(context: Context, caseId: string, attachmentId: string, download = false) {
   await requireCase(context, caseId)
   const admin = createSupabaseAdminClient()
   const { data } = await admin.from('action_case_attachments').select('storage_bucket,file_path,file_name,content_type,question_id').eq('id', attachmentId).eq('action_case_id', caseId).eq('org_id', context.orgId).maybeSingle()
   if (!data) throw new Error('ACTION_CASE_FILE_NOT_FOUND')
   if (data.question_id) await requireQuestionFileScope(context, caseId, data.question_id)
-  const inline = data.content_type.startsWith('image/') || data.content_type === 'application/pdf'
+  const inline = !download && (data.content_type.startsWith('image/') || data.content_type === 'application/pdf')
   const { data: signed, error } = await admin.storage.from(data.storage_bucket).createSignedUrl(data.file_path, 60, inline ? undefined : { download: data.file_name })
   if (error || !signed) throw new Error('ACTION_CASE_FILE_SIGN_FAILED')
   return signed.signedUrl

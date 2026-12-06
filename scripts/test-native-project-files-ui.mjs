@@ -1,0 +1,126 @@
+// Real Gizmo list and PDF viewer with a fictional, loopback-only file index.
+import assert from 'node:assert/strict'
+import { mkdir, readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { extname, resolve } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import postcss from 'postcss'
+import tailwind from '@tailwindcss/postcss'
+import puppeteer from 'puppeteer-core'
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { syncPdfJsAssets } from './sync-pdfjs-assets.mjs'
+
+const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
+const output = resolve('tmp/gizmo-native-files-preview')
+await mkdir(output, { recursive: true })
+const assets = await syncPdfJsAssets(), version = require('pdfjs-dist/package.json').version
+await new Promise((done, fail) => webpack({ mode: 'development', devtool: false, entry: resolve('test/fixtures/native-project-files.tsx'), output: { path: output, filename: 'view.js' },
+  resolve: { extensions: ['.tsx', '.ts', '.js'], alias: { 'next/image$': resolve('test/fixtures/diary-image-library-next-image.tsx'), '@': resolve('src') } },
+  plugins: [new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 })],
+  module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },
+}, (error, stats) => error || stats.hasErrors() ? fail(error ?? Error(stats.toString('errors-only'))) : done()))
+const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../../test/fixtures/native-project-files.tsx";')
+let css = (await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })).css
+for (const name of ['uppdrag-theme.css', 'project-file-library.css', 'native-project-files.css', 'supplier-invoice-pdf-preview.css']) css += '\n' + await readFile(`src/components/tasks/${name}`, 'utf8')
+const js = await readFile(resolve(output, 'view.js')), font = await readFile('public/uppdrag/brand/manrope.ttf')
+const pdf = await PDFDocument.create(), sheet = pdf.addPage([600, 420]), face = await pdf.embedFont(StandardFonts.Helvetica)
+sheet.drawText('A-40.1 | Test revision B', { x: 45, y: 360, size: 20, font: face })
+sheet.drawRectangle({ x: 70, y: 95, width: 440, height: 210, borderWidth: 3, borderColor: rgb(0.12, 0.18, 0.18), color: rgb(0.96, 0.98, 0.98) })
+sheet.drawRectangle({ x: 140, y: 130, width: 240, height: 70, borderWidth: 2, borderColor: rgb(0.12, 0.18, 0.18), color: rgb(0.85, 0.91, 0.90) })
+const bytes = Buffer.from(await pdf.save())
+const index = { folders: [], files: [] }
+if (process.argv.includes('--serve')) {
+  index.folders.push({ id: randomUUID(), parent_id: null, name: 'Ritningar' })
+  for (const [offset, revision] of ['A', 'B'].entries()) index.files.push({ attachment_id: `c0d0e0a0-0000-4000-8000-00000000000${offset + 2}`,
+    folder_id: index.folders[0].id, drawing_number: 'A-40.1', revision, is_current: revision === 'B' })
+}
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, 'http://127.0.0.1')
+    const send = (type, body) => { res.setHeader('Content-Type', type); res.setHeader('Cache-Control', 'no-store'); res.end(body) }
+    const json = body => send('application/json', JSON.stringify(body))
+    if (url.pathname === '/view.js') return send('text/javascript', js)
+    if (url.pathname === '/uppdrag/brand/manrope.ttf') return send('font/ttf', font)
+    if (url.pathname.startsWith(`/vendor/pdfjs/${version}/`)) {
+      const asset = url.pathname.slice(`/vendor/pdfjs/${version}/`.length)
+      if (!/^(?:(?:cmaps|standard_fonts|wasm|icc)\/)?[\w-]+(?:\.[\w-]+)+$/.test(asset)) { res.writeHead(404).end(); return }
+      return send(extname(asset) === '.mjs' ? 'text/javascript' : extname(asset) === '.wasm' ? 'application/wasm' : 'application/octet-stream', await readFile(resolve(assets, asset)))
+    }
+    if (url.pathname.includes('/attachments/')) return send('application/pdf', bytes)
+    if (url.pathname.endsWith('/native-files')) {
+      if (req.method === 'GET') return json(index)
+      const chunks = []; for await (const chunk of req) chunks.push(chunk)
+      const command = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      if (command.kind === 'create') {
+        const id = randomUUID(); index.folders.push({ id, name: command.name, parent_id: command.folderId }); return json({ folderId: id })
+      }
+      let file = index.files.find(row => row.attachment_id === command.attachmentId)
+      if (!file) { file = { attachment_id: command.attachmentId, folder_id: null, drawing_number: null, revision: null, is_current: false }; index.files.push(file) }
+      if (command.kind === 'move') file.folder_id = command.folderId
+      if (command.kind === 'drawing') {
+        if (command.isCurrent) for (const row of index.files) if (row.drawing_number === command.drawingNumber) row.is_current = false
+        Object.assign(file, { drawing_number: command.drawingNumber, revision: command.revision, is_current: command.isCurrent })
+      }
+      return json({ ok: true })
+    }
+    if (url.pathname !== '/') { res.writeHead(404).end(); return }
+    send('text/html; charset=utf-8', `<!doctype html><html lang="sv"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gizmo · fiktiva projektfiler</title><style>${css}</style><div id="root"></div><script src="/view.js"></script>`)
+  } catch (error) { res.writeHead(500).end(String(error)) }
+})
+const port = Number(process.argv.find(arg => arg.startsWith('--port='))?.split('=')[1] ?? 0)
+await new Promise(done => server.listen(port, '127.0.0.1', done))
+const base = `http://127.0.0.1:${server.address().port}`
+console.log(`Fiktiva projektfiler: ${base}`)
+if (process.argv.includes('--serve')) { await new Promise(done => server.on('close', done)); process.exit(0) }
+
+let browser
+try {
+  browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+  const page = await browser.newPage(), errors = []
+  page.on('pageerror', error => errors.push(error.message))
+  await page.setViewport({ width: 1440, height: 900 })
+  await page.goto(base, { waitUntil: 'networkidle0' })
+  const click = async (label, selector = 'button') => {
+    const match = await page.waitForFunction((label, selector) => [...document.querySelectorAll(selector)].some(el => el.textContent.trim() === label && !el.disabled && el.getBoundingClientRect().width), {}, label, selector)
+    await match.dispose()
+    const options = await page.$$(selector)
+    for (const node of options) if (await node.evaluate((el, text) => el.textContent.trim() === text && !el.disabled && el.getBoundingClientRect().width, label)) { await node.click(); return }
+  }
+  const aria = label => page.click(`[aria-label=${JSON.stringify(label)}]`)
+  const rows = () => page.$$eval('tbody tr', elements => elements.map(el => el.textContent))
+  async function revision(file, value) {
+    await aria(`Mer för ${file}`); await click('Ritning och revision')
+    await page.type('dialog input[maxlength="80"]', 'A-40.1'); await page.type('dialog input[maxlength="40"]', value)
+    await page.click('dialog input[type=checkbox]'); await click('Spara', 'dialog button'); await page.waitForSelector('dialog', { hidden: true })
+    await page.waitForFunction(file => document.querySelectorAll('.gnf-current').length === 1 && document.querySelector('.gnf-current')?.closest('tr')?.innerText.includes(file), {}, file)
+  }
+  assert.ok((await rows())[0].includes('Koksritning-B.pdf'))
+  await page.select('select[aria-label="Sortera filer"]', 'name')
+  assert.ok((await rows())[0].includes('Koksritning-A.pdf'))
+  await click('Ny mapp'); await page.type('dialog input', 'Ritningar'); await click('Spara', 'dialog button')
+  await page.waitForSelector('nav [aria-current="location"]'); await click('Bilder och filer', 'nav button')
+  await revision('Koksritning-A.pdf', 'A'); await revision('Koksritning-B.pdf', 'B')
+  assert.equal(await page.$eval('.gnf-current', el => el.closest('tr').innerText.includes('Koksritning-B.pdf')), true)
+  await aria('Mer för Koksritning-B.pdf'); await click('Flytta till mapp')
+  await page.select('dialog select', index.folders[0].id); await click('Spara', 'dialog button')
+  await click('Ritningar'); await page.waitForSelector('[aria-label="Förhandsvisa Koksritning-B.pdf"]')
+  await aria('Förhandsvisa Koksritning-B.pdf'); await page.waitForFunction(() => {
+    const canvas = document.querySelector('dialog canvas')
+    return canvas && canvas.width > 0 && canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data.some((value, i) => i % 4 === 3 && value > 0)
+  })
+  await page.screenshot({ path: resolve(output, 'pdf-desktop.png') })
+  await page.keyboard.press('Escape'); await page.waitForSelector('dialog', { hidden: true })
+  await page.reload({ waitUntil: 'networkidle0' }); await click('Aktuella ritningar')
+  assert.equal((await rows()).length, 1); assert.ok((await rows())[0].includes('Koksritning-B.pdf'))
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+  await click('Aktuella ritningar', 'button[aria-pressed=false]')
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+  assert.ok(await page.$eval('th:first-child', el => el.getBoundingClientRect().width > 220))
+  await page.screenshot({ path: resolve(output, 'list-mobile.png') })
+  assert.deepEqual(errors, [])
+  console.log('Godkänt: mapp, filflytt, aktuell revision, beständig lista, sortering, renderad PDF och mobilbredd.')
+} finally {
+  await browser?.close()
+  server.closeAllConnections(); server.close()
+}

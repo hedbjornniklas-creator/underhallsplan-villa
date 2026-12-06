@@ -186,6 +186,7 @@ export async function POST(request: Request) {
     let itemId: string | undefined
     let upload: Awaited<ReturnType<typeof createActionCaseSignedUpload>> | undefined
     let caseId: string | undefined
+    let attachmentId: string | undefined
     if (action === 'create_case') caseId = await createActionCase(ctx, payload)
     else if (action === 'update_contract_work_price') await writeContractWorkPrice(ctx, payload)
     else if (action === 'update_item') await updateActionCaseItem(ctx, payload)
@@ -195,7 +196,7 @@ export async function POST(request: Request) {
     else if (action === 'create_signed_upload') upload = await createActionCaseSignedUpload(ctx, payload)
     else if (action === 'abort_upload') await abortActionCaseUpload(ctx, payload)
     else if (action === 'complete_upload') {
-      const attachmentId = await completeActionCaseUpload(ctx, payload)
+      attachmentId = await completeActionCaseUpload(ctx, payload)
       if (payload.questionId) return NextResponse.json({ attachmentId })
     }
     else if (action === 'update_attachment_grants') await updateActionCaseAttachmentGrants(ctx, payload)
@@ -215,6 +216,6 @@ export async function POST(request: Request) {
     else if (action === 'send_grouped_quote_request') await sendGroupedRequest(ctx, payload, new URL(request.url).origin)
     else if (action === 'revoke_rfq_delivery') await revokeRfqDelivery(ctx, payload)
     else throw new Error('ACTION_CASE_ACTION_INVALID')
-    return NextResponse.json({ workspace: await getActionCaseWorkspace(ctx), accessUrl, upload, itemId, caseId })
+    return NextResponse.json({ workspace: await getActionCaseWorkspace(ctx), accessUrl, upload, itemId, caseId, attachmentId })
   } catch (error) { return errorResponse(error) }
 }

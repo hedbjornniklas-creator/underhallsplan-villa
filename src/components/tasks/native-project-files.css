@@ -1,0 +1,36 @@
+.gnf { margin-top: 16px; }
+.gnf select, .gnf-editor select { min-height: 34px; min-width: 0; max-width: 100%; padding: 4px 8px; border: 1px solid var(--uppdrag-control); border-radius: 4px; background: white; font-size: 13px; }
+.gnf-path { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.gnf-path nav { flex: 1 1 200px; min-width: 0; }
+.gnf-path nav > span { min-width: 0; }
+.gnf-path button[aria-pressed=true] { border-color: var(--uppdrag-link); background: var(--uppdrag-row-hover); }
+.gnf .gnf-filter { margin-bottom: 7px; }
+.gnf .gnf-revision { width: 34%; }
+.gnf .gnf-date { width: 95px; white-space: nowrap; }
+.gnf .gfl-drop th.gnf-actions { width: 78px; }
+.gnf .gnf-name { min-width: 0; }
+.gnf .gfl-entry { display: flex; align-items: center; gap: 6px; }
+.gnf-location { display: block; color: var(--uppdrag-muted); padding: 0 0 4px 23px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gnf .gnf-mobile-revision { display: none; }
+.gnf-revision-cell { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; overflow-wrap: anywhere; }
+.gnf .gnf-revision-cell button { min-height: 30px; border: 0; padding: 0; color: var(--uppdrag-link); text-align: left; overflow-wrap: anywhere; }
+.gnf-current { background: #e8f2ef; color: #234f48; border-radius: 4px; padding: 2px 5px; }
+.gnf-quiet { color: var(--uppdrag-muted); }
+.gnf-menu { position: relative; }
+.gnf-menu > summary { cursor: pointer; display: grid; place-items: center; min-width: 34px; min-height: 34px; list-style: none; border: 1px solid var(--uppdrag-line); border-radius: 4px; }
+.gnf-menu > summary::-webkit-details-marker { display: none; }
+.gnf-menu > div { position: absolute; z-index: 15; right: 0; top: 100%; width: 176px; display: grid; padding: 4px; background: white; border: 1px solid var(--uppdrag-line); border-radius: 5px; box-shadow: 0 4px 16px #252a2d24; }
+.gnf-menu > div > button, .gnf-menu > div summary { width: 100%; height: auto; min-height: 34px; justify-content: flex-start; text-align: left; border: 0; padding: 4px 7px; cursor: pointer; }
+.gnf-access { display: grid; padding: 0 7px 5px; gap: 4px; }
+.gnf-access label { display: flex; gap: 5px; align-items: start; overflow-wrap: anywhere; }
+.gnf-editor { display: grid; gap: 10px; }
+.gnf-dialog { margin: auto; }
+.gnf-editor .gnf-checkbox { display: flex; align-items: center; }
+.gnf-editor .gnf-checkbox input { width: auto; min-height: 0; }
+.gnf-editor footer { margin-top: 5px; }
+@media (max-width: 700px) {
+  .gnf .gnf-date, .gnf .gnf-revision { display: none; }
+  .gnf .gnf-mobile-revision { display: block; color: var(--uppdrag-muted); padding: 0 0 4px 23px; overflow-wrap: anywhere; }
+  .gnf .gnf-tools { flex-wrap: wrap; }
+  .gnf .gfl-entry > span:last-child { white-space: normal; overflow-wrap: anywhere; }
+}

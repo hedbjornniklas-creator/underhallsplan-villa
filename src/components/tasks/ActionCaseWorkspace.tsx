@@ -7,8 +7,6 @@ import {
   Check,
   ChevronRight,
   ClipboardList,
-  Eye,
-  FileText,
   Image as ImageIcon,
   Link2,
   Loader2,
@@ -23,7 +21,7 @@ import { useToast } from '@/components/ui/AppToastProvider'
 import type { ActionCaseItemView, ActionCaseView, ActionCaseWorkspace as Workspace } from '@/lib/action-cases/contracts'
 import { supabase } from '@/lib/supabaseClient'
 import ActionCaseImageBank from './ActionCaseImageBank'
-import { isImageAttachment } from '@/lib/action-cases/attachmentImages'
+import NativeProjectFiles, { writeNativeFile } from './NativeProjectFiles'
 import ActionCaseItemSheet from './ActionCaseItemSheet'
 import ActionCaseRequestSheet, { ActionCaseRequestsPanel } from './ActionCaseQuoteRequests'
 import { actionCaseItemCompletion } from '@/lib/action-cases/domain'
@@ -134,6 +132,7 @@ type ActionResult = {
   workspace: Workspace
   caseId?: string
   itemId?: string
+  attachmentId?: string
   accessUrl?: string
   upload?: { bucket: string; filePath: string; token: string; contentType: string }
 }
@@ -158,12 +157,16 @@ function CaseDocuments({
   const [draggingFiles, setDraggingFiles] = useState(false)
   const [expanded, setExpanded] = useState(true)
   const [uploading, setUploading] = useState<string[]>([])
+  const [folderId, setFolderId] = useState<string | null>(null)
+  const [fileIndexRefresh, setFileIndexRefresh] = useState(0)
+  const [imageBankOpen, setImageBankOpen] = useState(false)
   const [selectedParticipantIds, setSelectedParticipantIds] = useState<string[]>([])
   const [selectedItemId, setSelectedItemId] = useState('')
   const [newSubcontractor, setNewSubcontractor] = useState({ name: '', companyName: '', email: '', phone: '' })
   const [showParticipantForm, setShowParticipantForm] = useState(false)
   const customer = actionCase.participants.find((participant) => participant.role === 'customer')
   const subcontractors = actionCase.participants.filter((participant) => participant.role === 'subcontractor')
+  const projectClosed = actionCase.status === 'completed' || actionCase.status === 'cancelled'
   useEffect(() => { onUploading?.(uploading.length > 0) }, [uploading.length, onUploading])
 
   const toggleSelected = (participantId: string) => {
@@ -173,7 +176,7 @@ function CaseDocuments({
   }
 
   const uploadFiles = async (files: File[]) => {
-    if (!files.length) return
+    if (!files.length || projectClosed) return
     if (busy || uploadInProgress.current) {
       toast.info('Vänta tills den pågående åtgärden är klar innan du laddar upp fler filer.')
       return
@@ -208,10 +211,19 @@ function CaseDocuments({
         fileSize: file.size,
         itemId: selectedItemId || null,
         participantIds: selectedParticipantIds,
-      }, `${file.name} laddades upp.`)
+      }, folderId ? null : `${file.name} laddades upp.`)
       if (!completed) {
         await runAction('abort_upload', { caseId: actionCase.id, filePath: signed.upload.filePath }, null)
         break
+      }
+      if (folderId && completed.attachmentId) {
+        try {
+          await writeNativeFile(actionCase.id, { kind: 'move', attachmentId: completed.attachmentId, folderId })
+          toast.success(`${file.name} laddades upp i mappen.`)
+          setFileIndexRefresh(value => value + 1)
+        } catch (issue) {
+          toast.error(issue, `${file.name} sparades i Bilder och filer men kunde inte placeras i mappen.`)
+        }
       }
       setUploading((current) => current.filter((name) => name !== file.name))
     }
@@ -247,7 +259,7 @@ function CaseDocuments({
             <div>
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
                 <div><h3 className="text-sm font-semibold text-slate-950">Bilder och filer</h3><p className="mt-1 text-xs leading-5 text-slate-500">Privat som standard</p></div>
-                <button type="button" disabled={busy || uploading.length > 0} onClick={() => fileInput.current?.click()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"><Upload size={17} /> Ladda upp</button>
+                <button type="button" disabled={projectClosed || busy || uploading.length > 0} onClick={() => fileInput.current?.click()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"><Upload size={17} /> {folderId ? 'Ladda upp i mappen' : 'Ladda upp'}</button>
                 <input ref={fileInput} type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.doc,.docx,.xls,.xlsx,.txt" className="hidden" onChange={(event) => void uploadFiles(Array.from(event.target.files ?? []))} />
               </div>
               <label className="mt-4 block text-xs font-semibold uppercase text-slate-500">Koppla till åtgärd<select value={selectedItemId} onChange={(event) => setSelectedItemId(event.target.value)} className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-normal normal-case text-slate-800"><option value="">Hela ärendet</option>{actionCase.items.map((item, index) => <option key={item.id} value={item.id} disabled={item.contractWork?.locked}>{index + 1}. {item.title}{item.contractWork?.locked ? ' · Låst' : ''}</option>)}</select></label>
@@ -261,8 +273,8 @@ function CaseDocuments({
               <button
                 type="button"
                 aria-label="Ladda upp bilder och dokument"
-                aria-disabled={busy || uploading.length > 0}
-                onClick={() => { if (!busy && !uploadInProgress.current) fileInput.current?.click() }}
+                aria-disabled={projectClosed || busy || uploading.length > 0}
+                onClick={() => { if (!projectClosed && !busy && !uploadInProgress.current) fileInput.current?.click() }}
                 onDragEnter={(event) => {
                   if (!event.dataTransfer.types.includes('Files')) return
                   event.preventDefault()
@@ -292,16 +304,15 @@ function CaseDocuments({
                 <span className="text-xs">Max 25 MB per fil</span>
               </button>
               {uploading.length ? <div className="mt-3 flex items-center gap-2 rounded-lg bg-violet-50 px-3 py-3 text-sm font-medium text-violet-800" role="status"><Loader2 className="animate-spin" size={17} /> Laddar upp {uploading.join(', ')}</div> : null}
-              <ActionCaseImageBank actionCase={actionCase} busy={busy} active={active}
+              <NativeProjectFiles project={actionCase} active={active} busy={busy || uploading.length > 0} folderId={folderId} onFolder={setFolderId} refreshKey={fileIndexRefresh}
                 onAccess={(attachmentId, participantIds) => { void runAction('update_attachment_grants', { caseId: actionCase.id, attachmentId, participantIds }, 'Åtkomsten uppdaterades.') }}
-                onDelete={(attachmentId) => { void runAction('delete_attachment', { caseId: actionCase.id, attachmentId }, 'Bilden togs bort.') }} />
-              <h3 className="mt-5 text-sm font-semibold">Dokument</h3>
-              <div className="mt-3 divide-y divide-slate-100 border-y border-slate-200">
-                {actionCase.attachments.some((file) => !isImageAttachment(file)) ? actionCase.attachments.filter((file) => !isImageAttachment(file)).map((attachment) => {
-                  const granted = actionCase.participants.filter((participant) => attachment.grantedParticipantIds.includes(participant.id))
-                  return <div key={attachment.id} className="grid gap-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="flex min-w-0 items-center gap-3"><span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-600">{attachment.type === 'image' ? <ImageIcon size={18} /> : <FileText size={18} />}</span><span className="min-w-0"><strong className="block truncate text-sm text-slate-900">{attachment.title || attachment.fileName}</strong><span className="mt-1 block truncate text-xs text-slate-500">Internt{granted.length ? ` · ${granted.map((participant) => participant.role === 'customer' ? 'Beställare' : participant.name).join(', ')}` : ' endast'}</span></span></div><div className="flex items-center gap-2"><a href={`/api/action-cases/${actionCase.id}/attachments/${attachment.id}`} target="_blank" rel="noreferrer" className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-50" aria-label={`Öppna ${attachment.fileName}`}><Eye size={17} /></a><details className="relative"><summary className="inline-flex min-h-10 cursor-pointer list-none items-center rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">Åtkomst</summary><div className="absolute right-0 z-20 mt-2 w-64 rounded-lg border border-slate-200 bg-white p-3 shadow-xl"><p className="text-xs font-semibold text-slate-950">Synlig för</p><p className="mt-1 text-xs text-slate-500">Internt är alltid valt.</p><div className="mt-2 space-y-1">{actionCase.participants.map((participant) => <label key={participant.id} className="flex min-h-9 cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={attachment.grantedParticipantIds.includes(participant.id)} onChange={(event) => { const ids = event.target.checked ? [...attachment.grantedParticipantIds, participant.id] : attachment.grantedParticipantIds.filter((id) => id !== participant.id); void runAction('update_attachment_grants', { caseId: actionCase.id, attachmentId: attachment.id, participantIds: ids }, 'Åtkomsten uppdaterades.') }} className="h-4 w-4 accent-violet-600" />{participant.role === 'customer' ? `Beställare: ${participant.name}` : `UE: ${participant.name}`}</label>)}</div></div></details><button type="button" onClick={() => { if (window.confirm(`Ta bort ${attachment.fileName}?`)) void runAction('delete_attachment', { caseId: actionCase.id, attachmentId: attachment.id }, 'Filen togs bort.') }} className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-700" aria-label={`Ta bort ${attachment.fileName}`}><Trash2 size={17} /></button></div></div>
-                }) : <p className="py-7 text-center text-sm text-slate-500">Inga dokument har lagts till.</p>}
-              </div>
+                onDelete={(attachmentId) => { void runAction('delete_attachment', { caseId: actionCase.id, attachmentId }, 'Filen togs bort.').then(result => { if (result) setFileIndexRefresh(value => value + 1) }) }} />
+              <details className="mt-5 border-t border-slate-200 pt-2" onToggle={event => setImageBankOpen(event.currentTarget.open)}>
+                <summary className="cursor-pointer py-2 text-sm font-semibold">Bildbank och dagboksbilder</summary>
+                <ActionCaseImageBank actionCase={actionCase} busy={busy || projectClosed} active={active && imageBankOpen}
+                  onAccess={(attachmentId, participantIds) => { void runAction('update_attachment_grants', { caseId: actionCase.id, attachmentId, participantIds }, 'Åtkomsten uppdaterades.') }}
+                  onDelete={(attachmentId) => { void runAction('delete_attachment', { caseId: actionCase.id, attachmentId }, 'Bilden togs bort.').then(result => { if (result) setFileIndexRefresh(value => value + 1) }) }} />
+              </details>
             </div>
             <aside className="border-t border-slate-200 pt-5 xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0">
               <div className="flex items-start justify-between gap-2"><div><h3 className="text-sm font-semibold text-slate-950">Deltagare</h3><p className="mt-1 text-xs text-slate-500">Länken visar bara filer som personen fått åtkomst till.</p></div><button type="button" onClick={() => setShowParticipantForm((current) => !current)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200" aria-label="Lägg till underentreprenör"><Plus size={16} /></button></div>
