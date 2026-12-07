@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import PendingLink from '@/components/ui/PendingLink'
-import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, MessageSquare, NotebookPen, Pencil, Save, Settings2, WalletCards, Wrench, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, Menu, MessageSquare, NotebookPen, Pencil, Save, Settings2, WalletCards, Wrench, X } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import type { ActionCaseWorkspace, ActionCaseAttachmentView, ActionCaseStatus } from '@/lib/action-cases/contracts'
 import type { TaskPerson } from '@/lib/tasks/contracts'
@@ -46,6 +46,7 @@ const ProjectFileLibrary = dynamic(() => import('./ProjectFileLibrary'))
 const offerViews: Partial<Record<ProjectView, CustomerEditorView>> = { offer: 'edit', contract: 'contract', choices: 'planning', payments: 'payments', review: 'document', offerReview: 'offerDocument' }
 const projectViews: Record<CustomerEditorView, ProjectView> = { edit: 'offer', contract: 'contract', planning: 'choices', payments: 'payments', customer: 'customer', document: 'review', offerDocument: 'offerReview' }
 const nameIconButton = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#D5DCDD] bg-white disabled:opacity-50'
+const projectMenuPreference = 'gizmo-project-menu-collapsed'
 
 function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
   caseId: string
@@ -145,6 +146,19 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
     setCustomerRefresh((value) => value + 1)
   }, [])
   const [view, setView] = useState(() => parseProjectView(initialView, fileLibraryPilot))
+  const [compactViewport, setCompactViewport] = useState(false)
+  const [desktopMenuOpen, setDesktopMenuOpen] = useState(true)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const menuToggle = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const narrow = window.matchMedia('(max-width: 767px)')
+    const update = () => { setCompactViewport(narrow.matches); setMobileMenuOpen(false) }
+    update()
+    narrow.addEventListener('change', update)
+    try { setDesktopMenuOpen(window.localStorage.getItem(projectMenuPreference) !== 'true') } catch { /* Preferences are optional. */ }
+    return () => narrow.removeEventListener('change', update)
+  }, [])
   const displayedView = useRef(view)
   useEffect(() => { displayedView.current = view }, [view])
   const header = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null)
@@ -177,14 +191,17 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
     } catch (error) { setRenameError(error instanceof Error ? error.message : 'Projektnamnet kunde inte sparas.') }
     finally { renameRunning.current = false; setRenameBusy(false) }
   }
-  const navigate = useCallback((next: ProjectView) => {
+  const navigate = useCallback((next: ProjectView, keepMenuFocus = false) => {
     if (senderPending || customerSelectionPending) return
     const change = () => {
+      keyboardTabChange.current = keepMenuFocus && next !== displayedView.current
       setView(next)
+      setMobileMenuOpen(false)
+      if (mobileMenuOpen && next === displayedView.current) menuToggle.current?.focus()
       if (new URLSearchParams(window.location.search).get('view') !== next) window.history.pushState(null, '', projectUrl(caseId, next))
     }
     if (protectNavigation) void protectNavigation(change); else change()
-  }, [caseId, senderPending, customerSelectionPending, protectNavigation])
+  }, [caseId, senderPending, customerSelectionPending, protectNavigation, mobileMenuOpen])
   locate.current = next => { setView(next); window.history.pushState(null, '', projectUrl(caseId, next)) }
   const navigateOffer = useCallback((next: CustomerEditorView) => navigate(projectViews[next]), [navigate])
   useEffect(() => {
@@ -229,6 +246,10 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const contract = accepted ?? published ?? paper
   const currentSection = view === 'review' ? 'contract' : view === 'offerReview' ? 'offer' : view
   const visibleSections = fileLibraryPilot ? [...sections.slice(0, -1), filePilotTab, sections[sections.length - 1]] : sections
+  const menuId = `project-menu-${caseId}`
+  const menuOpen = compactViewport ? mobileMenuOpen : desktopMenuOpen
+  const menuLabel = menuOpen ? 'Fäll in projektmenyn' : 'Fäll ut projektmenyn'
+  const selectedTab = visibleSections.some(section => section.key === currentSection) ? currentSection : visibleSections[0].key
   const sectionLabel = view === 'customer' ? 'Visa som beställare' : view === 'review' ? 'Granska avtal' : view === 'offerReview' ? 'Granska offert' : visibleSections.find((item) => item.key === view)?.label
   const open = (next: ProjectView, label: string) => <button className="gizmo-text-button" onClick={() => navigate(next)}>{label}<ArrowRight size={17} /></button>
   function openQuestion(id: string | null) {
@@ -238,6 +259,13 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   return <CustomerPriceDisplay value={offer?.customerPresentation?.value}><main className="gizmo-project-page">
     <header ref={header} className="gizmo-project-header">
       <h1 ref={heading} tabIndex={-1} className="sr-only">{project.title}</h1>
+      <button ref={menuToggle} type="button" className="gizmo-project-menu-toggle" aria-controls={menuId} aria-expanded={menuOpen} aria-label={menuLabel} title={menuLabel} onClick={() => {
+        if (compactViewport) setMobileMenuOpen(open => !open)
+        else {
+          setDesktopMenuOpen(!desktopMenuOpen)
+          try { window.localStorage.setItem(projectMenuPreference, String(desktopMenuOpen)) } catch { /* Preferences are optional. */ }
+        }
+      }}><Menu size={19} aria-hidden="true" /></button>
       <PendingLink autoPending icon={<ArrowLeft size={17} aria-hidden="true" />} title="Alla projekt" aria-label="Alla projekt" pendingLabel="Öppnar projektlistan…" className="gizmo-back" href="/uppdrag?view=projects" onClick={(event) => {
         if (protectNavigation && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); void protectNavigation(() => { window.location.href = '/uppdrag?view=projects' }) }
       }}>Alla projekt</PendingLink>
@@ -245,20 +273,24 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
       {project.propertyAddress && project.propertyAddress.trim() !== project.title.trim() && <p className="gizmo-address" title={project.propertyAddress}><MapPin size={16} aria-hidden="true" /><span>{project.propertyAddress}</span></p>}
       <button type="button" className="gizmo-button gizmo-project-preview" title={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-label={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-pressed={view === 'customer'} onClick={() => navigate(view === 'customer' ? 'overview' : 'customer')}><Eye size={18} aria-hidden="true" /><span>{view === 'customer' ? 'Till intern vy' : 'Visa som beställare'}</span></button>
     </header>
-    <div className="gizmo-project-layout">
-      <nav className="gizmo-register-tabs gizmo-project-tabs" role="tablist" aria-label="Projektnavigering" onKeyDown={(event) => {
+    <div className="gizmo-project-layout" data-desktop-menu={desktopMenuOpen ? 'open' : 'compact'} data-mobile-menu={mobileMenuOpen ? 'open' : 'closed'}>
+      <nav id={menuId} className="gizmo-project-nav" role="tablist" aria-label="Projektnavigering" aria-orientation="vertical" onKeyDown={(event) => {
         if (event.altKey || event.ctrlKey || event.metaKey) return
-        if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+        if (event.key === 'Escape' && compactViewport) {
+          event.preventDefault(); setMobileMenuOpen(false); menuToggle.current?.focus(); return
+        }
+        if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
-        const index = visibleSections.findIndex((section) => section.key === currentSection)
-        const next = event.key === 'Home' ? 0 : event.key === 'End' ? visibleSections.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + visibleSections.length) % visibleSections.length
-        keyboardTabChange.current = visibleSections[next].key !== currentSection
-        navigate(visibleSections[next].key)
+        const focused = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-project-tab]')?.dataset.projectTab : null
+        const index = Math.max(0, visibleSections.findIndex(section => section.key === (focused ?? selectedTab)))
+        const step = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? visibleSections.length - 1 : (index + step + visibleSections.length) % visibleSections.length
+        if (!compactViewport) navigate(visibleSections[next].key, true)
         event.currentTarget.querySelector<HTMLElement>(`[data-project-tab="${visibleSections[next].key}"]`)?.focus()
       }}>
-        {visibleSections.map(({ key, label, icon: Icon }) => <a className="gizmo-register-tab" role="tab" data-project-tab={key} key={key} href={projectUrl(caseId, key)} aria-selected={currentSection === key} tabIndex={currentSection === key ? 0 : -1}
+        {visibleSections.map(({ key, label, icon: Icon }) => <a role="tab" data-project-tab={key} key={key} href={projectUrl(caseId, key)} aria-label={label} title={desktopMenuOpen ? undefined : label} aria-selected={currentSection === key} tabIndex={selectedTab === key ? 0 : -1}
           id={`project-tab-${key}`} aria-controls={`project-content-${caseId}`} aria-current={currentSection === key ? 'page' : undefined}
-          onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key) } }}><Icon size={18} /><span>{label}</span></a>)}
+          onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key) } }}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
         <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}

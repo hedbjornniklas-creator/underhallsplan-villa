@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { ChevronLeft, ChevronRight, Download, Ellipsis, ExternalLink, FileText, Folder, FolderPlus, Image as ImageIcon, RefreshCw, Search, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Ellipsis, ExternalLink, FileText, Folder, FolderPlus, Image as ImageIcon, ListFilter, RefreshCw, Search, X } from 'lucide-react'
 import type { ActionCaseAttachmentView, ActionCaseView } from '@/lib/action-cases/contracts'
 import { isImageAttachment } from '@/lib/action-cases/attachmentImages'
 import { drawingKey, nativeFolderTrail, type NativeFileCommand, type NativeFileIndex, type NativeFilePlacement, type NativeFolder } from '@/lib/action-cases/nativeProjectFiles'
@@ -14,9 +14,12 @@ type Editor = { kind: 'create' | 'rename' | 'remove-empty' | 'move' | 'drawing';
 const empty: NativeFileIndex = { folders: [], files: [] }
 const order = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
 const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' })
+const size = new Intl.NumberFormat('sv-SE', { maximumFractionDigits: 1 })
 const fileTitle = (file: ActionCaseAttachmentView) => file.title || file.fileName
 const isPdf = (file: ActionCaseAttachmentView) => file.contentType === 'application/pdf'
 const isPreviewable = (file: ActionCaseAttachmentView) => isPdf(file) || isImageAttachment(file)
+const formatSize = (bytes: number) => !Number.isFinite(bytes) || bytes < 0 ? '–' :
+  bytes >= 1_000_000 ? `${size.format(bytes / 1_000_000)} MB` : bytes >= 1000 ? `${size.format(bytes / 1000)} kB` : `${size.format(bytes)} B`
 
 export async function writeNativeFile(caseId: string, command: NativeFileCommand): Promise<{ folderId?: string }> {
   const res = await fetch(`/api/action-cases/${caseId}/native-files`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(command) })
@@ -109,9 +112,10 @@ function FileEditor({ editor, folderId, folders, placements, onSave, onClose }: 
   </FileDialog>
 }
 
-export default function NativeProjectFiles({ project, active, busy, folderId, refreshKey, onFolder, onAccess, onDelete }: {
+export default function NativeProjectFiles({ project, active, busy, folderId, refreshKey, onFolder, onAccess, onDelete, beforeList }: {
   project: ActionCaseView; active: boolean; busy: boolean; folderId: string | null; refreshKey: number
   onFolder: (folder: string | null) => void; onAccess: (id: string, people: string[]) => void; onDelete: (id: string) => void
+  beforeList?: ReactNode
 }) {
   const [index, setIndex] = useState<NativeFileIndex>(empty), [loading, setLoading] = useState(true), [loadError, setLoadError] = useState('')
   const [refresh, setRefresh] = useState(0), [query, setQuery] = useState(''), [sort, setSort] = useState('new'), [currentOnly, setCurrentOnly] = useState(false)
@@ -165,31 +169,32 @@ export default function NativeProjectFiles({ project, active, busy, folderId, re
   }
   if (!active) return null
   return <section className="gizmo-file-library gnf" aria-label="Gizmos filer">
-    <div className="gfl-toolbar">
+    <div className="gnf-toolbar">
+      <div className="gnf-path">
+        <nav className="gfl-breadcrumbs" aria-label="Mapp i Bilder och filer">
+          <button type="button" onClick={() => enter(null)} aria-current={!folder ? 'location' : undefined}><Folder size={15} aria-hidden="true" />Alla mappar</button>
+          {trail.map(part => <span key={part.id}><ChevronRight size={14} aria-hidden="true" /><button type="button" aria-current={part.id === folder ? 'location' : undefined} onClick={() => enter(part.id)}>{part.name}</button></span>)}
+        </nav>
+        {folder && <details className="gnf-menu"><summary title="Mappåtgärder" aria-label="Mappåtgärder"><Ellipsis size={17} /></summary><div>
+          <button type="button" disabled={!canOrganize} onClick={() => setEditor({ kind: 'rename' })}>Byt namn</button>
+          <button type="button" disabled={!canOrganize} onClick={() => setEditor({ kind: 'remove-empty' })}>Ta bort tom mapp</button>
+        </div></details>}
+      </div>
       <label className="gfl-search"><Search size={16} /><input type="search" aria-label="Sök filer i projektet" placeholder="Sök i projektet" value={query} onChange={e => setQuery(e.target.value)} /></label>
       <div className="gfl-tools gnf-tools">
-        <select aria-label="Sortera filer" value={sort} onChange={e => setSort(e.target.value)}><option value="new">Senast uppladdade</option><option value="old">Äldst först</option><option value="name">Namn A–Ö</option></select>
+        <select aria-label="Sortera filer" value={sort} onChange={e => setSort(e.target.value)}><option value="new">Nyaste först</option><option value="old">Äldst först</option><option value="name">Namn A–Ö</option></select>
+        <button type="button" aria-pressed={currentOnly} aria-label="Aktuella ritningar" title="Aktuella ritningar" onClick={() => setCurrentOnly(value => !value)}><ListFilter size={16} aria-hidden="true" /><span>Aktuella ritningar</span></button>
         <button type="button" title="Uppdatera fillistan" aria-label="Uppdatera fillistan" disabled={loading} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={16} /></button>
-        <button type="button" disabled={!canOrganize} onClick={() => setEditor({ kind: 'create' })}><FolderPlus size={16} />Ny mapp</button>
+        <button type="button" title="Ny mapp" aria-label="Ny mapp" disabled={!canOrganize} onClick={() => setEditor({ kind: 'create' })}><FolderPlus size={16} aria-hidden="true" /><span>Ny mapp</span></button>
       </div>
     </div>
-    <div className="gnf-path">
-      <nav className="gfl-breadcrumbs" aria-label="Mapp i Bilder och filer">
-        <button type="button" onClick={() => enter(null)} aria-current={!folder ? 'location' : undefined}>Bilder och filer</button>
-        {trail.map(part => <span key={part.id}><ChevronRight size={14} /><button type="button" aria-current={part.id === folder ? 'location' : undefined} onClick={() => enter(part.id)}>{part.name}</button></span>)}
-      </nav>
-      <button type="button" aria-pressed={currentOnly} onClick={() => setCurrentOnly(value => !value)}>Aktuella ritningar</button>
-      {folder && <details className="gnf-menu"><summary title="Mappåtgärder" aria-label="Mappåtgärder"><Ellipsis size={17} /></summary><div>
-        <button type="button" disabled={!canOrganize} onClick={() => setEditor({ kind: 'rename' })}>Byt namn</button>
-        <button type="button" disabled={!canOrganize} onClick={() => setEditor({ kind: 'remove-empty' })}>Ta bort tom mapp</button>
-      </div></details>}
-    </div>
+    {beforeList}
     {drawingFilter && <button className="gnf-filter" type="button" onClick={() => setDrawingFilter(null)} title="Ta bort ritningsfilter">{drawingFilter}<X size={14} /></button>}
     {loadError && <p role="status" className="gfl-error">{loadError} Befintliga filer visas fortfarande.</p>}
     {loading && <p role="status" className="gfl-status">Hämtar mappar…</p>}
     <div className="gfl-drop">
-      <table aria-label="Projektets mappar och filer"><thead><tr><th scope="col">Namn</th><th scope="col" className="gnf-revision">Revision</th><th scope="col" className="gnf-date">Uppladdad</th><th scope="col" className="gnf-actions">Åtgärder</th></tr></thead><tbody>
-        {subfolders.map(item => <tr key={item.id}><td><button className="gfl-entry" type="button" onClick={() => enter(item.id)}><Folder size={17} className="gfl-folder-icon" /><span>{item.name}</span></button></td><td className="gnf-revision" /><td className="gnf-date" /><td /></tr>)}
+      <table aria-label="Projektets mappar och filer"><thead><tr><th scope="col">Namn</th><th scope="col" className="gnf-revision">Revision</th><th scope="col" className="gnf-date">Uppladdad</th><th scope="col" className="gnf-size">Storlek</th><th scope="col" className="gnf-actions"><span className="sr-only">Åtgärder</span></th></tr></thead><tbody>
+        {subfolders.map(item => <tr key={item.id}><td><button className="gfl-entry" type="button" onClick={() => enter(item.id)}><Folder size={17} className="gfl-folder-icon" /><span>{item.name}</span></button></td><td className="gnf-revision" /><td className="gnf-date" /><td className="gnf-size" /><td /></tr>)}
         {files.map(file => {
           const meta = placements.get(file.id), drawing = meta?.drawing_number, fileName = fileTitle(file), Glyph = isImageAttachment(file) ? ImageIcon : FileText
           const name = <><Glyph size={17} /><span title={file.fileName}>{fileName}</span></>
@@ -202,6 +207,7 @@ export default function NativeProjectFiles({ project, active, busy, folderId, re
             </div></td>
             <td className="gnf-revision">{drawing && <div className="gnf-revision-cell"><button type="button" title="Visa ritningens revisioner" onClick={() => { setDrawingFilter(drawing); setQuery(''); setCurrentOnly(false) }}>{drawing}</button><span>{meta.revision ?? '–'}</span><span className={meta.is_current ? 'gnf-current' : 'gnf-quiet'}>{meta.is_current ? 'Aktuell' : 'Ej aktuell'}</span></div>}</td>
             <td className="gnf-date">{Number.isFinite(Date.parse(file.createdAt)) ? date.format(new Date(file.createdAt)) : '–'}</td>
+            <td className="gnf-size">{formatSize(file.fileSizeBytes)}</td>
             <td className="gnf-actions"><div className="gfl-actions">
               <a href={url(file.id) + '?download=1'} title={`Ladda ned ${fileName}`} aria-label={`Ladda ned ${fileName}`}><Download size={16} /></a>
               <div className="gnf-menu">

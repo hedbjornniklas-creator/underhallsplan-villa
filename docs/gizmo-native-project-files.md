@@ -9,6 +9,9 @@ Filer som redan har en arbetsplats behover inte laddas upp i den andra vyn.
 
 - Projektets befintliga bilagor visas i en kompakt lista med sokning over
   projektet och sortering pa uppladdningsdatum eller namn.
+- Projektmenyn kan fallas in till ikoner pa dator och oppnas vid behov pa mobil.
+  Uppladdning, atgardskoppling och delning oppnas fran Ladda upp; varje ny
+  uppladdningsomgang borjar utan valda externa mottagare.
 - Mappar och undermappar lagras som organisationsuppgifter. Filflytt andrar
   varken bilage-ID, lagringssokvag, behorigheter eller lankar fran andra vyer.
   Oplacerade filer visas som tidigare i projektets rot. Bara tomma mappar kan

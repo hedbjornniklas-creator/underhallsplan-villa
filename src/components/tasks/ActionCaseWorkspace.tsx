@@ -1,15 +1,15 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import PendingLink from '@/components/ui/PendingLink'
 import {
   ArrowRight,
   Check,
   ChevronRight,
   ClipboardList,
-  Image as ImageIcon,
   Link2,
   Loader2,
+  Paperclip,
   Plus,
   Trash2,
   Upload,
@@ -151,11 +151,15 @@ function CaseDocuments({
   active: boolean
 }) {
   const toast = useToast()
+  const uploadId = useId()
   const fileInput = useRef<HTMLInputElement>(null)
+  const uploadButton = useRef<HTMLButtonElement>(null)
+  const actionSelect = useRef<HTMLSelectElement>(null)
+  const restoreFocus = useRef(false)
   const uploadInProgress = useRef(false)
   const dragDepth = useRef(0)
   const [draggingFiles, setDraggingFiles] = useState(false)
-  const [expanded, setExpanded] = useState(true)
+  const [uploadOpen, setUploadOpen] = useState(false)
   const [uploading, setUploading] = useState<string[]>([])
   const [folderId, setFolderId] = useState<string | null>(null)
   const [fileIndexRefresh, setFileIndexRefresh] = useState(0)
@@ -167,7 +171,25 @@ function CaseDocuments({
   const customer = actionCase.participants.find((participant) => participant.role === 'customer')
   const subcontractors = actionCase.participants.filter((participant) => participant.role === 'subcontractor')
   const projectClosed = actionCase.status === 'completed' || actionCase.status === 'cancelled'
+  const uploadBlocked = projectClosed || busy || uploading.length > 0
   useEffect(() => { onUploading?.(uploading.length > 0) }, [uploading.length, onUploading])
+  const closeUpload = useCallback((focus = false) => {
+    restoreFocus.current = focus
+    setUploadOpen(false)
+    setSelectedParticipantIds([])
+    setSelectedItemId('')
+    dragDepth.current = 0
+    setDraggingFiles(false)
+  }, [])
+  useEffect(() => {
+    if (!active && !uploadInProgress.current) closeUpload()
+    else if (active && uploadOpen) actionSelect.current?.focus()
+  }, [active, uploadOpen, closeUpload])
+  useEffect(() => {
+    if (uploadOpen || uploadBlocked || !active || !restoreFocus.current) return
+    restoreFocus.current = false
+    uploadButton.current?.focus()
+  }, [active, uploadOpen, uploadBlocked])
 
   const toggleSelected = (participantId: string) => {
     setSelectedParticipantIds((current) => current.includes(participantId)
@@ -183,56 +205,59 @@ function CaseDocuments({
     }
     uploadInProgress.current = true
     setUploading(files.map((file) => file.name))
+    let remaining = files.length
     try {
-    for (const file of files) {
-      const signed = await runAction('create_signed_upload', {
-        caseId: actionCase.id,
-        fileName: file.name,
-        contentType: file.type,
-        fileSize: file.size,
-      }, null)
-      if (!signed?.upload) break
-      const { error } = await supabase.storage.from(signed.upload.bucket).uploadToSignedUrl(
-        signed.upload.filePath,
-        signed.upload.token,
-        file,
-        { contentType: signed.upload.contentType }
-      )
-      if (error) {
-        toast.error(error, 'Filen kunde inte laddas upp.')
-        await runAction('abort_upload', { caseId: actionCase.id, filePath: signed.upload.filePath }, null)
-        break
-      }
-      const completed = await runAction('complete_upload', {
-        caseId: actionCase.id,
-        filePath: signed.upload.filePath,
-        fileName: file.name,
-        contentType: file.type,
-        fileSize: file.size,
-        itemId: selectedItemId || null,
-        participantIds: selectedParticipantIds,
-      }, folderId ? null : `${file.name} laddades upp.`)
-      if (!completed) {
-        await runAction('abort_upload', { caseId: actionCase.id, filePath: signed.upload.filePath }, null)
-        break
-      }
-      if (folderId && completed.attachmentId) {
-        try {
-          await writeNativeFile(actionCase.id, { kind: 'move', attachmentId: completed.attachmentId, folderId })
-          toast.success(`${file.name} laddades upp i mappen.`)
-          setFileIndexRefresh(value => value + 1)
-        } catch (issue) {
-          toast.error(issue, `${file.name} sparades i Bilder och filer men kunde inte placeras i mappen.`)
+      for (const file of files) {
+        const signed = await runAction('create_signed_upload', {
+          caseId: actionCase.id,
+          fileName: file.name,
+          contentType: file.type,
+          fileSize: file.size,
+        }, null)
+        if (!signed?.upload) break
+        const { error } = await supabase.storage.from(signed.upload.bucket).uploadToSignedUrl(
+          signed.upload.filePath,
+          signed.upload.token,
+          file,
+          { contentType: signed.upload.contentType }
+        )
+        if (error) {
+          toast.error(error, 'Filen kunde inte laddas upp.')
+          await runAction('abort_upload', { caseId: actionCase.id, filePath: signed.upload.filePath }, null)
+          break
         }
+        const completed = await runAction('complete_upload', {
+          caseId: actionCase.id,
+          filePath: signed.upload.filePath,
+          fileName: file.name,
+          contentType: file.type,
+          fileSize: file.size,
+          itemId: selectedItemId || null,
+          participantIds: selectedParticipantIds,
+        }, folderId ? null : `${file.name} laddades upp.`)
+        if (!completed) {
+          await runAction('abort_upload', { caseId: actionCase.id, filePath: signed.upload.filePath }, null)
+          break
+        }
+        if (folderId && completed.attachmentId) {
+          try {
+            await writeNativeFile(actionCase.id, { kind: 'move', attachmentId: completed.attachmentId, folderId })
+            toast.success(`${file.name} laddades upp i mappen.`)
+            setFileIndexRefresh(value => value + 1)
+          } catch (issue) {
+            toast.error(issue, `${file.name} sparades i Bilder och filer men kunde inte placeras i mappen.`)
+          }
+        }
+        remaining -= 1
+        setUploading((current) => current.filter((name) => name !== file.name))
       }
-      setUploading((current) => current.filter((name) => name !== file.name))
-    }
     } catch (error) {
       toast.error(error, 'Filen kunde inte laddas upp. Försök igen.')
     } finally {
       uploadInProgress.current = false
       setUploading([])
       if (fileInput.current) fileInput.current.value = ''
+      if (!remaining) closeUpload(true)
     }
   }
 
@@ -248,32 +273,37 @@ function CaseDocuments({
   }
 
   return (
-    <section className="border-t border-slate-200">
-      <button type="button" onClick={() => setExpanded((current) => !current)} className="flex w-full items-center justify-between px-5 py-4 text-left hover:bg-slate-50 sm:px-6" aria-expanded={expanded}>
-        <span className="flex items-center gap-3"><span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 text-violet-700"><ImageIcon size={18} /></span><span><strong className="block text-sm text-slate-950">Bilder och dokument</strong><span className="mt-0.5 block text-xs text-slate-500">{actionCase.attachments.length} projektfiler · privat som standard</span></span></span>
-        <ChevronRight size={19} className={`text-slate-400 transition ${expanded ? 'rotate-90' : ''}`} />
-      </button>
-      {expanded ? (
-        <div className="border-t border-slate-200 px-5 py-5 sm:px-6">
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
-            <div>
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div><h3 className="text-sm font-semibold text-slate-950">Bilder och filer</h3><p className="mt-1 text-xs leading-5 text-slate-500">Privat som standard</p></div>
-                <button type="button" disabled={projectClosed || busy || uploading.length > 0} onClick={() => fileInput.current?.click()} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-slate-950 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"><Upload size={17} /> {folderId ? 'Ladda upp i mappen' : 'Ladda upp'}</button>
-                <input ref={fileInput} type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.doc,.docx,.xls,.xlsx,.txt" className="hidden" onChange={(event) => void uploadFiles(Array.from(event.target.files ?? []))} />
+    <div className="gizmo-native-files-page">
+      <header className="gnf-page-header">
+        <div><h2>Bilder och filer</h2><span>{actionCase.attachments.length} {actionCase.attachments.length === 1 ? 'projektfil' : 'projektfiler'}</span></div>
+        <button ref={uploadButton} type="button" className="gizmo-button gizmo-primary gnf-upload-toggle" disabled={uploadBlocked}
+          aria-expanded={uploadOpen} aria-controls={uploadOpen ? uploadId : undefined}
+          onClick={() => uploadOpen ? closeUpload() : setUploadOpen(true)}><Upload size={16} aria-hidden="true" />Ladda upp</button>
+      </header>
+      <NativeProjectFiles project={actionCase} active={active} busy={busy || uploading.length > 0} folderId={folderId} onFolder={setFolderId} refreshKey={fileIndexRefresh}
+        onAccess={(attachmentId, participantIds) => { void runAction('update_attachment_grants', { caseId: actionCase.id, attachmentId, participantIds }, 'Åtkomsten uppdaterades.') }}
+        onDelete={(attachmentId) => { void runAction('delete_attachment', { caseId: actionCase.id, attachmentId }, 'Filen togs bort.').then(result => { if (result) setFileIndexRefresh(value => value + 1) }) }}
+        beforeList={uploadOpen && <section id={uploadId} className="gnf-upload-panel" aria-label="Ladda upp bilder och dokument" aria-busy={uploading.length > 0}
+          onKeyDown={event => {
+            if (event.key === 'Escape' && !uploadInProgress.current) { event.preventDefault(); closeUpload(true) }
+          }}>
+          <div className="gnf-upload-options">
+            <label>Koppla till åtgärd<select ref={actionSelect} value={selectedItemId} disabled={uploadBlocked} onChange={event => setSelectedItemId(event.target.value)}><option value="">Hela projektet</option>
+              {actionCase.items.map((item, index) => <option key={item.id} value={item.id} disabled={item.contractWork?.locked}>{index + 1}. {item.title}{item.contractWork?.locked ? ' · Låst' : ''}</option>)}
+            </select></label>
+            <fieldset disabled={uploadBlocked}>
+              <legend>Dela nya filer med</legend>
+              <div className="gnf-upload-recipients">
+                {!selectedParticipantIds.length && <span>Endast internt</span>}
+                {actionCase.participants.map(participant => <label key={participant.id}><input type="checkbox" checked={selectedParticipantIds.includes(participant.id)} onChange={() => toggleSelected(participant.id)} />{participant.role === 'customer' ? 'Beställare' : participant.name}</label>)}
               </div>
-              <label className="mt-4 block text-xs font-semibold uppercase text-slate-500">Koppla till åtgärd<select value={selectedItemId} onChange={(event) => setSelectedItemId(event.target.value)} className="mt-2 min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm font-normal normal-case text-slate-800"><option value="">Hela ärendet</option>{actionCase.items.map((item, index) => <option key={item.id} value={item.id} disabled={item.contractWork?.locked}>{index + 1}. {item.title}{item.contractWork?.locked ? ' · Låst' : ''}</option>)}</select></label>
-              <fieldset className="mt-4 border-y border-slate-200 py-3">
-                <legend className="px-1 text-xs font-semibold uppercase text-slate-500">Dela nya filer med</legend>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  <span className="inline-flex min-h-9 items-center gap-2 rounded-full bg-slate-950 px-3 text-xs font-semibold text-white"><Check size={14} /> Internt</span>
-                  {actionCase.participants.map((participant) => <label key={participant.id} className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-full border px-3 text-xs font-semibold ${selectedParticipantIds.includes(participant.id) ? 'border-violet-300 bg-violet-50 text-violet-800' : 'border-slate-200 text-slate-600'}`}><input type="checkbox" checked={selectedParticipantIds.includes(participant.id)} onChange={() => toggleSelected(participant.id)} className="sr-only" />{selectedParticipantIds.includes(participant.id) ? <Check size={14} /> : null}{participant.role === 'customer' ? 'Beställare' : participant.name}</label>)}
-                </div>
-              </fieldset>
+            </fieldset>
+          </div>
+          <input ref={fileInput} type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.doc,.docx,.xls,.xlsx,.txt" className="hidden" onChange={event => void uploadFiles(Array.from(event.target.files ?? []))} />
               <button
                 type="button"
-                aria-label="Ladda upp bilder och dokument"
-                aria-disabled={projectClosed || busy || uploading.length > 0}
+                aria-label="Välj filer att ladda upp"
+                aria-disabled={uploadBlocked}
                 onClick={() => { if (!projectClosed && !busy && !uploadInProgress.current) fileInput.current?.click() }}
                 onDragEnter={(event) => {
                   if (!event.dataTransfer.types.includes('Files')) return
@@ -284,7 +314,7 @@ function CaseDocuments({
                 onDragOver={(event) => {
                   if (!event.dataTransfer.types.includes('Files')) return
                   event.preventDefault()
-                  event.dataTransfer.dropEffect = busy || uploadInProgress.current ? 'none' : 'copy'
+                  event.dataTransfer.dropEffect = uploadBlocked ? 'none' : 'copy'
                 }}
                 onDragLeave={() => {
                   dragDepth.current = Math.max(0, dragDepth.current - 1)
@@ -297,32 +327,30 @@ function CaseDocuments({
                   setDraggingFiles(false)
                   void uploadFiles(Array.from(event.dataTransfer.files))
                 }}
-                className={`mt-4 flex min-h-28 w-full flex-col items-center justify-center gap-2 rounded-lg border-2 border-dashed px-4 py-5 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${busy || uploading.length > 0 ? 'cursor-wait border-slate-200 bg-slate-50 text-slate-500' : draggingFiles ? 'border-violet-600 bg-violet-100 text-violet-900' : 'border-slate-300 bg-slate-50 text-slate-600 hover:border-violet-400 hover:bg-violet-50'}`}
+                className="gnf-pick-files"
+                data-dragging={draggingFiles}
               >
-                {uploading.length > 0 ? <Loader2 size={22} className="animate-spin" /> : <Upload size={22} />}
-                <span className="text-sm font-semibold">{uploading.length > 0 ? 'Uppladdning pågår' : busy ? 'Vänta tills åtgärden är klar' : draggingFiles ? 'Släpp för att ladda upp' : 'Dra bilder och dokument hit'}</span>
-                <span className="text-xs">Max 25 MB per fil</span>
+                {uploading.length > 0 ? <Loader2 size={16} className="animate-spin" aria-hidden="true" /> : <Paperclip size={16} aria-hidden="true" />}
+                <strong>{uploading.length > 0 ? 'Laddar upp' : draggingFiles ? 'Släpp för att ladda upp' : 'Välj eller dra hit filer'}</strong>
+                <span>Max 25 MB per fil</span>
               </button>
-              {uploading.length ? <div className="mt-3 flex items-center gap-2 rounded-lg bg-violet-50 px-3 py-3 text-sm font-medium text-violet-800" role="status"><Loader2 className="animate-spin" size={17} /> Laddar upp {uploading.join(', ')}</div> : null}
-              <NativeProjectFiles project={actionCase} active={active} busy={busy || uploading.length > 0} folderId={folderId} onFolder={setFolderId} refreshKey={fileIndexRefresh}
-                onAccess={(attachmentId, participantIds) => { void runAction('update_attachment_grants', { caseId: actionCase.id, attachmentId, participantIds }, 'Åtkomsten uppdaterades.') }}
-                onDelete={(attachmentId) => { void runAction('delete_attachment', { caseId: actionCase.id, attachmentId }, 'Filen togs bort.').then(result => { if (result) setFileIndexRefresh(value => value + 1) }) }} />
-              <details className="mt-5 border-t border-slate-200 pt-2" onToggle={event => setImageBankOpen(event.currentTarget.open)}>
-                <summary className="cursor-pointer py-2 text-sm font-semibold">Bildbank och dagboksbilder</summary>
+              {uploading.length > 0 && <p className="gfl-status" role="status">Laddar upp {uploading.join(', ')}</p>}
+        </section>} />
+      <details className="gnf-secondary-section" onToggle={event => setImageBankOpen(event.currentTarget.open)}>
+                <summary>Bildbank och dagboksbilder</summary>
                 <ActionCaseImageBank actionCase={actionCase} busy={busy || projectClosed} active={active && imageBankOpen}
                   onAccess={(attachmentId, participantIds) => { void runAction('update_attachment_grants', { caseId: actionCase.id, attachmentId, participantIds }, 'Åtkomsten uppdaterades.') }}
                   onDelete={(attachmentId) => { void runAction('delete_attachment', { caseId: actionCase.id, attachmentId }, 'Bilden togs bort.').then(result => { if (result) setFileIndexRefresh(value => value + 1) }) }} />
               </details>
-            </div>
-            <aside className="border-t border-slate-200 pt-5 xl:border-l xl:border-t-0 xl:pl-5 xl:pt-0">
-              <div className="flex items-start justify-between gap-2"><div><h3 className="text-sm font-semibold text-slate-950">Deltagare</h3><p className="mt-1 text-xs text-slate-500">Länken visar bara filer som personen fått åtkomst till.</p></div><button type="button" onClick={() => setShowParticipantForm((current) => !current)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200" aria-label="Lägg till underentreprenör"><Plus size={16} /></button></div>
+      <details className="gnf-secondary-section">
+        <summary>Deltagare och portallänkar</summary>
+        <div className="gnf-people">
+              <div className="flex items-start justify-end"><button type="button" onClick={() => setShowParticipantForm((current) => !current)} className="gizmo-button gizmo-icon-button" aria-label="Lägg till underentreprenör" title="Lägg till underentreprenör" aria-expanded={showParticipantForm}><Plus size={16} /></button></div>
               <div className="mt-3 divide-y divide-slate-100">{customer ? <div className="flex items-center gap-2 py-3"><UserRound size={17} className="text-slate-400" /><span className="min-w-0 flex-1"><strong className="block truncate text-sm">{customer.name}</strong><span className="text-xs text-slate-500">Beställare</span></span><button type="button" onClick={() => void copyParticipantLink(customer.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-violet-700 hover:bg-violet-50" aria-label="Kopiera beställarens länk"><Link2 size={16} /></button></div> : <p className="py-3 text-xs text-amber-700">Beställaren saknar kontaktuppgifter och kan inte få en portalänk.</p>}{subcontractors.map((participant) => <div key={participant.id} className="flex items-center gap-2 py-3"><UsersRound size={17} className="text-slate-400" /><span className="min-w-0 flex-1"><strong className="block truncate text-sm">{participant.name}</strong><span className="block truncate text-xs text-slate-500">{participant.companyName || 'Underentreprenör'}</span></span><button type="button" onClick={() => void copyParticipantLink(participant.id)} className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-violet-700 hover:bg-violet-50" aria-label={`Kopiera länk för ${participant.name}`}><Link2 size={16} /></button></div>)}</div>
               {showParticipantForm ? <div className="mt-3 space-y-2 border-t border-slate-200 pt-3"><input value={newSubcontractor.name} onChange={(e) => setNewSubcontractor((current) => ({ ...current, name: e.target.value }))} placeholder="Kontaktperson *" className="min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /><input value={newSubcontractor.companyName} onChange={(e) => setNewSubcontractor((current) => ({ ...current, companyName: e.target.value }))} placeholder="Företag" className="min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /><input type="email" value={newSubcontractor.email} onChange={(e) => setNewSubcontractor((current) => ({ ...current, email: e.target.value }))} placeholder="E-post *" className="min-h-10 w-full rounded-lg border border-slate-300 px-3 text-sm" /><button type="button" disabled={busy || !newSubcontractor.name.trim() || !newSubcontractor.email.trim()} onClick={() => void runAction('add_participant', { caseId: actionCase.id, ...newSubcontractor }, 'Underentreprenören lades till.').then((result) => { if (result) { setNewSubcontractor({ name: '', companyName: '', email: '', phone: '' }); setShowParticipantForm(false) } })} className="min-h-10 w-full rounded-lg bg-violet-700 px-3 text-sm font-semibold text-white disabled:opacity-40">Lägg till UE</button></div> : null}
-            </aside>
-          </div>
         </div>
-      ) : null}
-    </section>
+      </details>
+    </div>
   )
 }
 
@@ -554,7 +582,6 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
       <ActionCaseRequestsPanel actionCase={selectedCase} busy={busy} onOpen={(requestId) => setRequestEditor({ requestId })} />
     </section>
     <section hidden={section !== 'files'} aria-label="Bilder och filer">
-      <div className="gizmo-section-heading"><h2>Bilder och filer</h2></div>
       <CaseDocuments key={selectedCase.id} actionCase={selectedCase} busy={busy} runAction={action} onUploading={setUploading} active={section === 'files'} />
     </section>
     {selectedItem && <ActionCaseItemSheet
