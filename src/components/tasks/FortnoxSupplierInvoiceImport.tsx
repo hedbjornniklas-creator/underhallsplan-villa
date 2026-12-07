@@ -15,7 +15,8 @@ const endpoint = '/api/supplier-invoices/fortnox'
 const field = 'mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900'
 const projectNumberPattern = String.raw`[A-Za-z0-9][A-Za-z0-9._\/\-]{0,49}`
 const batchSize = MAX_FORTNOX_IMPORT_SELECTION
-const statusNames = { new: 'Ny', existing: 'Finns redan', review: 'Att granska' }
+const destinations = { project: 'Till projekt', project_pending: 'Till projekt · fakturauppgifter behöver kontrolleras', review: 'Till Att granska' }
+const savedDestinations = { project: 'I projektet', project_pending: 'I projektet · fakturauppgifter behöver kontrolleras', review: 'I Att granska' }
 type Criteria = FortnoxInvoiceSearch & { organizationId: string; connectionVersion: number }
 type ProjectLinks = { organizationId: string; links: GizmoFortnoxProjectLink[]; connectionVersion: number | null; companyName: string | null }
 type Busy = 'links' | 'mapping' | 'preview' | 'import'
@@ -132,8 +133,14 @@ export default function FortnoxSupplierInvoiceImport({ cases, onImported }: { ca
       // One confirmation uses one preview. Keep the results visible, with a fresh preview required for the next group.
       setPreview({ ...preview, previewToken: '', rows: preview.rows.map((row) => byId.get(row.givenNumber) ?? row) })
       setSelected([])
-      setNotice(`${result.imported} importerade · ${result.existing} fanns redan · ${result.review} att granska.`)
-      if (result.imported) onImported()
+      const needsAttention = result.review - result.savedForReview
+      setNotice([
+        `${result.placedInProject} till projekt`,
+        `${result.savedForReview} till Att granska`,
+        `${result.existing} fanns redan`,
+        ...(needsAttention > 0 ? [`${needsAttention} kunde inte sparas`] : []),
+      ].join(' · '))
+      if (result.placedInProject || result.savedForReview) onImported()
     } catch (failure) {
       setError((failure as Error).message)
     } finally { setBusy(null) }
@@ -155,7 +162,7 @@ export default function FortnoxSupplierInvoiceImport({ cases, onImported }: { ca
     </button>
     {open && <section id="fortnox-import" aria-label="Manuell hämtning från Fortnox"
       className="mt-3 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
-      <p className="text-sm text-slate-600">Välj period efter fakturadatum, högst {MAX_FORTNOX_PREVIEW_DAYS} dagar. Gizmo kan importera obetalda leverantörsfakturor i SEK med en tydlig projektkoppling. Original läggs till som bilagor i fakturaregistret.</p>
+      <p className="text-sm text-slate-600">Välj en period på högst {MAX_FORTNOX_PREVIEW_DAYS} dagar efter fakturadatum. När du importerar hamnar fakturor med en entydig matchning i rätt projekt. Övriga fakturor som kan sparas hamnar under Att granska.</p>
       {busy === 'links' && <p role="status" className="text-sm text-slate-600">Läser projektkopplingar…</p>}
       {!workspace && !busy && <button type="button" className="text-sm font-semibold text-violet-800 underline" onClick={() => void loadLinks()}>Läs projektkopplingarna igen</button>}
       {workspace && !workspace.connectionVersion && <p className="text-sm text-amber-900">Verifiera Fortnox under Organisation → Integrationer och öppna hämtningen igen.</p>}
@@ -173,7 +180,7 @@ export default function FortnoxSupplierInvoiceImport({ cases, onImported }: { ca
           <label className="min-w-52 flex-1 text-sm font-medium text-slate-700">Projekt
             <select value={caseFilter} disabled={Boolean(busy)} className={field}
               onChange={(event) => { setCaseFilter(event.target.value); clearPreview() }}>
-              <option value="">Alla Fortnox-projekt</option>
+              <option value="">Alla fakturor i perioden</option>
               {activeLinks.map((link) => <option key={link.caseId} value={link.caseId}>{link.projectNumber} · {link.title}</option>)}
             </select>
           </label>
@@ -210,9 +217,9 @@ export default function FortnoxSupplierInvoiceImport({ cases, onImported }: { ca
       {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
       {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
       {preview && <section aria-label="Förhandsgranskade fakturor" className="space-y-3">
-        <p className="text-sm text-slate-600">
-          {preview.rows.filter((row) => row.status === 'new').length} nya · {preview.rows.filter((row) => row.status === 'existing').length} finns redan · {preview.rows.filter((row) => row.status === 'review').length} att granska
-        </p>
+        {preview.previewToken && <p className="text-sm text-slate-600">
+          {preview.rows.filter((row) => row.canSave && (row.disposition === 'project' || row.disposition === 'project_pending')).length} till projekt · {preview.rows.filter((row) => row.canSave && row.disposition === 'review').length} till Att granska · {preview.rows.filter((row) => row.status === 'existing').length} finns redan
+        </p>}
         {preview.truncated && <p role="status" className="text-sm text-amber-900">Fler fakturor finns. Välj en kortare period eller ett projekt för att importera.</p>}
         {!preview.rows.length ? <p className="text-sm text-slate-600">Fortnox returnerade inga fakturor för urvalet.</p> :
           <div className="max-h-96 overflow-auto rounded-lg border border-slate-200 bg-white" tabIndex={0} role="region" aria-label="Fakturor från Fortnox">
@@ -223,8 +230,10 @@ export default function FortnoxSupplierInvoiceImport({ cases, onImported }: { ca
               </thead>
               <tbody className="divide-y divide-slate-100">{preview.rows.map((row) => {
                 const checked = selected.includes(row.givenNumber)
+                const status = row.disposition ? (row.canSave ? destinations : savedDestinations)[row.disposition]
+                  : row.status === 'existing' ? 'Finns redan' : row.status === 'review' ? 'Behöver kontrolleras' : 'Ny'
                 return <tr key={row.givenNumber}>
-                  <td className="px-3 py-2">{row.status === 'new' && <input type="checkbox" checked={checked}
+                  <td className="px-3 py-2">{row.canSave && <input type="checkbox" checked={checked}
                     aria-label={`Välj faktura ${row.givenNumber} från ${row.supplierName}`}
                     disabled={Boolean(busy) || preview.truncated || !preview.previewToken || (!checked && selected.length >= batchSize)}
                     onChange={() => setSelected((value) => checked ? value.filter((id) => id !== row.givenNumber) : [...value, row.givenNumber])} />}</td>
@@ -235,14 +244,14 @@ export default function FortnoxSupplierInvoiceImport({ cases, onImported }: { ca
                   <td className="px-3 py-2 text-slate-600">{[row.projectNumber, row.projectName].filter(Boolean).join(' · ') || '–'}</td>
                   <td className="whitespace-nowrap px-3 py-2 tabular-nums text-slate-700">{displayTotal(row)}</td>
                   <td className={`px-3 py-2 ${row.status === 'review' ? 'text-amber-900' : 'text-slate-700'}`}>
-                    <span className="font-medium">{statusNames[row.status]}</span>
+                    <span className="font-medium">{status}</span>
                     {row.reason && <span className="block text-xs leading-5">{row.reason}</span>}
                   </td>
                 </tr>
               })}</tbody>
             </table>
           </div>}
-        {!preview.truncated && preview.rows.some((row) => row.status === 'new') &&
+        {!preview.truncated && (preview.rows.some((row) => row.canSave) || !preview.previewToken) &&
           (preview.previewToken ? <div className="flex flex-wrap items-center gap-3">
             <ActionButton type="button" tone="slate" busy={busy === 'import'} disabled={Boolean(busy) || !selected.length}
               busyLabel="Importerar…" onClick={() => void importSelected()} className="min-h-11 rounded-lg px-4 text-sm font-semibold">

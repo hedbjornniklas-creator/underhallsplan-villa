@@ -14,14 +14,14 @@ function checked(error: { code?: string; message?: string } | null) {
   if (['42P01', '42703', '42883', 'PGRST202', 'PGRST205'].includes(error.code || '')) throw new Error('INVOICE_SCHEMA_REQUIRED')
   throw new Error(error.message?.match(/INVOICE_[A-Z_]+|PROJECT_ADMIN_[A-Z_]+|BILLING_[A-Z_]+/)?.[0] || 'INVOICE_FAILED')
 }
-async function context(ctx: Context, caseId: string) {
+export async function getProjectSupplierInvoiceContext(ctx: Context, caseId: string) {
   if (!administrationUuid(caseId)) throw new Error('INVOICE_INVALID')
   const result = await createSupabaseAdminClient().rpc('project_supplier_invoice_context', { p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId })
   checked(result.error)
   return result.data as Pick<ProjectInvoiceWorkspace, 'userId' | 'status' | 'targets' | 'projectExclusionsAvailable' | 'rowBillingAvailable'>
 }
 export async function getProjectSupplierInvoices(ctx: Context, caseId: string): Promise<ProjectInvoiceWorkspace> {
-  const project = await context(ctx, caseId), all = await getSupplierInvoiceWorkspace(ctx), db = createSupabaseAdminClient()
+  const project = await getProjectSupplierInvoiceContext(ctx, caseId), all = await getSupplierInvoiceWorkspace(ctx), db = createSupabaseAdminClient()
   let customerPrices: ProjectInvoiceWorkspace['customerPrices']
   let billingCandidates: ProjectInvoiceWorkspace['billingCandidates']
   let billingSources: ReturnType<typeof billingSourceContext>['suppliers'] | undefined
@@ -62,7 +62,7 @@ export async function getProjectSupplierInvoices(ctx: Context, caseId: string): 
   return { ...project, ...(customerPrices ? { customerPrices } : {}), ...(billingCandidates ? { billingCandidates } : {}), ...(billingProgress ? { billingProgress } : {}), invoices, links, billingFlowActive: Boolean(flow.data?.revision), billingClaims }
 }
 export async function createProjectSupplierBasis(ctx: Context, caseId: string, value: Record<string, unknown>) {
-  await context(ctx, caseId)
+  await getProjectSupplierInvoiceContext(ctx, caseId)
   if (!administrationUuid(value.id) || !administrationUuid(value.requestId) || value.confirmed !== true || !Array.isArray(value.sources) || value.sources.length < 1 || value.sources.length > 100) throw new Error('INVOICE_INVALID')
   const sources = value.sources.map(raw => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('INVOICE_INVALID')

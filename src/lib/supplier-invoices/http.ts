@@ -2,11 +2,15 @@ import { NextResponse } from 'next/server'
 import { requireOrgContext } from '@/lib/assignments/server'
 import { requireModuleAccess } from '@/lib/access/server'
 
-export async function supplierInvoiceContext({ adminOnly = false } = {}) {
+export async function supplierInvoiceInboxContext({ adminOnly = false } = {}) {
   const org = await requireOrgContext()
   await requireModuleAccess({ productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: org.orgId })
   if (adminOnly && org.role !== 'admin') throw new Error('ORG_ADMIN_REQUIRED')
-  return { orgId: org.orgId, userId: org.userId }
+  return { orgId: org.orgId, userId: org.userId, isAdmin: org.role === 'admin' }
+}
+export async function supplierInvoiceContext(options?: { adminOnly?: boolean }) {
+  const { orgId, userId } = await supplierInvoiceInboxContext(options)
+  return { orgId, userId }
 }
 export function requireSupplierInvoiceOrigin(request: Request) {
   const origin = request.headers.get('origin')
@@ -37,6 +41,11 @@ export function supplierInvoiceError(error: unknown) {
     FORTNOX_PROJECT_LINK_STALE: [409, 'Projektkopplingen har ändrats. Ladda om den innan du sparar.'],
     FORTNOX_PROJECT_NUMBER_IN_USE: [409, 'Fortnox projektnummer är redan kopplat till ett annat Gizmo-projekt.'],
     FORTNOX_IMPORT_CONNECTION_STALE: [409, 'Fortnox-anslutningen har ändrats. Hämta uppgifterna på nytt.'],
+    FORTNOX_INBOX_STALE: [409, 'Fakturans projektkoppling har ändrats. Uppdatera listan innan du försöker igen.'],
+    FORTNOX_INBOX_NOT_FOUND: [404, 'Fortnox-fakturan kunde inte hittas. Uppdatera listan.'],
+    FORTNOX_INBOX_SOURCE_MISMATCH: [409, 'Fakturan har ändrats i Fortnox. Förhandsgranska den igen.'],
+    FORTNOX_INBOX_POSSIBLE_DUPLICATE: [409, 'Fakturan kan redan finnas i Gizmo. Jämför posterna innan du kopplar den.'],
+    FORTNOX_IMPORT_WRITE_FAILED: [503, 'Åtgärden kunde inte bekräftas. Uppdatera listan innan du försöker igen.'],
     ORG_SELECTION_INVALID: [403, 'Välj en organisation som du har tillgång till.'],
     INVOICE_ORIGIN_INVALID: [403, 'Begäran kunde inte godkännas. Ladda om sidan och försök igen.'],
     INVOICE_INVALID: [400, 'Kontrollera fakturans leverantör, nummer, datum och belopp. Beloppen anges i svenska kronor.'],

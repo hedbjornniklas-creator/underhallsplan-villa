@@ -10,6 +10,7 @@ import { applyBillingCommand, emptyBillingFlow, type BillingWorkspace } from '..
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
 import { supplierInvoiceBillingProgress } from '../../src/lib/supplier-invoices/billingProgress'
+import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT, type FortnoxSupplierInvoiceInboxWorkspace } from '../../src/lib/supplier-invoices/fortnoxImportContracts'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userId, status: 'in_progress', projectExclusionsAvailable: true, rowBillingAvailable: true,
 customerPrices: { [id(10)]: { netOre: null, label: 'Planeringsbudget, inte fast kundpris' }, [id(11)]: { netOre: 2000000, label: 'Fast avtalspris' }, [id(14)]: { netOre: 2000000, label: 'Offererat fast pris, inte beställningsbekräftelse' } }, targets: [
@@ -47,7 +48,22 @@ const listScenario = { ...initial, invoices: Array.from({ length: 107 }, (_, ind
   } else { i.allocations[0].itemId = null; i.allocations[0].changeId = id(14) }
   return i
 }) }
-const data = JSON.parse(localStorage.getItem('psi-fixture') || 'null') || (params.get('scenario') === 'list' ? listScenario : params.get('scenario') === 'nordic' ? { ...initial, invoices: [nordic] } : params.has('scenario') ? { ...seeded, ...(params.get('scenario') === 'closed' ? { status: 'completed' } : {}) } : initial)
+const fortnoxInvoice = (n: number, title: string): SupplierInvoice => ({ ...sample(n, title), source: 'fortnox' })
+const fortnoxScenario = params.get('scenario') === 'fortnox'
+const fortnoxWorkspace: ProjectInvoiceWorkspace = {
+  ...initial,
+  invoices: [fortnoxInvoice(340, 'Kopplad från Fortnox'), fortnoxInvoice(341, 'Skyddad Fortnox-faktura')],
+  links: [{ invoiceId: id(341), allocationId: id(441), basisId: id(800), lineId: id(801), customerNetOre: 1100000, agreement: 'Fiktivt avtal' }],
+}
+const fortnoxInbox: FortnoxSupplierInvoiceInboxWorkspace = {
+  organizationId: id(9), canManage: fortnoxScenario,
+  entries: fortnoxScenario ? [
+    { id: id(440), givenNumber: '340', status: 'project', projectCaseId: caseId, invoiceId: id(340), revision: 1, reason: null, supplierName: 'Kopplad från Fortnox', invoiceNumber: 'F-340', invoiceDate: '2026-11-30', projectNumber: '3111', amountOre: 1250000, currency: 'SEK', updatedAt: '2026-11-30T00:00:00Z' },
+    { id: id(441), givenNumber: '341', status: 'project', projectCaseId: caseId, invoiceId: id(341), revision: 1, reason: null, supplierName: 'Skyddad Fortnox-faktura', invoiceNumber: 'F-341', invoiceDate: '2026-11-30', projectNumber: '3111', amountOre: 1250000, currency: 'SEK', updatedAt: '2026-11-30T00:00:00Z' },
+    { id: id(442), givenNumber: '342', status: 'project', projectCaseId: caseId, invoiceId: null, revision: 1, reason: 'Belopp saknas i Fortnox.', supplierName: 'Väntar på belopp', invoiceNumber: 'F-342', invoiceDate: '2026-11-30', projectNumber: '3111', amountOre: null, currency: 'SEK', updatedAt: '2026-11-30T00:00:00Z' },
+  ] : [],
+}
+const data = fortnoxScenario ? fortnoxWorkspace : JSON.parse(localStorage.getItem('psi-fixture') || 'null') || (params.get('scenario') === 'list' ? listScenario : params.get('scenario') === 'nordic' ? { ...initial, invoices: [nordic] } : params.has('scenario') ? { ...seeded, ...(params.get('scenario') === 'closed' ? { status: 'completed' } : {}) } : initial)
 const admin = JSON.parse(localStorage.getItem('psi-fixture-admin') || 'null') || adminInitial
 const protectedProject = { contract: { locked: true, version: 1, amountOre: 2500000, scope: 'Fiktivt grundarbete' }, calculation: { rows: [{ id: id(90), quantity: 10, unitCost: 1200, markupPercent: 15 }] } }
 const candidates: BillingWorkspace['candidates'] = [
@@ -95,6 +111,22 @@ window.fetch = async (url, options) => {
   const path = String(url)
   if (new URL(path, location.href).origin === location.origin && new URL(path, location.href).pathname.startsWith('/vendor/pdfjs/')) return nativeFetch(url, options)
   if (!path.startsWith('/api/')) throw Error('Only synthetic APIs are permitted')
+  if (new URL(path, location.href).pathname === FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT) {
+    if (options?.method !== 'PATCH') {
+      if (fail === 'fortnox_read') { fail = ''; return response({ error: 'Syntetiskt fel vid hämtning av Fortnox-kopplingar.' }, 502) }
+      return response({ ...fortnoxInbox, entries: fortnoxInbox.entries.filter(entry => entry.projectCaseId === caseId) })
+    }
+    const request = JSON.parse(String(options.body))
+    calls.push({ path, body: request })
+    if (fail === 'fortnox_detach') { fail = ''; return response({ error: 'Fakturan har ändrats i en annan flik.' }, 409) }
+    const entry = fortnoxInbox.entries.find(row => row.id === request.id)
+    if (request.organizationId !== fortnoxInbox.organizationId || request.caseId !== null || !entry || request.expectedRevision !== entry.revision) {
+      return response({ error: 'Projektkopplingen kunde inte sparas.' }, 400)
+    }
+    if (entry.invoiceId) data.invoices = data.invoices.filter((invoice: SupplierInvoice) => invoice.id !== entry.invoiceId)
+    entry.status = 'review'; entry.projectCaseId = null; entry.revision++
+    return response({ entry })
+  }
   if (path.includes('/attachments/') && options?.method !== 'POST') {
     if (fail === 'preview') { fail = ''; return response({ error: 'Syntetiskt visningsfel' }, 502) }
     const file = data.invoices.flatMap((i: SupplierInvoice) => i.attachments).find((a: { id: string }) => path.includes(a.id))

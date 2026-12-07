@@ -26,6 +26,7 @@ export const IMPORT_REVIEW = {
   missingFields: 'Datum, belopp eller andra fakturauppgifter behöver kontrolleras.',
   changedDuringImport: 'Fakturan har ändrats. Förhandsgranska den igen.',
   unknownOutcome: 'Importresultatet kunde inte verifieras. Förhandsgranska igen innan du försöker på nytt.',
+  detached: 'Fakturan har kopplats loss från sitt projekt.',
 } as const
 
 export function canonicalGivenNumber(value: unknown): string | null {
@@ -110,6 +111,7 @@ export function readFortnoxInvoice(row: Row) {
     balanceOre: amountOre(row.Balance),
     cancelled: typeof row.Cancelled === 'boolean' ? row.Cancelled : null,
     credit: typeof row.Credit === 'boolean' ? row.Credit : null,
+    hasCreditReference: row.CreditReference != null && !/^0*$/.test(String(row.CreditReference).trim()),
   }
 }
 
@@ -118,15 +120,14 @@ export type FortnoxInvoiceRecord = ReturnType<typeof readFortnoxInvoice>
 export function assessFortnoxInvoice(data: FortnoxInvoiceRecord) {
   const { invoiceDate, dueDate, currency, cancelled, credit, supplierName, invoiceNumber,
     totalAmountOre, vatAmountOre, balanceOre } = data
+  if (cancelled) return IMPORT_REVIEW.cancelled
+  if (credit || data.hasCreditReference || (totalAmountOre !== null && totalAmountOre < 0)) return IMPORT_REVIEW.credit
   if (!isInvoiceDate(invoiceDate) || !isInvoiceDate(dueDate) || !supplierName || supplierName.length > 200 ||
       !invoiceNumber || invoiceNumber.length > 100 || cancelled === null || credit === null || !currency ||
       totalAmountOre === null || vatAmountOre === null) return IMPORT_REVIEW.missingFields
-  if (cancelled) return IMPORT_REVIEW.cancelled
-  if (credit || totalAmountOre < 0) return IMPORT_REVIEW.credit
   if (currency !== 'SEK') return IMPORT_REVIEW.unsupportedCurrency
   if (vatAmountOre < 0 || totalAmountOre <= vatAmountOre) return IMPORT_REVIEW.missingFields
   if (balanceOre === null || balanceOre !== totalAmountOre) return IMPORT_REVIEW.balance
   if (data.mixedProjects) return IMPORT_REVIEW.mixedProjects
-  if (!data.projectNumber) return IMPORT_REVIEW.missingProject
   return null
 }

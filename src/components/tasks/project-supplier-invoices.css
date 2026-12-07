@@ -18,6 +18,10 @@
 .psi-table-wrap table { min-width: 720px; }
 .psi-table-wrap tbody tr { cursor: pointer; }
 .psi-table-wrap tbody tr:hover { background: #F3F7F6; }
+.psi-fortnox-pending { margin-block: 16px; }
+.psi-fortnox-pending .psi-muted { margin-bottom: 8px; }
+.psi-fortnox-pending tbody tr { cursor: auto; }
+.psi-fortnox-pending td:last-child button { white-space: nowrap; }
 .psi-open { display: block; text-align: left; min-height: 44px; }
 .psi-open small { display: block; color: #596368; }
 .psi-invoice-list { max-height: 65vh; border: 1px solid #D5DCDD; border-radius: 4px; }

@@ -3,7 +3,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { getFortnoxSupplierInvoiceAccess } from '@/lib/fortnox/server'
 import { fetchFortnoxSupplierInvoice, getFortnoxConfiguration, listFortnoxSupplierInvoices } from '@/lib/fortnox/provider'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
-import { normalizeSupplierInvoiceDraft } from './domain'
+import { isInvoiceDate, normalizeSupplierInvoiceDraft } from './domain'
 import { assessFortnoxInvoice, IMPORT_REVIEW, parseInvoiceImportRequest, readFortnoxInvoice } from './fortnoxImportDomain'
 import type { FortnoxInvoiceRecord } from './fortnoxImportDomain'
 import { MAX_FORTNOX_IMPORT_SELECTION } from './fortnoxImportContracts'
@@ -11,12 +11,18 @@ import type { FortnoxInvoiceImportResult, FortnoxInvoicePreview, FortnoxInvoiceP
 import { readGizmoFortnoxProjectLinks } from './fortnoxProjectLinks'
 import type { GizmoFortnoxProjectLink } from './fortnoxProjectLinks'
 import type { SupplierInvoiceDraft } from './contracts'
+import { fortnoxInboxColumns, fortnoxInboxDbError, fortnoxInboxEntry, fortnoxInboxSnapshot, fortnoxInboxStoredReason } from './fortnoxInboxStorage'
+import type { FortnoxInboxRow } from './fortnoxInboxStorage'
 
 type Context = { orgId: string; userId: string }
 type Access = Awaited<ReturnType<typeof getFortnoxSupplierInvoiceAccess>>
 type Db = ReturnType<typeof createSupabaseAdminClient>
 type LedgerRow = { id: string; source: string; external_id: string | null; body: SupplierInvoiceDraft }
-type Candidate = { data: FortnoxInvoiceRecord; row: FortnoxInvoicePreviewRow; link: GizmoFortnoxProjectLink | null }
+type Candidate = {
+  data: FortnoxInvoiceRecord; row: FortnoxInvoicePreviewRow; link: GizmoFortnoxProjectLink | null
+  inboxRevision?: number
+  pendingProject?: boolean
+}
 const MAX_LIST_PAGES = 5
 const PREVIEW_TTL_MS = 20 * 60 * 1000
 
@@ -28,24 +34,30 @@ function invoiceNumberKey(value: string) {
   return value.trim().toLowerCase()
 }
 
-function checkedDbError(error: { code?: string; message?: string }) {
-  if (['42P01', '42883', 'PGRST202', 'PGRST205'].includes(error.code ?? '')) return 'INVOICE_SCHEMA_REQUIRED'
-  if (error.message && ['ORG_ADMIN_REQUIRED', 'INVOICE_FORBIDDEN', 'FORTNOX_IMPORT_CONNECTION_STALE', 'INVOICE_INVALID', 'INVOICE_ALLOCATION_INVALID'].includes(error.message)) return error.message
-  return 'FORTNOX_IMPORT_WRITE_FAILED'
-}
-
 async function ledgerRows(db: Db, orgId: string): Promise<LedgerRow[]> {
   const rows: LedgerRow[] = []
   const pageSize = 250
   for (let offset = 0; offset < 10000; offset += pageSize) {
     const result = await db.from('supplier_invoices').select('id,source,external_id,body')
       .eq('org_id', orgId).order('id').range(offset, offset + pageSize - 1)
-    if (result.error) throw new Error(checkedDbError(result.error))
+    if (result.error) throw new Error(fortnoxInboxDbError(result.error))
     const page = result.data as LedgerRow[]
     rows.push(...page)
     if (page.length < pageSize) return rows
   }
   throw new Error('FORTNOX_IMPORT_LEDGER_TOO_LARGE')
+}
+
+async function inboxRows(db: Db, orgId: string, tenantId: string, records: FortnoxInvoiceRecord[]) {
+  const saved = new Map<string, FortnoxInboxRow>()
+  for (let offset = 0; offset < records.length; offset += 100) {
+    const ids = records.slice(offset, offset + 100).map(({ givenNumber }) => givenNumber)
+    const result = await db.from('fortnox_supplier_invoice_inbox').select(fortnoxInboxColumns)
+      .eq('org_id', orgId).eq('tenant_id', tenantId).in('given_number', ids)
+    if (result.error) throw new Error(fortnoxInboxDbError(result.error))
+    for (const row of result.data as FortnoxInboxRow[]) saved.set(row.given_number, row)
+  }
+  return saved
 }
 
 async function readInvoiceSearch(accessToken: string, search: FortnoxInvoiceSearch) {
@@ -86,7 +98,7 @@ function sameListedIdentity(summary: FortnoxInvoiceRecord, detail: FortnoxInvoic
 function sameDocument(row: LedgerRow, data: FortnoxInvoiceRecord) {
   const { body } = row
   if (data.totalAmountOre === null || data.vatAmountOre === null) return false
-  const isCredit = data.credit === true || data.totalAmountOre < 0
+  const isCredit = data.credit === true || data.hasCreditReference || data.totalAmountOre < 0
   return body.currency === data.currency && body.invoiceDate === data.invoiceDate &&
     invoiceNumberKey(body.invoiceNumber) === invoiceNumberKey(data.invoiceNumber) &&
     body.netAmountOre + body.vatAmountOre === Math.abs(data.totalAmountOre) &&
@@ -114,17 +126,40 @@ function compareExisting(row: LedgerRow, data: FortnoxInvoiceRecord, link: Gizmo
 
 function classify(data: FortnoxInvoiceRecord, search: FortnoxInvoiceSearch, tenantId: string,
   links: Map<string, GizmoFortnoxProjectLink>, existingByExternalId: Map<string, LedgerRow>, existingByNumber: Map<string, LedgerRow[]>,
-  existingWithLegacyIds: LedgerRow[]): Candidate {
+  existingWithLegacyIds: LedgerRow[], inboxRows: Map<string, FortnoxInboxRow>): Candidate {
   const projectNumber = data.projectNumber
   const link = projectNumber ? links.get(projectNumber) ?? null : null
   const candidate: Candidate = {
     data, link, row: { givenNumber: data.givenNumber, invoiceNumber: data.invoiceNumber,
       supplierName: data.supplierName, invoiceDate: data.invoiceDate, projectNumber, currency: data.currency,
       totalAmountOre: data.totalAmountOre, projectName: link?.title ?? null, invoiceId: null,
-      status: 'new', reason: null },
+      status: 'new', reason: null, canSave: false },
   }
   const row = candidate.row
+  const inbox = inboxRows.get(data.givenNumber)
   const external = existingByExternalId.get(`${tenantId}:${data.givenNumber}`)
+  // Keep the user's routing decision stable across imports. Automatically
+  // routed metadata can be retried if the initial blocker has cleared.
+  if (inbox) {
+    candidate.inboxRevision = inbox.revision
+    const saved = fortnoxInboxEntry(inbox)
+    candidate.pendingProject = !inbox.manually_routed && saved.status === 'project' &&
+      !saved.invoiceId && !!link && saved.projectCaseId === link.caseId && !link.isClosed
+    const canAdvance = !inbox.manually_routed && !saved.invoiceId && (inbox.reason === 'possible_duplicate' ||
+      (link && !link.isClosed && !data.mixedProjects &&
+        (saved.status === 'review' || (candidate.pendingProject && !assessFortnoxInvoice(data)))))
+    if (!canAdvance) {
+      row.status = 'existing'
+      row.reason = saved.reason
+      row.invoiceId = saved.invoiceId
+      row.disposition = saved.status === 'review' ? 'review' : saved.invoiceId ? 'project' : 'project_pending'
+      if (saved.status === 'project' && external && !inbox.manually_routed && !compareExisting(external, data, link)) {
+        row.status = 'review'
+        row.reason = IMPORT_REVIEW.sourceChanged
+      }
+      return candidate
+    }
+  }
   if (external) {
     row.invoiceId = external.id
     row.status = compareExisting(external, data, link) ? 'existing' : 'review'
@@ -150,50 +185,54 @@ function classify(data: FortnoxInvoiceRecord, search: FortnoxInvoiceSearch, tena
     if (match?.source === 'manual' && sameDocument(match, data) && looksLikeLegacyMatch(match, data, link)) {
       row.status = 'existing'
       row.reason = 'Fakturan finns redan i Gizmo.'
+    } else {
+      row.canSave = inbox?.reason !== 'possible_duplicate'
+      row.disposition = 'review'
     }
     return candidate
   }
 
-  let reason: string | null = assessFortnoxInvoice(data)
-  if (!reason && (data.invoiceDate < search.fromDate || data.invoiceDate > search.toDate ||
-      (search.projectNumber && projectNumber !== search.projectNumber))) reason = IMPORT_REVIEW.changedDuringImport
-  if (!reason && !link) reason = IMPORT_REVIEW.unmappedProject
-  if (!reason && link?.isClosed) reason = IMPORT_REVIEW.closedProject
-  if (reason) {
+  if ((isInvoiceDate(data.invoiceDate) && (data.invoiceDate < search.fromDate || data.invoiceDate > search.toDate)) ||
+      (search.projectNumber && projectNumber && projectNumber !== search.projectNumber)) {
     row.status = 'review'
-    row.reason = reason
+    row.reason = IMPORT_REVIEW.changedDuringImport
+    return candidate
   }
+  const routingReason = data.mixedProjects ? IMPORT_REVIEW.mixedProjects : !projectNumber ? IMPORT_REVIEW.missingProject :
+    !link ? IMPORT_REVIEW.unmappedProject : link.isClosed ? IMPORT_REVIEW.closedProject : null
+  const financialReason = assessFortnoxInvoice(data)
+  row.reason = routingReason ?? financialReason
+  row.status = row.reason ? 'review' : 'new'
+  row.disposition = routingReason ? 'review' : financialReason ? 'project_pending' : 'project'
+  row.canSave = true
   return candidate
 }
 
 function previewSignature(ctx: Context, access: Access, search: FortnoxInvoiceSearch, candidates: Candidate[], timestamp: string) {
   const ordered = [...candidates].sort((a, b) => a.data.givenNumber.localeCompare(b.data.givenNumber, 'en'))
-  const snapshot = ordered.map(({ data, link, row }) => [data, link?.caseId ?? null, link?.isClosed ?? null, row.status, row.invoiceId])
+  const snapshot = ordered.map(({ data, link, row, inboxRevision }) => [
+    data, link?.caseId ?? null, link?.isClosed ?? null, row.status, row.invoiceId,
+    row.reason, row.disposition, row.canSave, inboxRevision,
+  ])
   return createHmac('sha256', getFortnoxConfiguration().clientSecret).update(JSON.stringify([
     'gizmo-fortnox-invoice-preview-v1', timestamp, ctx.orgId, ctx.userId, access.tenantId, access.connectionVersion, search, snapshot,
   ])).digest('base64url')
 }
 
-function buildDraft(data: FortnoxInvoiceRecord, link: GizmoFortnoxProjectLink): SupplierInvoiceDraft {
+export function buildFortnoxInvoiceDraft(data: FortnoxInvoiceRecord, caseId: string): SupplierInvoiceDraft {
   const netAmountOre = data.totalAmountOre! - data.vatAmountOre!
   return normalizeSupplierInvoiceDraft({
     supplierName: data.supplierName, supplierOrgNumber: '', invoiceNumber: data.invoiceNumber,
     invoiceDate: data.invoiceDate, dueDate: data.dueDate, documentKind: 'invoice', creditReferenceInvoiceId: null,
     currency: 'SEK', netAmountOre, vatAmountOre: data.vatAmountOre!, approvalStatus: 'registered',
     paymentStatus: 'unpaid', paidOn: null, notes: 'Importerad från Fortnox.', sourceText: '',
-    allocations: [{ id: randomUUID(), caseId: link.caseId, itemId: null, category: 'other',
+    allocations: [{ id: randomUUID(), caseId, itemId: null, category: 'other',
       description: 'Leverantörsfaktura från Fortnox', amountOre: netAmountOre }],
   })
 }
 
 function markReview(row: FortnoxInvoicePreviewRow, reason: string): FortnoxInvoicePreviewRow {
-  return { ...row, status: 'review', reason }
-}
-
-const writeReviewReasons: Record<string, string> = {
-  source_changed: IMPORT_REVIEW.sourceChanged,
-  project_mapping_changed: IMPORT_REVIEW.projectChanged,
-  possible_duplicate: IMPORT_REVIEW.possibleDuplicate,
+  return { ...row, status: 'review', reason, canSave: false, disposition: undefined }
 }
 
 export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Record<string, unknown>): Promise<FortnoxInvoicePreview | FortnoxInvoiceImportResult> {
@@ -207,6 +246,7 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
   const [{ records, truncated }, linkedProjects, ledger] = await Promise.all([
     readInvoiceSearch(access.accessToken, search), readGizmoFortnoxProjectLinks(db, ctx.orgId, access.tenantId), ledgerRows(db, ctx.orgId),
   ])
+  const saved = await inboxRows(db, ctx.orgId, access.tenantId, records)
   const links = new Map(linkedProjects.map((link) => [link.projectNumber, link]))
   const external = new Map<string, LedgerRow>()
   const byNumber = new Map<string, LedgerRow[]>()
@@ -223,16 +263,14 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
     byNumber.set(key, group)
   }
   const classifyInvoice = (data: FortnoxInvoiceRecord) =>
-    classify(data, search, access.tenantId, links, external, byNumber, existingWithLegacyIds)
+    classify(data, search, access.tenantId, links, external, byNumber, existingWithLegacyIds, saved)
   let candidates = records.map(classifyInvoice)
   const details = new Map<string, FortnoxInvoiceRecord | null>()
   if (!truncated) {
     // The list can be sparse (e.g. missing VAT). A possible duplicate needs
     // authoritative details before it can be confirmed as already registered.
-    const incomplete = candidates.filter(({ row }) => row.status === 'review' && (
-      row.reason === IMPORT_REVIEW.possibleDuplicate || row.reason === IMPORT_REVIEW.sourceChanged ||
-      row.reason === IMPORT_REVIEW.missingFields
-    ))
+    const incomplete = candidates.filter(({ row, pendingProject }) => pendingProject ||
+      (row.status === 'review' && (row.canSave || row.reason === IMPORT_REVIEW.sourceChanged)))
     if (incomplete.length <= MAX_FORTNOX_IMPORT_SELECTION) {
       await loadDetails(access.accessToken, incomplete.map(({ data }) => data), details)
       candidates = candidates.map((candidate) => {
@@ -244,7 +282,8 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
         const enriched = classifyInvoice(detail)
         // A known duplicate candidate never becomes importable just because a
         // second response holds a different subset of possible matching fields.
-        return candidate.row.reason === IMPORT_REVIEW.possibleDuplicate && enriched.row.status === 'new'
+        return candidate.row.reason === IMPORT_REVIEW.possibleDuplicate &&
+          enriched.row.status !== 'existing' && enriched.row.reason !== IMPORT_REVIEW.possibleDuplicate
           ? candidate
           : enriched
       })
@@ -268,39 +307,58 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
   if (selected.some((candidate) => !candidate)) throw new Error('FORTNOX_IMPORT_PREVIEW_STALE')
 
   // Re-read each selected authoritative document before making any local writes.
-  const toVerify = (selected as Candidate[]).filter(({ row, data }) => row.status === 'new' && !details.has(data.givenNumber))
+  const toVerify = (selected as Candidate[]).filter(({ row, data }) => row.canSave && !details.has(data.givenNumber))
   // Keep the combined burst for preview verification and selected details
   // under Fortnox's per-tenant sliding-window request limit.
   if (toVerify.length && details.size) await new Promise((resolve) => setTimeout(resolve, 5_000))
   await loadDetails(access.accessToken, toVerify.map(({ data }) => data), details)
 
-  const result: FortnoxInvoiceImportResult = { imported: 0, existing: 0, review: 0, rows: [] }
+  const result: FortnoxInvoiceImportResult = {
+    organizationId: ctx.orgId, imported: 0, existing: 0, review: 0, placedInProject: 0, savedForReview: 0, rows: [],
+  }
   for (const candidate of selected as Candidate[]) {
     let { row } = candidate
     const { data, link } = candidate
-    if (row.status === 'new' && link) {
+    if (row.canSave) {
       const detail = details.get(data.givenNumber)
-      if (!detail || JSON.stringify(data) !== JSON.stringify(detail) || assessFortnoxInvoice(detail)) {
+      const current = detail ? classifyInvoice(detail).row : null
+      const unclearDuplicate = row.reason === IMPORT_REVIEW.possibleDuplicate
+      if (!detail || !sameListedIdentity(data, detail) || (!unclearDuplicate &&
+          (current?.reason !== row.reason || current?.disposition !== row.disposition ||
+            (row.disposition === 'project' && (data.dueDate !== detail.dueDate || data.vatAmountOre !== detail.vatAmountOre))))) {
         row = markReview(row, IMPORT_REVIEW.changedDuringImport)
       } else {
-        const response = await db.rpc('import_fortnox_supplier_invoice', {
+        const target = row.disposition !== 'review' ? link : null
+        const response = await db.rpc('route_fortnox_supplier_invoice', {
           p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: access.tenantId,
           p_connection_version: access.connectionVersion, p_given_number: data.givenNumber,
-          p_fortnox_project_number: link.projectNumber, p_body: buildDraft(detail, link),
+          p_fortnox_project_number: target?.projectNumber ?? null,
+          p_expected_project_case_id: target?.caseId ?? null,
+          p_snapshot: fortnoxInboxSnapshot(detail),
+          p_reason: fortnoxInboxStoredReason(row.reason),
+          p_body: target && row.disposition === 'project' ? buildFortnoxInvoiceDraft(detail, target.caseId) : null,
         })
         if (response.error) {
-          const code = checkedDbError(response.error)
+          const code = fortnoxInboxDbError(response.error)
           if (!result.rows.length && code !== 'FORTNOX_IMPORT_WRITE_FAILED') throw new Error(code)
           row = markReview(row, IMPORT_REVIEW.unknownOutcome)
-        } else if (response.data?.status === 'imported' && typeof response.data?.id === 'string') {
-          result.imported++
-          result.rows.push({ ...row, status: 'existing', reason: null, invoiceId: response.data.id })
-          continue
-        } else if (response.data?.status === 'existing' && typeof response.data?.id === 'string') {
-          row = { ...row, status: 'existing', reason: null, invoiceId: response.data.id }
+        } else if (response.data?.id) {
+          const entry = fortnoxInboxEntry(response.data as FortnoxInboxRow)
+          row = { ...row, invoiceId: entry.invoiceId, canSave: false, reason: entry.reason }
+          if (entry.status === 'project') {
+            row.status = 'existing'
+            row.disposition = entry.invoiceId ? 'project' : 'project_pending'
+            if (response.data.outcome !== 'already_imported') result.placedInProject++
+            if (response.data.outcome === 'created') result.imported++
+            else if (response.data.outcome === 'already_imported') result.existing++
+            result.rows.push(row)
+            continue
+          }
+          row.status = 'review'
+          row.disposition = 'review'
+          result.savedForReview++
         } else {
-          const reason = typeof response.data?.reason === 'string' ? writeReviewReasons[response.data.reason] : null
-          row = markReview(row, reason ?? IMPORT_REVIEW.unknownOutcome)
+          row = markReview(row, IMPORT_REVIEW.unknownOutcome)
         }
       }
     }

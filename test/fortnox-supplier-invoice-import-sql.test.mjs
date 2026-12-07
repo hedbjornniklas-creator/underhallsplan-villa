@@ -7,8 +7,10 @@ import { PGlite } from '@electric-sql/pglite'
 const db = new PGlite()
 const org = randomUUID(), otherOrg = randomUUID(), admin = randomUUID(), member = randomUUID(), otherAdmin = randomUUID()
 const project = randomUUID(), closedProject = randomUUID(), foreignProject = randomUUID()
+const alternateProject = randomUUID()
 const sql = name => readFileSync(new URL(`../docs/db/${name}.sql`, import.meta.url), 'utf8')
 const migration = sql('2026-12-07_02_fortnox_supplier_invoice_import')
+const routingMigration = sql('2026-12-07_04_fortnox_supplier_invoice_routing')
 
 before(async () => {
   await db.exec(`
@@ -44,6 +46,7 @@ before(async () => {
     '2026-11-05_01_supplier_invoices',
     '2026-11-07_01_project_completion_and_invoice_basis',
     '2026-11-07_02_project_supplier_invoices',
+    '2026-11-09_02_project_billing_flow',
     '2026-11-30_01_supplier_customer_billing',
     '2026-11-30_02_supplier_invoice_choices',
     '2026-11-30_03_supplier_project_exclusions',
@@ -198,4 +201,165 @@ test('a rejected source update rolls back the validating writer and its creation
   finally { await db.exec('alter table supplier_invoices drop constraint test_abort_fortnox_source') }
   assert.deepEqual(await ledger(), before)
   assert.deepEqual((await db.query('select count(*)::int from supplier_invoice_events')).rows, beforeEvents)
+})
+
+function snapshot(body, projectNumber = '3111') {
+  const { supplierName, invoiceNumber, invoiceDate, currency, netAmountOre, vatAmountOre } = body
+  return { supplierName, invoiceNumber, invoiceDate, currency, projectNumber, totalAmountOre: netAmountOre + vatAmountOre }
+}
+
+function route(given, body, options = {}) {
+  const args = [options.org ?? org, options.user ?? admin, options.tenant ?? '45001', options.version ?? 3, given,
+    options.projectNumber === undefined ? '3111' : options.projectNumber,
+    options.snapshot ?? snapshot(body), options.reason ?? null,
+    options.caseId === undefined ? project : options.caseId,
+    options.metadata ? null : body]
+  return db.query('select route_fortnox_supplier_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result', args)
+    .then(({ rows }) => rows[0].result)
+}
+
+function move(entry, caseId, options = {}) {
+  const args = [options.org ?? org, options.user ?? admin, options.tenant ?? '45001', options.version ?? 3, entry.id,
+    options.revision ?? entry.revision, caseId, options.body ?? null, options.reason ?? null]
+  return db.query('select move_fortnox_supplier_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9) result', args)
+    .then(({ rows }) => rows[0].result)
+}
+
+test('routing migration is repeatable and backfills existing canonical imports without changing the ledger', async () => {
+  await db.query("insert into action_cases(id,org_id,status) values($1,$2,'in_progress')", [alternateProject, org])
+  const before = await ledger()
+  await db.exec(routingMigration)
+  await db.exec(routingMigration)
+  const { rows } = await db.query('select * from fortnox_supplier_invoice_inbox where org_id=$1', [org])
+  const existing = before.filter(row => row.org_id === org && row.source === 'fortnox' && row.external_id.startsWith('45001:'))
+  assert.ok(existing.length > 0)
+  assert.equal(rows.length, existing.length)
+  assert.ok(rows.every(row => row.status === 'project' && row.project_case_id === project &&
+    existing.some(invoice => invoice.id === row.supplier_invoice_id && invoice.revision === row.supplier_invoice_revision)))
+  assert.deepEqual(await ledger(), before)
+})
+
+test('authorized exact matches route directly; unmatched and unsupported rows persist without duplicate ledger entries', async () => {
+  const body = draft()
+  const entry = await route('2101', body, { snapshot: { ...snapshot(body), rawPayload: { secret: 'unused' } } })
+  assert.equal(entry.outcome, 'created')
+  assert.equal(entry.status, 'project')
+  assert.equal(entry.project_case_id, project)
+  assert.equal(entry.supplier_invoice_revision, 1)
+  assert.deepEqual(entry.snapshot, snapshot(body))
+  assert.deepEqual(await route('2101', body), { ...entry, outcome: 'already_imported' })
+
+  const unsupported = draft({ currency: 'EUR' })
+  const staged = await route('2102', unsupported, { metadata: true, reason: 'unsupported_currency' })
+  assert.equal(staged.outcome, 'project_metadata')
+  assert.equal(staged.status, 'project')
+  assert.equal(staged.supplier_invoice_id, null)
+  assert.equal(staged.reason, 'unsupported_currency')
+  const unmatched = draft()
+  const waiting = await route('2103', unmatched, {
+    metadata: true, caseId: null, projectNumber: '9999', snapshot: snapshot(unmatched, '9999'),
+  })
+  assert.equal(waiting.outcome, 'needs_review')
+  assert.equal(waiting.status, 'review')
+  assert.equal(waiting.reason, 'unmapped_project')
+  assert.equal(waiting.supplier_invoice_id, null)
+  const staleGuess = await route('2104', unsupported, { metadata: true, caseId: alternateProject })
+  assert.equal(staleGuess.status, 'review')
+  assert.equal(staleGuess.reason, 'project_mapping_changed')
+
+  const created = await route('2105', unmatched, { metadata: true, caseId: null, reason: 'missing_project', projectNumber: null })
+  const resolved = await route('2105', unmatched)
+  assert.equal(resolved.id, created.id)
+  assert.equal(resolved.revision, created.revision + 1)
+  assert.equal(resolved.outcome, 'created')
+  assert.equal(resolved.project_case_id, project)
+
+  const probableDuplicate = await route('2106', body, { metadata: true, reason: 'balance' })
+  assert.equal(probableDuplicate.status, 'review')
+  assert.equal(probableDuplicate.reason, 'possible_duplicate')
+  assert.equal(probableDuplicate.supplier_invoice_id, null)
+})
+
+test('detach preserves cost facts, attachments and identity, survives refetch, and records the explicit reattachment', async () => {
+  const body = draft()
+  const entry = await route('2110', body)
+  const attachmentId = randomUUID()
+  await db.query('select add_supplier_invoice_attachment($1,$2,$3,$4,$5,$6,$7,$8)', [
+    org, admin, entry.supplier_invoice_id, attachmentId, 'faktura.pdf', 'application/pdf', 1234,
+    `${org}/${entry.supplier_invoice_id}/${attachmentId}`,
+  ])
+  const detached = await move(entry, null)
+  assert.equal(detached.status, 'review')
+  assert.equal(detached.reason, 'detached')
+  assert.equal(detached.project_case_id, null)
+  assert.equal(detached.supplier_invoice_id, entry.supplier_invoice_id)
+  assert.equal(detached.supplier_invoice_revision, 2)
+  assert.equal(detached.manually_routed, true)
+  assert.deepEqual(await route('2110', body), { ...detached, outcome: 'needs_review' })
+  const detachedInvoice = (await ledger()).find(invoice => invoice.id === entry.supplier_invoice_id)
+  assert.deepEqual(detachedInvoice.body, { ...body, allocations: [] })
+  assert.equal(detachedInvoice.external_id, '45001:2110')
+  const attachments = await db.query('select id from supplier_invoice_attachments where invoice_id=$1', [entry.supplier_invoice_id])
+  assert.deepEqual(attachments.rows, [{ id: attachmentId }])
+  await assert.rejects(move(entry, project), /FORTNOX_INBOX_STALE/)
+
+  const reassigned = await move(detached, alternateProject)
+  assert.equal(reassigned.status, 'project')
+  assert.equal(reassigned.project_case_id, alternateProject)
+  assert.equal(reassigned.supplier_invoice_id, entry.supplier_invoice_id)
+  assert.deepEqual(await route('2110', body), { ...reassigned, outcome: 'already_imported' })
+  const invoice = (await ledger()).find(row => row.id === entry.supplier_invoice_id)
+  assert.equal(invoice.body.allocations[0].caseId, alternateProject)
+  assert.equal(invoice.body.allocations[0].amountOre, body.netAmountOre)
+  assert.equal(invoice.events, 4)
+  const events = await db.query('select revision,previous_project_case_id,project_case_id,previous_allocations from fortnox_supplier_invoice_routing_events where inbox_id=$1 order by revision', [entry.id])
+  assert.deepEqual(events.rows, [
+    { revision: 2, previous_project_case_id: project, project_case_id: null, previous_allocations: body.allocations },
+    { revision: 3, previous_project_case_id: null, project_case_id: alternateProject, previous_allocations: [] },
+  ])
+})
+
+test('manual project assignment can create the invoice, while stale, duplicate or unsafe records stay under review', async () => {
+  const body = draft()
+  const options = { metadata: true, caseId: null, projectNumber: null, snapshot: snapshot(body, null) }
+  const pending = await route('2120', body, options)
+  await assert.rejects(move(pending, closedProject, { body }), /FORTNOX_PROJECT_UNAVAILABLE/)
+  await assert.rejects(move(pending, foreignProject, { body }), /FORTNOX_PROJECT_UNAVAILABLE/)
+  await assert.rejects(move(pending, project, { body: { ...body, netAmountOre: 100 } }), /FORTNOX_INBOX_SOURCE_MISMATCH/)
+  const assigned = await move(pending, alternateProject, { body })
+  assert.equal(assigned.project_case_id, alternateProject)
+  assert.ok(assigned.supplier_invoice_id)
+  const ledgerInvoice = (await ledger()).find(invoice => invoice.id === assigned.supplier_invoice_id)
+  assert.equal(ledgerInvoice.body.allocations[0].caseId, alternateProject)
+  assert.equal(ledgerInvoice.body.allocations[0].amountOre, body.netAmountOre)
+  assert.equal(ledgerInvoice.external_id, '45001:2120')
+  const duplicate = await route('2121', body, options)
+  await assert.rejects(move(duplicate, alternateProject, { body }), /FORTNOX_INBOX_POSSIBLE_DUPLICATE/)
+  const suspected = await route('2122', body, { ...options, reason: 'possible_duplicate' })
+  await assert.rejects(move(suspected, alternateProject, { reason: 'details_unavailable' }), /FORTNOX_INBOX_POSSIBLE_DUPLICATE/)
+})
+
+test('routing changes require the active tenant, exact organization admin and unused billing source', async () => {
+  const body = draft()
+  const entry = await route('2130', body)
+  await assert.rejects(route('2131', body, { user: member }), /ORG_ADMIN_REQUIRED/)
+  await assert.rejects(move(entry, null, { user: member }), /ORG_ADMIN_REQUIRED/)
+  await assert.rejects(move(entry, null, { tenant: '45002' }), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  await assert.rejects(move(entry, null, { version: 2 }), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  await assert.rejects(move(entry, null, { org: otherOrg, user: otherAdmin, tenant: '45002', version: 4 }), /FORTNOX_INBOX_NOT_FOUND/)
+  const basis = randomUUID()
+  await db.query("insert into action_case_invoice_basis(id,org_id,action_case_id,revision,body) values($1,$2,$3,1,'{}')", [basis, org, project])
+  await db.query(`insert into supplier_invoice_basis_sources(org_id,invoice_id,allocation_id,action_case_id,basis_id,line_id,customer_net_ore,agreement,snapshot,created_by)
+    values($1,$2,$3,$4,$5,$6,100000,'running','{}',$7)`, [org, entry.supplier_invoice_id, body.allocations[0].id, project, basis, randomUUID(), admin])
+  await assert.rejects(move(entry, null), /INVOICE_SOURCE_IN_USE/)
+  await db.query('delete from supplier_invoice_basis_sources where invoice_id=$1', [entry.supplier_invoice_id])
+  await db.query(`insert into action_case_billing_supplier_claims(org_id,invoice_id,allocation_id,action_case_id,cost_id,snapshot)
+    values($1,$2,$3,$4,$5,'{}')`, [org, entry.supplier_invoice_id, body.allocations[0].id, project, randomUUID()])
+  await assert.rejects(move(entry, null), /INVOICE_SOURCE_IN_USE/)
+  assert.deepEqual(await route('2130', body), { ...entry, outcome: 'already_imported' })
+  const privileges = await db.query(`select
+    has_table_privilege('authenticated','public.fortnox_supplier_invoice_inbox','SELECT') as client_read,
+    has_table_privilege('service_role','public.fortnox_supplier_invoice_inbox','UPDATE') as direct_write,
+    has_function_privilege('authenticated','public.move_fortnox_supplier_invoice(uuid,uuid,text,bigint,uuid,integer,uuid,jsonb,text)','EXECUTE') as client_move`)
+  assert.deepEqual(privileges.rows, [{ client_read: false, direct_write: false, client_move: false }])
 })

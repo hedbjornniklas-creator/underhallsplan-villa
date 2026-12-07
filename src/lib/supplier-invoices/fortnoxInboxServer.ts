@@ -1,0 +1,113 @@
+import 'server-only'
+import { getFortnoxSupplierInvoiceAccess } from '@/lib/fortnox/server'
+import { fetchFortnoxSupplierInvoice } from '@/lib/fortnox/provider'
+import { createSupabaseAdminClient } from '@/lib/supabase/admin'
+import { administrationUuid } from '@/lib/action-cases/projectCompletion'
+import { assessFortnoxInvoice, readFortnoxInvoice } from './fortnoxImportDomain'
+import { buildFortnoxInvoiceDraft } from './fortnoxImportServer'
+import { fortnoxInboxColumns, fortnoxInboxDbError, fortnoxInboxEntry, fortnoxInboxSnapshot, fortnoxInboxStoredReason } from './fortnoxInboxStorage'
+import type { FortnoxInboxRow } from './fortnoxInboxStorage'
+import type { FortnoxSupplierInvoiceInboxWorkspace } from './fortnoxImportContracts'
+import { getProjectSupplierInvoiceContext } from './projectServer'
+import type { SupplierInvoiceDraft } from './contracts'
+
+type Context = { orgId: string; userId: string; isAdmin: boolean }
+type Db = ReturnType<typeof createSupabaseAdminClient>
+
+export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: string | null): Promise<FortnoxSupplierInvoiceInboxWorkspace> {
+  if (caseId !== null) await getProjectSupplierInvoiceContext(ctx, caseId)
+  else if (!ctx.isAdmin) throw new Error('ORG_ADMIN_REQUIRED')
+
+  const db = createSupabaseAdminClient()
+  const connection = ctx.isAdmin ? await currentConnection(db, ctx.orgId) : null
+  const entries: FortnoxSupplierInvoiceInboxWorkspace['entries'] = []
+  const pageSize = 250
+  for (let offset = 0; ; offset += pageSize) {
+    const query = db.from('fortnox_supplier_invoice_inbox').select(fortnoxInboxColumns)
+      .eq('org_id', ctx.orgId).eq('status', caseId === null ? 'review' : 'project')
+    if (caseId !== null) query.eq('project_case_id', caseId)
+    const result = await query.order('updated_at', { ascending: false }).order('id').range(offset, offset + pageSize - 1)
+    if (result.error) {
+      if (fortnoxInboxDbError(result.error) === 'INVOICE_SCHEMA_REQUIRED') {
+        return { organizationId: ctx.orgId, canManage: false, entries: [] }
+      }
+      throw new Error(fortnoxInboxDbError(result.error))
+    }
+    const rows = result.data as FortnoxInboxRow[]
+    entries.push(...rows.map((row) => ({ ...fortnoxInboxEntry(row), canMove: connection?.tenantId === row.tenant_id })))
+    if (rows.length < pageSize) return { organizationId: ctx.orgId, canManage: connection !== null, entries }
+  }
+}
+
+async function currentConnection(db: Db, orgId: string) {
+  const result = await db.from('fortnox_connections').select('tenant_id,connection_version')
+    .eq('org_id', orgId).eq('status', 'connected').not('last_verified_at', 'is', null)
+    .contains('granted_scopes', ['supplierinvoice']).maybeSingle()
+  if (result.error) {
+    if (fortnoxInboxDbError(result.error) === 'INVOICE_SCHEMA_REQUIRED') return null
+    throw new Error(fortnoxInboxDbError(result.error))
+  }
+  const tenantId = result.data?.tenant_id
+  const connectionVersion = Number(result.data?.connection_version)
+  if (typeof tenantId !== 'string' || !Number.isSafeInteger(connectionVersion) || connectionVersion < 1) {
+    return null
+  }
+  return { tenantId, connectionVersion }
+}
+
+export async function moveFortnoxSupplierInvoice(ctx: Context, input: Record<string, unknown>) {
+  if (!ctx.isAdmin) throw new Error('ORG_ADMIN_REQUIRED')
+  const { organizationId, id, expectedRevision, caseId } = input
+  if (organizationId !== ctx.orgId) throw new Error('ORG_SELECTION_INVALID')
+  if (Object.keys(input).some((key) => !['organizationId', 'id', 'expectedRevision', 'caseId'].includes(key)) ||
+      typeof id !== 'string' || !administrationUuid(id) ||
+      typeof expectedRevision !== 'number' || !Number.isInteger(expectedRevision) || expectedRevision < 1 || expectedRevision > 2147483647 ||
+      (caseId !== null && (typeof caseId !== 'string' || !administrationUuid(caseId)))) {
+    throw new Error('INVOICE_INVALID')
+  }
+
+  const db = createSupabaseAdminClient()
+  const connection = await currentConnection(db, ctx.orgId)
+  if (!connection) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+  const { tenantId, connectionVersion } = connection
+  const lookup = await db.from('fortnox_supplier_invoice_inbox').select(fortnoxInboxColumns)
+    .eq('org_id', ctx.orgId).eq('tenant_id', tenantId).eq('id', id).maybeSingle()
+  if (lookup.error) throw new Error(fortnoxInboxDbError(lookup.error))
+  if (!lookup.data) throw new Error('FORTNOX_INBOX_NOT_FOUND')
+  const saved = lookup.data as FortnoxInboxRow
+  if (saved.revision !== expectedRevision) throw new Error('FORTNOX_INBOX_STALE')
+  let body: SupplierInvoiceDraft | null = null
+  let reason: string | null = null
+  if (caseId !== null && caseId !== saved.project_case_id && !saved.supplier_invoice_id) {
+    if (saved.reason === 'possible_duplicate') throw new Error('FORTNOX_INBOX_POSSIBLE_DUPLICATE')
+    const project = await getProjectSupplierInvoiceContext(ctx, caseId)
+    if (project.status === 'completed' || project.status === 'cancelled') throw new Error('FORTNOX_PROJECT_UNAVAILABLE')
+    const access = await getFortnoxSupplierInvoiceAccess(ctx.orgId)
+    if (access.profileId !== ctx.userId) throw new Error('INVOICE_FORBIDDEN')
+    if (access.tenantId !== tenantId || access.connectionVersion !== connectionVersion) {
+      throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+    }
+    const detail = readFortnoxInvoice(await fetchFortnoxSupplierInvoice(access.accessToken, saved.given_number))
+    const snapshot = fortnoxInboxSnapshot(detail)
+    const prior = saved.snapshot
+    if (detail.givenNumber !== saved.given_number ||
+        (prior.supplierName && snapshot.supplierName !== prior.supplierName) ||
+        (prior.invoiceNumber && snapshot.invoiceNumber !== prior.invoiceNumber) ||
+        (prior.invoiceDate && snapshot.invoiceDate !== prior.invoiceDate) ||
+        (prior.currency && snapshot.currency !== prior.currency) ||
+        (prior.totalAmountOre !== null && snapshot.totalAmountOre !== prior.totalAmountOre)) {
+      throw new Error('FORTNOX_INBOX_SOURCE_MISMATCH')
+    }
+    reason = assessFortnoxInvoice(detail)
+    if (!reason) body = buildFortnoxInvoiceDraft(detail, caseId)
+  }
+  const result = await db.rpc('move_fortnox_supplier_invoice', {
+    p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: tenantId, p_connection_version: connectionVersion,
+    p_inbox_id: id, p_expected_revision: expectedRevision, p_project_case_id: caseId,
+    p_body: body, p_reason: fortnoxInboxStoredReason(reason),
+  })
+  if (result.error) throw new Error(fortnoxInboxDbError(result.error))
+  if (!result.data?.id) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')
+  const entry = fortnoxInboxEntry(result.data as FortnoxInboxRow)
+  return { entry }
+}

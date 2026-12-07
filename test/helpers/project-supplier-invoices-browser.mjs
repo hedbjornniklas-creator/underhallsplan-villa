@@ -94,3 +94,61 @@ export async function testProjectSupplierInvoices(base, output, original) {
     throw e
   } finally { await browser.close() }
 }
+
+export async function testFortnoxProjectSupplierInvoices(base, output) {
+  const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+  const page = await browser.newPage(), errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('dialog', d => d.accept())
+  const click = async text => {
+    await page.waitForFunction(label => [...document.querySelectorAll('button')].some(b => b.getClientRects().length && !b.disabled && b.textContent.trim() === label), {}, text)
+    for (const button of await page.$$('button')) {
+      if (await button.evaluate((b, label) => b.getClientRects().length && !b.disabled && b.textContent.trim() === label, text)) {
+        await button.click()
+        return
+      }
+    }
+    throw new Error(`Missing visible button ${text}`)
+  }
+  try {
+    await page.setViewport({ width: 1440, height: 1000 })
+    await page.goto(`${base}?scenario=fortnox`, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.psi-fortnox-pending')
+    assert.match(await page.$eval('.psi-fortnox-pending', e => e.textContent), /Väntar på belopp.*F-342.*Belopp saknas i Fortnox/)
+    assert.match(await page.$eval('.psi-summary dd', e => e.textContent), /20\s?000,00/)
+    assert.equal(await page.$$eval('.psi-invoice-list tbody tr', rows => rows.length), 2)
+
+    await click('Skyddad Fortnox-faktura')
+    await page.waitForSelector('.psi-panel')
+    assert.equal(await page.$$eval('.psi-panel button', buttons => buttons.find(b => b.textContent.trim() === 'Koppla loss från projektet').disabled), true)
+    assert.match(await page.$eval('.psi-panel', e => e.textContent), /fakturan används i kundfaktureringen/)
+    await click('Stäng'); await page.waitForSelector('.psi-panel', { hidden: true })
+
+    await click('Kopplad från Fortnox')
+    await page.waitForSelector('.psi-panel')
+    assert.equal(await page.$eval('.psi-edit fieldset', e => e.disabled), true, 'Fortnox accounting fields remain read-only')
+    await page.evaluate(() => window.fixture.failNext('fortnox_detach'))
+    await click('Koppla loss från projektet')
+    await page.waitForFunction(() => document.querySelector('.psi-panel')?.textContent.includes('Fakturan har ändrats i en annan flik.'))
+    await click('Koppla loss från projektet')
+    await page.waitForSelector('.psi-panel', { hidden: true })
+    await page.waitForFunction(() => document.querySelectorAll('.psi-invoice-list tbody tr').length === 1)
+    assert.match(await page.$eval('.psi-summary dd', e => e.textContent), /10\s?000,00/)
+    assert.equal(await page.$$eval('.psi-invoice-list tbody tr', rows => rows.length), 1)
+    assert.equal(await page.evaluate(() => window.fixture.calls.at(-1)?.body.caseId), null)
+    await click('Koppla loss')
+    await page.waitForSelector('.psi-fortnox-pending', { hidden: true })
+    assert.match(await page.$eval('.psi [role=status]', e => e.textContent), /F-342 flyttades till Att granska/)
+
+    await page.evaluate(() => window.fixture.failNext('fortnox_read'))
+    await page.click('[aria-label="Uppdatera leverantörsfakturor"]')
+    await page.waitForFunction(() => document.querySelector('.psi [role=alert]')?.textContent.includes('Fortnox-kopplingar kunde inte hämtas'))
+    assert.equal(await page.$$eval('.psi-invoice-list tbody tr', rows => rows.length), 1, 'The financial list remains visible when the inbox is unavailable')
+    assert.deepEqual(errors, [])
+    console.log('UI passed: pending and ledger-backed Fortnox detachment, protected billing, and independent Fortnox fetch.')
+  } catch (e) {
+    await page.screenshot({ path: resolve(output, 'fortnox-workflow-failure.png'), fullPage: true })
+    await writeFile(resolve(output, 'fortnox-workflow-failure.txt'), await page.evaluate(() => JSON.stringify({ body: document.body.innerText, calls: window.fixture.calls }, null, 2)))
+    throw e
+  } finally { await browser.close() }
+}

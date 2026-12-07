@@ -4,6 +4,7 @@ import SupplierInvoiceWorkspace from '@/components/tasks/SupplierInvoiceWorkspac
 import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { normalizeSupplierInvoiceDraft } from '@/lib/supplier-invoices/domain'
+import type { FortnoxSupplierInvoiceInboxEntry } from '@/lib/supplier-invoices/fortnoxImportContracts'
 
 // Synthetic local UI fixture. Every request is intercepted in memory; no service or account is used.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -29,8 +30,9 @@ if (state === 'many') invoices = Array.from({ length: 250 }, (_, index) => ({
   paymentStatus: index % 4 === 0 ? 'paid' : 'unpaid', paidOn: index % 4 === 0 ? '2026-11-03' : null,
 })) as SupplierInvoice[]
 
-const fixture = { requests: [] as string[], saves: [] as unknown[], attempts: [] as unknown[], fortnox: [] as unknown[], concurrentAfterSave: false, failSave: false, failUpload: false, failLoad: state === 'error', delay: 0, uploaded: 0 }
+const fixture = { requests: [] as string[], saves: [] as unknown[], attempts: [] as unknown[], fortnox: [] as unknown[], routes: [] as unknown[], concurrentAfterSave: false, failSave: false, failUpload: false, failLoad: state === 'error', delay: 0, uploaded: 0 }
 const fortnoxWorkspace = { organizationId: id(50), companyName: 'Testföretaget AB', connectionVersion: 1, links: [] as { caseId: string; projectNumber: string; title: string; isClosed: boolean }[] }
+let inbox: FortnoxSupplierInvoiceInboxEntry[] = []
 Object.assign(window, { __invoiceTest: fixture })
 window.fetch = async (input, init) => {
   const path = new URL(String(input), location.href).pathname, method = init?.method ?? 'GET'
@@ -43,19 +45,42 @@ window.fetch = async (input, init) => {
     }
     return Response.json(fortnoxWorkspace)
   }
+  if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/inbox') {
+    if (method === 'PATCH') {
+      const body = JSON.parse(String(init?.body))
+      fixture.routes.push(body)
+      const entry = inbox.find((row) => row.id === body.id && row.revision === body.expectedRevision)
+      if (!entry || body.organizationId !== fortnoxWorkspace.organizationId) return Response.json({ error: 'Fakturan har ändrats.' }, { status: 409 })
+      inbox = inbox.filter((row) => row.id !== entry.id)
+      return Response.json({ entry: { ...entry, status: 'project', revision: entry.revision + 1, projectCaseId: body.caseId } })
+    }
+    return Response.json({ organizationId: fortnoxWorkspace.organizationId, canManage: true, entries: inbox })
+  }
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox' && method === 'POST') {
     const body = JSON.parse(String(init?.body))
     fixture.fortnox.push(body)
     const row = { givenNumber: '1560', invoiceNumber: 'FORT-100', supplierName: 'Fortnox exempelmaterial AB', invoiceDate: body.fromDate,
       projectNumber: body.projectNumber, currency: 'SEK', totalAmountOre: 125000, projectName: cases[0].title,
-      invoiceId: null, status: 'new', reason: null }
+      invoiceId: null, status: 'new', reason: null, canSave: true, disposition: 'project' }
+    const pending = { ...row, givenNumber: '1561', status: 'review', disposition: 'project_pending', reason: 'Kreditfakturan behöver granskas separat.' }
+    const unlinked = { ...row, givenNumber: '1562', status: 'review', supplierName: 'Exempel okänd uppdragsgivare AB',
+      projectNumber: '9939', projectName: null, disposition: 'review', reason: 'Fortnox-projektnumret saknar koppling.' }
+    const duplicate = { ...row, givenNumber: '1563', status: 'review', disposition: 'review', reason: 'Möjlig dubblett.' }
+    const changed = { ...row, givenNumber: '1564', status: 'review', canSave: false, disposition: undefined, reason: 'Fakturan har ändrats.' }
     if (body.operation === 'preview') return Response.json({
-      projectNumber: body.projectNumber, rows: [row, { ...row, givenNumber: '1561', status: 'review', reason: 'Kreditfakturan behöver granskas separat.' }],
+      projectNumber: body.projectNumber, rows: body.projectNumber ? [row, pending] : [row, pending, unlinked, duplicate, changed],
       truncated: false, previewToken: 'test-preview-token',
     })
     const imported = { ...base, id: id(90), invoiceNumber: row.invoiceNumber, supplierName: row.supplierName, source: 'fortnox' as const, externalId: '51:1560' }
     invoices = [...invoices, imported] as SupplierInvoice[]
-    return Response.json({ imported: 1, existing: 0, review: 0, rows: [{ ...row, status: 'existing', invoiceId: imported.id }] })
+    if (body.givenNumbers.includes(unlinked.givenNumber)) inbox = [{
+      id: id(92), givenNumber: unlinked.givenNumber, projectCaseId: null, invoiceId: null,
+      status: 'review', revision: 1, reason: unlinked.reason, supplierName: unlinked.supplierName,
+      invoiceNumber: unlinked.invoiceNumber, invoiceDate: unlinked.invoiceDate, amountOre: unlinked.totalAmountOre,
+      currency: unlinked.currency, projectNumber: unlinked.projectNumber, updatedAt: new Date().toISOString(),
+    }]
+    return Response.json({ imported: 1, organizationId: fortnoxWorkspace.organizationId, placedInProject: 2, savedForReview: inbox.length, existing: 0, review: inbox.length,
+      rows: [{ ...row, status: 'existing', invoiceId: imported.id, canSave: false }, { ...pending, canSave: false }, { ...unlinked, canSave: false }] })
   }
   if (path === '/api/action-cases' && method === 'GET') return Response.json({ workspace: { cases } })
   if (path === '/api/supplier-invoices' && method === 'GET') return fixture.failLoad ? Response.json({ error: 'Fakturor kunde inte hämtas · syntetiskt testfel' }, { status: 503 }) : Response.json({ invoices })

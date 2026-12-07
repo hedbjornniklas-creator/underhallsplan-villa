@@ -66,6 +66,10 @@ if (process.argv.includes('--test')) {
   try { const { testProjectSupplierInvoices } = await import('../test/helpers/project-supplier-invoices-browser.mjs'); await testProjectSupplierInvoices(base, output, original) }
   finally { await new Promise(ok => server.close(ok)) }
 }
+if (process.argv.includes('--test-fortnox')) {
+  try { const { testFortnoxProjectSupplierInvoices } = await import('../test/helpers/project-supplier-invoices-browser.mjs'); await testFortnoxProjectSupplierInvoices(base, output) }
+  finally { server.closeAllConnections(); await new Promise(ok => server.close(ok)) }
+}
 if (process.argv.includes('--test-pdf')) {
   try { const { testSupplierPdfPreview } = await import('../test/helpers/supplier-pdf-preview-browser.mjs'); await testSupplierPdfPreview(base, output, originalPdf) }
   finally { await new Promise(ok => server.close(ok)) }

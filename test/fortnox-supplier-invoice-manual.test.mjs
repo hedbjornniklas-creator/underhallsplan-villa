@@ -27,6 +27,7 @@ function load(file, dependencies) {
 
 const contracts = load(`${path}/fortnoxImportContracts.ts`, {})
 const importDomain = load(`${path}/fortnoxImportDomain.ts`, { './domain': domain, './fortnoxImportContracts': contracts })
+const inboxStorage = load(`${path}/fortnoxInboxStorage.ts`, { './domain': domain, './fortnoxImportDomain': importDomain })
 const local = (changes = {}, row = {}) => ({ id: id(8), source: 'manual', external_id: null, body: {
   invoiceNumber: 'F10', invoiceDate: '2026-02-03', dueDate: '2026-03-03', supplierName: 'Leverantör AB', currency: 'SEK',
   documentKind: 'invoice', netAmountOre: 100000, vatAmountOre: 25000, allocations: [{ caseId: id(3) }], notes: '', ...changes,
@@ -37,6 +38,17 @@ function harness(initial = {}) {
   const calls = [], queries = [], details = []
   const db = {
     from(table) {
+      if (table === 'fortnox_supplier_invoice_inbox') return {
+        select() { return this },
+        eq(field, value) {
+          assert.ok(field === 'org_id' ? value === context.orgId : field === 'tenant_id' && value === '89')
+          return this
+        },
+        in(field, values) {
+          assert.equal(field, 'given_number')
+          return { data: (options.inbox ?? []).filter((entry) => values.includes(entry.given_number)), error: null }
+        },
+      }
       assert.equal(table, 'supplier_invoices')
       return {
         select() { return this },
@@ -47,7 +59,12 @@ function harness(initial = {}) {
     },
     async rpc(name, payload) {
       calls.push({ name, payload })
-      return { data: options.result ?? { status: 'imported', id: id(4), revision: 1 }, error: null }
+      return { data: options.result ?? {
+        id: id(9), given_number: payload.p_given_number, status: payload.p_expected_project_case_id ? 'project' : 'review',
+        project_case_id: payload.p_expected_project_case_id, supplier_invoice_id: payload.p_body ? id(4) : null,
+        snapshot: payload.p_snapshot, reason: payload.p_reason, revision: 1,
+        outcome: payload.p_body ? 'created' : payload.p_expected_project_case_id ? 'project_metadata' : 'needs_review',
+      }, error: null }
     },
   }
   const backend = load(`${path}/fortnoxImportServer.ts`, {
@@ -72,7 +89,7 @@ function harness(initial = {}) {
       },
     },
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => db },
-    './domain': domain, './fortnoxImportDomain': importDomain, './fortnoxImportContracts': contracts,
+    './domain': domain, './fortnoxImportDomain': importDomain, './fortnoxImportContracts': contracts, './fortnoxInboxStorage': inboxStorage,
     './fortnoxProjectLinks': { readGizmoFortnoxProjectLinks: async (_db, org, tenant) => {
       assert.deepEqual([org, tenant], [context.orgId, '89'])
       return options.links ?? [{ caseId: id(3), projectNumber: '3111', title: 'Provprojekt', isClosed: false }]
@@ -103,11 +120,12 @@ test('preview never writes; submit uses date, provider ID, tenant and one confir
   assert.equal(h.calls.length, 0)
   const result = await h.apply(initial.previewToken)
   assert.equal(result.imported, 1)
+  assert.equal(result.placedInProject, 1)
   assert.equal(result.rows[0].invoiceId, id(4))
   assert.deepEqual(h.details, ['1001'])
   assert.equal(h.queries[0].projectNumber, '3111')
   const [call] = h.calls
-  assert.equal(call.name, 'import_fortnox_supplier_invoice')
+  assert.equal(call.name, 'route_fortnox_supplier_invoice')
   const { p_org_id, p_tenant_id, p_connection_version, p_given_number, p_fortnox_project_number, p_body } = call.payload
   assert.deepEqual([p_org_id, p_tenant_id, p_connection_version, p_given_number, p_fortnox_project_number], [context.orgId, '89', 4, '1001', '3111'])
   assert.equal(p_body.netAmountOre, 100000)
@@ -152,17 +170,153 @@ test('Fortnox lists without VAT use authoritative details to confirm strict lega
   assert.equal((await newInvoice.apply(newPreview.previewToken)).imported, 1)
 })
 
-test('credits, paid or cancelled invoices and uncertain projects remain in review', async () => {
+test('known project invoices with unresolved financial fields stay visible outside project totals', async () => {
   for (const fields of [{ Balance: '0' }, { Balance: 500 }, { Credit: true }, { Cancelled: true }, { Currency: 'EUR' },
-    { DueDate: '' }, { Project: '' }, { SupplierInvoiceRows: [{ Project: '3112' }] }]) {
+    { CreditReference: 29 }, { DueDate: '' }, { Credit: undefined }]) {
     const h = harness({ pages: [[source(fields)]] })
     const preview = await h.preview()
     assert.equal(preview.rows[0].status, 'review', JSON.stringify(fields))
-    assert.equal((await h.apply(preview.previewToken)).review, 1)
-    assert.deepEqual(h.calls, [])
+    assert.equal(preview.rows[0].disposition, 'project_pending')
+    const result = await h.apply(preview.previewToken)
+    assert.equal(result.placedInProject, 1)
+    assert.equal(result.imported, 0)
+    assert.equal(result.savedForReview, 0)
+    assert.equal(h.calls[0].payload.p_expected_project_case_id, id(3))
+    assert.equal(h.calls[0].payload.p_body, null)
   }
-  const unmapped = harness({ links: [] })
-  assert.equal((await unmapped.preview()).rows[0].status, 'review')
+})
+
+test('missing, mixed, and unmapped projects are saved for manual review', async () => {
+  for (const options of [{ links: [] }, { pages: [[source({ Project: '' })]] },
+    { pages: [[source({ SupplierInvoiceRows: [{ Project: '3112' }] })]] }]) {
+    const h = harness(options)
+    const preview = await h.preview()
+    assert.equal(preview.rows[0].disposition, 'review')
+    assert.equal(preview.rows[0].canSave, true)
+    const result = await h.apply(preview.previewToken)
+    assert.equal(result.savedForReview, 1)
+    assert.equal(result.review, 1)
+    assert.equal(h.calls[0].payload.p_expected_project_case_id, null)
+    assert.equal(h.calls[0].payload.p_body, null)
+  }
+})
+
+test('detached invoices remain in review and stale routing decisions cannot be confirmed', async () => {
+  const h = harness()
+  const pending = await h.preview()
+  h.options.inbox = [{
+    id: id(9), given_number: '1001', status: 'review', revision: 2, reason: 'detached',
+    manually_routed: true, snapshot: inboxStorage.fortnoxInboxSnapshot(importDomain.readFortnoxInvoice(source())),
+  }]
+  await assert.rejects(h.apply(pending.previewToken), /PREVIEW_STALE/)
+  const stayedDetached = await h.preview()
+  assert.equal(stayedDetached.rows[0].disposition, 'review')
+  assert.equal(stayedDetached.rows[0].canSave, false)
+  assert.deepEqual(h.calls, [])
+})
+
+test('a later preview can promote auto-routed project metadata from sparse list plus valid details', async () => {
+  const h = harness({
+    inbox: [{
+      id: id(9), given_number: '1001', status: 'project', revision: 1, reason: importDomain.IMPORT_REVIEW.missingFields,
+      project_case_id: id(3), supplier_invoice_id: null, manually_routed: false,
+      snapshot: inboxStorage.fortnoxInboxSnapshot(importDomain.readFortnoxInvoice(source())),
+    }],
+    pages: [[source({ VAT: undefined, Credit: undefined })]], detail: source(),
+  })
+  const preview = await h.preview()
+  assert.equal(preview.rows[0].disposition, 'project')
+  assert.equal(preview.rows[0].canSave, true)
+  assert.equal((await h.apply(preview.previewToken)).imported, 1)
+  assert.equal(h.calls[0].payload.p_expected_project_case_id, id(3))
+})
+
+test('a possible duplicate is kept in review even if a later document leaves the ambiguous match unresolved', async () => {
+  const h = harness({ ledger: [local({ supplierName: 'Annan leverantör' })] })
+  const preview = await h.preview()
+  assert.equal(preview.rows[0].reason, importDomain.IMPORT_REVIEW.possibleDuplicate)
+  assert.equal(preview.rows[0].disposition, 'review')
+  assert.equal((await h.apply(preview.previewToken)).savedForReview, 1)
+  assert.equal(h.calls[0].payload.p_body, null)
+  assert.equal(h.calls[0].payload.p_reason, 'possible_duplicate')
+})
+
+test('project invoice inbox enforces project access and keeps archived entries read only', async () => {
+  const active = inboxStorage.fortnoxInboxSnapshot(importDomain.readFortnoxInvoice(source()))
+  const queries = []
+  const backend = load(`${path}/fortnoxInboxServer.ts`, {
+    'server-only': {}, '@/lib/fortnox/server': {}, '@/lib/fortnox/provider': {},
+    '@/lib/action-cases/projectCompletion': {}, './fortnoxImportDomain': importDomain,
+    './fortnoxImportServer': {}, './fortnoxInboxStorage': inboxStorage,
+    './projectServer': { getProjectSupplierInvoiceContext: (_ctx, caseId) => {
+      if (caseId !== id(3)) throw new Error('INVOICE_FORBIDDEN')
+    } },
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({
+      from(table) {
+        return {
+          select() { return this }, order() { return this }, not() { return this }, contains() { return this },
+          eq(key, value) { queries.push([table, key, value]); return this },
+          maybeSingle() { return { data: { tenant_id: '89', connection_version: 4 } } },
+          range() {
+            return { data: [
+              { tenant_id: '89', snapshot: active },
+              { tenant_id: '88', snapshot: active },
+            ] }
+          },
+        }
+      },
+    }) },
+  })
+  await assert.rejects(backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, null), /ADMIN_REQUIRED/)
+  await assert.rejects(backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, id(20)), /FORBIDDEN/)
+  assert.deepEqual(queries, [])
+  const workspace = await backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: true }, id(3))
+  assert.equal(workspace.canManage, true)
+  assert.deepEqual(workspace.entries.map((entry) => entry.canMove), [true, false])
+  assert.ok(queries.some(([table, key, value]) => table === 'fortnox_supplier_invoice_inbox' && key === 'project_case_id' && value === id(3)))
+  const member = await backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, id(3))
+  assert.equal(member.canManage, false)
+  assert.equal(member.entries.length, 2)
+})
+
+test('detaching a routed invoice checks organization and revision without contacting Fortnox', async () => {
+  const admin = { ...context, isAdmin: true }
+  const calls = []
+  const saved = { id: id(9), tenant_id: '89', given_number: '1001', status: 'project', revision: 3,
+    project_case_id: id(3), supplier_invoice_id: id(4), reason: null,
+    snapshot: inboxStorage.fortnoxInboxSnapshot(importDomain.readFortnoxInvoice(source())),
+  }
+  const backend = load(`${path}/fortnoxInboxServer.ts`, {
+    'server-only': {},
+    '@/lib/fortnox/server': { getFortnoxSupplierInvoiceAccess: () => { throw new Error('Unexpected provider access') } },
+    '@/lib/fortnox/provider': {}, '@/lib/action-cases/projectCompletion': { administrationUuid: () => true },
+    './fortnoxImportDomain': importDomain, './fortnoxImportServer': {}, './fortnoxInboxStorage': inboxStorage, './projectServer': {},
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({
+      from(table) {
+        return {
+          select() { return this }, eq() { return this }, not() { return this }, contains() { return this },
+          maybeSingle() { return { data: table === 'fortnox_connections' ? { tenant_id: '89', connection_version: 4 } : saved } },
+        }
+      },
+      rpc(name, payload) {
+        calls.push({ name, payload })
+        return { data: { ...saved, status: 'review', project_case_id: null, reason: 'detached', revision: 4 } }
+      },
+    }) },
+  })
+  const request = { organizationId: context.orgId, id: saved.id, caseId: null, expectedRevision: 3 }
+  await assert.rejects(backend.moveFortnoxSupplierInvoice({ ...admin, isAdmin: false }, request), /ORG_ADMIN_REQUIRED/)
+  await assert.rejects(backend.moveFortnoxSupplierInvoice(admin, { ...request, organizationId: id(20) }), /ORG_SELECTION_INVALID/)
+  await assert.rejects(backend.moveFortnoxSupplierInvoice(admin, { ...request, expectedRevision: 2 }), /FORTNOX_INBOX_STALE/)
+  assert.deepEqual(calls, [])
+  const { entry } = await backend.moveFortnoxSupplierInvoice(admin, request)
+  assert.equal(entry.status, 'review')
+  assert.equal(entry.reason, importDomain.IMPORT_REVIEW.detached)
+  assert.equal(entry.projectCaseId, null)
+  assert.equal(calls[0].name, 'move_fortnox_supplier_invoice')
+  assert.equal(calls[0].payload.p_project_case_id, null)
+  assert.equal(calls[0].payload.p_tenant_id, '89')
+  assert.equal(calls[0].payload.p_body, null)
 })
 
 test('changed detail, stale query, changed mapping and changed consent cannot bypass preview', async () => {
