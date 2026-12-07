@@ -13,6 +13,7 @@ function errorResponse(error: unknown) {
   const code = error instanceof Error ? error.message : 'TASK_UNKNOWN_ERROR'
   const messages: Record<string, string> = {
     TASK_COMMENT_REQUIRED: 'Skriv ett meddelande.',
+    TASK_MESSAGE_FILES_INVALID: 'Bilagorna kunde inte kopplas till meddelandet. Kontrollera filerna och försök igen.',
     TASK_TITLE_REQUIRED: 'Ange vad som ska göras i underuppgiften.',
     TASK_DUE_REQUIRED: 'Ange ett giltigt slutdatum.',
     TASK_CREATE_INPUT_INVALID: 'Kontrollera mottagare, datum och kanaler.',

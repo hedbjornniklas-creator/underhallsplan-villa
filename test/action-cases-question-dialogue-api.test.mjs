@@ -26,7 +26,10 @@ test('question-to-task reply validates trusted scope and recipient and leaves re
   assert.equal(calls.at(-1).args.p_actor_id,ctx.userId)
   assert.equal(calls.at(-1).args.p_task_id,payload.taskId)
   assert.deepEqual(calls.at(-1).args.p_recipient,payload.recipient)
-  await assert.rejects(server.replyQuestionTask(ctx,caseId,questionId,{...payload,fileIds:[id(25)]}),/INVALID/)
+  await server.replyQuestionTask(ctx,caseId,questionId,{...payload,fileIds:[id(25)]})
+  assert.equal(calls.at(-1).name,'reply_project_question_task_with_files')
+  assert.deepEqual(calls.at(-1).args.p_file_ids,[id(25)])
+  await assert.rejects(server.replyQuestionTask(ctx,caseId,questionId,{...payload,fileIds:[id(25),id(25)]}),/INVALID/)
   await assert.rejects(server.replyQuestionTask(ctx,caseId,questionId,{...payload,text:''}),/INVALID/)
 })
 test('individual reply route uses module context and the task outbox, not group publication', async () => {
@@ -37,7 +40,7 @@ test('individual reply route uses module context and the task outbox, not group 
   const route=load('../src/app/api/action-cases/[caseId]/questions/[questionId]/dialogue/route.ts',{'next/server':next,'@/lib/action-cases/customerOffersHttp':http,'@/lib/action-cases/questionDialogueServer':{async replyQuestionTask(...args){if(conflict)throw Error('PROJECT_QUESTION_TASK_RECIPIENT_CHANGED');calls.push(args);return {messageId:id(21),questionId}},async writeQuestionDialogue(){throw Error('must not share')},async deliverQuestionMessages(){throw Error('must not notify group')}},'@/lib/tasks/automation':{async runTaskFollowupBatch(){calls.push('task outbox')}}})
   const request=origin=>new Request(`https://hushub.se/api/action-cases/${caseId}/questions/${questionId}/dialogue`,{method:'POST',headers:{origin},body:JSON.stringify({operation:'task_reply'})})
   const result=await route.POST(request('https://hushub.se'),{params:Promise.resolve({caseId,questionId})})
-  assert.deepEqual(calls[0].slice(0,3),[ctx,caseId,questionId])
+  assert.deepEqual(calls[0].slice(0,3),[{...ctx,isOrgAdmin:false},caseId,questionId])
   assert.equal(result.body.messageId,id(21));assert.equal(after.length,1)
   await after[0]();assert.equal(calls.at(-1),'task outbox')
   const before=calls.length

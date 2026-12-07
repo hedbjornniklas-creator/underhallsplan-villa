@@ -38,6 +38,7 @@ import {
   taskTodayDateInput,
 } from '@/lib/tasks/dateTime'
 import type { ExternalTaskWorkspace } from '@/lib/tasks/external'
+import { maxTaskMessageFiles } from '@/lib/tasks/messageFiles'
 import RecipientAccountAction from './RecipientAccountAction'
 import TaskAttachmentDropZone from './TaskAttachmentDropZone'
 import TaskRecipientAttachments from './TaskRecipientAttachments'
@@ -64,6 +65,7 @@ type ApiResponse = {
   warning?: string | null
   accessUrl?: string
   transcript?: string
+  attachmentId?: string
   error?: string
 }
 
@@ -73,6 +75,7 @@ const inputClassName =
   'min-h-12 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-amber-400 focus:ring-4 focus:ring-amber-100 disabled:bg-slate-100 disabled:text-slate-500'
 
 const maxAttachmentBytes = 25 * 1024 * 1024
+const maxMessageAttachmentBytes = 4 * 1024 * 1024
 const taskAttachmentAccept =
   'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif,application/pdf,.pdf,.doc,.docx,.xls,.xlsx,.txt,text/plain'
 
@@ -153,6 +156,16 @@ export default function TaskRecipientClient({
   const [workspace, setWorkspace] = useState(initialWorkspace)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const { comment, setComment, evidenceText, setEvidenceText, hasDraft, storageAvailable } = useTaskRecipientDraft(initialWorkspace.draftScope)
+  const [commentFiles, setCommentFiles] = useState<Array<{ file: File; key: string; attachmentId?: string }>>([])
+  const commentFileInput = useRef<HTMLInputElement>(null)
+  const sendingComment = useRef(false)
+  const commentAttempt = useRef<{ key: string; id: string } | null>(null)
+  useEffect(() => {
+    if (!commentFiles.length) return
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = '' }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [commentFiles.length])
   const [panel, setPanel] = useState<ActionPanel>(null)
   const [waitingReason, setWaitingReason] = useState('')
   const [waitingDate, setWaitingDate] = useState('')
@@ -569,10 +582,41 @@ export default function TaskRecipientClient({
 
   const submitComment = async (event: FormEvent) => {
     event.preventDefault()
-    const message = comment.trim()
-    if (!message) return
-    const ok = await runAction('comment', { taskId: task.id, message }, 'Kommentaren har skickats.')
-    if (ok) setComment('')
+    const message = comment.trim() || (commentFiles.length ? 'Bilagor bifogade.' : '')
+    if (!message || isBusy || sendingComment.current || workspace.accessState !== 'open') return
+    sendingComment.current = true
+    setBusyAction('comment')
+    try {
+      const attachmentIds: string[] = []
+      for (const entry of commentFiles) {
+        let id = entry.attachmentId
+        if (!id) {
+          const form = new FormData()
+          form.append('file', entry.file)
+          form.append('completionEvidence', 'false')
+          const response = await fetch(`${endpoint}/attachments`, { method: 'POST', body: form })
+          const body = await response.json().catch(() => null) as ApiResponse | null
+          if (!response.ok || !body?.attachmentId) throw new Error(body?.error || `Kunde inte bifoga ${entry.file.name}. Försök igen.`)
+          id = body.attachmentId
+          setCommentFiles(previous => previous.map(f => f.key === entry.key ? { ...f, attachmentId: id } : f))
+        }
+        attachmentIds.push(id)
+      }
+      const key = JSON.stringify([message, attachmentIds])
+      if (commentAttempt.current?.key !== key) commentAttempt.current = { key, id: crypto.randomUUID() }
+      const ok = await runAction('comment', { taskId: task.id, message,
+        ...(attachmentIds.length ? { attachmentIds, requestId: commentAttempt.current.id } : {}) }, 'Meddelandet har skickats.')
+      if (ok) { setComment(''); setCommentFiles([]); commentAttempt.current = null }
+    } catch (error) {
+      showErrorToast(error instanceof Error ? error.message : 'Filen kunde inte laddas upp.')
+    } finally { sendingComment.current = false; setBusyAction(null) }
+  }
+  function chooseCommentFiles(event: ChangeEvent<HTMLInputElement>) {
+    const chosen = Array.from(event.currentTarget.files ?? [])
+    event.currentTarget.value = ''
+    if (commentFiles.length + chosen.length > maxTaskMessageFiles) { showErrorToast('Högst 20 filer kan bifogas per meddelande.'); return }
+    if (chosen.some(file => !file.size || file.size > maxMessageAttachmentBytes)) { showErrorToast('Välj filer som inte är tomma och som är högst 4 MB per fil.'); return }
+    setCommentFiles(previous => [...previous, ...chosen.map(file => ({ file, key: crypto.randomUUID() }))])
   }
 
   const submitWaiting = async (event: FormEvent) => {
@@ -762,8 +806,9 @@ export default function TaskRecipientClient({
     evidenceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const receivedAttachments = task.attachments.filter(file => file.source === 'sender')
-  const ownAttachments = task.attachments.filter(file => file.source === 'recipient')
+  const messageAttachmentIds = new Set(task.events.flatMap(event => event.type === 'comment' ? event.attachmentIds ?? [] : []))
+  const receivedAttachments = task.attachments.filter(file => file.source === 'sender' && !messageAttachmentIds.has(file.id))
+  const ownAttachments = task.attachments.filter(file => file.source === 'recipient' && !messageAttachmentIds.has(file.id))
   const renderTranscript = (attachment: ExternalTaskWorkspace['task']['attachments'][number]) => attachment.transcriptText ? (
     <div className="mb-4 rounded-md bg-[#F1F6F5] px-3 py-2.5 text-sm leading-6">
       <div className="flex items-center justify-between gap-3">
@@ -1008,6 +1053,18 @@ export default function TaskRecipientClient({
             latestIncomingMessageEventId={task.latestIncomingMessageEventId}
             onMarkRead={markMessagesRead}
             composerRef={commentInputRef}
+            hasComposerFiles={commentFiles.length > 0}
+            renderFiles={ids => <ul className="mt-2 space-y-1" aria-label="Bilagor till meddelandet">{ids.flatMap(id => {
+              const file = task.attachments.find(f => f.id === id)
+              return file ? [<li key={id}><a className="inline-flex items-center gap-2 break-all underline" href={`${endpoint}/attachments/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer"><Paperclip size={15} aria-hidden="true" />{file.fileName || file.title || 'Bilaga'}</a></li>] : []
+            })}</ul>}
+            composerExtra={conversationCanSend && (activeForAssignee || commentFiles.length > 0) ? <div className="mt-2">
+              <input ref={commentFileInput} type="file" hidden multiple accept={taskAttachmentAccept} aria-label="Välj filer till meddelandet" onChange={chooseCommentFiles} />
+              <button type="button" className="gizmo-button" disabled={isBusy || !activeForAssignee || commentFiles.length >= maxTaskMessageFiles} onClick={() => commentFileInput.current?.click()}><Paperclip size={16} aria-hidden="true" /> Bifoga filer</button>
+              {commentFiles.length > 0 && <ul className="mt-2 space-y-1" aria-label="Bilagor till utkastet">{commentFiles.map(entry => <li key={entry.key} className="flex items-center gap-2 text-sm"><span className="min-w-0 break-all">{entry.file.name}</span>
+                <button type="button" className="gizmo-button gizmo-icon-button" aria-label={`Ta bort ${entry.file.name} från meddelandet`} disabled={isBusy} onClick={() => setCommentFiles(current => current.filter(file => file.key !== entry.key))}><X size={15} aria-hidden="true" /></button>
+              </li>)}</ul>}
+            </div> : null}
           />
         </div>
 

@@ -34,8 +34,9 @@ export async function POST(
     const { access, task, actor } = await requireExternalTaskActor(token)
     const form = await request.formData()
     const text = String(form.get('text') ?? '').trim()
+    let attachmentId: string
     if (text) {
-      await storeTaskTextEvidence({
+      attachmentId = await storeTaskTextEvidence({
         orgId: access.org_id,
         taskId: task.id,
         actor,
@@ -45,7 +46,7 @@ export async function POST(
     } else {
       const file = form.get('file')
       if (!(file instanceof File)) throw new Error('TASK_ATTACHMENT_EMPTY')
-      await storeTaskFileEvidence({
+      attachmentId = await storeTaskFileEvidence({
         orgId: access.org_id,
         taskId: task.id,
         actor,
@@ -55,7 +56,7 @@ export async function POST(
     }
     const workspace = await getExternalTaskWorkspace(token)
     if (!workspace) throw new Error('TASK_ACCESS_NOT_FOUND')
-    return NextResponse.json({ workspace, notice: 'Underlaget sparades.' })
+    return NextResponse.json({ workspace, attachmentId, notice: 'Underlaget sparades.' })
   } catch (error) {
     return errorResponse(error)
   }

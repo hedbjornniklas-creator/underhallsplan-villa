@@ -21,6 +21,7 @@ import {
 import { normalizeTaskTimeZone } from './dateTime'
 import { getRecipientSharedItems, type RecipientSharedItem } from './recipientParticipation'
 import { taskActorDisplayName } from './branding'
+import { insertRecipientFileComment } from './messageFilesServer'
 import type { ExternalTaskWorkspace } from './external'
 import {
   loadTaskConversationSnapshots,
@@ -853,7 +854,11 @@ export async function performRecipientPortalTaskAction(input: {
   if (input.action === 'comment') {
     const message = asText(input.payload.message)
     if (!message) throw new Error('TASK_COMMENT_REQUIRED')
-    const { data: event, error } = await admin
+    const fileReplyId = input.payload.attachmentIds === undefined ? null : await insertRecipientFileComment({
+      orgId: context.orgId, taskId: context.task.id, contactId: context.contactId, accessLinkId: context.accessLinkId, actorName: context.contactName,
+      message, fileIds: input.payload.attachmentIds, requestId: input.payload.requestId, metadata: { recipientIdentityId: context.identityId },
+    })
+    const { data: event, error } = fileReplyId ? { data: { id: fileReplyId }, error: null } : await admin
       .from('task_events')
       .insert({
         org_id: context.orgId,

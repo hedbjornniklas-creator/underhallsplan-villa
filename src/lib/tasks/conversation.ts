@@ -7,6 +7,7 @@ import { formatTaskDateTime } from './dateTime'
 import { hasInternalTaskModuleAccess } from './internalAccess'
 import { issueDirectTaskAccessLink } from './recipientAuth'
 import { taskActorDisplayName } from './branding'
+import { taskEventFileIds } from './messageFiles'
 import type {
   TaskEventAuthorSide,
   TaskEventView,
@@ -26,6 +27,7 @@ type ConversationEventRow = {
   actor_contact_id: string | null
   actor_name: string | null
   message: string | null
+  metadata?: unknown
   created_at: string
 }
 
@@ -166,7 +168,7 @@ export async function loadTaskConversationSnapshots(input: {
         for (let rowOffset = 0; ; rowOffset += CONVERSATION_PAGE_SIZE) {
           const { data, error } = await admin
             .from('task_events')
-            .select('id,task_id,event_type,actor_type,actor_profile_id,actor_contact_id,actor_name,message,created_at')
+            .select('id,task_id,event_type,actor_type,actor_profile_id,actor_contact_id,actor_name,message,created_at,metadata')
             .in('task_id', taskBatch)
             .eq('event_type', 'comment')
             .order('created_at', { ascending: false })
@@ -250,6 +252,7 @@ export async function loadTaskConversationSnapshots(input: {
         type: 'comment',
         actorName: taskActorDisplayName(comment.actor_name, 'HusHub', comment.actor_type),
         message: comment.message?.trim() || '',
+        attachmentIds: taskEventFileIds('comment', comment.metadata),
         fromStatus: null,
         toStatus: null,
         createdAt: comment.created_at,

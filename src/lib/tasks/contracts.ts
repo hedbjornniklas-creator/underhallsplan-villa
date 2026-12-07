@@ -131,6 +131,7 @@ export type TaskEventView = {
   type: string
   actorName: string
   message: string | null
+  attachmentIds?: string[]
   fromStatus: TaskStatus | null
   toStatus: TaskStatus | null
   createdAt: string

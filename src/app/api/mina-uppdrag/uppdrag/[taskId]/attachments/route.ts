@@ -24,8 +24,9 @@ export async function POST(
     const actorContext = await requireRecipientPortalTaskActor({ session, taskId })
     const form = await request.formData()
     const text = String(form.get('text') ?? '').trim()
+    let attachmentId: string
     if (text) {
-      await storeTaskTextEvidence({
+      attachmentId = await storeTaskTextEvidence({
         orgId: actorContext.orgId,
         taskId,
         actor: actorContext.actor,
@@ -35,7 +36,7 @@ export async function POST(
     } else {
       const file = form.get('file')
       if (!(file instanceof File)) throw new Error('TASK_ATTACHMENT_EMPTY')
-      await storeTaskFileEvidence({
+      attachmentId = await storeTaskFileEvidence({
         orgId: actorContext.orgId,
         taskId,
         actor: actorContext.actor,
@@ -46,7 +47,7 @@ export async function POST(
     const workspace = await getRecipientPortalTaskWorkspace(session, taskId)
     if (!workspace) throw new Error('TASK_NOT_FOUND')
     return NextResponse.json(
-      { workspace, notice: 'Underlaget sparades.' },
+      { workspace, attachmentId, notice: 'Underlaget sparades.' },
       { headers: { 'Cache-Control': 'private, no-store' } }
     )
   } catch (error) {

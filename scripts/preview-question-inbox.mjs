@@ -26,6 +26,10 @@ const server = createServer((req, res) => {
   if (req.method !== 'GET') { res.writeHead(405); return res.end() }
   if (path === '/view.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(js) }
   if (path === '/uppdrag/brand/manrope.ttf') return res.end(font)
+  if (/\/questions\/tasks\/[^/]+\/files\/00000000-0000-4000-8000-000000000080$/.test(path)) {
+    res.setHeader('Content-Type','image/png')
+    return void readFile('test/fixtures/ob-brand-assets/bathroom-demo.png').then(bytes=>res.end(bytes),()=>{res.writeHead(404);res.end()})
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8')
   if (path === '/mobile') return res.end('<html><head><title>Mobiltest 390px</title></head><body style="margin:0"><iframe title="Mobilvy" src="/uppdrag/00000000-0000-4000-8000-000000000099?view=questions&question=00000000-0000-4000-8000-000000000021" style="border:0;width:390px;height:844px"></iframe></body></html>')
   res.end(`<!doctype html><html lang="sv"><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gizmo - samlad frågevy, fiktivt test</title><style>${css}\nbody{margin:0}</style></head><body><div id="root"></div><script src="/view.js"></script></body></html>`)

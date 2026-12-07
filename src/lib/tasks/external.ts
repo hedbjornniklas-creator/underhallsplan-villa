@@ -11,6 +11,8 @@ import { buildTaskEmailHtml } from './emailTemplates'
 import { formatTaskDateTime, normalizeTaskTimeZone } from './dateTime'
 import { isTaskStatus } from './domain'
 import { taskActorDisplayName } from './branding'
+import { taskEventFileIds } from './messageFiles'
+import { insertRecipientFileComment } from './messageFilesServer'
 import type {
   TaskChannel,
   TaskCompletionEvidenceType,
@@ -75,6 +77,7 @@ export type ExternalTaskWorkspace = {
       toStatus: TaskStatus | null
       createdAt: string
       authorSide: TaskEventAuthorSide
+      attachmentIds?: string[]
     }>
     deadlineRequests: Array<{
       id: string
@@ -366,7 +369,7 @@ export async function getExternalTaskWorkspace(token: string): Promise<ExternalT
         .eq('task_id', task.id),
       admin
         .from('task_events')
-        .select('id,event_type,actor_type,actor_name,actor_profile_id,actor_contact_id,message,from_status,to_status,created_at')
+        .select('id,event_type,actor_type,actor_name,actor_profile_id,actor_contact_id,message,from_status,to_status,created_at,metadata')
         .eq('task_id', task.id)
         .neq('event_type', 'comment')
         .order('created_at', { ascending: false })
@@ -476,6 +479,7 @@ export async function getExternalTaskWorkspace(token: string): Promise<ExternalT
       fromStatus: isTaskStatus(event.from_status) ? event.from_status : null,
       toStatus: isTaskStatus(event.to_status) ? event.to_status : null,
       createdAt: String(event.created_at),
+      attachmentIds: taskEventFileIds(event.event_type, event.metadata),
       authorSide: taskEventAuthorSide(event, {
         kind: 'contact',
         contactId: access.contact_id,
@@ -757,7 +761,11 @@ export async function performExternalTaskAction(input: {
     if (['approved', 'cancelled'].includes(task.status)) throw new Error('TASK_TERMINAL')
     const message = asText(input.payload.message)
     if (!message) throw new Error('TASK_COMMENT_REQUIRED')
-    const event = await externalEvent({ access, type: 'comment', message })
+    const actorName = input.payload.attachmentIds === undefined ? null : String((await admin.from('organization_contacts').select('name').eq('id', access.contact_id).eq('org_id', access.org_id).maybeSingle()).data?.name || 'Extern mottagare')
+    const event = actorName === null ? await externalEvent({ access, type: 'comment', message }) : {
+      id: await insertRecipientFileComment({ orgId: access.org_id, taskId: task.id, contactId: access.contact_id, accessLinkId: access.id, actorName,
+        message, fileIds: input.payload.attachmentIds, requestId: input.payload.requestId }), actorName,
+    }
     const notification = await notifyTaskComment({
       orgId: access.org_id,
       taskId: task.id,

@@ -122,6 +122,34 @@ test('supplementing an existing question autosaves attachments, retries exactly 
   } finally {h.dispose()}
 })
 
+test('one question view shows the linked status, cancels using the saved task version, and puts a reply file on its message', async () => {
+  const h=harness()
+  try {
+    const task={id:id(61),version:4,active:true,canCancel:true,status:'assigned',dueAt:'2030-01-20T15:00:00Z',assigneeName:h.customer.name,
+      events:[{id:id(91),actorName:h.customer.name,type:'comment',text:'Fiktivt svar',createdAt:'2030-01-10',fileIds:[id(92)]}],
+      files:[{id:id(92),name:'Fiktiv bild.png',image:true,text:null,createdAt:'2030-01-10'}]}
+    h.workspace.questions.push({id:id(60),number:13,revision:1,body:{...emptyQuestion(),title:'Testfråga',description:'Underlag',assignee:h.customer},
+      attachmentIds:[],createdAt:'2026-11-12',updatedAt:'2026-11-12',events:[],tasks:[task],participants:[]})
+    await h.click('Hämta sparade frågor och svar')
+    h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}});h.render()
+    assert.match(h.text(),/Uppdrag till Testbeställare/)
+    assert.equal(h.button('Avsluta fråga').props.disabled,true)
+    await h.click('Kommunikation')
+    const events=h.nodes().find(n=>n.props?.internalEvents).props.internalEvents
+    assert.equal(events[0].text,'Fiktivt svar')
+    assert.deepEqual(events[0].files,[{id:id(92),name:'Fiktiv bild.png',image:true,href:`/api/action-cases/${id(1)}/questions/tasks/${task.id}/files/${id(92)}`}])
+    await h.click('Avbryt uppdrag')
+    h.input('Orsak till avbrott','Fiktivt test')
+    await h.click('Bekräfta avbrott')
+    assert.deepEqual(h.requests[0].body,{ action:'transition',payload:{taskId:task.id,status:'cancelled',version:4,message:'Fiktivt test'} })
+    Object.assign(task,{status:'cancelled',active:false,version:5})
+    h.requests[0].resolve({ok:true,json:async()=>({})})
+    await tick();h.render()
+    await h.click('Fråga')
+    assert.equal(h.button('Avsluta fråga').props.disabled,false)
+  } finally { h.dispose() }
+})
+
 test('manager edits a sent question deadline with Stockholm time, exact retry and unchanged recipient/status', async () => {
   const h=harness()
   try {

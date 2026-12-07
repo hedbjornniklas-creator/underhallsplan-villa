@@ -323,6 +323,21 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   const closed = question?.body.status === 'closed'
   const taskOpen = Boolean(question?.tasks.some(t => t.active ?? !['approved', 'cancelled'].includes(t.status)))
   const activeTask = question?.tasks.find(t => t.active ?? !['approved', 'cancelled'].includes(t.status))
+  const [cancelTaskDraft, setCancelTaskDraft] = useState<{ id: string; version: number; reason: string } | null>(null)
+  useEffect(() => { setCancelTaskDraft(null) }, [selected, activeTask?.id])
+  async function cancelLinkedTask() {
+    if (!activeTask?.canCancel || !cancelTaskDraft?.reason.trim() || cancelTaskDraft.id !== activeTask.id || running.current) return
+    running.current = true; setBusy(true); setError('')
+    try {
+      const response = await fetch('/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'transition', payload: { taskId: cancelTaskDraft.id, status: 'cancelled', version: cancelTaskDraft.version, message: cancelTaskDraft.reason.trim() } }) })
+      const result = await response.json().catch(() => null)
+      if (!response.ok) throw new Error(result?.error || 'Uppdraget kunde inte avbrytas.')
+      setCancelTaskDraft(null); setNotice('Uppdraget är avbrutet. Frågan och historiken finns kvar.')
+      await refresh(undefined, true)
+    } catch (reason) { setError(reason instanceof Error ? reason.message : 'Uppdraget kunde inte avbrytas.') }
+    finally { running.current = false; setBusy(false) }
+  }
   const awaitingDispatch = Boolean(activeTask?.awaitingDispatch)
   const sharedFileIds = new Set(activeTask?.files.flatMap(file => file.sourceAttachmentId ? [file.sourceAttachmentId] : []) || [])
   const newFileIds = fileIds.filter(id => !sharedFileIds.has(id))
@@ -359,6 +374,20 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
           <div><span>Delning</span><strong>{questionSharingLabel(question.activity)}</strong></div>
           <div><span>Svar senast</span><strong>{question.activity.dueAt ? stamp(question.activity.dueAt) : 'Inte angivet'}</strong></div>
           <div><span>Senaste inkomna svar</span><strong>{questionReplyLabel(question.activity)}</strong>{question.activity.latestReply && <small>{stamp(question.activity.latestReply.createdAt)}{question.activity.latestReply.source === 'recorded' ? ' · registrerat internt' : ''}</small>}<button type="button" className="gizmo-text-button" onClick={() => void switchMode('dialogue')} disabled={busy}>Visa kommunikation</button></div>
+        </section>}
+        {activeTask && <section className="gizmo-question-callout" aria-label="Uppdrag kopplat till frågan">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0"><h3>Uppdrag till {activeTask.assigneeName || 'ansvarig'}</h3>
+              <p>{awaitingDispatch ? 'Väntar på utskick' : taskLabels[activeTask.status] || activeTask.status}</p>
+              {!closed && <p className="gizmo-secondary" id={`${headingId}-active-task`}>Uppdraget behöver bli klart eller avbrytas innan frågan kan avslutas.</p>}
+            </div>
+            {activeTask.canCancel && activeTask.version && !closed && !cancelTaskDraft && <button type="button" className={button} disabled={busy} onClick={() => setCancelTaskDraft({ id: activeTask.id, version: activeTask.version!, reason: '' })}>Avbryt uppdrag</button>}
+          </div>
+          {cancelTaskDraft?.id === activeTask.id && <div className="mt-3 space-y-2">
+            <label>Orsak till avbrott<textarea className={field} rows={2} value={cancelTaskDraft.reason} disabled={busy} onChange={event => setCancelTaskDraft({ ...cancelTaskDraft, reason: event.target.value })} /></label>
+            <div className="flex flex-wrap gap-2"><button type="button" className={`${button} gizmo-question-primary`} disabled={busy || !cancelTaskDraft.reason.trim()} onClick={() => void cancelLinkedTask()}>Bekräfta avbrott</button>
+              <button type="button" className={button} disabled={busy} onClick={() => setCancelTaskDraft(null)}>Behåll uppdraget</button></div>
+          </div>}
         </section>}
         {error && <p role="alert" className="gizmo-question-error">{error}</p>}
         {refreshError && <p role="alert" className="gizmo-question-error">{refreshError}</p>}
@@ -412,9 +441,16 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
           storageKey={draftKey(question.id, 'dialogue')} onFlush={registerDialogueFlush} onRefresh={refreshLinkedTasks}
           taskReply={taskReply} hasSharedDialogue={question.dialogueHistory?.some(e => e.operation === 'share')}
           people={questionAssigneeOptions(data?.assignees || [], question.body.assignee)} files={questionFiles} responsible={question.body.assignee}
+          internalNoteFileIds={question.events.filter(event => event.operation === 'note').flatMap(event => event.files.map(file => file.id))}
           preview={{ title: question.body.title, description: question.body.description }} internalEvents={[
             ...question.events.filter(e => e.operation === 'note').map(e => ({ id: e.id, actorName: e.actorName, text: e.text, createdAt: e.createdAt, label: 'Intern anteckning', files: e.files.map(f => ({ ...f, href: `/api/action-cases/${caseId}/attachments/${f.id}` })) })),
-            ...question.tasks.flatMap(task => task.events.map(e => ({ id: e.id, actorName: e.actorName, text: questionTaskEventText(e), createdAt: e.createdAt, label: 'Enskild uppdragsdialog · inte delad med övriga deltagare', files: [] }))),
+            ...question.tasks.flatMap(task => task.events.map(e => ({
+              id: e.id, actorName: e.actorName, text: questionTaskEventText(e), createdAt: e.createdAt, label: 'Enskild uppdragsdialog · inte delad med övriga deltagare',
+              files: (e.fileIds || []).flatMap(id => {
+                const file = task.files.find(f => f.id === id)
+                return file ? [{ id, name: file.name, image: file.image, href: `/api/action-cases/${caseId}/questions/tasks/${task.id}/files/${id}` }] : []
+              }),
+            }))),
           ]} noteRevision={question.revision} onNote={async attempt => {
           if (!await autosave.flush()) throw new Error('Frågan behöver sparas före anteckningen.')
           const response = await fetch(`/api/action-cases/${caseId}/questions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operation: 'note', questionId: question.id, requestId: attempt.requestId, revision: attempt.revision, text: attempt.text, fileIds: attempt.fileIds, reportedBy: '' }) })
@@ -425,7 +461,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         }} onBusy={setBusy} onDirty={setDialogueDirty} onChanged={dialogueChanged} onStatus={setDialogueSaveStatus} />}
         {mode === 'history' && <>
           {question?.dialogueHistory?.some(e => e.operation === 'participants') && <p className="gizmo-secondary gizmo-question-notice">Äldre deltagarurval sparades med personreferenser. Namnen visas enligt kontaktregistret.</p>}
-          <ol className="gizmo-question-history">{history.map(e => 'revision' in e ? <li key={e.id}><h3>{labels[e.operation] || e.operation}</h3><p className="gizmo-secondary">{e.actorName} · {stamp(e.createdAt)}</p>{e.reportedBy && <p>Återgivet svar från {e.reportedBy}, registrerat av {e.actorName}</p>}{e.text && <p className="whitespace-pre-wrap">{e.text}</p>}<details><summary>Frågans version {e.revision}</summary><p><strong>{e.body.title}</strong></p><p className="whitespace-pre-wrap">{e.body.description}</p><p>{e.body.source} {e.body.meetingDate}</p><p>Ansvarig: {e.body.assignee?.name || 'Ej tilldelad'} · {questionStatuses[e.body.status]}</p></details>{e.files.map(f => <a key={f.id} className="gizmo-question-file-link" target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/attachments/${f.id}`}><ExternalLink size={16} />{f.name}</a>)}{e.taskId && <a className="gizmo-question-file-link" target="_blank" rel="noreferrer" href={`/uppdrag?task=${e.taskId}`}><ExternalLink size={16} />Öppna uppgiften</a>}</li> : <li key={e.id}>
+          <ol className="gizmo-question-history">{history.map(e => 'revision' in e ? <li key={e.id}><h3>{labels[e.operation] || e.operation}</h3><p className="gizmo-secondary">{e.actorName} · {stamp(e.createdAt)}</p>{e.reportedBy && <p>Återgivet svar från {e.reportedBy}, registrerat av {e.actorName}</p>}{e.text && <p className="whitespace-pre-wrap">{e.text}</p>}<details><summary>Frågans version {e.revision}</summary><p><strong>{e.body.title}</strong></p><p className="whitespace-pre-wrap">{e.body.description}</p><p>{e.body.source} {e.body.meetingDate}</p><p>Ansvarig: {e.body.assignee?.name || 'Ej tilldelad'} · {questionStatuses[e.body.status]}</p></details>{e.files.map(f => <a key={f.id} className="gizmo-question-file-link" target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/attachments/${f.id}`}><ExternalLink size={16} />{f.name}</a>)}</li> : <li key={e.id}>
             <h3>{e.operation === 'participants' ? 'Deltagarurval sparat' : 'Frågan delad med deltagarna'}</h3><p className="gizmo-secondary">{e.actorName} · {stamp(e.createdAt)}</p>
             {e.operation === 'participants' ? <>
               {e.added === null || e.removed === null ? <p>Tidigare urval saknas som jämförelseunderlag.</p> : <>{e.added.length > 0 && <p>Tillagda i urvalet: {e.added.map(p => p.name).join(', ')}</p>}{e.removed.length > 0 && <p>Borttagna ur urvalet: {e.removed.map(p => p.name).join(', ')}</p>}{!e.added.length && !e.removed.length && <p>Oförändrat urval.</p>}</>}
@@ -438,12 +474,12 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
             </>}
           </li>)}</ol>
         </>}
-        {['details', 'send'].includes(mode) && question?.tasks.map(task => <details className="gizmo-question-task" key={task.id}><summary>Uppgift till {task.assigneeName} · {taskLabels[task.status] || task.status}</summary><a className="gizmo-question-file-link" target="_blank" rel="noreferrer" href={`/uppdrag?task=${task.id}`}><ExternalLink size={16} />Öppna uppgiften</a><p>Svar senast {stamp(task.dueAt)}</p>{task.files.filter(f => !f.sourceAttachmentId).map(f => f.text !== null ? <div className="gizmo-question-task-event" key={f.id}><h4>{f.name}</h4><p className="whitespace-pre-wrap">{f.text}</p></div> : <a className="gizmo-question-file-link" key={f.id} target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/questions/tasks/${task.id}/files/${f.id}`}><ExternalLink size={16} />{f.name}</a>)}</details>)}
+        {['details', 'send'].includes(mode) && question?.tasks.map(task => <details className="gizmo-question-task" key={task.id}><summary>Uppgift till {task.assigneeName} · {taskLabels[task.status] || task.status}</summary><p>Svar senast {stamp(task.dueAt)}</p>{task.files.filter(f => !f.sourceAttachmentId).map(f => f.text !== null ? <div className="gizmo-question-task-event" key={f.id}><h4>{f.name}</h4><p className="whitespace-pre-wrap">{f.text}</p></div> : <a className="gizmo-question-file-link" key={f.id} target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/questions/tasks/${task.id}/files/${f.id}`}><ExternalLink size={16} />{f.name}</a>)}</details>)}
       </div>
       <footer>
         <span role="status">{busy ? 'Arbetar…' : autosave.busy ? 'Sparar…' : autosave.error || localError ? 'Sparfel · utkastet finns kvar' : ['dialogue', 'participants'].includes(mode) && dialogueSaveStatus ? dialogueSaveStatus : mode === 'send' ? pending.current ? 'Utskicket kunde inte bekräftas' : 'Inte skickat · utkast på den här enheten' : autosave.dirty || !['details', 'history', 'participants', 'dialogue'].includes(mode) ? 'Utkast sparat på den här enheten' : question ? 'Sparat internt' : 'Ny fråga'}</span>
         <div className="flex flex-wrap gap-2">
-          {question && mode === 'details' && (closed || !taskOpen) && <button className={button} disabled={busy || dirty || (closed && projectClosed)} title={projectClosed ? 'Återöppna projektet först' : undefined} onClick={() => switchMode(closed ? 'reopen' : 'close')}>{closed ? 'Återöppna' : 'Avsluta fråga'}</button>}
+          {question && mode === 'details' && <button className={button} disabled={busy || dirty || (closed ? projectClosed : taskOpen)} aria-describedby={!closed && taskOpen ? `${headingId}-active-task` : undefined} title={closed && projectClosed ? 'Återöppna projektet först' : undefined} onClick={() => switchMode(closed ? 'reopen' : 'close')}>{closed ? 'Återöppna' : 'Avsluta fråga'}</button>}
           <button className={button} onClick={close} disabled={busy}>Stäng</button>
           {mode === 'participants' && <div ref={setDialogueFooter} className="gizmo-question-footer-actions" />}
           {mode === 'details' && !question && <button className={`${button} gizmo-question-primary`} disabled={detailsDisabled} onClick={() => void write('create')}><Save size={16} />{autosave.busy ? 'Skapar…' : autosave.error ? 'Försök skapa igen' : 'Skapa fråga'}</button>}

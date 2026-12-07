@@ -4,9 +4,10 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getTaskPeople } from '@/lib/tasks/server'
 import { createTaskAttachmentSignedUrl } from '@/lib/tasks/attachments'
 import { taskEventAuthorSide } from '@/lib/tasks/conversation'
+import { taskEventFileIds } from '@/lib/tasks/messageFiles'
 import { questionMutation, questionAssignmentMutation, questionDueDateMutation, questionFileUpdateMutation, questionAttachmentIds, questionUuid, questionParticipantSelection, questionParticipantDifference, type ProjectQuestion, type QuestionAssignee, type QuestionBody, type QuestionWorkspace, type QuestionTask, type QuestionDialogueAudit, type QuestionHistoryPerson } from './projectQuestions'
 
-type Context = { orgId: string; userId: string }
+type Context = { orgId: string; userId: string; isOrgAdmin?: boolean }
 function checked(error: { code?: string; message?: string } | null) {
   if (!error) return
   if (['42P01', '42703', '42883', 'PGRST202', 'PGRST204', 'PGRST205'].includes(error.code || '')) throw new Error('PROJECT_QUESTION_SCHEMA')
@@ -80,20 +81,36 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
     if (tasks.has(tid)) continue
     const t = await db.from('operational_tasks').select('id,status,version,due_at,archived_at,issuer_profile_id,assignee_profile_id,assignee_contact_id').eq('org_id', ctx.orgId).eq('id', tid).maybeSingle(); checked(t.error)
     if (!t.data) continue
-    const comments = await pages<Record<string, unknown>>((a, b) => db.from('task_events').select('id,event_type,actor_type,actor_profile_id,actor_contact_id,actor_name,message,created_at').eq('org_id', ctx.orgId).eq('task_id', tid).in('event_type', ['comment', 'status_changed', 'task_submitted_for_review', 'task_approved', 'task_returned']).order('created_at').order('id').range(a, b))
-    const files = await pages<Record<string, unknown>>((a, b) => db.from('task_attachments').select('id,file_name,title,text_content,created_at,storage_bucket,file_path,is_completion_evidence').eq('org_id', ctx.orgId).eq('task_id', tid).order('created_at').order('id').range(a, b))
+    const comments = await pages<Record<string, unknown>>((a, b) => db.from('task_events').select('id,event_type,actor_type,actor_profile_id,actor_contact_id,actor_name,message,created_at,metadata').eq('org_id', ctx.orgId).eq('task_id', tid).in('event_type', ['comment', 'attachment_added', 'status_changed', 'task_submitted_for_review', 'task_approved', 'task_returned']).order('created_at').order('id').range(a, b))
+    const files = await pages<Record<string, unknown>>((a, b) => db.from('task_attachments').select('id,file_name,title,text_content,created_at,storage_bucket,file_path,is_completion_evidence,content_type').eq('org_id', ctx.orgId).eq('task_id', tid).order('created_at').order('id').range(a, b))
     const recipient = t.data.assignee_profile_id === ctx.userId ? { kind: 'profile' as const, id: t.data.issuer_profile_id } : t.data.assignee_profile_id ? { kind: 'profile' as const, id: t.data.assignee_profile_id } : { kind: 'contact' as const, id: t.data.assignee_contact_id }
     const target = directory.assignees.find(p => p.kind === recipient.kind && p.id === recipient.id)
     const canReply = !t.data.archived_at && [t.data.issuer_profile_id, t.data.assignee_profile_id].includes(ctx.userId)
+    const canSeeMessageFiles = [t.data.issuer_profile_id, t.data.assignee_profile_id].includes(ctx.userId)
+    const fileEvents = comments.filter(c => c.event_type === 'comment')
+    const linked = new Set(fileEvents.flatMap(c => taskEventFileIds('comment', c.metadata)))
+    const downloadable = new Set(files.filter(f => Boolean(f.file_path)).map(f => String(f.id)))
+    const evidence = new Set(files.filter(f => f.is_completion_evidence && f.file_path).map(f => String(f.id)))
+    const eventFiles = (c: Record<string, unknown>) => canSeeMessageFiles ? taskEventFileIds(String(c.event_type), c.metadata)
+      .filter(id => c.event_type === 'attachment_added' ? evidence.has(id) && !linked.has(id) : downloadable.has(id)) : []
     const awaitingDispatch = rules.some(rule => rule.task_id === tid && rule.initial_dispatch_pending)
     const lastIncoming = canReply ? comments.filter(c => c.event_type === 'comment' && typeof c.message === 'string' && c.message.trim()
       && taskEventAuthorSide(c as { actor_type?: string; actor_profile_id?: string; actor_contact_id?: string }, { kind: 'profile', profileId: ctx.userId }) === 'other').at(-1) : null
     tasks.set(tid, { id: tid, status: t.data.status, version: t.data.version, awaitingDispatch, active: !t.data.archived_at && !['approved', 'cancelled'].includes(t.data.status), dueAt: t.data.due_at,
+      canCancel: Boolean(ctx.isOrgAdmin || t.data.issuer_profile_id === ctx.userId),
       assigneeName: (rows.find(row => row.id === event.question_id)?.body as QuestionBody | undefined)?.assignee?.name || (event.body as QuestionBody).assignee?.name || '',
       replyTarget: !awaitingDispatch && canReply && target?.email?.trim() ? { taskId: tid, name: target.name, recipient: { ...recipient, email: target.email.trim().toLowerCase() } } : null,
       readThroughEventId: lastIncoming ? String(lastIncoming.id) : null,
-      events: comments.map(c => ({ id: String(c.id), actorName: String(c.actor_name || 'Mottagare'), type: String(c.event_type), text: String(c.message || ''), createdAt: String(c.created_at) })),
-      files: files.map(f => ({ id: String(f.id), name: String(f.file_name || f.title || 'Bilaga'), text: f.text_content as string | null, createdAt: String(f.created_at), sourceAttachmentId: !f.is_completion_evidence && f.file_path ? (sourceFiles.find(s => s.storage_bucket === f.storage_bucket && s.file_path === f.file_path && (!s.question_id || s.question_id === event.question_id))?.id as string | undefined) ?? null : null })) })
+      events: comments.flatMap(c => {
+        const fileIds = eventFiles(c)
+        if (c.event_type === 'attachment_added' && !fileIds.length) return []
+        return [{ id: String(c.id), actorName: String(c.actor_name || 'Mottagare'), type: String(c.event_type), text: String(c.message || ''), createdAt: String(c.created_at), ...(fileIds.length ? { fileIds } : {}) }]
+      }),
+      files: files.filter(f => canSeeMessageFiles || !linked.has(String(f.id))).map(f => ({
+        id: String(f.id), name: String(f.file_name || f.title || 'Bilaga'), text: f.text_content as string | null, createdAt: String(f.created_at),
+        image: ['image/jpeg', 'image/png', 'image/webp'].includes(String(f.content_type)),
+        sourceAttachmentId: !linked.has(String(f.id)) && !f.is_completion_evidence && f.file_path ? (sourceFiles.find(s => s.storage_bucket === f.storage_bucket && s.file_path === f.file_path && (!s.question_id || s.question_id === event.question_id))?.id as string | undefined) ?? null : null,
+      })) })
   }
   const questions: ProjectQuestion[] = rows.map(r => ({ id: String(r.id), number: Number(r.number), revision: Number(r.revision), ...(Array.isArray(r.attachment_ids) ? { attachmentIds: r.attachment_ids as string[] } : {}), body: r.body as QuestionBody,
     participants: members.filter(m => m.question_id === r.id && m.active).map(m => ({ id: String(m.id), kind: m.person_kind as QuestionAssignee['kind'], personId: String(m.person_id), name: String(m.name), email: m.email as string | null, shared: Boolean(m.shared) })),
@@ -148,9 +165,17 @@ export async function projectQuestionTaskFile(ctx: Context, caseId: string, task
   await requireProject(ctx, caseId)
   if (!questionUuid(taskId) || !questionUuid(fileId)) throw new Error('PROJECT_QUESTION_INVALID')
   const db = createSupabaseAdminClient()
-  const r = await db.from('action_case_question_events').select('id,question_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId).eq('task_id', taskId).maybeSingle(); checked(r.error)
+  const r = await db.from('action_case_question_events').select('id,question_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId).eq('task_id', taskId).eq('operation', 'send').maybeSingle(); checked(r.error)
   if (!r.data) throw new Error('PROJECT_QUESTION_NOT_FOUND')
   const scope = await db.rpc('project_question_internal_participant', { p_org_id: ctx.orgId, p_case_id: caseId, p_question_id: r.data.question_id, p_profile_id: ctx.userId }); checked(scope.error)
   if (scope.data !== true) throw new Error('PROJECT_QUESTION_NOT_FOUND')
+  const privateReply = await db.from('task_events').select('id').eq('org_id', ctx.orgId).eq('task_id', taskId).eq('event_type', 'comment')
+    .contains('metadata', { taskMessageAttachmentIds: [fileId] }).limit(1)
+  checked(privateReply.error)
+  if (privateReply.data?.length) {
+    const task = await db.from('operational_tasks').select('issuer_profile_id,assignee_profile_id').eq('org_id', ctx.orgId).eq('id', taskId).maybeSingle()
+    checked(task.error)
+    if (![task.data?.issuer_profile_id, task.data?.assignee_profile_id].includes(ctx.userId)) throw new Error('PROJECT_QUESTION_NOT_FOUND')
+  }
   return createTaskAttachmentSignedUrl({ orgId: ctx.orgId, taskId, attachmentId: fileId })
 }

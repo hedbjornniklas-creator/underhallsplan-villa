@@ -13,7 +13,7 @@ export type QuestionDialogueAudit = {
   deliveries: Array<{ id: string; name: string; status: string; sentAt: string | null }>;
 }
 export type QuestionTaskReplyTarget = { taskId: string; name: string; recipient: { kind: 'contact' | 'profile'; id: string; email: string | null } }
-export type QuestionTask = { id: string; status: string; active?: boolean; version?: number; awaitingDispatch?: boolean; dueAt: string; assigneeName: string; replyTarget?: QuestionTaskReplyTarget | null; readThroughEventId?: string | null; events: Array<{ id: string; actorName: string; type: string; text: string; createdAt: string }>; files: Array<{ id: string; name: string; text: string | null; createdAt: string; sourceAttachmentId?: string | null }> }
+export type QuestionTask = { id: string; status: string; active?: boolean; version?: number; awaitingDispatch?: boolean; canCancel?: boolean; dueAt: string; assigneeName: string; replyTarget?: QuestionTaskReplyTarget | null; readThroughEventId?: string | null; events: Array<{ id: string; actorName: string; type: string; text: string; createdAt: string; fileIds?: string[] }>; files: Array<{ id: string; name: string; text: string | null; createdAt: string; sourceAttachmentId?: string | null; image?: boolean }> }
 export type ProjectQuestion = { id: string; number: number; revision: number; attachmentIds?: string[]; createdAt: string | null; updatedAt: string; body: QuestionBody; events: QuestionEvent[]; tasks: QuestionTask[]; participants: QuestionParticipant[]; dialogueHistory?: QuestionDialogueAudit[]; activity?: import('./questionActivity').QuestionActivity }
 export type QuestionWorkspace = { questions: ProjectQuestion[]; assignees: QuestionAssignee[]; privateFiles?: Array<import('./contracts').ActionCaseAttachmentView & { questionId: string }>; customersAvailable?: boolean; userId: string; managerId: string | null; canManageParticipants: boolean }
 export const emptyQuestion = (): QuestionBody => ({ title: '', description: '', source: '', meetingDate: '', assignee: null, status: 'open' })
@@ -92,8 +92,9 @@ function text(v: unknown, max: number, required = false) {
 }
 export function questionTaskReplyMutation(value: Record<string, unknown>) {
   const recipient = value.recipient as Record<string, unknown> | undefined
-  if (!questionUuid(value.taskId) || !questionUuid(value.requestId) || !recipient || !['profile', 'contact'].includes(String(recipient.kind)) || !questionUuid(recipient.id) || (recipient.email !== null && (typeof recipient.email !== 'string' || recipient.email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.email))) || (value.fileIds !== undefined && (!Array.isArray(value.fileIds) || value.fileIds.length))) throw new Error('PROJECT_QUESTION_INVALID')
-  return { taskId: value.taskId, requestId: value.requestId, recipient: { kind: String(recipient.kind), id: recipient.id, email: typeof recipient.email === 'string' ? recipient.email.trim().toLowerCase() : null }, text: text(value.text, 12000, true) }
+  const fileIds = value.fileIds === undefined ? [] : value.fileIds
+  if (!questionUuid(value.taskId) || !questionUuid(value.requestId) || !recipient || !['profile', 'contact'].includes(String(recipient.kind)) || !questionUuid(recipient.id) || (recipient.email !== null && (typeof recipient.email !== 'string' || recipient.email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.email))) || !Array.isArray(fileIds) || fileIds.length > 20 || !fileIds.every(questionUuid) || new Set(fileIds.map(id => id.toLowerCase())).size !== fileIds.length) throw new Error('PROJECT_QUESTION_INVALID')
+  return { taskId: value.taskId, requestId: value.requestId, recipient: { kind: String(recipient.kind), id: recipient.id, email: typeof recipient.email === 'string' ? recipient.email.trim().toLowerCase() : null }, text: text(value.text, 12000, true), fileIds }
 }
 export function questionMutation(v: Record<string, unknown>) {
   if (!questionUuid(v.questionId) || !questionUuid(v.requestId) || !Number.isSafeInteger(v.revision) || Number(v.revision) < 0) throw new Error('PROJECT_QUESTION_INVALID')

@@ -10,7 +10,7 @@ export async function customerOfferContext() {
     scopeType: 'organization',
     scopeId: org.orgId
   })
-  return { orgId: org.orgId, userId: org.userId }
+  return { orgId: org.orgId, userId: org.userId, isOrgAdmin: org.role === 'admin' }
 }
 export async function offerRequestBody(request: Request) {
   if (

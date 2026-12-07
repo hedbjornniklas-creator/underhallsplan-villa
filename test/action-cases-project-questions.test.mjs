@@ -507,4 +507,26 @@ test('current attachments and supplements preserve the existing question, privac
     assert.equal((await db.query('select count(*)::int n from task_attachments where task_id=$1',[t.id])).rows[0].n,1)
     await share(request);assert.equal((await db.query('select count(*)::int n from task_events where task_id=$1',[t.id])).rows[0].n,1)
   })
+  await suite.test('files are linked to an individual reply atomically, not to groups, private notes or the completion checklist', async () => {
+    const sql = readFileSync(new URL('../docs/db/2026-12-07_01_gizmo_question_message_files.sql',import.meta.url),'utf8')
+    await db.exec(sql); await db.exec(sql)
+    const {q,t}=await setup(870), source=await insertFile(871,q), note=await insertFile(872,q)
+    await write(mutation(q,(await row(q)).revision,'note',{text:'Internt',fileIds:[note]}))
+    const email=(await db.query('select email from organization_contacts where id=$1',[contact])).rows[0].email
+    const send=(requestId, ids, text='Direktsvar')=>db.query(
+      'select reply_project_question_task_with_files($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9::uuid[])',
+      [org,caseId,q,t.id,actor,requestId,{kind:'contact',id:contact,email},text,ids])
+    await assert.rejects(send(id(873),[source,note]), /FILES/)
+    await db.exec("set test.fail_comment_queue='yes'")
+    await assert.rejects(send(id(873),[source]),/queue failed/)
+    await db.exec("set test.fail_comment_queue='no'")
+    assert.equal((await db.query('select count(*)::int n from task_attachments where task_id=$1',[t.id])).rows[0].n,0)
+    await send(id(873),[source]); await send(id(873),[source])
+    await assert.rejects(send(id(873),[note]),/STALE/)
+    const files=(await db.query('select id,is_completion_evidence from task_attachments where task_id=$1',[t.id])).rows
+    assert.equal(files.length,1); assert.equal(files[0].is_completion_evidence,false)
+    assert.deepEqual((await db.query("select metadata->'taskMessageAttachmentIds' ids from task_events where id=$1",[id(873)])).rows[0].ids,[files[0].id])
+    assert.equal((await db.query('select count(*)::int n from action_case_question_messages where question_id=$1',[q])).rows[0].n,0)
+    assert.deepEqual(await effective(q),[])
+  })
 })

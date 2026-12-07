@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type ReactNode,
   type RefObject,
 } from 'react'
 import { Loader2, MessageSquareText, Send } from 'lucide-react'
@@ -17,6 +18,7 @@ export type TaskConversationEvent = {
   authorSide: 'self' | 'other' | 'system'
   message: string | null
   createdAt: string
+  attachmentIds?: string[]
 }
 
 type Props = {
@@ -34,6 +36,9 @@ type Props = {
   latestIncomingMessageEventId: string | null
   onMarkRead?: (throughEventId: string) => void | Promise<void>
   composerRef?: RefObject<HTMLTextAreaElement | null>
+  composerExtra?: ReactNode
+  renderFiles?: (ids: string[]) => ReactNode
+  hasComposerFiles?: boolean
 }
 
 function formatMessageDate(value: string) {
@@ -62,6 +67,9 @@ export default function TaskConversationCard({
   latestIncomingMessageEventId,
   onMarkRead,
   composerRef,
+  composerExtra,
+  renderFiles,
+  hasComposerFiles = false,
 }: Props) {
   const threadRef = useRef<HTMLDivElement>(null)
   const latestIncomingRef = useRef<HTMLLIElement>(null)
@@ -195,6 +203,7 @@ export default function TaskConversationCard({
                       {event.actorName} · {formatMessageDate(event.createdAt)}
                     </p>
                     <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{event.message}</p>
+                    {event.attachmentIds?.length ? renderFiles?.(event.attachmentIds) : null}
                   </article>
                 </li>
               )
@@ -221,12 +230,13 @@ export default function TaskConversationCard({
           placeholder={canSend ? placeholder : undefined}
           className="min-h-24 w-full resize-y rounded-2xl border border-slate-200 bg-white px-4 py-3 text-base text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-indigo-400 focus:ring-4 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
         />
+        {composerExtra}
         {disabledReason && !canSend ? (
           <p className="mt-2 text-xs leading-5 text-slate-500">{disabledReason}</p>
         ) : null}
         <button
           type="submit"
-          disabled={!canSend || submitting || !value.trim()}
+          disabled={!canSend || submitting || (!value.trim() && !hasComposerFiles)}
           className="mt-2 inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-slate-900 px-4 text-sm font-semibold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {submitting ? <Loader2 className="animate-spin" size={18} aria-hidden="true" /> : <Send size={18} aria-hidden="true" />}

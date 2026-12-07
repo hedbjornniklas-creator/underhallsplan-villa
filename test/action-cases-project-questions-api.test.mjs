@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { emptyQuestion, questionMutation, questionUuid, questionParticipantSelection, questionParticipantDifference } from '../src/lib/action-cases/projectQuestions.ts'
 import * as questionModel from '../src/lib/action-cases/projectQuestions.ts'
+import * as messageFiles from '../src/lib/tasks/messageFiles.ts'
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`
-const ctx={orgId:id(1),userId:id(2)},caseId=id(3)
+const ctx={orgId:id(1),userId:id(2),isOrgAdmin:false},caseId=id(3)
 
 test('date edits require both revisions and a valid zoned timestamp, and strip unrelated changes',()=>{
   const input={questionId:id(4),requestId:id(5),taskId:id(6),revision:2,taskVersion:7,operation:'reschedule',dueAt:'2030-01-23T16:00:00+01:00',assignee:{id:id(8)},actorId:id(99),fileIds:[id(7)]}
@@ -25,7 +26,7 @@ test('assignment input binds both versions and exact identities, strips spoofed 
 })
 function load(path,deps) {
   deps = { './sharePointPilotConfig': { sharePointPilotAvailable: () => false, sharePointProjectsAvailable: () => false }, ...deps }
-  deps = { './questionInboxServer': { loadQuestionInbox: async () => [] }, '@/lib/tasks/conversation': { taskEventAuthorSide: (event, viewer) => event.actor_type === 'system' ? 'system' : event.actor_profile_id === viewer.profileId ? 'self' : 'other' }, ...deps }
+  deps = { './questionInboxServer': { loadQuestionInbox: async () => [] }, '@/lib/tasks/messageFiles': messageFiles, '@/lib/tasks/conversation': { taskEventAuthorSide: (event, viewer) => event.actor_type === 'system' ? 'system' : event.actor_profile_id === viewer.profileId ? 'self' : 'other' }, ...deps }
   const code=ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const m={exports:{}};new Function('require','module','exports',code)(key=>{assert.ok(key in deps,key);return key === './projectQuestions' ? { ...questionModel, ...deps[key] } : deps[key]},m,m.exports);return m.exports
 }
@@ -101,7 +102,7 @@ test('task file access requires the exact project/task relationship before signi
   const db={from(table){const c={table,filters:[]};calls.push(c);const q={select(){return q},eq(...v){c.filters.push(v);return q},async maybeSingle(){return {data:table==='action_cases'?{id:caseId}:null}}};return q}}
   const server=load('../src/lib/action-cases/projectQuestionsServer.ts',{'server-only':{},'@/lib/supabase/admin':{createSupabaseAdminClient:()=>db},'@/lib/tasks/server':{},'@/lib/tasks/attachments':{async createTaskAttachmentSignedUrl(v){signed.push(v)}},'./projectQuestions':{questionMutation,questionUuid}})
   await assert.rejects(server.projectQuestionTaskFile(ctx,caseId,id(5),id(6)),/NOT_FOUND/)
-  assert.deepEqual(calls[1].filters,[['org_id',ctx.orgId],['action_case_id',caseId],['task_id',id(5)]])
+  assert.deepEqual(calls[1].filters,[['org_id',ctx.orgId],['action_case_id',caseId],['task_id',id(5)],['operation','send']])
   assert.equal(signed.length,0)
 })
 
@@ -112,7 +113,8 @@ test('one linked task keeps its events once across reassignments and exposes a r
     action_case_question_participants: [{ id: id(10), question_id: questionId, org_id: ctx.orgId, action_case_id: caseId, person_kind: 'profile', person_id: ctx.userId, name: 'Manager', active: true }],
     action_case_questions: [{ id: questionId, number: 1, revision: 2, body, org_id: ctx.orgId, action_case_id: caseId, updated_at: '2026-11-30T10:00:00Z' }],
     action_case_question_events: ['send', 'reassign'].map((operation, i) => ({ id: id(20 + i), question_id: questionId, task_id: taskId, operation, org_id: ctx.orgId, action_case_id: caseId, body, created_at: '2026-11-30T10:00:00Z' })),
-    task_events: [{ id: id(30), event_type: 'comment', actor_type: 'contact', actor_contact_id: id(7), actor_name: 'Previous recipient', message: 'Old answer', created_at: '2026-11-30T10:00:00Z' }],
+    task_events: [{ id: id(30), event_type: 'comment', actor_type: 'contact', actor_contact_id: id(7), actor_name: 'Previous recipient', message: 'Old answer', created_at: '2026-11-30T10:00:00Z', metadata: { taskMessageAttachmentIds: [id(31), id(99)] } }],
+    task_attachments: [{ id: id(31), file_name: 'Fiktiv bild.png', file_path: 'fixture/photo.png', storage_bucket: 'task-evidence' }],
   }
   const task = { id: taskId, status: 'in_progress', issuer_profile_id: ctx.userId, assignee_contact_id: id(8), archived_at: null }
   const db = { rpc: async () => ({ data: [] }), from(table) {
@@ -125,9 +127,15 @@ test('one linked task keeps its events once across reassignments and exposes a r
   const server = load('../src/lib/action-cases/projectQuestionsServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/tasks/server': { getTaskPeople: async () => [] }, '@/lib/tasks/attachments': {}, './projectQuestions': questionModel })
   const q = (await server.getProjectQuestions(ctx, caseId)).questions[0]
   assert.equal(q.tasks.length, 1); assert.equal(q.tasks[0].events.length, 1)
+  assert.deepEqual(q.tasks[0].events[0].fileIds,[id(31)])
+  assert.equal(q.tasks[0].canCancel,true)
   assert.equal(q.tasks[0].readThroughEventId, id(30)); assert.equal(reads.length, 1)
   task.issuer_profile_id = id(99)
-  assert.equal((await server.getProjectQuestions(ctx, caseId)).questions[0].tasks[0].readThroughEventId, null)
+  const nonOwner = (await server.getProjectQuestions(ctx, caseId)).questions[0].tasks[0]
+  assert.equal(nonOwner.readThroughEventId, null)
+  assert.equal(nonOwner.events[0].fileIds, undefined)
+  assert.deepEqual(nonOwner.files,[])
+  assert.equal(nonOwner.canCancel,false)
 })
 
 test('creation dates come from the immutable create event, never the latest update or meeting date', async () => {

@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server'
 const BAD_REQUEST_MESSAGES: Record<string, string> = {
   TASK_ACTION_INVALID: 'Åtgärden stöds inte.',
   TASK_COMMENT_REQUIRED: 'Skriv ett meddelande.',
+  TASK_MESSAGE_FILES_INVALID: 'Bilagorna kunde inte kopplas till meddelandet. Kontrollera filerna och försök igen.',
   TASK_VERSION_REQUIRED: 'Uppgiften behöver laddas om innan den kan ändras.',
   TASK_TRANSITION_INVALID: 'Statusändringen är inte möjlig i det här läget.',
   TASK_TRANSITION_MESSAGE_REQUIRED: 'Beskriv orsaken till statusändringen.',

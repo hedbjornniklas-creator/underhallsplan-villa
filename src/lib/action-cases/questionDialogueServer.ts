@@ -136,7 +136,10 @@ export async function writeQuestionDialogue(ctx: Context, caseId: string, questi
 export async function replyQuestionTask(ctx: Context, caseId: string, questionId: string, body: Record<string, unknown>) {
   const request = questionTaskReplyMutation(body)
   await requireQuestionParticipant(ctx, caseId, questionId)
-  const result = await createSupabaseAdminClient().rpc('reply_project_question_task', { p_org_id: ctx.orgId, p_case_id: caseId, p_question_id: questionId, p_task_id: request.taskId, p_actor_id: ctx.userId, p_request_id: request.requestId, p_recipient: request.recipient, p_message: request.text })
+  const withFiles = request.fileIds.length > 0
+  const result = await createSupabaseAdminClient().rpc(withFiles ? 'reply_project_question_task_with_files' : 'reply_project_question_task',
+    { p_org_id: ctx.orgId, p_case_id: caseId, p_question_id: questionId, p_task_id: request.taskId, p_actor_id: ctx.userId, p_request_id: request.requestId, p_recipient: request.recipient, p_message: request.text,
+      ...(withFiles ? { p_file_ids: request.fileIds } : {}) })
   checked(result.error)
   return { messageId: String(result.data), questionId }
 }

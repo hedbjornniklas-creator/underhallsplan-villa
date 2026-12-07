@@ -18,9 +18,10 @@ const make = (number: number, replied = false): ProjectQuestion => {
     activity: { shared: replied, responsibleShared: replied, awaitingDispatch: false, dueAt: replied ? '2026-12-04T15:00:00Z' : null, latestReply: replied ? { actorName: recipient.name, createdAt: now, source: 'task' } : null },
     events: [{ id: id(number + 100), operation: 'create', actorName: manager.name, createdAt: now, body, text: '', reportedBy: '', revision: 1, taskId: null, files: [] },
       { id: id(number + 200), operation: 'note', actorName: manager.name, createdAt: now, body, text: 'PRIVAT TESTANTECKNING – får bara synas internt', reportedBy: '', revision: 1, taskId: null, files: [] }],
-    tasks: replied ? [{ id: id(50), status: 'in_progress', active: true, awaitingDispatch: false, version: 1, dueAt: '2026-12-04T15:00:00Z', assigneeName: recipient.name,
+    tasks: replied ? [{ id: id(50), status: 'in_progress', active: true, awaitingDispatch: false, version: 1, canCancel: true, dueAt: '2026-12-04T15:00:00Z', assigneeName: recipient.name,
       replyTarget: { taskId: id(50), name: recipient.name, recipient: { kind: 'contact', id: recipient.id, email: recipient.email } },
-      events: [{ id: id(51), actorName: recipient.name, type: 'comment', text: 'Jag har granskat ritningen. Här är mitt svar.', createdAt: now }], files: [] }] : [] }
+      events: [{ id: id(51), actorName: recipient.name, type: 'comment', text: 'Jag har granskat ritningen. Här är mitt svar.', createdAt: now, fileIds: [id(80)] }],
+      files: [{ id: id(80), name: 'Fiktiv svarsbild.png', text: null, createdAt: now, image: true }] }] : [] }
 }
 const questions = [make(21), make(22, true)]
 const workspace: QuestionWorkspace = { userId: manager.id, managerId: manager.id, canManageParticipants: true, assignees: [manager, recipient], questions, privateFiles: [] }
@@ -28,11 +29,19 @@ const entries: QuestionInboxEntry[] = questions.map(q => ({ id: q.id, caseId, nu
 const inbox: TaskWorkspace = { timeZone: 'Europe/Stockholm', currentUser: { id: manager.id, name: manager.name, isOrgAdmin: false }, tasks: [], projectQuestions: entries.map(q => projectQuestionTask(q, [], manager.name)), people: [],
   summary: { totalActive: 2, userHasBall: 1, awaitingReview: 0, overdue: 0, green: 2, yellow: 0, red: 0, unreadMessages: 0 }, analytics: { defaultPeriod: '90d' } as TaskWorkspace['analytics'], limits: { maxDepth: 2, maxOpenChildren: 5, maxActiveDescendants: 15 } }
 const requests: string[] = []
+const projectFile = { id: id(81), actionCaseItemId: null, type: 'document' as const, title: null, fileName: 'Fiktiv projektbilaga.pdf',
+  contentType: 'application/pdf', fileSizeBytes: 1234, createdAt: now, grantedParticipantIds: [] }
 window.fetch = async (input, options) => {
   const url = new URL(String(input), location.origin)
   if (url.origin !== location.origin) throw Error('No external traffic in fixture')
   if (options?.method) {
     const request = JSON.parse(String(options.body)); requests.push(request.operation)
+    if (request.operation === 'task_reply' && request.fileIds?.join() === projectFile.id) {
+      const q = questions[1], task = q.tasks[0]
+      task.files.push({ id: id(82), name: projectFile.fileName, text: null, createdAt: now })
+      task.events.push({ id: id(83), actorName: manager.name, type: 'comment', text: request.text, createdAt: now, fileIds: [id(82)] })
+      return Response.json({ questionId: q.id, messageId: request.requestId })
+    }
     if (request.operation !== 'update') return Response.json({ error: 'Utskick spärrade i testvyn.' }, { status: 403 })
     const q = questions.find(q => q.id === request.questionId)!
     q.body = request.body; q.revision++; return Response.json({ questionId: q.id })
@@ -51,6 +60,6 @@ function View() {
   const inProject = location.pathname.startsWith('/uppdrag/')
   const todo = new URLSearchParams(location.search).get('from') === 'todo'
   if (!inProject) return <TaskDashboardClient initialWorkspace={inbox} initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" />
-  return <UppdragScope><main style={{ padding: 24 }}><h1>Fiktivt testprojekt</h1><ProjectQuestions caseId={caseId} active openRequest={openRequest} projectTitle="Fiktivt testprojekt" returnToTodo={todo} onClosed={() => { if (todo) location.href = '/'; else setOpenRequest(null) }} files={[]} onFiles={() => {}} onDirty={() => {}} /></main></UppdragScope>
+  return <UppdragScope><main style={{ padding: 24 }}><h1>Fiktivt testprojekt</h1><ProjectQuestions caseId={caseId} active openRequest={openRequest} projectTitle="Fiktivt testprojekt" returnToTodo={todo} onClosed={() => { if (todo) location.href = '/'; else setOpenRequest(null) }} files={[projectFile]} onFiles={() => {}} onDirty={() => {}} /></main></UppdragScope>
 }
 createRoot(document.getElementById('root')!).render(<AppToastProvider><View /></AppToastProvider>)
