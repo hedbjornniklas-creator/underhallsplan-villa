@@ -72,7 +72,7 @@ function harness(initial = {}) {
       },
     },
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => db },
-    './domain': domain, './fortnoxImportDomain': importDomain,
+    './domain': domain, './fortnoxImportDomain': importDomain, './fortnoxImportContracts': contracts,
     './fortnoxProjectLinks': { readGizmoFortnoxProjectLinks: async (_db, org, tenant) => {
       assert.deepEqual([org, tenant], [context.orgId, '89'])
       return options.links ?? [{ caseId: id(3), projectNumber: '3111', title: 'Provprojekt', isClosed: false }]
@@ -129,6 +129,27 @@ test('stable identifiers and strong legacy matches do not create duplicates; unc
   assert.equal((await changed.preview()).rows[0].status, 'review')
   const otherTenant = harness({ ledger: [local({}, { source: 'fortnox', external_id: '90:1001' })] })
   assert.equal((await otherTenant.preview()).rows[0].status, 'review')
+})
+
+test('Fortnox lists without VAT use authoritative details to confirm strict legacy matching', async () => {
+  const listRow = source({ VAT: undefined, Credit: undefined })
+  const h = harness({ pages: [[listRow]], detail: source(), ledger: [local()] })
+  const preview = await h.preview()
+  assert.equal(preview.rows[0].status, 'existing')
+  assert.equal(preview.rows[0].invoiceId, id(8))
+  assert.deepEqual(h.details, ['1001'])
+  assert.deepEqual(h.calls, [])
+  assert.equal((await h.apply(preview.previewToken)).existing, 1)
+  assert.deepEqual(h.calls, [])
+
+  const changedVat = harness({ pages: [[listRow]], detail: source({ VAT: '249.00' }), ledger: [local()] })
+  assert.equal((await changedVat.preview()).rows[0].status, 'review')
+  const changedProject = harness({ pages: [[listRow]], detail: source({ Project: '3112' }), ledger: [local()] })
+  assert.equal((await changedProject.preview()).rows[0].status, 'review')
+  const newInvoice = harness({ pages: [[listRow]], detail: source() })
+  const newPreview = await newInvoice.preview()
+  assert.equal(newPreview.rows[0].status, 'new')
+  assert.equal((await newInvoice.apply(newPreview.previewToken)).imported, 1)
 })
 
 test('credits, paid or cancelled invoices and uncertain projects remain in review', async () => {

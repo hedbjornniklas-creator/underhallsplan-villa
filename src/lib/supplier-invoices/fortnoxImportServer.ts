@@ -6,6 +6,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { normalizeSupplierInvoiceDraft } from './domain'
 import { assessFortnoxInvoice, IMPORT_REVIEW, parseInvoiceImportRequest, readFortnoxInvoice } from './fortnoxImportDomain'
 import type { FortnoxInvoiceRecord } from './fortnoxImportDomain'
+import { MAX_FORTNOX_IMPORT_SELECTION } from './fortnoxImportContracts'
 import type { FortnoxInvoiceImportResult, FortnoxInvoicePreview, FortnoxInvoicePreviewRow, FortnoxInvoiceSearch } from './fortnoxImportContracts'
 import { readGizmoFortnoxProjectLinks } from './fortnoxProjectLinks'
 import type { GizmoFortnoxProjectLink } from './fortnoxProjectLinks'
@@ -57,6 +58,29 @@ async function readInvoiceSearch(accessToken: string, search: FortnoxInvoiceSear
   if (changedPagination || new Set(records.map((row) => row.givenNumber)).size !== records.length ||
       (!truncated && records.length !== first.totalResources)) throw new Error('FORTNOX_IMPORT_SEARCH_CHANGED')
   return { records, truncated }
+}
+
+async function loadDetails(accessToken: string, records: FortnoxInvoiceRecord[], details: Map<string, FortnoxInvoiceRecord | null>) {
+  for (let offset = 0; offset < records.length; offset += 5) {
+    await Promise.all(records.slice(offset, offset + 5).map(async ({ givenNumber }) => {
+      try {
+        details.set(givenNumber, readFortnoxInvoice(await fetchFortnoxSupplierInvoice(accessToken, givenNumber)))
+      } catch (error) {
+        if (!(error instanceof Error) || error.message !== 'FORTNOX_SUPPLIER_INVOICE_NOT_FOUND') throw error
+        details.set(givenNumber, null)
+      }
+    }))
+  }
+}
+
+function sameListedIdentity(summary: FortnoxInvoiceRecord, detail: FortnoxInvoiceRecord) {
+  return summary.givenNumber === detail.givenNumber &&
+    (!summary.invoiceNumber || invoiceNumberKey(summary.invoiceNumber) === invoiceNumberKey(detail.invoiceNumber)) &&
+    (!summary.invoiceDate || summary.invoiceDate === detail.invoiceDate) &&
+    (!summary.supplierNumber || summary.supplierNumber === detail.supplierNumber) &&
+    (!summary.currency || summary.currency === detail.currency) &&
+    (!summary.projectNumber || summary.projectNumber === detail.projectNumber) &&
+    (summary.totalAmountOre === null || summary.totalAmountOre === detail.totalAmountOre)
 }
 
 function sameDocument(row: LedgerRow, data: FortnoxInvoiceRecord) {
@@ -198,7 +222,34 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
     group.push(invoice)
     byNumber.set(key, group)
   }
-  const candidates = records.map((data) => classify(data, search, access.tenantId, links, external, byNumber, existingWithLegacyIds))
+  const classifyInvoice = (data: FortnoxInvoiceRecord) =>
+    classify(data, search, access.tenantId, links, external, byNumber, existingWithLegacyIds)
+  let candidates = records.map(classifyInvoice)
+  const details = new Map<string, FortnoxInvoiceRecord | null>()
+  if (!truncated) {
+    // The list can be sparse (e.g. missing VAT). A possible duplicate needs
+    // authoritative details before it can be confirmed as already registered.
+    const incomplete = candidates.filter(({ row }) => row.status === 'review' && (
+      row.reason === IMPORT_REVIEW.possibleDuplicate || row.reason === IMPORT_REVIEW.sourceChanged ||
+      row.reason === IMPORT_REVIEW.missingFields
+    ))
+    if (incomplete.length <= MAX_FORTNOX_IMPORT_SELECTION) {
+      await loadDetails(access.accessToken, incomplete.map(({ data }) => data), details)
+      candidates = candidates.map((candidate) => {
+        if (!details.has(candidate.data.givenNumber)) return candidate
+        const detail = details.get(candidate.data.givenNumber)
+        if (!detail || !sameListedIdentity(candidate.data, detail)) {
+          return { ...candidate, row: markReview(candidate.row, IMPORT_REVIEW.changedDuringImport) }
+        }
+        const enriched = classifyInvoice(detail)
+        // A known duplicate candidate never becomes importable just because a
+        // second response holds a different subset of possible matching fields.
+        return candidate.row.reason === IMPORT_REVIEW.possibleDuplicate && enriched.row.status === 'new'
+          ? candidate
+          : enriched
+      })
+    }
+  }
   if (request.operation === 'preview') {
     const timestamp = String(Date.now())
     return { projectNumber: search.projectNumber ?? null, rows: candidates.map(({ row }) => row), truncated,
@@ -217,19 +268,11 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
   if (selected.some((candidate) => !candidate)) throw new Error('FORTNOX_IMPORT_PREVIEW_STALE')
 
   // Re-read each selected authoritative document before making any local writes.
-  const toVerify = (selected as Candidate[]).filter((candidate) => candidate.row.status === 'new')
-  const details = new Map<string, FortnoxInvoiceRecord | null>()
-  for (let offset = 0; offset < toVerify.length; offset += 5) {
-    await Promise.all(toVerify.slice(offset, offset + 5).map(async ({ data }) => {
-      try {
-        const detail = await fetchFortnoxSupplierInvoice(access.accessToken, data.givenNumber)
-        details.set(data.givenNumber, readFortnoxInvoice(detail))
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== 'FORTNOX_SUPPLIER_INVOICE_NOT_FOUND') throw error
-        details.set(data.givenNumber, null)
-      }
-    }))
-  }
+  const toVerify = (selected as Candidate[]).filter(({ row, data }) => row.status === 'new' && !details.has(data.givenNumber))
+  // Keep the combined burst for preview verification and selected details
+  // under Fortnox's per-tenant sliding-window request limit.
+  if (toVerify.length && details.size) await new Promise((resolve) => setTimeout(resolve, 5_000))
+  await loadDetails(access.accessToken, toVerify.map(({ data }) => data), details)
 
   const result: FortnoxInvoiceImportResult = { imported: 0, existing: 0, review: 0, rows: [] }
   for (const candidate of selected as Candidate[]) {
