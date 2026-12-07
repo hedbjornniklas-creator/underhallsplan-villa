@@ -74,3 +74,7 @@ if (process.argv.includes('--test-chain')) {
   try { const { testSupplierInvoiceChain } = await import('../test/helpers/supplier-invoice-chain-browser.mjs'); await testSupplierInvoiceChain(base, output, originalPdf) }
   finally { await new Promise(ok => server.close(ok)) }
 }
+if (process.argv.includes('--test-budget')) {
+  try { const { testProjectBudget } = await import('../test/helpers/project-budget-browser.mjs'); await testProjectBudget(base, output) }
+  finally { server.closeAllConnections(); await new Promise(ok => server.close(ok)) }
+}
