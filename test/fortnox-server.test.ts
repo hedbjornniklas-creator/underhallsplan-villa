@@ -1462,3 +1462,32 @@ test('a superseded OAuth attempt fails closed without exposing callback credenti
     assert.equal(persistencePayload.includes(secret), false)
   }
 })
+
+test('leased supplier invoice token verifies tenant, company and version without a browser session', async () => {
+  const connection: Connection = {
+    org_id: ORG_ID,
+    tenant_id: '123456',
+    connection_version: 12,
+    company_name: 'HusHub Test AB',
+    company_organization_number: ORGANIZATION_NUMBER,
+    granted_scopes: [...CURRENT_SCOPES, 'supplierinvoice'],
+    status: 'connected',
+    connected_at: '2026-09-09T08:00:00.000Z',
+    last_verified_at: '2026-09-09T08:00:00.000Z',
+  }
+  const options = {
+    moduleError: 'UNAUTHORIZED',
+    connections: [connection],
+    clientCredentialsScopes: ['companyinformation', 'supplierinvoice'],
+  }
+  const harness = serverHarness(options)
+  await assert.rejects(harness.server.getLeasedFortnoxSupplierInvoiceToken(ORG_ID, '123457', 12), /CONNECTION_STALE/)
+  await assert.rejects(harness.server.getLeasedFortnoxSupplierInvoiceToken(ORG_ID, '123456', 11), /CONNECTION_STALE/)
+  assert.equal(harness.providerCalls.length, 0)
+  assert.equal(await harness.server.getLeasedFortnoxSupplierInvoiceToken(ORG_ID, '123456', 12), CLIENT_CREDENTIALS_TOKEN)
+  assert.deepEqual(harness.moduleCalls, [])
+  assert.deepEqual(harness.providerCalls.map(({ name }) => name), ['client_credentials', 'company'])
+
+  const revocation = serverHarness({ ...options, onCompanyRead() { connection.connection_version = 13 } })
+  await assert.rejects(revocation.server.getLeasedFortnoxSupplierInvoiceToken(ORG_ID, '123456', 12), /CONNECTION_STALE/)
+})

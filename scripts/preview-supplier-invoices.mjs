@@ -18,7 +18,7 @@ await new Promise((ok, fail) => webpack({
     { test: /\.css$/, type: 'asset/source' },
   ] },
 }, (error, stats) => error || stats.hasErrors() ? fail(error ?? Error(stats.toString('errors-only'))) : ok()))
-const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks/SupplierInvoiceEditor.tsx";\n@source "../components/tasks/SupplierInvoiceWorkspace.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceImport.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceReview.tsx";\n@source "../components/ui/ActionButton.tsx";\n@source "../components/ui/AppToastProvider.tsx";\n@source "../../test/fixtures/supplier-invoices-view.tsx";')
+const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks/SupplierInvoiceEditor.tsx";\n@source "../components/tasks/SupplierInvoiceWorkspace.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceImport.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceProjects.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceReview.tsx";\n@source "../components/ui/ActionButton.tsx";\n@source "../components/ui/AppToastProvider.tsx";\n@source "../../test/fixtures/supplier-invoices-view.tsx";')
 const globalCss = await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })
 const css = `${globalCss.css}\n${await readFile('src/components/tasks/uppdrag-theme.css', 'utf8')}\nbody{margin:0;background:#f4f6f6;color:#252a2d;font-family:'Uppdrag Manrope',Arial,sans-serif}`
 await writeFile(resolve(output, 'invoice.pdf'), '%PDF-1.7\nSynthetic UI file upload fixture\n')

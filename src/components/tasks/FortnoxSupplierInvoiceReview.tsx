@@ -14,7 +14,7 @@ import {
 const amountFormat = new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 export default function FortnoxSupplierInvoiceReview({ cases, invoices, reload, onChanged, onOpenInvoice }: {
-  cases: ActionCaseView[]
+  cases: readonly ActionCaseView[]
   invoices: SupplierInvoice[]
   reload: number
   onChanged: () => void
@@ -88,11 +88,11 @@ export default function FortnoxSupplierInvoiceReview({ cases, invoices, reload, 
     }
   }
 
-  return <details className="mt-4 rounded-xl border border-slate-200 bg-white p-3 sm:p-4">
-    <summary className="w-fit cursor-pointer font-semibold text-slate-900">
+  return <details className="mt-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5">
+    <summary className="w-fit cursor-pointer text-sm font-semibold text-slate-900">
       <span className="inline-flex items-center gap-2 align-middle"><ClipboardList size={17} aria-hidden /> Att granska {workspace ? `(${workspace.entries.length})` : ''}</span>
     </summary>
-    <section aria-label="Fortnox-fakturor att granska" className="mt-3 space-y-3">
+    <section aria-label="Fortnox-fakturor att granska" className="mt-2 space-y-2">
       {loading && <p role="status" className="text-sm text-slate-600">Läser fakturor för granskning…</p>}
       {loadError && <div>
         <p role="alert" className="text-sm text-rose-800">{loadError}</p>

@@ -629,31 +629,40 @@ async function requireFortnoxCustomerOperationAccess(
   }
 }
 
-/** A server-only, organization-bound, short-lived token for GET supplier invoice requests. */
-export async function getFortnoxSupplierInvoiceAccess(orgId: string) {
-  const authorization = await requireFortnoxOrganizationAdmin(orgId)
-  const admin = createSupabaseAdminClient()
-  const connection = await loadFortnoxOperationConnection(admin, orgId)
+function assertSupplierInvoiceConnection(connection: FortnoxVerifiableConnectionRow, organizationNumber: string | null) {
   if (!hasExactFortnoxScopes(connection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES)) {
     throw new Error('FORTNOX_SUPPLIER_INVOICE_CONSENT_REQUIRED')
   }
-  const organizationNumber = authorization.organization.organization_number
   const connectionVersion = normalizeConnectionVersion(connection.connection_version)
   if (connectionVersion === null) throw new Error('FORTNOX_DATABASE_FAILED')
   if (!organizationNumber || connection.company_organization_number !== organizationNumber) {
     throw new Error('FORTNOX_ORGANIZATION_MISMATCH')
   }
+  return connectionVersion
+}
 
+async function verifiedSupplierInvoiceToken(tenantId: string, organizationNumber: string | null) {
   const token = await requestFortnoxClientCredentialsToken({
-    tenantId: connection.tenant_id,
+    tenantId,
     requestedScopes: FORTNOX_SUPPLIER_INVOICE_OPERATION_SCOPES,
     configuration: getFortnoxConfiguration(),
   })
   assertExactConnectionScopes(token.scopes, FORTNOX_SUPPLIER_INVOICE_OPERATION_SCOPES)
   const company = await fetchFortnoxCompanyInformation(token.accessToken)
-  if (company.tenantId !== connection.tenant_id || company.organizationNumber !== organizationNumber) {
+  if (company.tenantId !== tenantId || company.organizationNumber !== organizationNumber) {
     throw new Error('FORTNOX_COMPANY_VERIFICATION_FAILED')
   }
+  return token.accessToken
+}
+
+/** A server-only, organization-bound, short-lived token for GET supplier invoice requests. */
+export async function getFortnoxSupplierInvoiceAccess(orgId: string) {
+  const authorization = await requireFortnoxOrganizationAdmin(orgId)
+  const admin = createSupabaseAdminClient()
+  const connection = await loadFortnoxOperationConnection(admin, orgId)
+  const organizationNumber = authorization.organization.organization_number
+  const connectionVersion = assertSupplierInvoiceConnection(connection, organizationNumber)
+  const accessToken = await verifiedSupplierInvoiceToken(connection.tenant_id, organizationNumber)
 
   const currentAuthorization = await requireFortnoxOrganizationAdmin(orgId)
   const currentConnection = await loadFortnoxOperationConnection(admin, orgId)
@@ -669,11 +678,38 @@ export async function getFortnoxSupplierInvoiceAccess(orgId: string) {
   }
 
   return {
-    accessToken: token.accessToken,
+    accessToken,
     tenantId: connection.tenant_id,
     profileId: authorization.context.identity.profileId,
     connectionVersion,
   }
+}
+
+/** Used only by the protected automatic worker with an organization and connection from a database lease. */
+export async function getLeasedFortnoxSupplierInvoiceToken(
+  orgId: string,
+  tenantId: string,
+  connectionVersion: number,
+) {
+  const admin = createSupabaseAdminClient()
+  async function checkConnection() {
+    const [{ data, error }, connection] = await Promise.all([
+      admin.from('organizations').select('organization_number').eq('id', orgId).maybeSingle(),
+      loadFortnoxOperationConnection(admin, orgId),
+    ])
+    if (error) throwDatabaseError(error)
+    if (
+      !data || !connection.last_verified_at || connection.tenant_id !== tenantId ||
+      assertSupplierInvoiceConnection(connection, data.organization_number) !== connectionVersion
+    ) {
+      throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+    }
+    return data.organization_number as string
+  }
+  const organizationNumber = await checkConnection()
+  const accessToken = await verifiedSupplierInvoiceToken(tenantId, organizationNumber)
+  if (await checkConnection() !== organizationNumber) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+  return accessToken
 }
 
 function customerDraft(

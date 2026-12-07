@@ -250,7 +250,42 @@
 .uppdrag-scope.gizmo-dialog-scope h2 { font-weight: 600; }
 .uppdrag-scope.gizmo-dialog-scope h3 { font-size: 16px; font-weight: 600; }
 .gizmo-index-inner { max-width: 1856px; padding: 28px 32px 64px; margin: auto; }
-.gizmo-index-inner > header { padding-bottom: 16px; }
+.gizmo-index-header { padding-bottom: 16px; }
+.gizmo-invoice-index .gizmo-index-inner { padding-block-start: 14px; }
+.gizmo-invoice-navigation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  border-bottom: 1px solid var(--uppdrag-line);
+}
+.gizmo-invoice-navigation .gizmo-index-header { padding-bottom: 0; min-width: 0; }
+.gizmo-invoice-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; }
+.gizmo-invoice-title .gizmo-eyebrow { margin: 0; }
+.uppdrag-scope .gizmo-invoice-navigation h1 { font-size: 21px; line-height: 28px; }
+.uppdrag-scope .gizmo-invoice-navigation .gizmo-index-tabs {
+  width: auto;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.uppdrag-scope .gizmo-invoice-navigation [role='tab'] {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 4px 10px;
+  gap: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+@media (max-width: 639px) {
+  .gizmo-invoice-index .gizmo-index-inner { padding-block-start: 8px; }
+  .uppdrag-scope .gizmo-invoice-navigation .gizmo-index-tabs { width: 100%; flex-wrap: nowrap; overflow-x: auto; }
+  .uppdrag-scope .gizmo-invoice-navigation [role='tab'] { min-height: 44px; padding-inline: 8px; }
+  .uppdrag-scope .gizmo-invoice-navigation [role='tab']:focus-visible { outline-offset: -3px; }
+  .gizmo-invoice-navigation [role='tab'] svg { display: none; }
+}
 .gizmo-project-page { max-width: 1856px; padding: 10px 24px 48px; margin: auto; }
 .gizmo-project-header { display: grid; grid-template-columns: auto auto minmax(0, 340px) minmax(0, 1fr) auto; align-items: start; gap: 4px 12px; border-bottom: 1px solid var(--uppdrag-line); padding-bottom: 8px; }
 .gizmo-back { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; color: var(--uppdrag-link); }

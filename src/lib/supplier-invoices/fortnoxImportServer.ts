@@ -85,7 +85,7 @@ async function loadDetails(accessToken: string, records: FortnoxInvoiceRecord[],
   }
 }
 
-function sameListedIdentity(summary: FortnoxInvoiceRecord, detail: FortnoxInvoiceRecord) {
+export function sameListedIdentity(summary: FortnoxInvoiceRecord, detail: FortnoxInvoiceRecord) {
   return summary.givenNumber === detail.givenNumber &&
     (!summary.invoiceNumber || invoiceNumberKey(summary.invoiceNumber) === invoiceNumberKey(detail.invoiceNumber)) &&
     (!summary.invoiceDate || summary.invoiceDate === detail.invoiceDate) &&
@@ -124,7 +124,7 @@ function compareExisting(row: LedgerRow, data: FortnoxInvoiceRecord, link: Gizmo
     row.body.allocations.some((part) => part.caseId === link.caseId)
 }
 
-function classify(data: FortnoxInvoiceRecord, search: FortnoxInvoiceSearch, tenantId: string,
+function classify(data: FortnoxInvoiceRecord, search: Partial<FortnoxInvoiceSearch>, tenantId: string,
   links: Map<string, GizmoFortnoxProjectLink>, existingByExternalId: Map<string, LedgerRow>, existingByNumber: Map<string, LedgerRow[]>,
   existingWithLegacyIds: LedgerRow[], inboxRows: Map<string, FortnoxInboxRow>): Candidate {
   const projectNumber = data.projectNumber
@@ -192,7 +192,7 @@ function classify(data: FortnoxInvoiceRecord, search: FortnoxInvoiceSearch, tena
     return candidate
   }
 
-  if ((isInvoiceDate(data.invoiceDate) && (data.invoiceDate < search.fromDate || data.invoiceDate > search.toDate)) ||
+  if ((search.fromDate && search.toDate && isInvoiceDate(data.invoiceDate) && (data.invoiceDate < search.fromDate || data.invoiceDate > search.toDate)) ||
       (search.projectNumber && projectNumber && projectNumber !== search.projectNumber)) {
     row.status = 'review'
     row.reason = IMPORT_REVIEW.changedDuringImport
@@ -206,6 +206,36 @@ function classify(data: FortnoxInvoiceRecord, search: FortnoxInvoiceSearch, tena
   row.disposition = routingReason ? 'review' : financialReason ? 'project_pending' : 'project'
   row.canSave = true
   return candidate
+}
+
+function buildClassifier(
+  search: Partial<FortnoxInvoiceSearch>, tenantId: string, linkedProjects: GizmoFortnoxProjectLink[],
+  ledger: LedgerRow[], saved: Map<string, FortnoxInboxRow>
+) {
+  const links = new Map(linkedProjects.map((link) => [link.projectNumber, link]))
+  const external = new Map<string, LedgerRow>()
+  const byNumber = new Map<string, LedgerRow[]>()
+  const existingWithLegacyIds: LedgerRow[] = []
+  for (const invoice of ledger) {
+    if (invoice.source === 'fortnox' && invoice.external_id) external.set(invoice.external_id, invoice)
+    if ((invoice.source === 'manual' && invoice.body.notes.startsWith('Källa: Fortnox, ')) ||
+        (invoice.source === 'fortnox' && invoice.external_id && !invoice.external_id.includes(':'))) {
+      existingWithLegacyIds.push(invoice)
+    }
+    const key = invoiceNumberKey(invoice.body.invoiceNumber)
+    const group = byNumber.get(key) ?? []
+    group.push(invoice)
+    byNumber.set(key, group)
+  }
+  return (data: FortnoxInvoiceRecord) =>
+    classify(data, search, tenantId, links, external, byNumber, existingWithLegacyIds, saved)
+}
+
+export async function readProjectFortnoxInvoiceClassifier(
+  db: Db, orgId: string, tenantId: string, project: GizmoFortnoxProjectLink, records: FortnoxInvoiceRecord[],
+) {
+  const [ledger, saved] = await Promise.all([ledgerRows(db, orgId), inboxRows(db, orgId, tenantId, records)])
+  return buildClassifier({ projectNumber: project.projectNumber }, tenantId, [project], ledger, saved)
 }
 
 function previewSignature(ctx: Context, access: Access, search: FortnoxInvoiceSearch, candidates: Candidate[], timestamp: string) {
@@ -247,23 +277,7 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
     readInvoiceSearch(access.accessToken, search), readGizmoFortnoxProjectLinks(db, ctx.orgId, access.tenantId), ledgerRows(db, ctx.orgId),
   ])
   const saved = await inboxRows(db, ctx.orgId, access.tenantId, records)
-  const links = new Map(linkedProjects.map((link) => [link.projectNumber, link]))
-  const external = new Map<string, LedgerRow>()
-  const byNumber = new Map<string, LedgerRow[]>()
-  const existingWithLegacyIds: LedgerRow[] = []
-  for (const invoice of ledger) {
-    if (invoice.source === 'fortnox' && invoice.external_id) external.set(invoice.external_id, invoice)
-    if ((invoice.source === 'manual' && invoice.body.notes.startsWith('Källa: Fortnox, ')) ||
-        (invoice.source === 'fortnox' && invoice.external_id && !invoice.external_id.includes(':'))) {
-      existingWithLegacyIds.push(invoice)
-    }
-    const key = invoiceNumberKey(invoice.body.invoiceNumber)
-    const group = byNumber.get(key) ?? []
-    group.push(invoice)
-    byNumber.set(key, group)
-  }
-  const classifyInvoice = (data: FortnoxInvoiceRecord) =>
-    classify(data, search, access.tenantId, links, external, byNumber, existingWithLegacyIds, saved)
+  const classifyInvoice = buildClassifier(search, access.tenantId, linkedProjects, ledger, saved)
   let candidates = records.map(classifyInvoice)
   const details = new Map<string, FortnoxInvoiceRecord | null>()
   if (!truncated) {
@@ -321,13 +335,17 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
     const { data, link } = candidate
     if (row.canSave) {
       const detail = details.get(data.givenNumber)
-      const current = detail ? classifyInvoice(detail).row : null
+      const current = detail ? classifyInvoice(detail) : null
       const unclearDuplicate = row.reason === IMPORT_REVIEW.possibleDuplicate
-      if (!detail || !sameListedIdentity(data, detail) || (!unclearDuplicate &&
-          (current?.reason !== row.reason || current?.disposition !== row.disposition ||
+      const verifiedSameProject = row.disposition === 'project_pending' &&
+        (current?.row.disposition === 'project' || current?.row.disposition === 'project_pending') &&
+        current.row.canSave && current.link?.caseId === link?.caseId
+      if (!detail || !sameListedIdentity(data, detail) || (!unclearDuplicate && !verifiedSameProject &&
+          (current?.row.reason !== row.reason || current?.row.disposition !== row.disposition ||
             (row.disposition === 'project' && (data.dueDate !== detail.dueDate || data.vatAmountOre !== detail.vatAmountOre))))) {
         row = markReview(row, IMPORT_REVIEW.changedDuringImport)
       } else {
+        if (verifiedSameProject) row = current.row
         const target = row.disposition !== 'review' ? link : null
         const response = await db.rpc('route_fortnox_supplier_invoice', {
           p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: access.tenantId,

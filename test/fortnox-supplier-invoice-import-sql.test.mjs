@@ -11,6 +11,7 @@ const alternateProject = randomUUID()
 const sql = name => readFileSync(new URL(`../docs/db/${name}.sql`, import.meta.url), 'utf8')
 const migration = sql('2026-12-07_02_fortnox_supplier_invoice_import')
 const routingMigration = sql('2026-12-07_04_fortnox_supplier_invoice_routing')
+const syncMigration = sql('2026-12-07_05_gizmo_fortnox_supplier_invoice_sync')
 
 before(async () => {
   await db.exec(`
@@ -362,4 +363,174 @@ test('routing changes require the active tenant, exact organization admin and un
     has_table_privilege('service_role','public.fortnox_supplier_invoice_inbox','UPDATE') as direct_write,
     has_function_privilege('authenticated','public.move_fortnox_supplier_invoice(uuid,uuid,text,bigint,uuid,integer,uuid,jsonb,text)','EXECUTE') as client_move`)
   assert.deepEqual(privileges.rows, [{ client_read: false, direct_write: false, client_move: false }])
+})
+
+const syncSettings = 'select * from gizmo_fortnox_project_invoice_sync where org_id=$1 and case_id=$2'
+
+async function setSync(enabled, expectedRevision, options = {}) {
+  const { targetOrg = org, actor = admin, caseId = project, number = '3111', version = 3 } = options
+  const result = await db.query('select set_gizmo_fortnox_project_invoice_sync($1,$2,$3,$4,$5,$6,$7) setting',
+    [targetOrg, actor, caseId, number, version, expectedRevision, enabled])
+  return result.rows[0].setting
+}
+
+async function dueSync(caseId = project, tenantOrg = org) {
+  await db.query("update gizmo_fortnox_project_invoice_sync set next_run_at=clock_timestamp()-interval '10 minutes' where org_id=$1 and case_id=$2", [tenantOrg, caseId])
+}
+
+async function claimSync(limit = 1) {
+  return (await db.query('select * from claim_gizmo_fortnox_project_invoice_sync($1)', [limit])).rows
+}
+
+async function routeSync(claim, number, body, data = snapshot(body), reason = null) {
+  return (await db.query('select route_gizmo_fortnox_project_invoice_sync($1,$2,$3,$4,$5) result',
+    [claim.lease_id, number, data, reason, body])).rows[0].result
+}
+
+async function finishSync(claim, counts = {}, error = null) {
+  return (await db.query('select finish_gizmo_fortnox_project_invoice_sync($1,$2,$3) finished',
+    [claim.lease_id, counts, error])).rows[0].finished
+}
+
+test('auto sync installation is repeatable, requires explicit opt-in, and gives expected Swedish local run times', async () => {
+  await db.exec(syncMigration)
+  await db.exec(syncMigration)
+  assert.deepEqual(await claimSync(), [])
+  assert.deepEqual((await db.query(syncSettings, [org, project])).rows, [])
+  assert.equal((await db.query('select invoke_gizmo_fortnox_project_invoice_cron() request_id')).rows[0].request_id, null)
+  await assert.rejects(db.query('select configure_gizmo_fortnox_project_invoice_cron()'), /FORTNOX_SYNC_CRON_EXTENSIONS_REQUIRED/)
+  const times = await db.query(`select next_gizmo_fortnox_supplier_invoice_night('2026-12-07 01:59:00Z') winter,
+    next_gizmo_fortnox_supplier_invoice_night('2026-07-07 01:01:00Z') summer,
+    next_gizmo_fortnox_supplier_invoice_night('2026-03-29 00:00:00Z') dst`)
+  assert.deepEqual(times.rows.map(Object.values).flat().map(x => x.toISOString()),
+    ['2026-12-07T02:00:00.000Z', '2026-07-08T01:00:00.000Z', '2026-03-29T01:00:00.000Z'])
+  const access = await db.query(`select
+    has_function_privilege('authenticated','public.claim_gizmo_fortnox_project_invoice_sync(integer)','EXECUTE') as client_worker,
+    has_function_privilege('service_role','public.gizmo_fortnox_invoice_cron_config()','EXECUTE') as service_secrets,
+    has_table_privilege('service_role','public.gizmo_fortnox_project_invoice_sync','UPDATE') as direct_write`)
+  assert.deepEqual(access.rows, [{ client_worker: false, service_secrets: false, direct_write: false }])
+})
+
+test('only an active administrator can opt in the current mapped project using CAS', async () => {
+  await assert.rejects(setSync(true, 0, { actor: member }), /ORG_ADMIN_REQUIRED/)
+  await assert.rejects(setSync(true, 0, { caseId: foreignProject }), /FORTNOX_PROJECT_UNAVAILABLE/)
+  await assert.rejects(setSync(true, 0, { caseId: closedProject, number: '3112' }), /FORTNOX_PROJECT_UNAVAILABLE/)
+  await assert.rejects(setSync(true, 0, { number: '1111' }), /FORTNOX_PROJECT_LINK_STALE/)
+  await assert.rejects(setSync(true, 0, { version: 2 }), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  const enabled = await setSync(true, 0)
+  assert.ok(enabled.enabled && enabled.revision === 1 && enabled.enabled_by === admin)
+  assert.equal(enabled.lease_id, undefined)
+  assert.deepEqual(await setSync(true, 1), enabled)
+  await assert.rejects(setSync(false, 0), /FORTNOX_SYNC_STALE/)
+  assert.deepEqual(await claimSync(), [])
+})
+
+test('cron configuration reuses installed task dispatcher Vault values and ties the target to an approved path', async () => {
+  await db.exec(`
+    create schema vault;
+    create table vault.decrypted_secrets(name text,decrypted_secret text,updated_at timestamptz not null default now());
+    insert into vault.decrypted_secrets(name,decrypted_secret) values
+      ('hushub_task_followup_endpoint_url','https://fixture.invalid/api/cron/tasks/followup'),
+      ('hushub_task_followup_cron_secret','synthetic-fixture-only');
+  `)
+  const [config] = (await db.query('select * from gizmo_fortnox_invoice_cron_config()')).rows
+  assert.deepEqual(config, { endpoint: 'https://fixture.invalid/api/cron/fortnox/supplier-invoices', secret: 'synthetic-fixture-only' })
+  await db.exec(`insert into vault.decrypted_secrets(name,decrypted_secret) values
+    ('hushub_fortnox_supplier_invoice_cron_url','https://fixture.invalid/unknown')`)
+  await assert.rejects(db.query('select * from gizmo_fortnox_invoice_cron_config()'), /FORTNOX_SYNC_VAULT_CONFIG_REQUIRED/)
+})
+
+test('only due enabled projects are claimed, with exact routing, unchanged detach and idempotent retry', async () => {
+  await dueSync()
+  await assert.rejects(claimSync(6), /FORTNOX_SYNC_INVALID/)
+  const [claim, ...extra] = await claimSync(5)
+  assert.deepEqual(extra, [])
+  assert.deepEqual([claim.org_id, claim.tenant_id, claim.case_id, claim.project_number, claim.actor_id], [org, '45001', project, '3111', admin])
+  assert.equal(claim.last_completed_at, null)
+  assert.deepEqual(await claimSync(), [])
+  const body = draft()
+  await assert.rejects(routeSync(claim, '2500', body, snapshot(body, '3112')), /FORTNOX_SYNC_INVALID/)
+  const entry = await routeSync(claim, '2501', body)
+  assert.equal(entry.outcome, 'created')
+  assert.equal(entry.project_case_id, project)
+  const mixedDraft = draft()
+  const mixed = await routeSync(claim, '2508', mixedDraft, snapshot(mixedDraft), 'mixed_projects')
+  assert.deepEqual([mixed.status, mixed.project_case_id, mixed.supplier_invoice_id, mixed.reason, mixed.snapshot.projectNumber],
+    ['review', null, null, 'mixed_projects', '3111'])
+  const detached = await move(entry, null)
+  assert.deepEqual(await routeSync(claim, '2501', body), { ...detached, outcome: 'needs_review' })
+  const ledgerResult = (await ledger()).filter(row => row.external_id === '45001:2501')
+  assert.equal(ledgerResult.length, 1)
+  assert.deepEqual(ledgerResult[0].body.allocations, [])
+  assert.equal(await finishSync(claim, { matched: 1, imported: 1 }), true)
+  assert.equal(await finishSync(claim), false)
+  const [reported] = (await db.query(syncSettings, [org, project])).rows
+  assert.equal(reported.last_completed_at.toISOString(), claim.started_at.toISOString())
+  assert.deepEqual(reported.last_counts, { matched: 1, imported: 1 })
+  assert.equal(reported.last_error, null)
+})
+
+test('failure leaves checkpoint intact, and disable or remap invalidates an in-flight writer', async () => {
+  await dueSync()
+  const [failure] = await claimSync()
+  assert.ok(failure.last_completed_at)
+  await assert.rejects(finishSync(failure, { payload: 'unused' }), /FORTNOX_SYNC_INVALID/)
+  await assert.rejects(finishSync(failure, JSON.stringify('unused')), /FORTNOX_SYNC_INVALID/)
+  assert.equal(await finishSync(failure, { matched: 1, skipped: 1 }, 'FORTNOX_TIMEOUT'), true)
+  const [reported] = (await db.query(syncSettings, [org, project])).rows
+  assert.equal(reported.last_completed_at.toISOString(), failure.last_completed_at.toISOString())
+  assert.equal(reported.last_error, 'FORTNOX_TIMEOUT')
+  assert.ok(reported.next_run_at > reported.last_attempt_at)
+  assert.deepEqual(await claimSync(), [])
+
+  await dueSync()
+  const [beforeDisable] = await claimSync()
+  const paused = await setSync(false, 1)
+  assert.equal(paused.enabled, false)
+  assert.equal(paused.next_run_at, null)
+  await assert.rejects(routeSync(beforeDisable, '2502', draft()), /FORTNOX_SYNC_STALE/)
+  assert.equal(await finishSync(beforeDisable), false)
+
+  await setSync(true, paused.revision)
+  await dueSync()
+  const [beforeRemap] = await claimSync()
+  await db.query('select save_gizmo_fortnox_project_link($1,$2,$3,$4,$5,$6)', [org, admin, project, '3115', '3111', 3])
+  await assert.rejects(routeSync(beforeRemap, '2503', draft()), /FORTNOX_SYNC_STALE/)
+  assert.equal(await finishSync(beforeRemap), false)
+  const [afterRemap] = (await db.query(syncSettings, [org, project])).rows
+  assert.deepEqual([afterRemap.project_number, afterRemap.enabled, afterRemap.last_completed_at], ['3115', false, null])
+})
+
+test('connection changes, lost membership, closed projects and expired leases cannot write', async () => {
+  const report = await setSync(true, 0, { targetOrg: otherOrg, actor: otherAdmin, caseId: foreignProject, version: 4 })
+  assert.ok(report.enabled)
+  await dueSync(foreignProject, otherOrg)
+  const [staleVersion] = await claimSync()
+  await db.query('update fortnox_connections set connection_version=5 where org_id=$1', [otherOrg])
+  const body = draft({ allocations: [allocation(foreignProject)] })
+  await assert.rejects(routeSync(staleVersion, '2504', body), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  assert.equal(await finishSync(staleVersion), false)
+  const [staleReported] = (await db.query(syncSettings, [otherOrg, foreignProject])).rows
+  assert.equal(staleReported.last_completed_at, null)
+  assert.equal(staleReported.last_error, 'FORTNOX_SYNC_STALE')
+
+  await dueSync(foreignProject, otherOrg)
+  const [beforeExpiry] = await claimSync()
+  await db.query("update gizmo_fortnox_project_invoice_sync set lease_until=clock_timestamp()-interval '30 seconds' where lease_id=$1", [beforeExpiry.lease_id])
+  await assert.rejects(routeSync(beforeExpiry, '2505', body), /FORTNOX_SYNC_STALE/)
+  const [newLease] = await claimSync()
+  assert.notEqual(newLease.lease_id, beforeExpiry.lease_id)
+  assert.equal(await finishSync(beforeExpiry), false)
+  await db.query("update action_cases set status='cancelled' where id=$1", [foreignProject])
+  await assert.rejects(routeSync(newLease, '2506', body), /FORTNOX_SYNC_STALE/)
+  assert.equal(await finishSync(newLease), false)
+  await dueSync(foreignProject, otherOrg)
+  assert.deepEqual(await claimSync(), [])
+  await db.query("update action_cases set status='in_progress' where id=$1", [foreignProject])
+  const [beforeRevocation] = await claimSync()
+  await db.query('update org_members set is_active=false where org_id=$1 and profile_id=$2', [otherOrg, otherAdmin])
+  await assert.rejects(routeSync(beforeRevocation, '2507', body), /ORG_ADMIN_REQUIRED/)
+  assert.equal(await finishSync(beforeRevocation), false)
+  await dueSync(foreignProject, otherOrg)
+  assert.deepEqual(await claimSync(), [])
 })

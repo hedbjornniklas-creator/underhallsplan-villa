@@ -24,6 +24,7 @@ const storedReasons: Record<string, string> = {
   project_mapping_changed: IMPORT_REVIEW.projectChanged,
   possible_duplicate: IMPORT_REVIEW.possibleDuplicate,
   missing_project: IMPORT_REVIEW.missingProject,
+  mixed_projects: IMPORT_REVIEW.mixedProjects,
   unmapped_project: IMPORT_REVIEW.unmappedProject,
   detached: IMPORT_REVIEW.detached,
   details_unavailable: 'Fakturauppgifterna behöver kontrolleras.',

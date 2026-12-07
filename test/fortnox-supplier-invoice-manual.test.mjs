@@ -38,6 +38,14 @@ function harness(initial = {}) {
   const calls = [], queries = [], details = []
   const db = {
     from(table) {
+      if (table === 'fortnox_connections') return {
+        select() { return this }, eq() { return this }, not() { return this }, contains() { return this },
+        maybeSingle() { return { data: { tenant_id: '89', connection_version: 4 }, error: null } },
+      }
+      if (table === 'gizmo_fortnox_project_invoice_sync') return {
+        select() { return this }, eq() { return this }, order() { return this },
+        range() { return { data: options.settings ?? [], error: null } },
+      }
       if (table === 'fortnox_supplier_invoice_inbox') return {
         select() { return this },
         eq(field, value) {
@@ -59,6 +67,14 @@ function harness(initial = {}) {
     },
     async rpc(name, payload) {
       calls.push({ name, payload })
+      if (name === 'claim_gizmo_fortnox_project_invoice_sync') {
+        return { data: options.claims ?? [], error: null }
+      }
+      if (name === 'route_gizmo_fortnox_project_invoice_sync') {
+        return { data: { outcome: payload.p_reason === 'mixed_projects' || payload.p_reason === 'possible_duplicate'
+          ? 'needs_review' : payload.p_body ? 'created' : 'project_metadata' }, error: null }
+      }
+      if (name === 'finish_gizmo_fortnox_project_invoice_sync') return { data: options.finish ?? true, error: null }
       return { data: options.result ?? {
         id: id(9), given_number: payload.p_given_number, status: payload.p_expected_project_case_id ? 'project' : 'review',
         project_case_id: payload.p_expected_project_case_id, supplier_invoice_id: payload.p_body ? id(4) : null,
@@ -67,24 +83,32 @@ function harness(initial = {}) {
       }, error: null }
     },
   }
-  const backend = load(`${path}/fortnoxImportServer.ts`, {
+  const dependencies = {
     'server-only': {}, 'node:crypto': crypto,
-    '@/lib/fortnox/server': { getFortnoxSupplierInvoiceAccess: async (orgId) => {
-      assert.equal(orgId, context.orgId)
-      return { tenantId: '89', profileId: options.actor ?? context.userId, accessToken: 'mock-token', connectionVersion: options.connectionVersion ?? 4 }
-    } },
+    '@/lib/fortnox/server': {
+      getFortnoxSupplierInvoiceAccess: async (orgId) => {
+        assert.equal(orgId, context.orgId)
+        if (options.backgroundOnly) throw new Error('interactive auth used for background processing')
+        return { tenantId: '89', profileId: options.actor ?? context.userId, accessToken: 'mock-token', connectionVersion: options.connectionVersion ?? 4 }
+      },
+      getLeasedFortnoxSupplierInvoiceToken: async (...scope) => {
+        assert.deepEqual(scope, [context.orgId, '89', 4])
+        return 'mock-token'
+      },
+    },
     '@/lib/fortnox/provider': {
       getFortnoxConfiguration: () => ({ clientSecret: 'test-key' }),
       listFortnoxSupplierInvoices: async (token, input) => {
         assert.equal(token, 'mock-token')
         queries.push(input)
         const pages = options.pages ?? [[source()]]
-        return { rows: pages[input.page ? input.page - 1 : 0], totalPages: pages.length,
+        if (options.listError) throw new Error(options.listError)
+        return { rows: pages[input.page ? input.page - 1 : 0], totalPages: options.reportedPages ?? pages.length,
           totalResources: pages.reduce((sum, rows) => sum + rows.length, 0) }
       },
       fetchFortnoxSupplierInvoice: async (_token, value) => {
         details.push(value)
-        const result = options.detail ?? options.pages?.flat().find((row) => row.GivenNumber === value) ?? source({ VAT: '250.00' })
+        const result = options.detailsByNumber?.[value] ?? options.detail ?? options.pages?.flat().find((row) => row.GivenNumber === value) ?? source({ VAT: '250.00' })
         return result
       },
     },
@@ -94,12 +118,16 @@ function harness(initial = {}) {
       assert.deepEqual([org, tenant], [context.orgId, '89'])
       return options.links ?? [{ caseId: id(3), projectNumber: '3111', title: 'Provprojekt', isClosed: false }]
     } },
+  }
+  const backend = load(`${path}/fortnoxImportServer.ts`, dependencies)
+  const automatic = load(`${path}/fortnoxAutomaticServer.ts`, {
+    ...dependencies, './fortnoxImportServer': backend,
   })
   const preview = (overrides = {}) => backend.runFortnoxSupplierInvoiceImport(context, { operation: 'preview', ...search, ...overrides })
   const apply = (previewToken, overrides = {}) => backend.runFortnoxSupplierInvoiceImport(context, {
     operation: 'import', ...search, givenNumbers: ['1001'], previewToken, ...overrides,
   })
-  return { options, calls, queries, details, preview, apply }
+  return { options, calls, queries, details, preview, apply, automatic }
 }
 
 test('date bounds, validated project codes and canonical numbers reject malformed selections', () => {
@@ -110,6 +138,157 @@ test('date bounds, validated project codes and canonical numbers reject malforme
   assert.throws(() => importDomain.parseInvoiceImportRequest({ operation: 'import', ...search, givenNumbers: ['1001', '01001'], previewToken: `v1.1111111111111.${'A'.repeat(43)}` }), /REQUEST_INVALID/)
   assert.equal(importDomain.canonicalGivenNumber('0001001'), '1001')
   assert.equal(importDomain.canonicalGivenNumber(2147483648), null)
+})
+
+test('a sparse project invoice in a larger preview is saved when verified on confirmation', async () => {
+  const records = Array.from({ length: 21 }, (_, index) =>
+    source({ GivenNumber: String(1001 + index), InvoiceNumber: `F${10 + index}`, VAT: undefined }))
+  const h = harness({ pages: [records], detail: source() })
+  const preview = await h.preview()
+  assert.equal(preview.rows[0].disposition, 'project_pending')
+  assert.equal(h.details.length, 0)
+  const result = await h.apply(preview.previewToken)
+  assert.equal(result.imported, 1)
+  assert.equal(h.calls[0].payload.p_body.allocations[0].caseId, id(3))
+
+  const pending = harness({ pages: [records], detail: source({ Balance: '0' }) })
+  const pendingPreview = await pending.preview()
+  const pendingResult = await pending.apply(pendingPreview.previewToken)
+  assert.equal(pendingResult.placedInProject, 1)
+  assert.equal(pendingResult.imported, 0)
+  assert.equal(pendingResult.rows[0].reason, importDomain.IMPORT_REVIEW.balance)
+})
+
+const claim = {
+  org_id: context.orgId, tenant_id: '89', case_id: id(3), project_number: '3111', connection_version: '4',
+  lease_id: id(17), started_at: '2026-12-07T02:05:00Z', last_completed_at: '2026-12-02T23:59:00Z',
+}
+const official = (n, changes = {}) => source({ GivenNumber: String(n), InvoiceNumber: `G-${n}`, InvoiceDate: '2026-09-11', ...changes })
+
+test('nightly worker uses project and change date, refuses off-project data, and preserves review and detach', async () => {
+  const h = harness({
+    backgroundOnly: true, claims: [claim],
+    pages: [[official(1001), official(1002), official(1003, { Project: '8221' }), official(1004), official(1005), official(1006)]],
+    detailsByNumber: {
+      '1002': official(1002, { VAT: null }),
+      '1004': official(1004, { SupplierInvoiceRows: [{ Project: '3114' }] }),
+      '1006': official(1006, { Project: '' }),
+    },
+    inbox: [{
+      id: id(21), given_number: '1005', project_case_id: null, manually_routed: true, status: 'review', revision: 3,
+      supplier_invoice_id: null, reason: 'detached', snapshot: inboxStorage.fortnoxInboxSnapshot(importDomain.readFortnoxInvoice(official(1005))),
+    }],
+  })
+  assert.deepEqual(await h.automatic.runFortnoxAutomaticBatch(), { claimed: 1, completed: 1, failed: 0 })
+  assert.deepEqual(h.queries, [{ lastModified: '2026-11-30', projectNumber: '3111' }])
+  assert.deepEqual(h.details, ['1001', '1002', '1004', '1006'])
+  const routed = h.calls.filter((row) => row.name === 'route_gizmo_fortnox_project_invoice_sync')
+  assert.deepEqual(routed.map(({ payload }) => payload.p_given_number), ['1001', '1002', '1004'])
+  assert.equal(routed[0].payload.p_body.allocations[0].caseId, id(3))
+  assert.equal(routed[0].payload.p_body.invoiceDate, '2026-09-11')
+  assert.equal(routed[1].payload.p_body, null)
+  assert.equal(routed[2].payload.p_reason, 'mixed_projects')
+  assert.deepEqual(h.calls.at(-1), {
+    name: 'finish_gizmo_fortnox_project_invoice_sync', payload: {
+      p_lease_id: claim.lease_id, p_counts: { matched: 1, existing: 1, pending: 1, review: 1, skipped: 2 }, p_error: null,
+    },
+  })
+})
+
+test('worker does not contact the provider without a claim and never checkpoints incomplete work', async () => {
+  const inactive = harness()
+  assert.deepEqual(await inactive.automatic.runFortnoxAutomaticBatch(), { claimed: 0, completed: 0, failed: 0 })
+  assert.deepEqual(inactive.queries, [])
+  for (const [options, code] of [
+    [{ reportedPages: 6 }, 'FORTNOX_SYNC_PAGE_LIMIT'],
+    [{ listError: 'FORTNOX_TEMPORARILY_UNAVAILABLE' }, 'FORTNOX_TEMPORARILY_UNAVAILABLE'],
+    [{ pages: [[official(1001)], [official(1001)]] }, 'FORTNOX_IMPORT_SEARCH_CHANGED'],
+    [{ finish: false }, null],
+  ]) {
+    const h = harness({ claims: [claim], ...options })
+    assert.deepEqual(await h.automatic.runFortnoxAutomaticBatch(), { claimed: 1, completed: 0, failed: 1 })
+    assert.equal(h.calls.at(-1).payload.p_error, code)
+    if (code) assert.equal(h.calls.length, 2)
+  }
+})
+
+test('automatic pilot preview is read only and settings start disabled', async () => {
+  const h = harness({ pages: [[official(1001), official(1002, { Project: '9999' })]] })
+  const input = { organizationId: context.orgId, caseId: id(3), projectNumber: '3111', connectionVersion: 4 }
+  const settings = await h.automatic.getFortnoxAutomaticWorkspace(context.orgId)
+  assert.equal(settings.projects[0].enabled, false)
+  assert.equal(settings.projects[0].revision, 0)
+  const preview = await h.automatic.previewFortnoxAutomaticProject(context, input)
+  assert.deepEqual(preview.counts, { matched: 1, pending: 0, existing: 0, skipped: 1, review: 0 })
+  assert.equal(preview.rows[0].givenNumber, '1001')
+  assert.deepEqual(h.calls, [])
+  await assert.rejects(h.automatic.previewFortnoxAutomaticProject(context, { ...input, organizationId: id(33) }), /ORG_SELECTION_INVALID/)
+  await assert.rejects(h.automatic.setFortnoxAutomaticProject(context, { ...input, enabled: true, expectedRevision: -1 }), /SYNC_INVALID/)
+  await h.automatic.setFortnoxAutomaticProject(context, { ...input, enabled: true, expectedRevision: 0 })
+  assert.deepEqual(h.calls[0], {
+    name: 'set_gizmo_fortnox_project_invoice_sync', payload: {
+      p_org_id: context.orgId, p_actor: context.userId, p_case_id: id(3), p_project_number: '3111',
+      p_connection_version: 4, p_expected_revision: 0, p_enabled: true,
+    },
+  })
+})
+
+test('automatic HTTP routes require explicit admin context and a protected cron secret', async () => {
+  const json = (body, options) => ({ body, ...options })
+  const payload = { organizationId: context.orgId, projectNumber: '3111' }
+  const calls = []
+  let allowed = false
+  const route = load('src/app/api/supplier-invoices/fortnox/automatic/route.ts', {
+    'next/server': { NextResponse: { json } },
+    '@/lib/fortnox/http': {},
+    '@/lib/supplier-invoices/http': {
+      supplierInvoiceContext: ({ adminOnly }) => {
+        assert.equal(adminOnly, true)
+        if (!allowed) throw new Error('ORG_ADMIN_REQUIRED')
+        return context
+      },
+      supplierInvoiceRequestBody: () => payload,
+      supplierInvoiceError: (error) => ({ status: 403, error: error.message }),
+    },
+    '@/lib/supplier-invoices/fortnoxAutomaticServer': {
+      fortnoxAutomaticErrorText: () => null,
+      getFortnoxAutomaticWorkspace: (orgId) => calls.push(['get', orgId]),
+      setFortnoxAutomaticProject: (ctx, input) => calls.push(['set', ctx, input]),
+      previewFortnoxAutomaticProject: (ctx, input) => calls.push(['preview', ctx, input]),
+    },
+  })
+  const request = new Request('https://example.test')
+  assert.equal((await route.GET()).status, 403)
+  assert.equal((await route.PATCH(request)).status, 403)
+  assert.equal((await route.POST(request)).status, 403)
+  assert.deepEqual(calls, [])
+  allowed = true
+  for (const response of [await route.GET(), await route.PATCH(request), await route.POST(request)]) {
+    assert.equal(response.headers['Cache-Control'], 'private, no-store')
+  }
+  assert.deepEqual(calls, [['get', context.orgId], ['set', context, payload], ['preview', context, payload]])
+
+  let runs = 0
+  const cron = load('src/app/api/cron/fortnox/supplier-invoices/route.ts', {
+    'next/server': { NextResponse: { json } }, 'node:crypto': crypto,
+    '@/lib/supplier-invoices/fortnoxAutomaticServer': {
+      runFortnoxAutomaticBatch: () => { runs++; return { claimed: 1, completed: 0, failed: 1 } },
+    },
+  })
+  const previous = process.env.CRON_SECRET
+  try {
+    delete process.env.CRON_SECRET
+    assert.equal((await cron.GET(request)).status, 503)
+    process.env.CRON_SECRET = 'test-secret-value'
+    assert.equal((await cron.GET(request)).status, 401)
+    assert.equal(runs, 0)
+    const authorized = new Request('https://example.test', { headers: { authorization: 'Bearer test-secret-value' } })
+    assert.equal((await cron.GET(authorized)).status, 503)
+    assert.equal(runs, 1)
+  } finally {
+    if (previous === undefined) delete process.env.CRON_SECRET
+    else process.env.CRON_SECRET = previous
+  }
 })
 
 test('preview never writes; submit uses date, provider ID, tenant and one confirmed project allocation', async () => {

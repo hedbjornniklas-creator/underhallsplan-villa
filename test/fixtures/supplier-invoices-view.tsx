@@ -5,17 +5,18 @@ import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { normalizeSupplierInvoiceDraft } from '@/lib/supplier-invoices/domain'
 import type { FortnoxSupplierInvoiceInboxEntry } from '@/lib/supplier-invoices/fortnoxImportContracts'
+import { FORTNOX_AUTOMATIC_ENDPOINT, type FortnoxAutomaticProject } from '@/lib/supplier-invoices/fortnoxAutomaticContracts'
 
 // Synthetic local UI fixture. Every request is intercepted in memory; no service or account is used.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const item = (n: number, title: string, estimatedCost: number) => ({ id: id(n), title, estimatedCost, scope: 'Syntetiskt testarbete', status: 'in_progress', sortOrder: n, ownLaborReady: true, materialPriceReady: true, subcontractorPriceReady: true, wasteSolutionReady: true, requiresSubcontractor: false, customerPrice: estimatedCost * 1.2, costLines: [], updatedAt: '2026-11-01T12:00:00Z', costSuggestion: null })
 const baseCase = { customerName: 'Testkund', customerEmail: null, customerPhone: null, propertyAddress: 'Exempelvägen 1', sourceKind: 'manual', sourceReference: null, description: 'Syntetiskt projekt', status: 'in_progress', siteVisitAt: null, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z', participants: [], attachments: [] }
+const state = new URLSearchParams(location.search).get('state')
 const cases = [
-  { ...baseCase, id: id(1), title: 'Renovering · Exempelvillan', items: [item(2, 'Kök och snickerier', 10000), item(3, 'Elinstallation', 5000)] },
-  { ...baseCase, id: id(4), title: 'Garage · Testprojekt', items: [item(5, 'Tak', 4000)] },
+  { ...baseCase, id: id(1), title: state === 'fortnox' ? 'Lokevägen 6' : 'Renovering · Exempelvillan', items: [item(2, 'Kök och snickerier', 10000), item(3, 'Elinstallation', 5000)] },
+  { ...baseCase, id: id(4), title: state === 'fortnox' ? 'Gåshaga brygga (test)' : 'Garage · Testprojekt', items: [item(5, 'Tak', 4000)] },
 ] as ActionCaseView[]
 const base = { supplierName: 'Exempelmaterial AB', supplierOrgNumber: '556123-4567', invoiceNumber: 'F-100', invoiceDate: '2026-11-01', dueDate: '2026-11-02', documentKind: 'invoice', creditReferenceInvoiceId: null, currency: 'SEK', netAmountOre: 100000, vatAmountOre: 25000, approvalStatus: 'registered', paymentStatus: 'unpaid', paidOn: null, notes: '', sourceText: '', allocations: [{ caseId: id(1), itemId: id(2), category: 'material', description: 'Skivmaterial', amountOre: 60000 }, { caseId: id(4), itemId: null, category: 'material', description: 'Virke', amountOre: 20000 }], revision: 1, source: 'manual', externalId: null, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z', attachments: [] }
-const state = new URLSearchParams(location.search).get('state')
 let invoices = (state === 'empty' ? [] : [
   { ...base, id: id(10) },
   { ...base, id: id(11), invoiceNumber: 'K-101', documentKind: 'credit', creditReferenceInvoiceId: id(10), netAmountOre: 10000, vatAmountOre: 2500, allocations: [{ caseId: id(1), itemId: id(2), category: 'material', description: 'Retur', amountOre: 10000 }] },
@@ -30,8 +31,10 @@ if (state === 'many') invoices = Array.from({ length: 250 }, (_, index) => ({
   paymentStatus: index % 4 === 0 ? 'paid' : 'unpaid', paidOn: index % 4 === 0 ? '2026-11-03' : null,
 })) as SupplierInvoice[]
 
-const fixture = { requests: [] as string[], saves: [] as unknown[], attempts: [] as unknown[], fortnox: [] as unknown[], routes: [] as unknown[], concurrentAfterSave: false, failSave: false, failUpload: false, failLoad: state === 'error', delay: 0, uploaded: 0 }
-const fortnoxWorkspace = { organizationId: id(50), companyName: 'Testföretaget AB', connectionVersion: 1, links: [] as { caseId: string; projectNumber: string; title: string; isClosed: boolean }[] }
+const fixture = { requests: [] as string[], saves: [] as unknown[], attempts: [] as unknown[], fortnox: [] as unknown[], schedule: [] as unknown[], routes: [] as unknown[], concurrentAfterSave: false, failSave: false, failUpload: false, failLoad: state === 'error', delay: 0, uploaded: 0 }
+const fortnoxWorkspace = { organizationId: id(50), companyName: 'Testföretaget AB', connectionVersion: 1,
+  links: [{ caseId: cases[0].id, title: cases[0].title, projectNumber: '3111', isClosed: false }] }
+const automatic = new Map<string, Pick<FortnoxAutomaticProject, 'enabled' | 'revision'>>()
 let inbox: FortnoxSupplierInvoiceInboxEntry[] = []
 Object.assign(window, { __invoiceTest: fixture })
 window.fetch = async (input, init) => {
@@ -41,9 +44,28 @@ window.fetch = async (input, init) => {
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/projects') {
     if (method === 'PUT') {
       const { caseId, projectNumber } = JSON.parse(String(init?.body))
-      fortnoxWorkspace.links = [{ caseId, projectNumber, title: cases.find((project) => project.id === caseId)?.title || '', isClosed: false }]
+      fortnoxWorkspace.links = [...fortnoxWorkspace.links.filter((link) => link.caseId !== caseId),
+        { caseId, projectNumber, title: cases.find((project) => project.id === caseId)?.title || '', isClosed: false }]
     }
     return Response.json(fortnoxWorkspace)
+  }
+  if (state === 'fortnox' && path === FORTNOX_AUTOMATIC_ENDPOINT) {
+    if (method === 'POST' || method === 'PATCH') {
+      const body = JSON.parse(String(init?.body))
+      fixture.schedule.push({ method, ...body })
+      const link = fortnoxWorkspace.links.find((row) => row.caseId === body.caseId && row.projectNumber === body.projectNumber)
+      if (body.organizationId !== fortnoxWorkspace.organizationId || body.connectionVersion !== 1 || !link) {
+        return Response.json({ error: 'Projektkopplingen har ändrats.' }, { status: 409 })
+      }
+      if (method === 'POST') return Response.json({ projectNumber: body.projectNumber, fromModifiedDate: '2026-11-30',
+        counts: { matched: 1, pending: 0, existing: 0, review: 0, skipped: 0 }, rows: [] })
+      const revision = automatic.get(body.caseId)?.revision ?? 0
+      if (revision !== body.expectedRevision) return Response.json({ error: 'Inställningen har ändrats.' }, { status: 409 })
+      automatic.set(body.caseId, { enabled: body.enabled, revision: revision + 1 })
+    }
+    return Response.json({ organizationId: fortnoxWorkspace.organizationId, connectionVersion: 1,
+      projects: fortnoxWorkspace.links.map((link) => ({ ...link, enabled: false, revision: 0, lastSuccessfulAt: null, lastRunAt: null,
+        lastError: null, lastCounts: null, nextRunAt: null, ...automatic.get(link.caseId) })) })
   }
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/inbox') {
     if (method === 'PATCH') {

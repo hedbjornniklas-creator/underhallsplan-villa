@@ -147,6 +147,26 @@ test('supplier invoice selection rejects invalid dates and wrong provider pages'
   assert.equal(new URL(calls[1].url).searchParams.has('project'), false)
 })
 
+test('automatic supplier invoice search uses lastmodified and an exact project without invoice-date bounds', async () => {
+  const calls: CapturedRequest[] = []
+  const row = { GivenNumber: '1591', Project: '3111', InvoiceDate: '2026-05-01' }
+  const capture = capturingFetch({
+    SupplierInvoices: [row],
+    MetaInformation: { '@CurrentPage': 1, '@TotalPages': 1, '@TotalResources': 1 },
+  }, calls)
+  await assert.rejects(provider.listFortnoxSupplierInvoices(
+    'test-token', { lastModified: '2026-11-27', projectNumber: '' }, capture,
+  ), /FORTNOX_REQUEST_INVALID/)
+  assert.equal(calls.length, 0)
+  const result = await provider.listFortnoxSupplierInvoices(
+    'test-token', { lastModified: '2026-11-27', projectNumber: '3111' }, capture,
+  )
+  assert.deepEqual(result.rows, [row])
+  assert.deepEqual(Object.fromEntries(new URL(calls[0].url).searchParams), {
+    lastmodified: '2026-11-27', project: '3111', page: '1', limit: '100',
+  })
+})
+
 test('supplier invoice detail verifies the requested GivenNumber and hides provider error data', async () => {
   const calls: CapturedRequest[] = []
   const row = { GivenNumber: 1591, InvoiceNumber: 'A135' }

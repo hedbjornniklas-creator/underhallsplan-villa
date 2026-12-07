@@ -21,7 +21,7 @@ type AllocationForm = Omit<SupplierInvoiceAllocation, 'amountOre'> & { key: stri
 type Props = {
   initial: SupplierInvoice | null
   invoices: SupplierInvoice[]
-  cases: ActionCaseView[]
+  cases: readonly ActionCaseView[]
   defaultCaseId?: string
   onClose: () => void
   onSaved: (workspace: SupplierInvoiceWorkspace) => void

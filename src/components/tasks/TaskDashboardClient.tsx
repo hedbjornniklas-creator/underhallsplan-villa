@@ -862,51 +862,32 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
     setComposerOpen(true)
   }
 
+  const invoiceView = workspaceView === 'supplier_invoices'
+
   return (
     <Protected>
       <UppdragScope>
-      <main className="gizmo-workspace gizmo-index">
+      <main className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : ''}`}>
         <div className="gizmo-index-inner">
-          <header className="flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="gizmo-eyebrow">Gizmo</p>
-              <h1>{workspaceView === 'action_cases' ? 'Projekt' : workspaceView === 'statistics' ? 'Statistik' : workspaceView === 'supplier_invoices' ? 'Leverantörsfakturor' : 'Att göra'}</h1>
-            </div>
-            <button
-              type="button"
-              onClick={() => openComposer()}
-              disabled={!workspace || busy}
-              className={`min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-semibold text-white shadow-lg shadow-slate-900/15 hover:bg-slate-800 disabled:opacity-50 ${workspaceView === 'current' ? 'hidden sm:inline-flex' : 'hidden'}`}
-            >
-              <Plus size={18} /> Nytt uppdrag
-            </button>
-          </header>
-
-          {!workspace ? (
-            <section className="mt-8 rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm sm:p-10">
-              <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><AlertTriangle size={23} /></span>
-              <h2 className="mt-4 text-xl font-semibold text-slate-950">Gizmo är inte redo i databasen</h2>
-              {workspaceError ? (
-                <p role="alert" className="mx-auto mt-2 max-w-xl text-sm font-medium leading-6 text-rose-700">
-                  {workspaceError}
-                </p>
-              ) : null}
-              <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-600">
-                Kör Gizmo-migrationen och försök sedan igen. Inga befintliga EB-, TU- eller ÖB-data ändras av migrationen.
-              </p>
+          <div className={invoiceView ? 'gizmo-invoice-navigation' : undefined}>
+            <header className="gizmo-index-header flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+              <div className={invoiceView ? 'gizmo-invoice-title' : undefined}>
+                <p className="gizmo-eyebrow">Gizmo</p>
+                <h1>{invoiceView ? 'Leverantörsfakturor' : workspaceView === 'action_cases' ? 'Projekt' : workspaceView === 'statistics' ? 'Statistik' : 'Att göra'}</h1>
+              </div>
               <button
                 type="button"
-                onClick={refresh}
-                disabled={busy}
-                className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                onClick={() => openComposer()}
+                disabled={!workspace || busy}
+                className={`min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-semibold text-white shadow-lg shadow-slate-900/15 hover:bg-slate-800 disabled:opacity-50 ${workspaceView === 'current' ? 'hidden sm:inline-flex' : 'hidden'}`}
               >
-                <RefreshCw className={busy ? 'animate-spin' : ''} size={17} /> Försök igen
+                <Plus size={18} /> Nytt uppdrag
               </button>
-            </section>
-          ) : (
-            <>
+            </header>
+
+            {workspace && (
               <div
-                className="mt-6 inline-flex w-full flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm sm:w-auto"
+                className="gizmo-index-tabs mt-6 inline-flex w-full flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm sm:w-auto"
                 role="tablist"
                 aria-label="Välj uppdragsvy"
               >
@@ -931,9 +912,9 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={workspaceView === 'supplier_invoices'}
+                  aria-selected={invoiceView}
                   onClick={() => setWorkspaceView('supplier_invoices')}
-                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition sm:flex-none ${workspaceView === 'supplier_invoices' ? 'bg-slate-950 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`}
+                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition sm:flex-none ${invoiceView ? 'bg-slate-950 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`}
                 >
                   <FileText size={17} aria-hidden="true" /> Leverantörsfakturor
                 </button>
@@ -947,7 +928,32 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                   <BarChart3 size={17} aria-hidden="true" /> Statistik
                 </button>
               </div>
+            )}
+          </div>
 
+          {!workspace ? (
+            <section className="mt-8 rounded-3xl border border-slate-200 bg-white p-7 text-center shadow-sm sm:p-10">
+              <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-amber-100 text-amber-800"><AlertTriangle size={23} /></span>
+              <h2 className="mt-4 text-xl font-semibold text-slate-950">Gizmo är inte redo i databasen</h2>
+              {workspaceError ? (
+                <p role="alert" className="mx-auto mt-2 max-w-xl text-sm font-medium leading-6 text-rose-700">
+                  {workspaceError}
+                </p>
+              ) : null}
+              <p className="mx-auto mt-2 max-w-xl text-sm leading-6 text-slate-600">
+                Kör Gizmo-migrationen och försök sedan igen. Inga befintliga EB-, TU- eller ÖB-data ändras av migrationen.
+              </p>
+              <button
+                type="button"
+                onClick={refresh}
+                disabled={busy}
+                className="mt-5 inline-flex min-h-11 items-center gap-2 rounded-xl bg-slate-950 px-4 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+              >
+                <RefreshCw className={busy ? 'animate-spin' : ''} size={17} /> Försök igen
+              </button>
+            </section>
+          ) : (
+            <>
               {workspaceView === 'statistics' ? (
                 <TaskIssuerAnalyticsPanel
                   analytics={workspace.analytics}

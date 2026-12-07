@@ -482,12 +482,10 @@ async function fetchSupplierInvoiceJson(
   return payload
 }
 
-type SupplierInvoiceListOptions = {
-  fromDate: string
-  toDate: string
-  projectNumber?: string
-  page?: number
-}
+type SupplierInvoiceListOptions = (
+  { fromDate: string; toDate: string; projectNumber?: string; lastModified?: never } |
+  { lastModified: string; projectNumber: string; fromDate?: never; toDate?: never }
+) & { page?: number }
 
 function parsePageNumber(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
@@ -495,11 +493,13 @@ function parsePageNumber(value: unknown) {
 
 export async function listFortnoxSupplierInvoices(
   accessToken: string,
-  { fromDate, toDate, projectNumber, page = 1 }: SupplierInvoiceListOptions,
+  { fromDate, toDate, projectNumber, lastModified, page = 1 }: SupplierInvoiceListOptions,
   fetchImplementation: FetchImplementation = fetch
 ) {
   if (
-    !validInvoiceDate(fromDate) || !validInvoiceDate(toDate) || fromDate > toDate ||
+    (lastModified === undefined
+      ? (!fromDate || !toDate || !validInvoiceDate(fromDate) || !validInvoiceDate(toDate) || fromDate > toDate)
+      : (!validInvoiceDate(lastModified) || typeof projectNumber !== 'string' || !projectNumber)) ||
     !Number.isSafeInteger(page) || page < 1 ||
     (projectNumber !== undefined &&
       (!projectNumber || projectNumber.length > 50 || /[\u0000-\u001f\u007f]/u.test(projectNumber)))
@@ -508,8 +508,11 @@ export async function listFortnoxSupplierInvoices(
   }
 
   const url = new URL(`${FORTNOX_API_BASE_URL}/supplierinvoices`)
-  url.searchParams.set('fromdate', fromDate)
-  url.searchParams.set('todate', toDate)
+  if (lastModified !== undefined) url.searchParams.set('lastmodified', lastModified)
+  else {
+    url.searchParams.set('fromdate', fromDate!)
+    url.searchParams.set('todate', toDate!)
+  }
   url.searchParams.set('page', String(page))
   url.searchParams.set('limit', String(SUPPLIER_INVOICE_PAGE_SIZE))
   if (projectNumber) url.searchParams.set('project', projectNumber)
