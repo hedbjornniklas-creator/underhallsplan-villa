@@ -7,8 +7,10 @@ import { resolve, join } from 'node:path'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import puppeteer from 'puppeteer-core'
+import JSZip from 'jszip'
+import { PDFDocument } from 'pdf-lib'
 const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
-const output=resolve('tmp/gizmo-signed-upload-ui'), evidence='C:/Users/hedbj/underhallsplan-villa/output/gizmo-contract-signed-upload-20261116'
+const output=resolve('tmp/gizmo-signed-upload-ui'), evidence=join(output,'screenshots')
 await mkdir(output,{recursive:true}); await mkdir(evidence,{recursive:true});const downloads=await mkdtemp(join(output,'downloads-'))
 await new Promise((done,fail)=>webpack({mode:'development',devtool:false,plugins:[new webpack.DefinePlugin({'process.env':JSON.stringify({NODE_ENV:'development'})})],entry:resolve('test/fixtures/gizmo-signed-upload-view.tsx'),output:{path:output,filename:'view.js'},resolve:{extensions:['.tsx','.ts','.js'],alias:{'next/image$':resolve('test/helpers/fixture-next-image.tsx'),'@/lib/supabaseClient$':resolve('test/helpers/gizmo-upload-storage-stub.ts'),'@':resolve('src')}},module:{rules:[{test:/\.tsx?$/,exclude:/node_modules/,use:resolve('test/helpers/transpile-loader.mjs')},{test:/\.css$/,type:'asset/source'}]}},(error,stats)=>error||stats.hasErrors()?fail(error||Error(stats.toString('errors-only'))):done()))
 const source=(await readFile('src/app/globals.css','utf8')).replace('@import "tailwindcss";','@import "tailwindcss" source(none);\n@source "../components/tasks";')
@@ -17,11 +19,24 @@ const css=globalCss+'\n'+await readFile('src/components/tasks/uppdrag-theme.css'
 const script=await readFile(join(output,'view.js')), photo=await readFile('public/landing/renovering-editorial-v2.png'),font=await readFile('public/uppdrag/brand/manrope.ttf')
 const pdf=Buffer.alloc(11_487_242,32);pdf.write('%PDF-1.4\n% Synthetic upload fixture, not a real agreement\n')
 await writeFile(join(output,'Fiktivt-signerat.pdf'),pdf);await writeFile(join(output,'Ritning.pdf'),pdf.subarray(0,500));await writeFile(join(output,'photo.png'),photo);await writeFile(join(output,'retry.jpg'),photo)
+const combined=await PDFDocument.create();combined.addPage();combined.addPage()
+const printBytes=Buffer.from(await combined.save()), zip=new JSZip()
+zip.file('Fiktivt avtal.pdf',printBytes);zip.file('Bilagor/Fiktiv ritning.pdf',printBytes)
+const zipBytes=await zip.generateAsync({type:'nodebuffer'})
+let printAttempts=0
 const server=createServer((req,res)=>{
-  const path=new URL(req.url,'http://localhost').pathname
+  const url=new URL(req.url,'http://localhost'), path=url.pathname
   res.setHeader('Cache-Control','no-store')
   if(path==='/view.js'){res.setHeader('Content-Type','text/javascript');res.end(script)}
   else if(path==='/style.css'){res.setHeader('Content-Type','text/css');res.end(css)}
+  else if(path.includes('/contract-signing/')&&path.endsWith('/pdf')){
+    const format=url.searchParams.get('format'), packageFiles=format==='zip'
+    if(format==='print'&&++printAttempts===1){res.writeHead(409,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify({error:'En bilaga är inte en PDF.'}));return}
+    const name=packageFiles?'Avtal för signering.zip':'Avtal för signering.pdf'
+    res.setHeader('Content-Type',packageFiles?'application/zip':'application/pdf')
+    res.setHeader('Content-Disposition',"attachment; filename*=UTF-8''"+encodeURIComponent(name))
+    res.end(packageFiles?zipBytes:printBytes)
+  }
   else if(path==='/fixture-photo.png'||path.includes('/attachments/')){res.setHeader('Content-Type','image/png');res.end(photo)}
   else if(path==='/uppdrag/brand/manrope.ttf'){res.setHeader('Content-Type','font/ttf');res.end(font)}
   else{res.setHeader('Content-Type','text/html; charset=utf-8');res.end('<!doctype html><html lang="sv"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gizmo - isolerat uppladdningstest</title><link rel="stylesheet" href="/style.css"><div id="root"></div><script src="/view.js"></script></html>')}
@@ -38,7 +53,16 @@ try {
   const overflow=()=>page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)
   await page.setViewport({width:1280,height:900});await page.goto(base);await page.waitForSelector('[aria-label="Underskriven avtalskopia"]')
   assert.equal((await page.$$('a[href*="?task="]')).length,0)
-  assert.equal((await page.$$('a')).length,1,'one download for the active unsigned version')
+  const session=await page.createCDPSession();await session.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads})
+  const readDownload=async name=>{
+    for(let i=0;i<60;i++){if((await readdir(downloads)).includes(name))return readFile(join(downloads,name));await new Promise(resolve=>setTimeout(resolve,150))}
+    throw Error(`Missing download: ${name}`)
+  }
+  await click('Hämta PDF för signering');await waitText('En bilaga är inte en PDF.')
+  await click('Hämta avtal och bilagor (ZIP)')
+  assert.deepEqual(await readDownload('Avtal för signering.zip'),zipBytes)
+  await click('Hämta PDF för signering')
+  assert.deepEqual(await readDownload('Avtal för signering.pdf'),printBytes)
   await click('Fler åtgärder');await click('Öppna för redigering');assert.equal(await page.$eval('[role="alert"] button',node=>node.disabled),true)
   await click('Avbryt')
   await page.screenshot({path:join(evidence,'contract-before-upload-desktop.png'),fullPage:true})
@@ -60,7 +84,6 @@ try {
   assert.ok(await overflow());await page.screenshot({path:join(evidence,'question-multiple-mobile.png'),fullPage:true})
   await page.click('[aria-label="Granska photo.png"]');await waitText('Ladda ned bild')
   await page.waitForFunction(()=>{const image=document.querySelector('[aria-label="Granska bild"] img');return image?.complete&&image.naturalWidth>0})
-  const session=await page.createCDPSession();await session.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads})
   await page.evaluate(()=>window.gizmoFixture.failNextDownload());await click('Ladda ned bild');await waitText('Bilden kunde inte laddas ned.')
   await click('Ladda ned bild')
   for(let i=0;i<40;i++){if((await readdir(downloads)).includes('photo.png'))break;await new Promise(resolve=>setTimeout(resolve,150))}
@@ -68,5 +91,5 @@ try {
   assert.ok(await overflow());await page.screenshot({path:join(evidence,'image-download-mobile.png'),fullPage:true})
   await page.setViewport({width:1280,height:900});await page.screenshot({path:join(evidence,'image-download-desktop.png'),fullPage:true})
   assert.deepEqual(errors,[]);assert.deepEqual(external,[])
-  console.log(JSON.stringify({passed:true,checks:['locked version retained','reopening requires unsigned confirmation','11.5 MB direct upload','selected file navigation protection','local project task','multi-file upload','partial failure and retry','original image bytes and filename downloaded','desktop and mobile no overflow','no external traffic'],screenshots:evidence},null,2))
+  console.log(JSON.stringify({passed:true,checks:['complete signing PDF and ZIP with Swedish download names','locked version retained','reopening requires unsigned confirmation','11.5 MB direct upload','selected file navigation protection','local project task','multi-file upload','partial failure and retry','original image bytes and filename downloaded','desktop and mobile no overflow','no external traffic'],screenshots:evidence},null,2))
 } finally {await browser?.close();server.closeAllConnections();await new Promise(done=>server.close(done))}

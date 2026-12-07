@@ -1,5 +1,24 @@
 import type { ContractSigningVersion } from './customerOffers'
 
+export type SigningExportFormat = 'print' | 'zip'
+
+export function signingExportFormat(request: Request): SigningExportFormat | undefined {
+  const format = new URL(request.url).searchParams.get('format')
+  return format === 'print' || format === 'zip' ? format : undefined
+}
+
+export function signingExportStream(bytes: Uint8Array) {
+  let offset = 0
+  return new ReadableStream<Uint8Array<ArrayBuffer>>({
+    pull(controller) {
+      if (offset >= bytes.byteLength) return controller.close()
+      const end = Math.min(offset + 256 * 1024, bytes.byteLength)
+      controller.enqueue(new Uint8Array(bytes.subarray(offset, end)))
+      offset = end
+    },
+  })
+}
+
 export function activeSigningVersion(versions?: ContractSigningVersion[]) {
   return versions?.find((version) => !version.releasedAt)
 }

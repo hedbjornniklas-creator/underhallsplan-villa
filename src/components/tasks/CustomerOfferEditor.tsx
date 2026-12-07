@@ -1191,6 +1191,7 @@ export default function CustomerOfferEditor({
                 </label>)}</div>
               </fieldset>}
               {contractView && <CustomerContractSigning caseId={actionCase.id} available={workspace.signingAvailable === true} versions={workspace.signingVersions} allowLock={signingMethod === 'external'}
+                attachmentCount={draft.attachmentIds.length}
                 accepted={accepted} busy={busy} disabled={Boolean(busy) || autosave.isSaving || autosave.state?.status === 'error' || dirty || sourcePending || !workspace.revision || Boolean(documentRecovery)}
                 revision={workspace.revision} blockers={signingBlockers} onFreeze={() => action('freeze', { confirmed: true })} onNewDraft={(id) => action('new_draft', { id, confirmed: true, unsignedConfirmed: true })}
                 onWithdraw={(version) => action('withdraw_share', { id: version.id, revision: version.revision, confirmed: true })} />}

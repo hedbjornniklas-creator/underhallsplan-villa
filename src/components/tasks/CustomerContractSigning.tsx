@@ -2,28 +2,64 @@
 
 import { useState } from 'react'
 import { Download, Pencil, LockKeyhole, Loader2, X } from 'lucide-react'
-import { activeSigningVersion } from '@/lib/action-cases/contractSigning'
+import { activeSigningVersion, type SigningExportFormat } from '@/lib/action-cases/contractSigning'
 import type { ContractSigningVersion } from '@/lib/action-cases/customerOffers'
 
-export default function CustomerContractSigning({ caseId, available, versions = [], disabled, accepted, busy, revision, blockers, allowLock = true, onFreeze, onNewDraft, onWithdraw }: {
+export default function CustomerContractSigning({ caseId, available, versions = [], disabled, accepted, busy, revision, blockers, attachmentCount = 0, allowLock = true, onFreeze, onNewDraft, onWithdraw }: {
   caseId: string; available: boolean; versions?: ContractSigningVersion[]; disabled: boolean; accepted: boolean; busy: string;
-  revision: number; blockers: string[]; allowLock?: boolean; onFreeze: () => Promise<boolean>; onNewDraft: (id: string) => Promise<boolean>
+  revision: number; blockers: string[]; attachmentCount?: number; allowLock?: boolean; onFreeze: () => Promise<boolean>; onNewDraft: (id: string) => Promise<boolean>
   onWithdraw?: (version: ContractSigningVersion) => Promise<boolean>
 }) {
   const [confirm, setConfirm] = useState<'freeze' | 'new_draft' | null>(null)
   const [unsignedConfirmed, setUnsignedConfirmed] = useState(false)
+  const [exporting, setExporting] = useState<SigningExportFormat>()
+  const [exportError, setExportError] = useState('')
   const active = activeSigningVersion(versions)
   const blocked = disabled || accepted
   const button = 'gizmo-button inline-flex items-center justify-center gap-2 disabled:opacity-50'
   const fileUrl = (id: string, file: string) => `/api/action-cases/${caseId}/contract-signing/${id}/${file}`
   const pdfUrl = active ? fileUrl(active.id, 'pdf') : `/api/action-cases/${caseId}/contract-signing/pdf?revision=${revision}`
+  const hasAttachments = (active?.files.length ?? attachmentCount) > 0
+  const downloadBlocked = !active && blocked
+  async function download(format: SigningExportFormat) {
+    if (downloadBlocked || exporting) return
+    setExporting(format); setExportError('')
+    try {
+      const url = new URL(pdfUrl, window.location.origin)
+      url.searchParams.set('format', format)
+      const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(120000) })
+      if (!response.ok) {
+        const result = await response.json().catch(() => null)
+        throw new Error(result?.error || 'Avtalspaketet kunde inte hämtas. Försök igen.')
+      }
+      const type = response.headers.get('Content-Type')
+      if (type !== 'application/pdf' && type !== 'application/zip') throw new Error('Avtalspaketet kunde inte hämtas. Försök igen.')
+      const encodedName = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get('Content-Disposition') ?? '')?.[1]
+      const link = document.createElement('a'), objectUrl = URL.createObjectURL(await response.blob())
+      link.href = objectUrl
+      link.download = encodedName ? decodeURIComponent(encodedName) : type === 'application/zip' ? 'Avtal för signering.zip' : 'Avtal för signering.pdf'
+      link.click()
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000)
+    } catch (error) {
+      setExportError(error instanceof Error && error.name === 'Error' ? error.message : 'Avtalspaketet kunde inte hämtas. Försök igen.')
+    } finally { setExporting(undefined) }
+  }
   return <section className="my-4 border-y border-slate-200 py-4" aria-label="PDF och signering">
     <h3 className="font-semibold">PDF och signering</h3>
     <div className="mt-3 flex flex-wrap gap-2">
-      {!active && blocked ? <button className={button} disabled title={accepted ? 'Avtalet är redan digitalt godkänt' : 'Väntar på att avtalet sparas'}><Download size={16} /> Hämta PDF för signering</button> :
-        <a className={button} href={pdfUrl} target="_blank" rel="noopener noreferrer"><Download size={16} /> Hämta PDF för signering</a>}
+      <button type="button" className={button} disabled={downloadBlocked || Boolean(exporting)} title={downloadBlocked ? accepted ? 'Avtalet är redan digitalt godkänt' : 'Väntar på att avtalet sparas' : undefined}
+        onClick={() => void download('print')}>{exporting === 'print' ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+        {exporting === 'print' ? 'Förbereder PDF…' : 'Hämta PDF för signering'}</button>
       {available && allowLock && !active && !accepted && <button className={button} disabled={blocked || blockers.length > 0} onClick={() => setConfirm('freeze')}><LockKeyhole size={16} /> Lås för signering</button>}
     </div>
+    {exportError && <p className="mt-2 text-sm text-rose-700" role="alert">{exportError}</p>}
+    {!downloadBlocked && (hasAttachments || exportError) && <details className="mt-3 text-sm" open={exportError ? true : undefined}>
+      <summary className="cursor-pointer">Fler filalternativ</summary>
+      <div className="mt-2 flex flex-wrap gap-2">
+        {hasAttachments && <button type="button" className={button} disabled={Boolean(exporting)} onClick={() => void download('zip')}><Download size={16} />{exporting === 'zip' ? 'Förbereder ZIP…' : 'Hämta avtal och bilagor (ZIP)'}</button>}
+        <a className={button} href={pdfUrl} target="_blank" rel="noopener noreferrer"><Download size={16} /> Hämta bara avtalet</a>
+      </div>
+    </details>}
     {!available ? <p className="mt-2 text-sm text-amber-800">Låsning behöver aktiveras av administratören. Utkastet är kvar.</p> : <>
       {active ? <>
         <p className="mt-2 flex items-center gap-2 text-sm"><LockKeyhole size={16} /> Version {active.version} · Låst för signering</p>
