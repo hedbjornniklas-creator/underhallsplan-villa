@@ -37,6 +37,10 @@ const http = load<typeof import('../src/lib/ob/organizationHttp')>('src/lib/ob/o
 })
 const objectType = load<Record<string, unknown>>('src/lib/ob/objectType.ts', {})
 const editLock = load<Record<string, unknown>>('src/lib/ob/assignmentEditLock.ts', {})
+const lifecycle = load<Record<string, unknown>>('src/lib/ob/inspectionLifecycle.ts', {})
+const mutationBody = (path: string) => path.endsWith('/lifecycle/route.ts')
+  ? { action: 'archive', expectedRevision: 0, expectedStatus: 'ongoing', expectedLockedAt: null } : {}
+const guardedPath = (path: string) => `/api/test?orgId=${ORG}${path.endsWith('/word/route.ts') ? '&draft=1' : ''}`
 function request(path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}) {
   return new Request(`https://hushub.test${path}`, { method,
     headers: { origin: 'https://hushub.test', 'content-type': 'application/json', ...headers },
@@ -93,6 +97,7 @@ function harness(path: string, options: { deny?: string; denyWrite?: boolean; id
     '@/lib/assignments/server': server,
     '@/lib/ob/objectType': objectType,
     '@/lib/ob/assignmentEditLock': editLock,
+    '@/lib/ob/inspectionLifecycle': lifecycle,
     '@/lib/assignments/linkIncidents': { listAssignmentLinkIssues: async () => ({ available: true, items: [] }) },
     '@/lib/ob/noteSuggestionServer': { createNoteSuggestionLimit: () => () => true },
     '@/lib/organizations/profileCard': { getOrganizationProfileWorkspace: async (input: unknown) => ({ card: {}, input }) },
@@ -115,7 +120,7 @@ test('every OB API handler denies before business queries when its organization 
       const h = harness(path, { deny: code })
       for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
         if (typeof h.api[method] !== 'function') continue
-        const response = await h.api[method](request(`/api/test?orgId=${ORG}`, method, method === 'GET' ? undefined : {}), {
+        const response = await h.api[method](request(guardedPath(path), method, method === 'GET' ? undefined : mutationBody(path)), {
           params: Promise.resolve({ id: ID, kind: 'radon' }),
         })
         assert.equal(response.status, status, `${path} ${method} ${code}`)
@@ -136,7 +141,7 @@ test('colleague read permission cannot invoke any existing entity mutation endpo
     const h = harness(path, { denyWrite: true })
     for (const method of ['POST', 'PATCH', 'DELETE', 'PUT']) {
       if (typeof h.api[method] !== 'function') continue
-      const response = await h.api[method](request(`/api/test?orgId=${ORG}`, method, {}), {
+      const response = await h.api[method](request(guardedPath(path), method, mutationBody(path)), {
         params: Promise.resolve({ id: ID, kind: 'radon' }),
       })
       assert.equal(response.status, 403, `${path} ${method}`)

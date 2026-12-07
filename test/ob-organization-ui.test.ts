@@ -155,14 +155,13 @@ test('the inspector card loader never borrows another organization or defaults c
   assert.equal(certificationCalls.length, 1)
 })
 
-test('property inspection deletion blocks switching and concurrent writes, then removes only its successful row', async () => {
+test('property inspection lifecycle delegates scoped actions, blocks switching while busy and reloads authoritative rows', async () => {
   const guards = harness()
   const hooks: { value?: any; deps?: unknown[] }[] = []
   let cursor = 0
   let effects: (() => void)[] = []
-  let confirmed = true
-  const deletes: { id: string; finish: (result: { error: unknown }) => void }[] = []
-  const alerts: string[] = []
+  let visibleInspections = ['first', 'second']
+  let refreshFails = false
   const requests: string[] = []
   const jsx = (type: any, props: Record<string, unknown>, key?: string) => ({ type, props, key })
   const react = {
@@ -183,22 +182,23 @@ test('property inspection deletion blocks switching and concurrent writes, then 
     react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'next/link': { default: 'Link' },
     'next/navigation': { useParams: () => ({ id: 'property' }), useRouter: () => ({ push() {} }) },
     '@/components/Protected': { default: 'Protected' },
+    '@/components/ob/ObInspectionLifecycleActions': { default: 'LifecycleActions' },
     '@/components/ob/ObOrganizationBoundary': {
       default: 'Boundary', useObOrganization: () => organizationA,
       withObOrganization: guards.component.withObOrganization,
       useObOrganizationSwitchGuard: (dirty: boolean, busy: boolean) => guards.guard(dirty, busy),
     },
-    '@/lib/supabaseClient': { supabase: { from: (table: string) => table === 'properties'
-      ? { select: () => ({ eq: () => ({ single: async () => ({ data: { id: 'property', name: 'Property' }, error: null }) }) }) }
-      : { delete: () => ({ eq: (column: string, id: string) => {
-        assert.equal(table, 'inspections'); assert.equal(column, 'id')
-        return new Promise(resolve => deletes.push({ id, finish: resolve }))
-      } }) } } },
+    '@/lib/supabaseClient': { supabase: { from: (table: string) => {
+      assert.equal(table, 'properties', 'inspection mutations must use the shared server-guarded lifecycle')
+      return { select: () => ({ eq: () => ({ single: async () => ({ data: { id: 'property', name: 'Property' }, error: null }) }) }) }
+    } } },
   }, {
-    confirm: () => confirmed, alert: (message: string) => alerts.push(message), console: { error() {} },
+    console: { error() {} },
     fetch: async (url: string) => {
       requests.push(url)
-      return Response.json({ inspections: ['first', 'second'].map(id => ({ id, property_id: 'property', date: null, created_at: '2026-10-02', status: 'draft' })) })
+      assert.ok(url.includes(`orgId=${organizationA.id}`) && url.includes('propertyId=property'))
+      if (refreshFails) return Response.json({ error: 'Refresh failed' }, { status: 503 })
+      return Response.json({ inspections: visibleInspections.map(id => ({ id, property_id: 'property', date: null, created_at: '2026-10-02', status: 'draft' })) })
     },
   })
   const content = page.default().props.children.type
@@ -212,32 +212,36 @@ test('property inspection deletion blocks switching and concurrent writes, then 
   }
   render(); await setImmediate()
   let nodes = render()
-  const deleteButtons = () => nodes.filter(node => node.type === 'button' && node.props.children === 'Radera')
+  const actionButtons = () => nodes.filter(node => node.type === 'button' && node.props.children === 'Åtgärder')
   const rowKeys = () => nodes.filter(node => node.type === 'tr' && node.key).map(node => node.key)
-  deleteButtons()[0].props.onClick()
+  actionButtons()[0].props.onClick()
+  nodes = render()
+  const actions = nodes.find(node => node.type === 'LifecycleActions')
+  assert.equal(actions.props.inspectionId, 'first')
+  assert.equal(actions.props.orgId, organizationA.id)
+  actions.props.onBusyChange(true)
   nodes = render()
   assert.equal(guards.switchAllowed(), false)
   assert.deepEqual(rowKeys(), ['first', 'second'])
-  assert.ok(deleteButtons().every(node => node.props.disabled))
+  assert.ok(actionButtons().every(node => node.props.disabled))
   const createButtons = nodes.filter(node => node.type === 'button' && node.props.onClick?.name === 'handleCreateNew')
   assert.ok(createButtons.length > 0 && createButtons.every(node => node.props.disabled))
   await createButtons[0].props.onClick()
-  deleteButtons()[1].props.onClick()
-  assert.equal(requests.length, 1); assert.equal(deletes.length, 1)
-  assert.equal(deletes[0].id, 'first')
-  deletes[0].finish({ error: null }); await setImmediate()
+  assert.equal(requests.length, 1)
+  visibleInspections = ['second']
+  await actions.props.onChanged()
+  actions.props.onBusyChange(false)
   nodes = render()
   assert.equal(guards.switchAllowed(), true)
   assert.deepEqual(rowKeys(), ['second'])
-  deleteButtons()[0].props.onClick()
+  assert.equal(nodes.filter(node => node.type === 'LifecycleActions').length, 0, 'removed row also closes its actions')
+  actionButtons()[0].props.onClick()
   nodes = render()
-  deletes[1].finish({ error: new Error('Denied') }); await setImmediate()
+  refreshFails = true
+  await assert.rejects(nodes.find(node => node.type === 'LifecycleActions').props.onChanged(), /Refresh failed/)
   nodes = render()
   assert.deepEqual(rowKeys(), ['second'])
-  assert.equal(alerts.length, 1); assert.equal(guards.switchAllowed(), true)
-  confirmed = false
-  deleteButtons()[0].props.onClick()
-  assert.equal(deletes.length, 2)
+  assert.equal(guards.switchAllowed(), true)
   guards.dispose()
 })
 
