@@ -72,7 +72,7 @@ test('work list exposes a gross calculation column and matching total with respo
   const ui=readFileSync(new URL('../src/components/tasks/ActionCaseWorkspace.tsx',import.meta.url),'utf8')
   const css=readFileSync(new URL('../src/components/tasks/uppdrag-theme.css',import.meta.url),'utf8')
   assert.match(ui,/Kalkyl inkl\. moms/)
-  assert.match(ui,/aria-label="Projektarbetets totalsumma"/)
+  assert.match(ui,/aria-label="Kalkylens totalsumma"/)
   assert.match(ui,/workItemSum\(item, basis\)/)
   assert.match(ui,/workProjectSum\(selectedCase.items, basis\)/)
   assert.match(ui,/workItemMargin\(item,/)

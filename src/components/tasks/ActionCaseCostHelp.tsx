@@ -16,7 +16,7 @@ function CostGuide({ onClose }: { onClose: () => void }) {
   return <dialog ref={dialog} className="gizmo-cost-help-dialog" aria-labelledby={`${id}-title`}
     onKeyDown={event => event.stopPropagation()}
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose() }}>
-    <header><div><p>Projektarbete</p><h2 ref={heading} id={`${id}-title`} tabIndex={-1}>Hjälp: Kalkyl</h2></div>
+    <header><div><p>Gizmo</p><h2 ref={heading} id={`${id}-title`} tabIndex={-1}>Hjälp: Kalkyl</h2></div>
       <button type="button" className="gizmo-cost-help-icon" aria-label="Stäng kalkylhjälpen" title="Stäng kalkylhjälpen" onClick={onClose}><X size={20} aria-hidden="true" /></button>
     </header>
     <div className="gizmo-cost-help-body">

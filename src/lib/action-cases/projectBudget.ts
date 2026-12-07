@@ -61,7 +61,7 @@ export function projectBudget(items: ActionCaseItemView[], document: CustomerOff
         const parts = customerPricingParts(terms)
         const amounts = parts.map(p => p.charge.status === 'awaiting' ? null : p.charge.mode === 'fixed' ? displayedCustomerAmount(p.charge.fixedOre, 'excl') : p.charge.mode === 'budget' ? displayedCustomerAmount(p.charge.budgetOre, 'excl') : (() => { const estimate = budgetEstimate(item, p.key as 'combined' | 'labour' | 'material'); pricePartial ||= estimate.partial; return estimate.ore })())
         priceOre = sumKnown(amounts); pricePartial ||= amounts.some(n => n === null)
-        priceLabel = parts.some(p => p.charge.status === 'awaiting') ? 'Pris inväntas' : parts.some(p => p.charge.mode !== 'fixed') ? 'Planeringsbelopp · löpande/budget' : 'Kundpris från Projektarbete'
+        priceLabel = parts.some(p => p.charge.status === 'awaiting') ? 'Pris inväntas' : parts.some(p => p.charge.mode !== 'fixed') ? 'Planeringsbelopp · löpande/budget' : 'Kundpris från Kalkyl'
       } else {
         const estimate = workItemSum(item, 'excl')
         priceOre = estimate.amountOre; pricePartial = estimate.partial

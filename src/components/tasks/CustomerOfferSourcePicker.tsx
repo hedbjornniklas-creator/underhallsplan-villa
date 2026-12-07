@@ -43,9 +43,9 @@ export default function CustomerOfferSourcePicker({ sources, items, itemized, bl
   const duplicate = new Set(targetIds).size !== targetIds.length
   const tooMany = items.length + selections.filter((selection) => selection.targetId === null).length > 200
   const disabled = blocked || loading || failed
-  return <section aria-label="Underlag från Projektarbete" className="my-4 border-y border-slate-200">
+  return <section aria-label="Underlag från Kalkyl" className="my-4 border-y border-slate-200">
     <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 py-2">
-      <h3 className="text-sm font-semibold">Från Projektarbete</h3>
+      <h3 className="text-sm font-semibold">Från Kalkyl</h3>
       {loading ? <Loader2 size={18} className="animate-spin" aria-label="Hämtar arbetsdelar" /> : failed ? <button type="button" className={button} onClick={() => { setFailed(false); setRetry(retry + 1) }}><RefreshCw size={16} /> Försök igen</button> : null}
       {collapsible && <button type="button" className={button} disabled={blocked} aria-expanded={expanded} aria-controls={contentId} onClick={() => setExpanded(!expanded)}>
         {expanded ? <ChevronUp size={16} /> : <ArrowDownToLine size={16} />}{expanded ? 'Stäng' : 'Hämta från projektdata'}
@@ -54,7 +54,7 @@ export default function CustomerOfferSourcePicker({ sources, items, itemized, bl
     <div id={contentId} hidden={!expanded}>
       {failed && <p role="alert" className="py-2 text-sm text-red-700">Arbetsdelarna kunde inte hämtas. Försök igen.</p>}
       {blocked && <p role="status" className="py-2 text-sm text-slate-600">Import är inte tillgänglig medan ändringar sparas eller avtalet är låst.</p>}
-      {!loading && !failed && !rows.length && <p className="py-3 text-sm text-slate-600">Inga arbetsdelar i Projektarbete.</p>}
+      {!loading && !failed && !rows.length && <p className="py-3 text-sm text-slate-600">Inga arbetsdelar i Kalkyl.</p>}
       {rows.length > 0 && <>
         <label className="flex min-h-11 items-center gap-3 border-t border-slate-200 bg-[#EDF1F1] px-3 text-sm font-semibold">
           <input type="checkbox" disabled={disabled} checked={selectedRows.length === rows.length}

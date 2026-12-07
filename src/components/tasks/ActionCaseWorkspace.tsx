@@ -462,16 +462,16 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   useEffect(() => { onBusyChange?.(busy || uploading || scopeAutosave.isSaving || calculation.isSaving || customerPricing.isSaving) }, [busy, uploading, scopeAutosave.isSaving, calculation.isSaving, customerPricing.isSaving, onBusyChange])
   useEffect(() => { onDirtyChange?.(guarded) }, [guarded, onDirtyChange])
   const titles = (ids: string[]) => [...new Set(ids)].map(id => selectedCase?.items.find(item => item.id === id)?.title || 'Nytt moment').join(', ')
-  useProjectSaveProtection({ label: 'Projektarbete · Omfattning', pending: scopeAutosave.hasUnsaved, view: 'work',
+  useProjectSaveProtection({ label: 'Kalkyl · Omfattning', pending: scopeAutosave.hasUnsaved, view: 'work',
     detail: titles(Object.entries(scopeAutosave.states).filter(([, entry]) => entry.status !== 'saved').map(([id]) => id)), flush: scopeAutosave.flushAll })
-  useProjectSaveProtection({ label: 'Projektarbete · Kalkyl', pending: calculation.hasUnsaved, view: 'work',
+  useProjectSaveProtection({ label: 'Kalkyl · Kalkylrader', pending: calculation.hasUnsaved, view: 'work',
     detail: Object.values(calculation.states).filter(entry => entry.status !== 'saved').map(entry => `${titles([entry.edit.itemId])}: ${entry.error || (entry.status === 'invalid' ? 'Komplettera kalkylraden.' : 'Sparning väntar eller pågår.')}`).join(' '), flush: calculation.flushAll })
-  useProjectSaveProtection({ label: 'Projektarbete · Kundpris', pending: customerPricing.hasUnsaved, view: 'work',
+  useProjectSaveProtection({ label: 'Kalkyl · Kundpris', pending: customerPricing.hasUnsaved, view: 'work',
     detail: titles(Object.entries(customerPricing.states).filter(([, entry]) => entry.status !== 'saved').map(([id]) => id)), flush: customerPricing.flushAll })
-  useProjectSaveProtection({ label: 'Projektarbete · Ny åtgärd', pending: Boolean(newItemTitle.trim()) && !openingCreatedProject.current, detail: newItemTitle, view: 'work' })
+  useProjectSaveProtection({ label: 'Kalkyl · Ny åtgärd', pending: Boolean(newItemTitle.trim()) && !openingCreatedProject.current, detail: newItemTitle, view: 'work' })
   useProjectSaveProtection({ label: 'Bilder och filer · Uppladdning', pending: uploading, view: 'files', detail: 'Filer laddas upp. Vänta tills uppladdningen är klar.' })
-  useProjectSaveProtection({ label: 'Projektarbete · Sparning', pending: writePending && !openingCreatedProject.current, view: 'work', detail: 'Åtgärden behöver bekräftas innan du lämnar sidan.' })
-  useProjectSaveProtection({ label: 'Projektarbete · Kostnadsslag', pending: readinessSaving, view: 'work', detail: 'Kostnadsslaget sparas.' })
+  useProjectSaveProtection({ label: 'Kalkyl · Sparning', pending: writePending && !openingCreatedProject.current, view: 'work', detail: 'Åtgärden behöver bekräftas innan du lämnar sidan.' })
+  useProjectSaveProtection({ label: 'Kalkyl · Kostnadsslag', pending: readinessSaving, view: 'work', detail: 'Kostnadsslaget sparas.' })
   async function saveReadiness(itemId: string, field: WorkReadinessField, value: boolean) {
     if (!caseId || running.current) return false
     if (readinessRunning.current++ === 0) setReadinessSaving(true)
@@ -553,8 +553,8 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const projectMargin = workProjectMargin(selectedCase.items)
 
   return <>
-    <section className="gizmo-project-work" hidden={section !== 'work'} aria-label="Projektarbete">
-      <div className="gizmo-section-heading"><div><h2>Projektarbete</h2><p>{selectedCase.items.length} åtgärder · {selectedCase.items.filter((item) => completion(item) === 100).length} kalkylklara</p></div></div>
+    <section className="gizmo-project-work" hidden={section !== 'work'} aria-label="Kalkyl">
+      <div className="gizmo-section-heading"><div><h2>Kalkyl</h2><p>{selectedCase.items.length} åtgärder · {selectedCase.items.filter((item) => completion(item) === 100).length} kalkylklara</p></div></div>
       <div className="gizmo-work-columns" aria-hidden="true">
         <span>Åtgärd</span><span>Behöver hanteras</span><span>Status</span><span className="gizmo-work-amount">{vatText('Kalkyl inkl. moms')}</span>
         <span className="gizmo-work-amount">Marginal exkl. moms</span><span />
@@ -589,7 +589,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
         </button><span id={hintId} hidden>{guidance.reason} {guidance.recommendation}</span></li>
       })}</ul>
       {!selectedCase.items.length && <p className="gizmo-empty">Inga åtgärder ännu.</p>}
-      <div className="gizmo-work-total" aria-label="Projektarbetets totalsumma">
+      <div className="gizmo-work-total" aria-label="Kalkylens totalsumma">
         <div><strong>Summa projekt</strong>{projectSum.incompleteItems > 0
           ? <small>Preliminärt · {projectSum.incompleteItems} {projectSum.incompleteItems === 1 ? 'ofullständig åtgärd' : 'ofullständiga åtgärder'}</small>
           : projectMargin.partial && projectMargin.resultOre !== null && <small>Preliminär marginal</small>}</div>

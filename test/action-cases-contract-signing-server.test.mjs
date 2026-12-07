@@ -142,7 +142,7 @@ test('commercial paper locking freezes saved legal identity and still permits in
 test('draft PDF uses only saved contract data and does not archive, lock, send or mutate anything',async()=>{
   const h=harness({empty:true}), before=JSON.stringify(h.draft)
   const pdf=await h.downloadCurrentContractPdf(ctx,caseId,1)
-  assert.equal(pdf.fileName,'Avtal-utkast-r1.pdf');assert.equal(pdf.contentType,'application/pdf')
+  assert.equal(pdf.fileName,'Avtal för signering - rev 1.pdf');assert.equal(pdf.contentType,'application/pdf')
   assert.equal(h.rendered[0].draftRevision,1);assert.equal(h.rendered[0].snapshot.customerName,'')
   assert.equal(JSON.stringify(h.draft),before);assert.equal(h.calls.length,0);assert.equal(h.stored.length,0)
   assert.equal(h.blobs.size,1);assert.equal(h.removed.length,0)
@@ -151,7 +151,9 @@ test('draft PDF uses only saved contract data and does not archive, lock, send o
   for (const revision of [0,-1,NaN,1.5]) await assert.rejects(h.downloadCurrentContractPdf(ctx,caseId,revision),/INVALID/)
   await assert.rejects(harness({otherTenant:true}).downloadCurrentContractPdf(ctx,caseId,1),/NOT_FOUND/)
   await assert.rejects(harness({online:'accepted'}).downloadCurrentContractPdf(ctx,caseId,1),/ACCEPTED/)
-  const selected=harness();await selected.downloadCurrentContractPdf(ctx,caseId,1)
+  const selected=harness();selected.draft.title='Köksrenovering'
+  const named=await selected.downloadCurrentContractPdf(ctx,caseId,1)
+  assert.equal(named.fileName,'Avtal för signering - Köksrenovering - rev 1.pdf')
   assert.equal(selected.rendered[0].files[0].fileName,'Ritning.pdf')
   assert.equal(selected.blobs.size,1);assert.equal(selected.calls.length,0)
 })

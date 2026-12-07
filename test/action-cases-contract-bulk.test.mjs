@@ -66,7 +66,7 @@ test('checkbox selection is separate from expansion/import, supports partial/all
   const input = {}
   h.find('input', 'Välj alla arbetsdelar').ref(input)
   assert.equal(input.indeterminate, true)
-  h.click('Hämta från Projektarbete')
+  h.click('Hämta från Kalkyl')
   assert.equal(h.nodes().filter((node) => node.type === 'input' && !node.props['aria-label']).every((node) => !node.props.checked), true)
   h.selectAll()
   assert.equal(h.find('input', 'Välj alla arbetsdelar').checked, true)

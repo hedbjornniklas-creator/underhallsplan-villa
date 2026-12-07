@@ -282,7 +282,7 @@ export default function CustomerOfferEditor({
   const issues = [
     ...offerPublishIssues(draft),
     ...(documentRecovery ? ['Välj vilka handlingar som ska behållas från det lokala utkastet före utskick.'] : []),
-    ...(sourcePending ? ['Projektarbete har ändringar som inte har sparats klart.'] : []),
+    ...(sourcePending ? ['Kalkylen har ändringar som inte har sparats klart.'] : []),
     ...(!customer?.email?.trim()
       ? ['Ange beställarens e-postadress i uppdraget.']
       : []),
@@ -450,7 +450,7 @@ export default function CustomerOfferEditor({
       (draft.contractParties.customers[0].name.trim() !== customer?.name ||
         draft.contractParties.email.trim().toLowerCase() !== customer?.email?.trim().toLowerCase()) &&
       (sourcePending || planningDirty)) {
-      toast.error('Spara pågående projektarbete och planering innan du ändrar beställarens kontaktuppgifter.')
+      toast.error('Spara pågående ändringar i kalkylen och planeringen innan du ändrar beställarens kontaktuppgifter.')
       return false
     }
     running.current = true

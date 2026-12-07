@@ -1,4 +1,5 @@
 import { customerOfferContext, customerOfferError } from '@/lib/action-cases/customerOffersHttp'
+import { signingPdfContentDisposition } from '@/lib/action-cases/contractSigning'
 import { downloadCurrentContractPdf } from '@/lib/action-cases/contractSigningServer'
 
 export const runtime = 'nodejs'
@@ -10,7 +11,7 @@ export async function GET(request: Request, { params }: Params) {
     const file = await downloadCurrentContractPdf(ctx, caseId, Number(new URL(request.url).searchParams.get('revision')))
     return new Response(new Uint8Array(file.bytes), { headers: {
       'Content-Type': file.contentType, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
-      'Content-Disposition': `attachment; filename="${file.fileName}"`,
+      'Content-Disposition': signingPdfContentDisposition(file.fileName),
     } })
   } catch (error) { return customerOfferError(error) }
 }

@@ -2,7 +2,7 @@ import 'server-only'
 import { createHash, randomUUID } from 'node:crypto'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { CUSTOMER_OFFER_BUCKET, normalizeCustomerOffer, offerId, type ContractSigningVersion, type CustomerOfferDraft, type CustomerOfferSnapshot } from './customerOffers'
-import { activeSigningVersion, signingPdfFilename } from './contractSigning'
+import { activeSigningVersion, currentSigningPdfFilename, signingPdfFilename } from './contractSigning'
 import { standardTermsFileId, verifyStandardTermsFile } from './standardContractTermsServer'
 import { standardContractForms } from './standardContractTerms'
 
@@ -151,7 +151,7 @@ export async function downloadCurrentContractPdf(ctx: Context, caseId: string, r
   const { renderContractSigningPdf } = await import('./contractSigningPdf')
   const bytes = await renderContractSigningPdf({ id: caseId, version: 0, draftRevision: revision, createdAt: new Date().toISOString(), snapshot: contractSnapshot(draft, project), files, unavailableAttachments })
   if (bytes.length > 50_000_000 || bytes.length < 100) throw new Error('CUSTOMER_OFFER_PDF_LIMIT')
-  return { bytes, fileName: `Avtal-utkast-r${revision}.pdf`, contentType: 'application/pdf' }
+  return { bytes, fileName: currentSigningPdfFilename(draft.title, revision), contentType: 'application/pdf' }
 }
 export async function downloadContractSigningFile(ctx: Context, caseId: string, documentId: string, fileId: string) {
   await requireProject(ctx, caseId)
