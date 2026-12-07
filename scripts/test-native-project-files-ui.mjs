@@ -147,14 +147,18 @@ try {
   await page.click(toggleMenu)
   await page.click(section('work'))
   await page.waitForFunction(() => location.search === '?view=work')
-  const workMargin = () => page.$eval('.gizmo-work-margin', el => [...el.querySelectorAll('b, .gizmo-work-margin-values > span, small')].map(part => part.textContent.replace(/\s+/gu, ' ')))
+  const workMargin = (selector = '.gizmo-work-row .gizmo-work-margin') => page.$eval(selector, el => [...el.querySelectorAll('b, .gizmo-work-margin-values > span, small')].map(part => part.textContent.replace(/\s+/gu, ' ')))
   assert.deepEqual(await workMargin(), ['157,50 kr', '13 %', 'Preliminärt'])
+  assert.deepEqual(await workMargin('.gizmo-work-total .gizmo-work-margin'), ['157,50 kr', '13 %'])
+  assert.match(await page.$eval('.gizmo-work-total > div', el => el.innerText), /Preliminärt · 1 ofullständig åtgärd/)
   assert.ok(await page.evaluate(() => {
     const header = document.querySelector('.gizmo-work-columns > span:nth-child(5)').getBoundingClientRect()
     const cell = document.querySelector('.gizmo-work-margin').getBoundingClientRect()
     const priceHeader = document.querySelector('.gizmo-work-columns > span:nth-child(4)').getBoundingClientRect()
-    const total = document.querySelector('.gizmo-work-total > strong').getBoundingClientRect()
-    return Math.abs(header.left - cell.left) < 1 && Math.abs(header.width - cell.width) < 1 && Math.abs(priceHeader.right - total.right) < 1
+    const total = document.querySelector('.gizmo-work-total-price').getBoundingClientRect()
+    const marginTotal = document.querySelector('.gizmo-work-total .gizmo-work-margin').getBoundingClientRect()
+    return Math.abs(header.left - cell.left) < 1 && Math.abs(header.width - cell.width) < 1 &&
+      Math.abs(priceHeader.right - total.right) < 1 && Math.abs(header.right - marginTotal.right) < 1
   }))
   await page.screenshot({ path: resolve(output, 'work-margin-desktop.png') })
   await page.goBack()
@@ -240,6 +244,7 @@ try {
   await page.waitForSelector(section('filePilot'), { hidden: true })
   await page.waitForSelector('.gizmo-work-margin', { visible: true })
   assert.deepEqual(await workMargin(), ['157,50 kr', '13 %', 'Preliminärt'])
+  assert.deepEqual(await workMargin('.gizmo-work-total .gizmo-work-margin'), ['157,50 kr', '13 %'])
   assert.equal(await page.$eval('.gizmo-work-margin-label', el => el.getBoundingClientRect().height > 10), true)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   await page.screenshot({ path: resolve(output, 'work-margin-mobile.png') })

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { workItemMargin, workItemSum, workProjectSum } from '../src/lib/action-cases/workSums.ts'
+import { workItemMargin, workItemSum, workProjectMargin, workProjectSum } from '../src/lib/action-cases/workSums.ts'
 import { emptyCustomerOffer } from '../src/lib/action-cases/customerOffers.ts'
 import { projectBudget } from '../src/lib/action-cases/projectBudget.ts'
 
@@ -56,6 +56,18 @@ test('work margin represents losses and zero prices without inventing a percent 
   assert.deepEqual(workItemMargin(item([line()], { lumpSum: lump })), { resultOre: 10000, margin: 20, partial: false })
   assert.deepEqual(workItemMargin(item([line()], { lumpSum: { ...lump, internalCost: null } })), { resultOre: null, margin: null, partial: true })
 })
+
+test('project margin sums comparable row margins and weights the percent by net customer price', () => {
+  const first = item([line({ quantity: 1, unitCost: 100, markupPercent: 20 })])
+  const second = item([line({ quantity: 1, unitCost: 800, markupPercent: 25 }), line({ quantity: null })])
+  const missingCost = item([], { lumpSum: { customerPrice: 10000, internalCost: null, vatRate: 25 } })
+  const missingPrice = item([], { lumpSum: { customerPrice: null, internalCost: 10000, vatRate: 25 } })
+  const skipped = ['cancelled', 'declined'].map(status => item([line({ unitCost: 10000 })], { status }))
+  const sum = workProjectMargin([first, second, missingCost, missingPrice, ...skipped])
+  assert.deepEqual(sum, { resultOre: 22000, margin: 22000 / 112000 * 100, partial: true })
+  assert.deepEqual(workProjectMargin([missingCost, missingPrice]), { resultOre: null, margin: null, partial: true })
+  assert.deepEqual(workProjectMargin([first, ...skipped]), { resultOre: 2000, margin: 2000 / 12000 * 100, partial: false })
+})
 test('work list exposes a gross calculation column and matching total with responsive labels, without write paths',()=>{
   const ui=readFileSync(new URL('../src/components/tasks/ActionCaseWorkspace.tsx',import.meta.url),'utf8')
   const css=readFileSync(new URL('../src/components/tasks/uppdrag-theme.css',import.meta.url),'utf8')
@@ -65,7 +77,8 @@ test('work list exposes a gross calculation column and matching total with respo
   assert.match(ui,/workProjectSum\(selectedCase.items, basis\)/)
   assert.match(ui,/workItemMargin\(item,/)
   assert.match(ui,/Marginal exkl\. moms/)
-  assert.match(ui,/Preliminärt kalkylerat kundpris inkl\. moms/)
+  assert.match(ui,/workProjectMargin\(selectedCase.items\)/)
+  assert.match(ui,/Summa projekt/)
   assert.match(css,/\.gizmo-work-amount-label \{ display: block/)
-  assert.match(css,/\.gizmo-work-total \{ flex-wrap: wrap/)
+  assert.match(css,/\.gizmo-work-total > \.gizmo-work-margin \{ grid-column: 5/)
 })

@@ -374,9 +374,11 @@
 .gizmo-work-margin-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .gizmo-work-margin-values { display: flex; justify-content: flex-end; align-items: baseline; flex-wrap: wrap; gap: 1px 8px; }
 .gizmo-work-margin-values > span { flex: none; font-size: 13px; }
-.gizmo-work-total { padding-block: 14px; background: var(--uppdrag-table-head); border-bottom: 2px solid var(--uppdrag-line); }
-.gizmo-work-total > div { grid-column: 1 / 4; }
-.gizmo-work-total > strong { grid-column: 4; flex-shrink: 0; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
+.gizmo-work-total { align-items: start; padding-block: 10px; background: var(--uppdrag-table-head); border-bottom: 2px solid var(--uppdrag-line); }
+.gizmo-work-total > div { grid-column: 1 / 4; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.gizmo-work-total > div > small { margin-top: 0; }
+.gizmo-work-total-price { grid-column: 4; min-width: 0; overflow-wrap: anywhere; }
+.gizmo-work-total > .gizmo-work-margin { grid-column: 5; min-width: 0; overflow-wrap: anywhere; }
 .uppdrag-scope .gizmo-work-row:hover, .uppdrag-scope .gizmo-work-row:focus-visible { background: var(--uppdrag-row-hover); box-shadow: inset 3px 0 var(--uppdrag-link); }
 .uppdrag-scope .gizmo-work-row:focus-visible { outline-offset: -2px; }
 .uppdrag-scope .gizmo-work-row:active, .uppdrag-scope .gizmo-work-row[aria-expanded='true'] { background: var(--uppdrag-selected); box-shadow: inset 3px 0 var(--uppdrag-accent); }
@@ -442,7 +444,10 @@
   .gizmo-work-amount-label { display: block; font-size: 12px; margin-bottom: 2px; }
   .gizmo-work-margin-label { position: static; width: auto; height: auto; clip-path: none; white-space: normal; display: block; font-size: 12px; margin-bottom: 2px; }
   .gizmo-work-margin-values { justify-content: flex-start; }
-  .gizmo-work-total { flex-wrap: wrap; display: flex; justify-content: space-between; }
+  .gizmo-work-total { grid-template-columns: repeat(2, minmax(0, 1fr)) 20px; gap: 6px 10px; }
+  .gizmo-work-total > div { grid-column: 1 / -1; }
+  .gizmo-work-total > .gizmo-work-total-price { grid-column: 1; text-align: left; }
+  .gizmo-work-total > .gizmo-work-margin { grid-column: 2; text-align: left; }
 }
 @media (max-width: 1100px) {
   .gizmo-overview-facts { grid-template-columns: 1fr; gap: 20px; }

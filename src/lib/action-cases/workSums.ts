@@ -5,6 +5,7 @@ import { actionCaseCostCoverage, costLineCustomerAmount } from './domain.ts'
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const nonnegative = (value: unknown): value is number => finite(value) && value >= 0
 const ore = (value: number) => Number.isSafeInteger(Math.round(value * 100)) ? Math.round(value * 100) : null
+const includedInProject = (item: Pick<ActionCaseItemView, 'status'>) => !['cancelled', 'declined'].includes(item.status)
 
 // Display only: neither readiness nor an agreed contract price is derived here.
 export function workItemSum(item: Pick<ActionCaseItemView, 'costLines' | 'lumpSum'>, basis: 'incl' | 'excl' = 'incl') {
@@ -41,8 +42,23 @@ export function workItemMargin(item: Pick<ActionCaseItemView, 'costLines' | 'lum
   return { ...calculationMargin(netPrice.amountOre, cost.amountOre), partial: netPrice.partial || cost.partial }
 }
 
+export function workProjectMargin(items: Pick<ActionCaseItemView, 'costLines' | 'lumpSum' | 'status'>[]) {
+  let netPriceOre = 0, netCostOre = 0, partial = false, known = false
+  for (const item of items.filter(includedInProject)) {
+    const price = workItemSum(item, 'excl'), cost = workItemCost(item)
+    partial ||= price.partial || cost.partial
+    // Both sides must be known to include this row in the displayed margin.
+    if (price.amountOre === null || cost.amountOre === null) continue
+    known = true
+    netPriceOre += price.amountOre
+    netCostOre += cost.amountOre
+  }
+  const comparable = known && Number.isSafeInteger(netPriceOre) && Number.isSafeInteger(netCostOre)
+  return { ...calculationMargin(comparable ? netPriceOre : null, comparable ? netCostOre : null), partial: partial || !comparable }
+}
+
 export function workProjectSum(items: Pick<ActionCaseItemView, 'costLines' | 'lumpSum' | 'status'>[], basis: 'incl' | 'excl' = 'incl') {
-  const included = items.filter(item => !['cancelled', 'declined'].includes(item.status)).map(item => workItemSum(item, basis))
+  const included = items.filter(includedInProject).map(item => workItemSum(item, basis))
   const known = included.filter(row => row.amountOre !== null)
   const total = known.reduce((sum, row) => sum + row.amountOre!, 0)
   const amountOre = (known.length || !included.length) && Number.isSafeInteger(total) ? total : null
