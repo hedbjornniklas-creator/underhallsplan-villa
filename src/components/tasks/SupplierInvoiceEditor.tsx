@@ -54,6 +54,7 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
   const [error, setError] = useState<string | null>(null)
   const [pasteMessage, setPasteMessage] = useState('')
   const [reviewed, setReviewed] = useState(!initial?.sourceText)
+  const isFortnox = initial?.source === 'fortnox'
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef(onClose)
   const busyRef = useRef(busy)
@@ -87,7 +88,7 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
   try {
     normalized = normalizeSupplierInvoiceDraft({ ...draft, netAmountOre: netOre, vatAmountOre: vatOre, allocations: allocations.map(({ key, amount, ...row }) => ({ ...row, id: row.id ?? key, amountOre: parseInvoiceAmount(amount) })) })
   } catch { /* Native fields and the form explanation guide completion. Never submit partial amounts. */ }
-  const canSave = Boolean(normalized) && (!draft.sourceText.trim() || reviewed)
+  const canSave = isFortnox ? files.length > 0 : Boolean(normalized) && (!draft.sourceText.trim() || reviewed)
 
   const applyPastedText = () => {
     const suggestions = extractInvoiceText(draft.sourceText)
@@ -100,24 +101,27 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (busy || !canSave || !normalized) return
+    if (busy || !canSave || (!isFortnox && !normalized)) return
     setBusy(true)
     setError(null)
     let invoiceSaved = false
     try {
-      let result = await readResponse(await fetch('/api/supplier-invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operation: 'save', id, expectedRevision: revision, invoice: normalized }) }))
-      // Only the exact revision returned by our command is safe for a later retry.
-      // The accompanying workspace can already contain a concurrent writer's newer body.
-      const saved = result.saved
-      if (!saved || saved.id !== id || !Number.isSafeInteger(saved.revision) || saved.revision < 1) throw new Error('Fakturans sparversion kunde inte bekräftas. Stäng och öppna fakturan igen innan du fortsätter.')
-      invoiceSaved = true
-      setRevision(saved.revision)
-      const visibleInvoice = result.invoices.find((invoice) => invoice.id === id)
-      if (visibleInvoice) setSavedAttachments(visibleInvoice.attachments)
-      onSaved(result)
+      if (!isFortnox) {
+        const result = await readResponse(await fetch('/api/supplier-invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ operation: 'save', id, expectedRevision: revision, invoice: normalized }) }))
+        // Only the exact revision returned by our command is safe for a later retry.
+        // The accompanying workspace can already contain a concurrent writer's newer body.
+        const saved = result.saved
+        if (!saved || saved.id !== id || !Number.isSafeInteger(saved.revision) || saved.revision < 1) throw new Error('Fakturans sparversion kunde inte bekräftas. Stäng och öppna fakturan igen innan du fortsätter.')
+        invoiceSaved = true
+        setRevision(saved.revision)
+        const visibleInvoice = result.invoices.find((invoice) => invoice.id === id)
+        if (visibleInvoice) setSavedAttachments(visibleInvoice.attachments)
+        onSaved(result)
+      }
       for (let index = 0; index < files.length; index++) {
         const body = new FormData()
         body.set('file', files[index])
+        let result: InvoiceResponse
         try {
           result = await readResponse(await fetch(`/api/supplier-invoices/${id}/attachments`, { method: 'POST', body }))
         } catch (caught) {
@@ -130,7 +134,7 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
         onSaved(result)
       }
       setFiles([])
-      toast.success(files.length ? 'Fakturan och valda bilagor har sparats.' : 'Fakturan har sparats.')
+      toast.success(isFortnox ? 'Bilagorna har sparats.' : files.length ? 'Fakturan och valda bilagor har sparats.' : 'Fakturan har sparats.')
       onClose()
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : 'Kunde inte spara fakturan.'
@@ -143,17 +147,17 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
   return <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/45" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
     <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="invoice-editor-title" className="flex h-full w-full max-w-4xl flex-col bg-white shadow-2xl">
       <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-5 py-5 sm:px-7">
-        <div><p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Leverantörsfaktura · SEK</p><h2 id="invoice-editor-title" className="mt-1 text-xl font-semibold text-slate-950">{revision ? 'Granska och redigera faktura' : 'Registrera leverantörsfaktura'}</h2><p className="mt-1 text-sm text-slate-500">Fördela kostnaden på projekt och åtgärder.</p></div>
+        <div><p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Leverantörsfaktura · SEK</p><h2 id="invoice-editor-title" className="mt-1 text-xl font-semibold text-slate-950">{isFortnox ? 'Faktura från Fortnox' : revision ? 'Granska och redigera faktura' : 'Registrera leverantörsfaktura'}</h2><p className="mt-1 text-sm text-slate-500">{isFortnox ? `Fortnox löpnummer ${initial.externalId?.split(':').at(-1) ?? 'saknas'}. Här kan du lägga till originalet som bilaga.` : 'Fördela kostnaden på projekt och åtgärder.'}</p></div>
         <button type="button" onClick={onClose} disabled={busy} aria-label="Stäng faktura" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 disabled:opacity-50"><X size={20} /></button>
       </header>
       <form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-7">
-          <fieldset disabled={busy} className="space-y-7 disabled:opacity-75">
-            <section className="rounded-xl border border-violet-200 bg-violet-50/50 p-4">
+          <fieldset disabled={busy || isFortnox} className="space-y-7 disabled:opacity-75">
+            {!isFortnox && <section className="rounded-xl border border-violet-200 bg-violet-50/50 p-4">
               <label className="block text-sm font-semibold text-slate-900">Klistra in fakturatext <span className="font-normal text-slate-500">(valfritt)</span><textarea value={draft.sourceText} onChange={(event) => { update('sourceText', event.target.value); setReviewed(false); setPasteMessage('') }} maxLength={50000} rows={4} placeholder="Kopiera text från en faktura eller ett mejl och klistra in här." className={`${field} resize-y bg-white`} /></label>
               <div className="mt-3 flex flex-wrap items-center gap-3"><button type="button" disabled={!draft.sourceText.trim()} onClick={applyPastedText} className={secondary}><ClipboardPaste size={17} /> Fyll fält från texten</button><p className="text-xs leading-5 text-slate-600">Textförslag behöver kontrolleras. Ingen automatisk bokföring sker.</p></div>
               {pasteMessage ? <p role="status" className="mt-3 text-sm leading-6 text-violet-900">{pasteMessage}</p> : null}
-            </section>
+            </section>}
 
             <section><h3 className="text-base font-semibold text-slate-950">Fakturauppgifter</h3>
               <div className="mt-3 grid gap-4 sm:grid-cols-2">
@@ -198,19 +202,19 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
               {draft.paymentStatus === 'paid' ? <label className="text-sm font-semibold text-slate-700">Betalningsdatum<input required type="date" value={draft.paidOn ?? ''} onChange={(e) => update('paidOn', e.target.value || null)} className={field} /></label> : null}
             </div><p className="mt-2 text-xs leading-5 text-slate-500">Status anges manuellt. Granskad innebär att uppgifterna har kontrollerats; betalningsstatus uppdateras separat. Makulerade fakturor räknas inte i ekonomin.</p></section>
 
-            <section><h3 className="text-base font-semibold text-slate-950">Fakturaunderlag</h3><p className="mt-1 text-xs leading-5 text-slate-500">PDF, JPEG, PNG eller WebP. Högst 4 MB per fil och 20 bilagor per faktura. Bilagorna är interna och delas inte i kundvyn.</p>
-              {savedAttachments.length ? <ul className="mt-3 space-y-2">{savedAttachments.map((file) => <li key={file.id}><a target="_blank" rel="noreferrer" href={`/api/supplier-invoices/${id}/attachments/${file.id}`} className="inline-flex min-h-10 items-center gap-2 break-all text-sm font-semibold text-violet-700 underline underline-offset-4"><FileText size={16} className="shrink-0" />{file.fileName}</a></li>)}</ul> : null}
-              <label className={`${secondary} mt-3 cursor-pointer`}><Upload size={17} /> Välj fakturafiler<input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy} className="sr-only" onChange={(e) => { const chosen = Array.from(e.target.files ?? []); e.target.value = ''; if (chosen.some((file) => file.size > 4 * 1024 * 1024 || file.size === 0 || !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type))) { setError('Välj PDF, JPEG, PNG eller WebP, högst 4 MB per fil.'); return } if (savedAttachments.length + files.length + chosen.length > 20) { setError('En faktura kan ha högst 20 bilagor.'); return } setFiles((current) => [...current, ...chosen]); setError(null) }} /></label>
-              {files.length ? <ul className="mt-3 space-y-1">{files.map((file, index) => <li key={`${file.name}:${index}`} className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm"><span className="min-w-0 truncate">{file.name}</span><button type="button" onClick={() => setFiles((current) => current.filter((_, i) => i !== index))} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500" aria-label={`Ta bort fil ${file.name}`}><X size={16} /></button></li>)}</ul> : null}
-            </section>
-
             <label className="block text-sm font-semibold text-slate-700">Intern anteckning<textarea rows={3} maxLength={5000} value={draft.notes} onChange={(e) => update('notes', e.target.value)} className={`${field} resize-y`} /></label>
             {draft.sourceText.trim() ? <label className="flex items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm leading-6 text-slate-800"><input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-violet-700" />Jag har kontrollerat uppgifterna och beloppen mot fakturaunderlaget.</label> : null}
           </fieldset>
+
+          <section className="mt-7"><h3 className="text-base font-semibold text-slate-950">Fakturaunderlag</h3><p className="mt-1 text-xs leading-5 text-slate-500">PDF, JPEG, PNG eller WebP. Högst 4 MB per fil och 20 bilagor per faktura. Bilagorna är interna och delas inte i kundvyn.</p>
+              {savedAttachments.length ? <ul className="mt-3 space-y-2">{savedAttachments.map((file) => <li key={file.id}><a target="_blank" rel="noreferrer" href={`/api/supplier-invoices/${id}/attachments/${file.id}`} className="inline-flex min-h-10 items-center gap-2 break-all text-sm font-semibold text-violet-700 underline underline-offset-4"><FileText size={16} className="shrink-0" />{file.fileName}</a></li>)}</ul> : null}
+              <label className={`${secondary} mt-3 cursor-pointer`}><Upload size={17} /> Välj fakturafiler<input type="file" multiple accept="application/pdf,image/jpeg,image/png,image/webp" disabled={busy} className="sr-only" onChange={(e) => { const chosen = Array.from(e.target.files ?? []); e.target.value = ''; if (chosen.some((file) => file.size > 4 * 1024 * 1024 || file.size === 0 || !['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(file.type))) { setError('Välj PDF, JPEG, PNG eller WebP, högst 4 MB per fil.'); return } if (savedAttachments.length + files.length + chosen.length > 20) { setError('En faktura kan ha högst 20 bilagor.'); return } setFiles((current) => [...current, ...chosen]); setError(null) }} /></label>
+              {files.length ? <ul className="mt-3 space-y-1">{files.map((file, index) => <li key={`${file.name}:${index}`} className="flex items-center justify-between gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm"><span className="min-w-0 truncate">{file.name}</span><button type="button" onClick={() => setFiles((current) => current.filter((_, i) => i !== index))} className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-500" aria-label={`Ta bort fil ${file.name}`}><X size={16} /></button></li>)}</ul> : null}
+          </section>
           {error ? <div role="alert" className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm leading-6 text-rose-900">{error}</div> : null}
         </div>
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-7">
-          <p className="max-w-sm text-xs leading-5 text-slate-500">{!canSave ? 'Fyll i leverantör, fakturanummer, datum och giltiga belopp. Fördelningen får inte överstiga nettobeloppet.' : files.length ? 'Fakturan sparas först, därefter laddas bilagorna upp.' : 'Fakturan sparas i organisationens interna register.'}</p><div className="flex gap-2"><button type="button" disabled={busy} onClick={onClose} className={secondary}>Avbryt</button><ActionButton type="submit" busy={busy} busyLabel={files.length ? 'Sparar faktura och bilagor…' : 'Sparar faktura…'} disabled={!canSave} icon={<Save size={17} />} tone="slate" className="min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">Spara faktura</ActionButton></div>
+          <p className="max-w-sm text-xs leading-5 text-slate-500">{isFortnox ? 'Fakturauppgifterna kommer från Fortnox.' : !canSave ? 'Fyll i leverantör, fakturanummer, datum och giltiga belopp. Fördelningen får inte överstiga nettobeloppet.' : files.length ? 'Fakturan sparas först, därefter laddas bilagorna upp.' : 'Fakturan sparas i organisationens interna register.'}</p><div className="flex gap-2"><button type="button" disabled={busy} onClick={onClose} className={secondary}>{isFortnox ? 'Stäng' : 'Avbryt'}</button><ActionButton type="submit" busy={busy} busyLabel={isFortnox ? 'Sparar bilagor…' : files.length ? 'Sparar faktura och bilagor…' : 'Sparar faktura…'} disabled={!canSave} icon={<Save size={17} />} tone="slate" className="min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">{isFortnox ? 'Spara bilagor' : 'Spara faktura'}</ActionButton></div>
         </footer>
       </form>
     </div>

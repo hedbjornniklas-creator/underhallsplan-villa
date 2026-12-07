@@ -289,7 +289,7 @@ test('embedded card pins its organisation and never offers a second organisation
   })
   const tree = await harness.settle()
   assert.equal(findElements(tree, node => node.type === 'select').length, 0)
-  assert.equal(findElement(tree, node => node.type === 'input' && node.props.name === 'orgId').props.value, FIRST_ORG_ID)
+  assert.ok(findElements(tree, node => node.type === 'input' && node.props.name === 'orgId').every(node => node.props.value === FIRST_ORG_ID))
   assert.equal(findElement(tree, node => node.type === 'input' && node.props.id === 'fortnox-organization-number').props.readOnly, true)
   assert.equal(findElements(tree, node => node.type === 'button' && textContent(node).includes('Spara org.nr')).length, 0)
 })
@@ -327,7 +327,7 @@ test('pending page changes block external Fortnox navigation until autosave is c
     externalNavigationBlocked: true,
   })
   const tree = await harness.settle()
-  const form = findElement(tree, (node) => node.type === 'form')
+  const form = findElement(tree, (node) => node.type === 'form' && node.props['aria-label'] === 'Anslutning till Fortnox')
   const submit = findElement(form, (node) => node.type === 'button' && node.props.type === 'submit')
 
   assert.equal(submit.props.disabled, true)
@@ -354,7 +354,7 @@ test('status GET chooses the default organization and explicit selection drives 
 
   let select = findElement(tree, (node) => node.type === 'select')
   assert.equal(select.props.value, DEFAULT_ORG_ID)
-  let form = findElement(tree, (node) => node.type === 'form')
+  let form = findElement(tree, (node) => node.type === 'form' && node.props['aria-label'] === 'Anslutning till Fortnox')
   assert.equal(form.props.method, 'post')
   assert.equal(form.props.action, '/api/integrations/fortnox/connect')
   let hidden = findElement(form, (node) => node.type === 'input' && node.props.type === 'hidden')
@@ -371,11 +371,33 @@ test('status GET chooses the default organization and explicit selection drives 
   harness.flushEffects()
   tree = harness.render()
   select = findElement(tree, (node) => node.type === 'select')
-  form = findElement(tree, (node) => node.type === 'form')
+  form = findElement(tree, (node) => node.type === 'form' && node.props['aria-label'] === 'Anslutning till Fortnox')
   hidden = findElement(form, (node) => node.type === 'input' && node.props.type === 'hidden')
   assert.equal(select.props.value, FIRST_ORG_ID)
   assert.equal(hidden.props.value, FIRST_ORG_ID)
   assert.equal(harness.calls.length, 1, 'native connect form must not be replaced by fetch')
+})
+
+test('supplier invoice consent is a separate action and a reconnect keeps an existing grant', async () => {
+  const connection: NonNullable<Organization['connection']> = {
+    companyName: 'HusHub Test AB',
+    organizationNumber: '556123-4567',
+    grantedScopes: ['companyinformation', 'customer', 'invoice'],
+    status: 'connected',
+    connectedAt: '2026-09-09T08:00:00.000Z',
+    lastVerifiedAt: '2026-09-09T08:30:00.000Z',
+  }
+  const before = await componentHarness({ statusPayload: payload([organization({ connection })]) }).settle()
+  const optIn = findElement(before, (node) => node.type === 'form' && node.props['aria-label'] === 'Behörighet för leverantörsfakturor')
+  assert.equal(optIn.props.action, '/api/integrations/fortnox/connect')
+  assert.equal(findElement(optIn, (node) => node.type === 'input' && node.props.name === 'supplierInvoices').props.value, '1')
+  assert.match(textContent(optIn), /Aktivera leverantörsfakturor/)
+  const after = await componentHarness({ statusPayload: payload([organization({
+    connection: { ...connection, grantedScopes: [...connection.grantedScopes, 'supplierinvoice'] },
+  })]) }).settle()
+  assert.equal(findElements(after, (node) => node.type === 'form').length, 1)
+  assert.equal(findElement(after, (node) => node.type === 'input' && node.props.name === 'supplierInvoices').props.value, '1')
+  assert.match(textContent(after), /Leverantörsfakturor/)
 })
 
 test('a valid callback orgId overrides the default, stays active after callback cleanup and shows exact connected text', async () => {
@@ -411,7 +433,7 @@ test('a valid callback orgId overrides the default, stays active after callback 
     harness.history[0],
     `/settings?keep=1&orgId=${FIRST_ORG_ID}#profile`
   )
-  const form = findElement(tree, (node) => node.type === 'form')
+  const form = findElement(tree, (node) => node.type === 'form' && node.props['aria-label'] === 'Anslutning till Fortnox')
   assert.equal(
     findElement(form, (node) => node.type === 'input' && node.props.name === 'orgId').props.value,
     FIRST_ORG_ID
@@ -606,21 +628,19 @@ test('admin connect stays disabled until configuration and the canonical saved o
     statusPayload: payload([organization({ organizationNumber: null })]),
   })
   const missingTree = await missingNumber.settle()
-  const missingSubmit = findElement(
+  const missingSubmits = findElements(
     missingTree,
     (node) => node.type === 'button' && node.props.type === 'submit'
   )
-  assert.equal(missingSubmit.props.disabled, true)
+  assert.equal(missingSubmits.length, 2)
+  assert.ok(missingSubmits.every((button) => button.props.disabled === true))
   assert.ok(textContent(missingTree).includes('Spara organisationens organisationsnummer innan du ansluter Fortnox.'))
 
   const unconfigured = componentHarness({
     statusPayload: payload([organization()], false),
   })
   const unconfiguredTree = await unconfigured.settle()
-  assert.equal(
-    findElement(unconfiguredTree, (node) => node.type === 'button' && node.props.type === 'submit').props.disabled,
-    true
-  )
+  assert.ok(findElements(unconfiguredTree, (node) => node.type === 'button' && node.props.type === 'submit').every((button) => button.props.disabled === true))
   assert.ok(textContent(unconfiguredTree).includes('Serverns Fortnox-konfiguration saknas.'))
 
   const dirty = componentHarness({ statusPayload: payload([organization()]) })
@@ -633,10 +653,7 @@ test('admin connect stays disabled until configuration and the canonical saved o
     target: { value: '5569990000' },
   })
   dirtyTree = dirty.render()
-  assert.equal(
-    findElement(dirtyTree, (node) => node.type === 'button' && node.props.type === 'submit').props.disabled,
-    true
-  )
+  assert.ok(findElements(dirtyTree, (node) => node.type === 'button' && node.props.type === 'submit').every((button) => button.props.disabled === true))
   assert.ok(textContent(dirtyTree).includes('Spara organisationsnumret innan du fortsätter till Fortnox.'))
 
   ;(orgNumberInput.props.onChange as (event: { target: { value: string } }) => void)({

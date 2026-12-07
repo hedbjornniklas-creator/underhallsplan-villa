@@ -26,6 +26,9 @@ const CUSTOMER_RESPONSE_MAX_BYTES = 64 * 1024
 const CUSTOMER_LIST_RESPONSE_MAX_BYTES = 4 * 1024 * 1024
 const CUSTOMER_ERROR_MAX_BYTES = 8 * 1024
 const CUSTOMER_SEARCH_MAX_PAGES = 20
+const SUPPLIER_INVOICE_PAGE_SIZE = 100
+const SUPPLIER_INVOICE_LIST_MAX_BYTES = 4 * 1024 * 1024
+const SUPPLIER_INVOICE_DETAIL_MAX_BYTES = 2 * 1024 * 1024
 
 export type FortnoxConfiguration = {
   clientId: string
@@ -388,7 +391,7 @@ async function safeCustomerErrorCode(response: Response): Promise<number | null>
   return typeof code === 'number' && Number.isSafeInteger(code) && code > 0 ? code : null
 }
 
-function customerReadFailure(response: Response) {
+function providerReadFailure(response: Response) {
   if (response.status === 429 || response.status >= 500) {
     return new Error('FORTNOX_TEMPORARILY_UNAVAILABLE')
   }
@@ -439,6 +442,129 @@ async function fetchCustomerReadResponse(
   }
 }
 
+function validInvoiceDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(value)) return false
+  const parsed = new Date(`${value}T00:00:00.000Z`)
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+}
+
+function normalizeSupplierInvoiceGivenNumber(value: unknown) {
+  if (typeof value !== 'string' && typeof value !== 'number') return null
+  const text = String(value)
+  return /^[1-9][0-9]{0,9}$/u.test(text) && Number(text) <= 2147483647 ? text : null
+}
+
+async function fetchSupplierInvoiceJson(
+  url: URL,
+  accessToken: string,
+  maxBytes: number,
+  fetchImplementation: FetchImplementation,
+  allowNotFound = false
+) {
+  assertSafeBearerToken(accessToken)
+  let response: Response
+  try {
+    response = await fetchImplementation(url, {
+      method: 'GET',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+      redirect: 'error',
+      cache: 'no-store',
+      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+    })
+  } catch {
+    throw new Error('FORTNOX_TEMPORARILY_UNAVAILABLE')
+  }
+  if (allowNotFound && response.status === 404) throw new Error('FORTNOX_SUPPLIER_INVOICE_NOT_FOUND')
+  if (!response.ok) throw providerReadFailure(response)
+
+  const payload = await boundedJson(response, maxBytes)
+  if (!isRecord(payload)) throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  return payload
+}
+
+type SupplierInvoiceListOptions = {
+  fromDate: string
+  toDate: string
+  projectNumber?: string
+  page?: number
+}
+
+function parsePageNumber(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+export async function listFortnoxSupplierInvoices(
+  accessToken: string,
+  { fromDate, toDate, projectNumber, page = 1 }: SupplierInvoiceListOptions,
+  fetchImplementation: FetchImplementation = fetch
+) {
+  if (
+    !validInvoiceDate(fromDate) || !validInvoiceDate(toDate) || fromDate > toDate ||
+    !Number.isSafeInteger(page) || page < 1 ||
+    (projectNumber !== undefined &&
+      (!projectNumber || projectNumber.length > 50 || /[\u0000-\u001f\u007f]/u.test(projectNumber)))
+  ) {
+    throw new Error('FORTNOX_REQUEST_INVALID')
+  }
+
+  const url = new URL(`${FORTNOX_API_BASE_URL}/supplierinvoices`)
+  url.searchParams.set('fromdate', fromDate)
+  url.searchParams.set('todate', toDate)
+  url.searchParams.set('page', String(page))
+  url.searchParams.set('limit', String(SUPPLIER_INVOICE_PAGE_SIZE))
+  if (projectNumber) url.searchParams.set('project', projectNumber)
+
+  const payload = await fetchSupplierInvoiceJson(
+    url, accessToken, SUPPLIER_INVOICE_LIST_MAX_BYTES, fetchImplementation
+  )
+  const rows = payload.SupplierInvoices
+  const meta = payload.MetaInformation
+  if (!Array.isArray(rows) || rows.length > SUPPLIER_INVOICE_PAGE_SIZE || !isRecord(meta)) {
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+
+  const currentPage = parsePageNumber(meta['@CurrentPage'])
+  const totalPages = parsePageNumber(meta['@TotalPages'])
+  const totalResources = parsePageNumber(meta['@TotalResources'])
+  if (totalPages === null || totalResources === null || currentPage === null) {
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+  if (totalResources === 0) {
+    if (page !== 1 || rows.length !== 0 || currentPage > 1 || totalPages > 1) {
+      throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+    }
+  } else if (currentPage !== page || page > totalPages || !rows.length || rows.length > totalResources) {
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+
+  const invoices: Record<string, unknown>[] = []
+  for (const row of rows) {
+    if (!isRecord(row) || !normalizeSupplierInvoiceGivenNumber(row.GivenNumber)) {
+      throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+    }
+    invoices.push(row)
+  }
+  return { rows: invoices, totalPages, totalResources }
+}
+
+export async function fetchFortnoxSupplierInvoice(
+  accessToken: string,
+  givenNumber: string,
+  fetchImplementation: FetchImplementation = fetch
+) {
+  const invoiceId = normalizeSupplierInvoiceGivenNumber(givenNumber)
+  if (invoiceId === null) throw new Error('FORTNOX_REQUEST_INVALID')
+  const url = new URL(`${FORTNOX_API_BASE_URL}/supplierinvoices/${invoiceId}`)
+  const payload = await fetchSupplierInvoiceJson(
+    url, accessToken, SUPPLIER_INVOICE_DETAIL_MAX_BYTES, fetchImplementation, true
+  )
+  const invoice = payload.SupplierInvoice
+  if (!isRecord(invoice) || normalizeSupplierInvoiceGivenNumber(invoice.GivenNumber) !== invoiceId) {
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+  return invoice
+}
+
 export async function fetchFortnoxCustomer(
   accessToken: string,
   customerNumberValue: string,
@@ -453,7 +579,7 @@ export async function fetchFortnoxCustomer(
     fetchImplementation
   )
   if (response.status === 404) return null
-  if (!response.ok) throw customerReadFailure(response)
+  if (!response.ok) throw providerReadFailure(response)
 
   const payload = await boundedJson(response, CUSTOMER_RESPONSE_MAX_BYTES)
   const customer = parseFortnoxCustomerResponse(payload)
@@ -483,7 +609,7 @@ export async function findFortnoxCustomersByOrganizationNumber(
       accessToken,
       fetchImplementation
     )
-    if (!response.ok) throw customerReadFailure(response)
+    if (!response.ok) throw providerReadFailure(response)
 
     const payload = await boundedJson(response, CUSTOMER_LIST_RESPONSE_MAX_BYTES)
     const list = parseFortnoxCustomerListResponse(payload)

@@ -110,7 +110,10 @@ type HarnessOptions = {
   saveResult?: boolean
   verificationResult?: boolean
   clientCredentialsError?: string
+  clientCredentialsScopes?: string[]
+  authorizationScopes?: string[]
   companyError?: string
+  onCompanyRead?: () => void
 }
 
 function sha256(value: string) {
@@ -460,7 +463,7 @@ function serverHarness(options: HarnessOptions = {}) {
       providerCalls.push({ name: 'exchange', input })
       return {
         accessToken: AUTHORIZATION_TOKEN,
-        scopes: [...CURRENT_SCOPES],
+        scopes: [...(options.authorizationScopes ?? CURRENT_SCOPES)],
         expiresIn: 3600,
         tokenType: 'bearer' as const,
       }
@@ -472,7 +475,7 @@ function serverHarness(options: HarnessOptions = {}) {
       }
       return {
         accessToken: CLIENT_CREDENTIALS_TOKEN,
-        scopes: [...CURRENT_SCOPES],
+        scopes: [...(options.clientCredentialsScopes ?? CURRENT_SCOPES)],
         expiresIn: 3600,
         tokenType: 'bearer' as const,
       }
@@ -480,6 +483,7 @@ function serverHarness(options: HarnessOptions = {}) {
     async fetchFortnoxCompanyInformation(accessToken: string) {
       providerCalls.push({ name: 'company', input: accessToken })
       if (options.companyError) throw new Error(options.companyError)
+      options.onCompanyRead?.()
       return accessToken === AUTHORIZATION_TOKEN
         ? (options.initialCompany ?? defaultCompany)
         : (options.verifiedCompany ?? options.initialCompany ?? defaultCompany)
@@ -1070,6 +1074,78 @@ test('authorization state is random in the URL and persisted only as a profile-b
   assert.doesNotMatch(JSON.stringify(persisted), new RegExp(state))
   assert.doesNotMatch(JSON.stringify(persisted), /fortnox-client-secret/)
   assert.equal(authorizationUrl.toString().includes(harness.configuration.clientSecret), false)
+})
+
+test('supplier invoice consent is explicit, state-bound and preserved by verification', async () => {
+  const scopes = [...CURRENT_SCOPES, 'supplierinvoice']
+  const connection: Connection = {
+    org_id: ORG_ID,
+    tenant_id: '123456',
+    connection_version: 11,
+    company_name: 'HusHub Test AB',
+    company_organization_number: ORGANIZATION_NUMBER,
+    granted_scopes: scopes,
+    status: 'connected',
+    connected_at: '2026-09-09T09:00:00.000Z',
+    last_verified_at: '2026-09-09T09:05:00.000Z',
+  }
+  const harness = serverHarness({
+    connections: [connection],
+    authorizationScopes: scopes,
+    clientCredentialsScopes: scopes,
+  })
+  const url = new URL(await harness.server.createFortnoxAuthorization(ORG_ID, true))
+  const state = url.searchParams.get('state')
+  assert.ok(state)
+  assert.equal(url.searchParams.get('scope'), scopes.join(' '))
+  assert.deepEqual(harness.stateInserts[0].requested_scopes, scopes)
+  const connected = await harness.server.completeFortnoxAuthorization({
+    state,
+    code: AUTHORIZATION_CODE,
+  })
+  assert.deepEqual(connected.grantedScopes, scopes)
+  assert.deepEqual(harness.connectionUpserts[0].payload.granted_scopes, scopes)
+  const verified = await harness.server.verifyFortnoxConnection(ORG_ID)
+  assert.equal(verified.status, 'connected')
+  assert.deepEqual(verified.grantedScopes, scopes)
+})
+
+test('supplier invoice access requires current organization admin and supplier-specific consent', async () => {
+  const connection: Connection = {
+    org_id: ORG_ID,
+    tenant_id: '123456',
+    connection_version: '11',
+    company_name: 'HusHub Test AB',
+    company_organization_number: ORGANIZATION_NUMBER,
+    granted_scopes: [...CURRENT_SCOPES],
+    status: 'connected',
+    connected_at: '2026-09-09T09:00:00.000Z',
+    last_verified_at: '2026-09-09T09:05:00.000Z',
+  }
+  const denied = serverHarness({ memberships: [], connections: [connection] })
+  await assert.rejects(denied.server.getFortnoxSupplierInvoiceAccess(ORG_ID), /FORTNOX_ORGANIZATION_ADMIN_REQUIRED/)
+  assert.equal(denied.providerCalls.length, 0)
+  const existing = serverHarness({ connections: [connection] })
+  await assert.rejects(existing.server.getFortnoxSupplierInvoiceAccess(ORG_ID), /FORTNOX_SUPPLIER_INVOICE_CONSENT_REQUIRED/)
+  assert.equal(existing.providerCalls.length, 0)
+
+  connection.granted_scopes = [...CURRENT_SCOPES, 'supplierinvoice']
+  const operationScopes = ['companyinformation', 'supplierinvoice']
+  const authorized = serverHarness({ connections: [connection], clientCredentialsScopes: operationScopes })
+  assert.deepEqual(await authorized.server.getFortnoxSupplierInvoiceAccess(ORG_ID), {
+    accessToken: CLIENT_CREDENTIALS_TOKEN, profileId: PROFILE_ID, tenantId: '123456', connectionVersion: 11,
+  })
+  assert.deepEqual(authorized.moduleCalls, [exactAdminCheck, exactAdminCheck])
+  assert.deepEqual(authorized.providerCalls[0].input, {
+    tenantId: '123456', requestedScopes: operationScopes, configuration: authorized.configuration,
+  })
+  assert.equal(authorized.rpcCalls.length, 0)
+
+  const superseded = serverHarness({
+    connections: [connection], clientCredentialsScopes: operationScopes,
+    onCompanyRead() { connection.connection_version = 12 },
+  })
+  await assert.rejects(superseded.server.getFortnoxSupplierInvoiceAccess(ORG_ID), /FORTNOX_VERIFICATION_SUPERSEDED/)
 })
 
 test('callback state is validated and atomically consumed for the current profile before provider calls', async () => {

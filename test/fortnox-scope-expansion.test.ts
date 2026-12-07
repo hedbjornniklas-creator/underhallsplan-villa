@@ -12,6 +12,10 @@ const scopeExpansionMigration = readFileSync(
   new URL('../docs/db/2026-09-10_03_fortnox_customer_invoice_scopes.sql', import.meta.url),
   'utf8'
 )
+const supplierInvoiceScopeMigration = readFileSync(
+  new URL('../docs/db/2026-12-07_01_fortnox_supplier_invoice_scopes.sql', import.meta.url),
+  'utf8'
+)
 
 async function database() {
   const db = new PGlite()
@@ -200,6 +204,46 @@ test('scope expansion allows only the legacy or complete OAuth scope set', async
         ),
         /fortnox_oauth_states_scopes_check/
       )
+    }
+  } finally {
+    await db.close()
+  }
+})
+
+test('supplier invoice consent adds one optional exact grant without any connection or state rewrite', async () => {
+  const db = await database()
+  try {
+    const orgId = randomUUID()
+    const profileId = randomUUID()
+    const original = ['companyinformation', 'customer', 'invoice']
+    const extended = [...original, 'supplierinvoice']
+    await db.query('insert into profiles (id) values ($1)', [profileId])
+    await db.query("insert into organizations (id, name, organization_number) values ($1, 'HusHub', '556123-4567')", [orgId])
+    await db.exec(scopeExpansionMigration)
+    await db.query(`insert into fortnox_connections
+      (org_id, tenant_id, company_name, company_organization_number, granted_scopes)
+      values ($1, '100001', 'HusHub AB', '556123-4567', $2::text[])`, [orgId, original])
+    await db.query(`insert into fortnox_oauth_states
+      (state_hash, org_id, initiated_by_profile_id, requested_scopes, expires_at)
+      values ($1, $2, $3, $4::text[], now() + interval '10 minutes')`,
+    ['a'.repeat(64), orgId, profileId, original])
+    const beforeConnection = await db.query('select * from fortnox_connections')
+    const beforeState = await db.query('select * from fortnox_oauth_states')
+
+    await db.exec(supplierInvoiceScopeMigration)
+    await db.exec(supplierInvoiceScopeMigration)
+    assert.deepEqual((await db.query('select * from fortnox_connections')).rows, beforeConnection.rows)
+    assert.deepEqual((await db.query('select * from fortnox_oauth_states')).rows, beforeState.rows)
+    await db.query('update fortnox_connections set granted_scopes=$1::text[]', [extended])
+    await db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [extended])
+    for (const invalid of [
+      ['companyinformation', 'supplierinvoice'],
+      [...original, 'order'],
+      [...extended, 'supplierinvoice'],
+      [...extended, null],
+    ]) {
+      await assert.rejects(db.query('update fortnox_connections set granted_scopes=$1::text[]', [invalid]), /fortnox_connections_scopes_check/)
+      await assert.rejects(db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [invalid]), /fortnox_oauth_states_scopes_check/)
     }
   } finally {
     await db.close()

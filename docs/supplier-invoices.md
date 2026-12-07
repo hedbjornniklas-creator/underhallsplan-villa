@@ -248,16 +248,12 @@ Följande lästes den 5 november 2026. Mönstren inspirerar utformningen; HusHub
 - [NEXT: budget med aktivitet och läge](https://helpdesk.next-tech.com/hc/sv/articles/15993751560476-Budget-med-aktivitet-och-l%C3%A4ge-i-Next-Project) jämför budget, bokfört och prognos. HusHub visar intern kalkyl och registrerade leverantörskostnader; en fullständig prognos återstår.
 - [Vercels funktionsgränser](https://vercel.com/docs/functions/limitations) begränsar förfrågans kropp till 4,5 MB. Gränsen 4 MiB ger utrymme för multipart. Större underlag kräver senare direkt, signerad lagringsuppladdning.
 
-## Fortnox senare
+## Manuell Fortnox-import
 
-Fortnox-anslutningen som redan finns i HusHub har scopekontraktet `companyinformation`, `customer`, `invoice`. Det ska inte beskrivas som stöd för leverantörsfakturor. Det kontraktet ändras inte av denna leverans.
+Organisationsadministratören aktiverar scope `supplierinvoice` enligt [Fortnox driftinstruktioner](FORTNOX_CONNECTION_OPERATIONS.md) och öppnar sedan **Leverantörsfakturor → Hämta från Fortnox**. Standardperioden är de senaste 30 dagarna. Båda gränserna gäller fakturadatum och får omfatta högst 366 dagar. Ett valt projekt använder samma sparade projektnummer som i Fortnox. Projektkopplingen gäller det aktuella Fortnox-företaget och är unik per projektnummer och Gizmo-projekt.
 
-[Fortnox API](https://api.fortnox.se/apidocs) har leverantörsfakturor med en egen intern identitet (`GivenNumber`), leverantörsnummer, fakturanummer, kreditreferens, datum, valuta, moms, total, saldo och projekt på faktura/rader. [Fortnox scopes](https://www.fortnox.se/developer/guides-and-good-to-know/scopes) skiljer bland annat på `supplierinvoice`, `supplier`, `project`, `connectfile` och `payment`.
+Förhandsgranskningen visar nya, redan registrerade och osäkra fakturor. Bekräfta upp till 20 valbara fakturor åt gången. Importen hämtar på nytt uppgifterna från Fortnox före sparning. Det externa ID:t består av Fortnox-företagets tenant-ID och fakturans interna löpnummer (`GivenNumber`). Leverantörens fakturanummer visas separat och används som en del av dubblettkontrollen mot manuella poster. [Fortnox API](https://api.fortnox.se/apidocs)
 
-Rekommenderad fortsättning, inte implementerad funktion:
+Piloten importerar obetalda leverantörsfakturor i SEK med en entydig koppling till ett aktivt projekt. Hela nettobeloppet tilldelas projektet. Kreditfakturor, avvikande betalstatus, okända eller blandade projektnummer och osäkra dubbletter visas för granskning. Original kan bifogas manuellt i fakturaregistret. Automatisk filhämtning, ändringssynk och fördelning av importerade fakturor på moment och ÄTA återstår.
 
-1. Utöka och testa anslutningskontraktet för valda leverantörsfakturascopes. Begär omauktorisering där det krävs.
-2. Bygg serverhämtning av fakturor och underlag. Använd `source='fortnox'` och `external_id=GivenNumber`; den förberedda unika nyckeln för organisation/källa/externt ID skyddar mot dubbelimport.
-3. Matcha befintliga manuella poster före import, med organisationsnummer, fakturanummer, valuta och belopp. Låt en användare granska osäker matchning. Import får inte ge dubbla projektkostnader.
-4. Behåll HusHubs projektfördelning som egen information. Definiera vilka fält Fortnox äger och hur rättningar, krediter, bokföringsstatus, delbetalningar och saldo synkroniseras. Den manuella booleska betalningsnoteringen i denna etapp räcker inte som integrationsmodell för delbetalningar.
-5. Inför först därefter eventuella skrivflöden till Fortnox som egna uttryckliga kommandon. Funktionen för manuell registrering ska inte börja betala eller bokföra när en koppling aktiveras.
+För release krävs SQL-filerna `2026-12-07_01_fortnox_supplier_invoice_scopes.sql`, `2026-12-07_02_fortnox_supplier_invoice_import.sql` och `2026-12-07_03_gizmo_fortnox_project_links.sql`. Testa först STYR och Lokevägen 6 med projektnummer `3111`. Jämför på nytt mot tidigare importerade projektposter och kontrollera Fortnox periodfilter över ett räkenskapsårsskifte innan flera organisationer aktiveras.

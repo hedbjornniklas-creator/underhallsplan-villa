@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server'
 import { requireOrgContext } from '@/lib/assignments/server'
 import { requireModuleAccess } from '@/lib/access/server'
 
-export async function supplierInvoiceContext() {
+export async function supplierInvoiceContext({ adminOnly = false } = {}) {
   const org = await requireOrgContext()
   await requireModuleAccess({ productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: org.orgId })
+  if (adminOnly && org.role !== 'admin') throw new Error('ORG_ADMIN_REQUIRED')
   return { orgId: org.orgId, userId: org.userId }
 }
 export function requireSupplierInvoiceOrigin(request: Request) {
@@ -30,6 +31,12 @@ export function supplierInvoiceError(error: unknown) {
     MODULE_ACCESS_REQUIRED: [403, 'Du saknar behörighet till Uppgifter.'],
     PRODUCT_ACCESS_REQUIRED: [403, 'Du saknar behörighet till Uppgifter.'],
     ORG_MEMBERSHIP_REQUIRED: [403, 'Du saknar behörighet till organisationen.'],
+    ORG_ADMIN_REQUIRED: [403, 'Endast en organisationsadministratör kan hantera Fortnox-importen.'],
+    FORTNOX_PROJECT_NUMBER_INVALID: [400, 'Välj ett Gizmo-projekt och ange Fortnox projektnummer.'],
+    FORTNOX_PROJECT_UNAVAILABLE: [409, 'Välj ett aktivt projekt i organisationen.'],
+    FORTNOX_PROJECT_LINK_STALE: [409, 'Projektkopplingen har ändrats. Ladda om den innan du sparar.'],
+    FORTNOX_PROJECT_NUMBER_IN_USE: [409, 'Fortnox projektnummer är redan kopplat till ett annat Gizmo-projekt.'],
+    FORTNOX_IMPORT_CONNECTION_STALE: [409, 'Fortnox-anslutningen har ändrats. Hämta uppgifterna på nytt.'],
     ORG_SELECTION_INVALID: [403, 'Välj en organisation som du har tillgång till.'],
     INVOICE_ORIGIN_INVALID: [403, 'Begäran kunde inte godkännas. Ladda om sidan och försök igen.'],
     INVOICE_INVALID: [400, 'Kontrollera fakturans leverantör, nummer, datum och belopp. Beloppen anges i svenska kronor.'],

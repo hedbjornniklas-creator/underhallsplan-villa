@@ -8,6 +8,10 @@ export const FORTNOX_CONNECTION_SCOPES = Object.freeze([
   'customer',
   'invoice',
 ] as const)
+export const FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES = Object.freeze([
+  ...FORTNOX_CONNECTION_SCOPES,
+  'supplierinvoice',
+] as const)
 
 const ORGANIZATION_NUMBER_PATTERN = /^(\d{6})-?(\d{4})$/
 const SCOPE_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/
@@ -254,11 +258,20 @@ export function hasExactFortnoxScopes(
   )
 }
 
-/** Accepts the original identity-only grant or the current full grant. */
+/** Only explicitly supported consent sets can activate an organization connection. */
+export function getFortnoxCurrentConnectionScopes(value: unknown): readonly string[] | null {
+  if (hasExactFortnoxScopes(value, FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES)) {
+    return FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES
+  }
+  if (hasExactFortnoxScopes(value, FORTNOX_CONNECTION_SCOPES)) return FORTNOX_CONNECTION_SCOPES
+  return null
+}
+
+/** Allows storage of the original identity-only grant while it awaits reauthorization. */
 export function hasAllowedFortnoxConnectionScopes(value: unknown) {
   return (
     hasExactFortnoxScopes(value, ['companyinformation']) ||
-    hasExactFortnoxScopes(value, FORTNOX_CONNECTION_SCOPES)
+    getFortnoxCurrentConnectionScopes(value) !== null
   )
 }
 
@@ -266,6 +279,7 @@ export function buildFortnoxAuthorizationUrl(input: {
   clientId: string
   state: string
   redirectUri?: string
+  supplierInvoices?: boolean
 }) {
   const clientId = normalizeFortnoxClientId(input.clientId)
   if (!clientId) throw new Error('FORTNOX_CLIENT_ID_INVALID')
@@ -293,7 +307,10 @@ export function buildFortnoxAuthorizationUrl(input: {
   const url = new URL(FORTNOX_AUTHORIZATION_ENDPOINT)
   url.searchParams.set('client_id', clientId)
   url.searchParams.set('redirect_uri', redirectUri.toString())
-  url.searchParams.set('scope', FORTNOX_CONNECTION_SCOPES.join(' '))
+  const scopes = input.supplierInvoices
+    ? FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES
+    : FORTNOX_CONNECTION_SCOPES
+  url.searchParams.set('scope', scopes.join(' '))
   url.searchParams.set('state', input.state)
   url.searchParams.set('access_type', 'offline')
   url.searchParams.set('response_type', 'code')

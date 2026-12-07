@@ -9,9 +9,11 @@ import {
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import {
   FORTNOX_CONNECTION_SCOPES,
+  FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES,
   buildFortnoxCustomerDraft,
   buildFortnoxCustomerIdentity,
   buildFortnoxAuthorizationUrl,
+  getFortnoxCurrentConnectionScopes,
   hasAllowedFortnoxConnectionScopes,
   hasExactFortnoxScopes,
   normalizeFortnoxOrganizationNumber,
@@ -35,6 +37,10 @@ const OAUTH_STATE_TTL_MS = 10 * 60 * 1000
 const FORTNOX_CUSTOMER_OPERATION_SCOPES = Object.freeze([
   'companyinformation',
   'customer',
+] as const)
+const FORTNOX_SUPPLIER_INVOICE_OPERATION_SCOPES = Object.freeze([
+  'companyinformation',
+  'supplierinvoice',
 ] as const)
 const FORTNOX_CUSTOMER_DATABASE_COLUMNS = [
   'id',
@@ -283,7 +289,7 @@ function mapConnection(row: FortnoxConnectionRow): FortnoxConnectionStatus {
     grantedScopes,
     status:
       row.status === 'connected' &&
-      hasExactFortnoxScopes(grantedScopes, FORTNOX_CONNECTION_SCOPES)
+      getFortnoxCurrentConnectionScopes(grantedScopes) !== null
         ? 'connected'
         : 'needs_reauthorization',
     connectedAt: row.connected_at,
@@ -405,7 +411,7 @@ function newOAuthState() {
   }
 }
 
-export async function createFortnoxAuthorization(orgId: string) {
+export async function createFortnoxAuthorization(orgId: string, supplierInvoices = false) {
   const { context, organization } = await requireFortnoxOrganizationAdmin(orgId)
   if (!organization.organization_number) {
     throw new Error('FORTNOX_ORGANIZATION_NUMBER_REQUIRED')
@@ -414,17 +420,21 @@ export async function createFortnoxAuthorization(orgId: string) {
   const configuration = getFortnoxConfiguration()
   const oauthState = newOAuthState()
   const expiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS).toISOString()
+  const requestedScopes = supplierInvoices
+    ? FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES
+    : FORTNOX_CONNECTION_SCOPES
   const authorizationUrl = buildFortnoxAuthorizationUrl({
     clientId: configuration.clientId,
     redirectUri: configuration.redirectUri,
     state: oauthState.state,
+    supplierInvoices,
   })
   const admin = createSupabaseAdminClient()
   const { error } = await admin.rpc('create_fortnox_oauth_state', {
     p_state_hash: oauthState.hash,
     p_org_id: orgId,
     p_profile_id: context.identity.profileId,
-    p_requested_scopes: [...FORTNOX_CONNECTION_SCOPES],
+    p_requested_scopes: [...requestedScopes],
     p_expires_at: expiresAt,
   })
 
@@ -457,8 +467,8 @@ function providerAuthorizationFailure(value: string | null | undefined) {
   return new Error('FORTNOX_AUTHORIZATION_REJECTED')
 }
 
-function assertCurrentConnectionScopes(scopes: unknown) {
-  if (!hasExactFortnoxScopes(scopes, FORTNOX_CONNECTION_SCOPES)) {
+function assertExactConnectionScopes(scopes: unknown, requestedScopes: readonly string[]) {
+  if (!hasExactFortnoxScopes(scopes, requestedScopes)) {
     throw new Error('FORTNOX_REQUIRED_SCOPE_MISSING')
   }
 }
@@ -543,7 +553,7 @@ function mapFortnoxCustomerDatabaseRow(
   }
 }
 
-async function loadFortnoxCustomerConnection(
+async function loadFortnoxOperationConnection(
   admin: ReturnType<typeof createSupabaseAdminClient>,
   orgId: string
 ) {
@@ -560,7 +570,7 @@ async function loadFortnoxCustomerConnection(
   const connection = data as FortnoxVerifiableConnectionRow
   if (
     connection.status !== 'connected' ||
-    !hasExactFortnoxScopes(connection.granted_scopes, FORTNOX_CONNECTION_SCOPES)
+    !getFortnoxCurrentConnectionScopes(connection.granted_scopes)
   ) {
     throw new Error('FORTNOX_CONNECTION_NEEDS_REAUTHORIZATION')
   }
@@ -572,7 +582,7 @@ async function requireFortnoxCustomerOperationAccess(
   admin: ReturnType<typeof createSupabaseAdminClient>
 ) {
   const orgId = authorization.organization.id
-  const connection = await loadFortnoxCustomerConnection(admin, orgId)
+  const connection = await loadFortnoxOperationConnection(admin, orgId)
   if (
     !authorization.organization.organization_number ||
     connection.company_organization_number !==
@@ -600,7 +610,7 @@ async function requireFortnoxCustomerOperationAccess(
   }
 
   const currentAuthorization = await requireFortnoxOrganizationAdmin(orgId)
-  const currentConnection = await loadFortnoxCustomerConnection(admin, orgId)
+  const currentConnection = await loadFortnoxOperationConnection(admin, orgId)
   if (
     currentAuthorization.context.identity.profileId !==
       authorization.context.identity.profileId ||
@@ -616,6 +626,53 @@ async function requireFortnoxCustomerOperationAccess(
     accessToken: token.accessToken,
     profileId: authorization.context.identity.profileId,
     tenantId: connection.tenant_id,
+  }
+}
+
+/** A server-only, organization-bound, short-lived token for GET supplier invoice requests. */
+export async function getFortnoxSupplierInvoiceAccess(orgId: string) {
+  const authorization = await requireFortnoxOrganizationAdmin(orgId)
+  const admin = createSupabaseAdminClient()
+  const connection = await loadFortnoxOperationConnection(admin, orgId)
+  if (!hasExactFortnoxScopes(connection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES)) {
+    throw new Error('FORTNOX_SUPPLIER_INVOICE_CONSENT_REQUIRED')
+  }
+  const organizationNumber = authorization.organization.organization_number
+  const connectionVersion = normalizeConnectionVersion(connection.connection_version)
+  if (connectionVersion === null) throw new Error('FORTNOX_DATABASE_FAILED')
+  if (!organizationNumber || connection.company_organization_number !== organizationNumber) {
+    throw new Error('FORTNOX_ORGANIZATION_MISMATCH')
+  }
+
+  const token = await requestFortnoxClientCredentialsToken({
+    tenantId: connection.tenant_id,
+    requestedScopes: FORTNOX_SUPPLIER_INVOICE_OPERATION_SCOPES,
+    configuration: getFortnoxConfiguration(),
+  })
+  assertExactConnectionScopes(token.scopes, FORTNOX_SUPPLIER_INVOICE_OPERATION_SCOPES)
+  const company = await fetchFortnoxCompanyInformation(token.accessToken)
+  if (company.tenantId !== connection.tenant_id || company.organizationNumber !== organizationNumber) {
+    throw new Error('FORTNOX_COMPANY_VERIFICATION_FAILED')
+  }
+
+  const currentAuthorization = await requireFortnoxOrganizationAdmin(orgId)
+  const currentConnection = await loadFortnoxOperationConnection(admin, orgId)
+  if (
+    currentAuthorization.context.identity.profileId !== authorization.context.identity.profileId ||
+    currentAuthorization.organization.organization_number !== organizationNumber ||
+    currentConnection.tenant_id !== connection.tenant_id ||
+    currentConnection.company_organization_number !== organizationNumber ||
+    normalizeConnectionVersion(currentConnection.connection_version) !== connectionVersion ||
+    !hasExactFortnoxScopes(currentConnection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES)
+  ) {
+    throw new Error('FORTNOX_VERIFICATION_SUPERSEDED')
+  }
+
+  return {
+    accessToken: token.accessToken,
+    tenantId: connection.tenant_id,
+    profileId: authorization.context.identity.profileId,
+    connectionVersion,
   }
 }
 
@@ -902,7 +959,7 @@ export async function exportOrganizationCustomerToFortnox(
   // A retry after a successful bind is read-only and returns the current row.
   // It still validates that the organization points at the same live tenant.
   if (isLinked) {
-    const connection = await loadFortnoxCustomerConnection(admin, orgIdValue)
+    const connection = await loadFortnoxOperationConnection(admin, orgIdValue)
     if (
       !authorization.organization.organization_number ||
       connection.company_organization_number !==
@@ -985,7 +1042,7 @@ async function applyFortnoxConnectionVerification(input: {
   if (!row) throw new Error('FORTNOX_VERIFICATION_SUPERSEDED')
   const hasValidStatusScopes =
     row.status === 'connected'
-      ? hasExactFortnoxScopes(row.granted_scopes, FORTNOX_CONNECTION_SCOPES)
+      ? getFortnoxCurrentConnectionScopes(row.granted_scopes) !== null
       : row.status === 'needs_reauthorization' &&
         hasAllowedFortnoxConnectionScopes(row.granted_scopes)
   if (
@@ -1019,7 +1076,8 @@ export async function verifyFortnoxConnection(
   if (connectionVersion === null) throw new Error('FORTNOX_DATABASE_FAILED')
 
   try {
-    assertCurrentConnectionScopes(connection.granted_scopes)
+    const requestedScopes = getFortnoxCurrentConnectionScopes(connection.granted_scopes)
+    if (!requestedScopes) throw new Error('FORTNOX_REQUIRED_SCOPE_MISSING')
     if (
       !organization.organization_number ||
       connection.company_organization_number !== organization.organization_number
@@ -1030,10 +1088,10 @@ export async function verifyFortnoxConnection(
     const configuration = getFortnoxConfiguration()
     const token = await requestFortnoxClientCredentialsToken({
       tenantId: connection.tenant_id,
-      requestedScopes: [...FORTNOX_CONNECTION_SCOPES],
+      requestedScopes,
       configuration,
     })
-    assertCurrentConnectionScopes(token.scopes)
+    assertExactConnectionScopes(token.scopes, requestedScopes)
 
     const company = await fetchFortnoxCompanyInformation(token.accessToken)
     if (
@@ -1112,8 +1170,8 @@ export async function completeFortnoxAuthorization(input: {
   }
 
   try {
-    const requestedScopes = normalizeFortnoxScopes(consumed.requested_scopes)
-    if (!hasExactFortnoxScopes(requestedScopes, FORTNOX_CONNECTION_SCOPES)) {
+    const requestedScopes = getFortnoxCurrentConnectionScopes(consumed.requested_scopes)
+    if (!requestedScopes) {
       throw new Error('FORTNOX_STATE_INVALID')
     }
 
@@ -1133,7 +1191,7 @@ export async function completeFortnoxAuthorization(input: {
       requestedScopes,
       configuration,
     })
-    assertCurrentConnectionScopes(authorizationGrant.scopes)
+    assertExactConnectionScopes(authorizationGrant.scopes, requestedScopes)
 
     const initialCompany = await fetchFortnoxCompanyInformation(authorizationGrant.accessToken)
     if (
@@ -1148,7 +1206,7 @@ export async function completeFortnoxAuthorization(input: {
       requestedScopes,
       configuration,
     })
-    assertCurrentConnectionScopes(clientCredentialsGrant.scopes)
+    assertExactConnectionScopes(clientCredentialsGrant.scopes, requestedScopes)
 
     const verifiedCompany = await fetchFortnoxCompanyInformation(
       clientCredentialsGrant.accessToken

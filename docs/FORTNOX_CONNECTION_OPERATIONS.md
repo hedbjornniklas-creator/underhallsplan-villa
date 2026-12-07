@@ -11,10 +11,11 @@ skapar eller ändrar inga kunder, fakturor eller andra poster i Fortnox.
   vara kopplat till högst en HusHub-organisation.
 - Redirect URI i produktion är exakt:
   `https://hushub.se/api/integrations/fortnox/callback`
-- Begärd scope i denna leverans är exakt `companyinformation`, `customer` och
-  `invoice`. Applikationens validering och databasens constraints avvisar både
-  partiella och extra scope-set. Äldre `companyinformation`-anslutningar bevaras
-  endast med status `needs_reauthorization`.
+- Standardanslutningen använder `companyinformation`, `customer` och
+  `invoice`. **Aktivera leverantörsfakturor** lägger till `supplierinvoice`
+  i ett separat godkännandeflöde. Applikationen och databasen tillåter båda
+  de fullständiga alternativen. Äldre `companyinformation`-anslutningar
+  bevaras med status `needs_reauthorization`.
 - Authorization code och access-/refresh-token används endast i serverns minne
   och lagras inte. Anslutningsraden innehåller TenantId, företagsnamn,
   organisationsnummer, scopes, status, anslutande profil, felkod,
@@ -43,11 +44,14 @@ Välj `companyinformation`, `customer` och `invoice` i Utvecklarportalen:
 
 - Fortnox scopes ger både läs- och skrivrättighet; det finns inget separat
   read-only-scope.
-- Denna anslutningsrelease använder fortfarande bara företagsinformationen och
-  skapar ännu inga kunder eller fakturor. Skrivfunktionerna byggs och testas som
-  separata steg med idempotens och uttryckligt användargodkännande.
-- Alla redan anslutna företag måste återansluta och godkänna det kompletta setet.
-  Kontrollera samtidigt att företaget har nödvändig Fortnox-licens.
+- För leverantörsfakturapiloten, välj även `supplierinvoice` i Utvecklarportalen.
+  Aktivera sedan funktionen för pilotorganisationen via
+  **Organisation → Integrationer → Fortnox → Aktivera leverantörsfakturor**.
+  Fortnox-företagets systemadministratör behöver godkänna behörigheten.
+  Fortnox listar Bokföring som licenskrav för leverantörsfakturor.
+- Befintliga anslutningar med standardscopen fortsätter att fungera. Manuell
+  hämtning av leverantörsfakturor använder GET-anrop till Fortnox och ett
+  tillfälligt token med `companyinformation` och `supplierinvoice`.
 
 ## 1. Konfigurera Fortnox Utvecklarportal
 
@@ -73,6 +77,7 @@ SQL Editor, före applikationsdeployen:
 
 1. `docs/db/2026-09-09_05_fortnox_connection_foundation.sql`
 2. `docs/db/2026-09-10_03_fortnox_customer_invoice_scopes.sql`
+3. `docs/db/2026-12-07_01_fortnox_supplier_invoice_scopes.sql` för utökad behörighet i leverantörsfakturapiloten.
 
 Migrationerna är transaktionella och skapar eller uppdaterar:
 

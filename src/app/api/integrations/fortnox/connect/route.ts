@@ -33,7 +33,13 @@ export async function POST(request: Request) {
       throw new Error('FORTNOX_REQUEST_INVALID')
     }
     const form = new URLSearchParams(rawBody)
-    if ([...form.keys()].some((key) => key !== 'orgId') || form.getAll('orgId').length !== 1) {
+    const supplierInvoices = form.get('supplierInvoices')
+    if (
+      [...form.keys()].some((key) => key !== 'orgId' && key !== 'supplierInvoices') ||
+      form.getAll('orgId').length !== 1 ||
+      form.getAll('supplierInvoices').length > 1 ||
+      (supplierInvoices !== null && supplierInvoices !== '1')
+    ) {
       throw new Error('FORTNOX_REQUEST_INVALID')
     }
     const orgId = form.get('orgId')
@@ -42,7 +48,7 @@ export async function POST(request: Request) {
     }
     requestedOrgId = orgId
 
-    const authorizationUrl = await createFortnoxAuthorization(orgId)
+    const authorizationUrl = await createFortnoxAuthorization(orgId, supplierInvoices === '1')
     return NextResponse.redirect(authorizationUrl, {
       status: 303,
       headers: FORTNOX_RESPONSE_HEADERS,

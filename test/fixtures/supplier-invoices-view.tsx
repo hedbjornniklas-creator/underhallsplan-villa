@@ -29,12 +29,34 @@ if (state === 'many') invoices = Array.from({ length: 250 }, (_, index) => ({
   paymentStatus: index % 4 === 0 ? 'paid' : 'unpaid', paidOn: index % 4 === 0 ? '2026-11-03' : null,
 })) as SupplierInvoice[]
 
-const fixture = { requests: [] as string[], saves: [] as unknown[], attempts: [] as unknown[], concurrentAfterSave: false, failSave: false, failUpload: false, failLoad: state === 'error', delay: 0, uploaded: 0 }
+const fixture = { requests: [] as string[], saves: [] as unknown[], attempts: [] as unknown[], fortnox: [] as unknown[], concurrentAfterSave: false, failSave: false, failUpload: false, failLoad: state === 'error', delay: 0, uploaded: 0 }
+const fortnoxWorkspace = { organizationId: id(50), companyName: 'Testföretaget AB', connectionVersion: 1, links: [] as { caseId: string; projectNumber: string; title: string; isClosed: boolean }[] }
 Object.assign(window, { __invoiceTest: fixture })
 window.fetch = async (input, init) => {
   const path = new URL(String(input), location.href).pathname, method = init?.method ?? 'GET'
   fixture.requests.push(`${method} ${path}`)
   await new Promise((resolve) => setTimeout(resolve, fixture.delay))
+  if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/projects') {
+    if (method === 'PUT') {
+      const { caseId, projectNumber } = JSON.parse(String(init?.body))
+      fortnoxWorkspace.links = [{ caseId, projectNumber, title: cases.find((project) => project.id === caseId)?.title || '', isClosed: false }]
+    }
+    return Response.json(fortnoxWorkspace)
+  }
+  if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox' && method === 'POST') {
+    const body = JSON.parse(String(init?.body))
+    fixture.fortnox.push(body)
+    const row = { givenNumber: '1560', invoiceNumber: 'FORT-100', supplierName: 'Fortnox exempelmaterial AB', invoiceDate: body.fromDate,
+      projectNumber: body.projectNumber, currency: 'SEK', totalAmountOre: 125000, projectName: cases[0].title,
+      invoiceId: null, status: 'new', reason: null }
+    if (body.operation === 'preview') return Response.json({
+      projectNumber: body.projectNumber, rows: [row, { ...row, givenNumber: '1561', status: 'review', reason: 'Kreditfakturan behöver granskas separat.' }],
+      truncated: false, previewToken: 'test-preview-token',
+    })
+    const imported = { ...base, id: id(90), invoiceNumber: row.invoiceNumber, supplierName: row.supplierName, source: 'fortnox' as const, externalId: '51:1560' }
+    invoices = [...invoices, imported] as SupplierInvoice[]
+    return Response.json({ imported: 1, existing: 0, review: 0, rows: [{ ...row, status: 'existing', invoiceId: imported.id }] })
+  }
   if (path === '/api/action-cases' && method === 'GET') return Response.json({ workspace: { cases } })
   if (path === '/api/supplier-invoices' && method === 'GET') return fixture.failLoad ? Response.json({ error: 'Fakturor kunde inte hämtas · syntetiskt testfel' }, { status: 503 }) : Response.json({ invoices })
   if (path === '/api/supplier-invoices' && method === 'POST') {
@@ -62,4 +84,4 @@ window.fetch = async (input, init) => {
   throw Error(`Blocked synthetic preview request: ${method} ${path}`)
 }
 
-createRoot(document.getElementById('root')!).render(<AppToastProvider><div className="uppdrag-scope uppdrag-page"><main className="mx-auto max-w-7xl px-4 py-5 sm:px-7"><p className="text-xs text-slate-500">HusHub · Lokal förhandsvisning med syntetiska fakturor</p><SupplierInvoiceWorkspace cases={cases} caseId={state === 'project' ? id(1) : undefined} /></main></div></AppToastProvider>)
+createRoot(document.getElementById('root')!).render(<AppToastProvider><div className="uppdrag-scope uppdrag-page"><main className="mx-auto max-w-7xl px-4 py-5 sm:px-7"><p className="text-xs text-slate-500">HusHub · Lokal förhandsvisning med syntetiska fakturor</p><SupplierInvoiceWorkspace cases={cases} caseId={state === 'project' ? id(1) : undefined} canImportFortnox={state === 'fortnox'} /></main></div></AppToastProvider>)

@@ -99,6 +99,74 @@ function assertOpaqueError(error: Error, expectedMessage: string, sensitiveValue
   }
 }
 
+test('supplier invoice selection uses a bounded GET with invoice date range, project and page', async () => {
+  const calls: CapturedRequest[] = []
+  const row = { GivenNumber: '1591', Project: '031/A+B', InvoiceNumber: 'LEV-12' }
+  const result = await provider.listFortnoxSupplierInvoices(
+    'test-access-token',
+    { fromDate: '2026-11-01', toDate: '2026-11-30', projectNumber: '031/A+B', page: 2 },
+    capturingFetch({
+      SupplierInvoices: [row],
+      MetaInformation: { '@CurrentPage': 2, '@TotalPages': 2, '@TotalResources': 101 },
+    }, calls)
+  )
+  assert.deepEqual(result, { rows: [row], totalPages: 2, totalResources: 101 })
+  const request = calls[0]
+  assertCommonRequestContract(request)
+  assert.equal(request.init.method, 'GET')
+  assert.equal(request.init.redirect, 'error')
+  assert.equal(requestHeaders(request).get('authorization'), 'Bearer test-access-token')
+  const url = new URL(request.url)
+  assert.equal(url.origin + url.pathname, 'https://api.fortnox.se/3/supplierinvoices')
+  assert.deepEqual(Object.fromEntries(url.searchParams), {
+    fromdate: '2026-11-01', todate: '2026-11-30', project: '031/A+B', page: '2', limit: '100',
+  })
+})
+
+test('supplier invoice selection rejects invalid dates and wrong provider pages', async () => {
+  const calls: CapturedRequest[] = []
+  const capture = capturingFetch({
+    SupplierInvoices: [{ GivenNumber: '1' }],
+    MetaInformation: { '@CurrentPage': 1, '@TotalPages': 2, '@TotalResources': 101 },
+  }, calls)
+  await assert.rejects(provider.listFortnoxSupplierInvoices(
+    'test-token', { fromDate: '2026-02-29', toDate: '2026-03-02' }, capture
+  ), /FORTNOX_REQUEST_INVALID/)
+  assert.equal(calls.length, 0)
+  await assert.rejects(provider.listFortnoxSupplierInvoices(
+    'test-token', { fromDate: '2026-02-28', toDate: '2026-03-02', page: 2 }, capture
+  ), /FORTNOX_INVALID_PROVIDER_RESPONSE/)
+  const empty = await provider.listFortnoxSupplierInvoices(
+    'test-token', { fromDate: '2026-02-28', toDate: '2026-03-02' },
+    capturingFetch({
+      SupplierInvoices: [],
+      MetaInformation: { '@CurrentPage': 0, '@TotalPages': 0, '@TotalResources': 0 },
+    }, calls)
+  )
+  assert.deepEqual(empty, { rows: [], totalPages: 0, totalResources: 0 })
+  assert.equal(new URL(calls[1].url).searchParams.has('project'), false)
+})
+
+test('supplier invoice detail verifies the requested GivenNumber and hides provider error data', async () => {
+  const calls: CapturedRequest[] = []
+  const row = { GivenNumber: 1591, InvoiceNumber: 'A135' }
+  assert.deepEqual(await provider.fetchFortnoxSupplierInvoice(
+    'test-token', '1591', capturingFetch({ SupplierInvoice: row }, calls)
+  ), row)
+  assert.equal(calls[0].url, 'https://api.fortnox.se/3/supplierinvoices/1591')
+  await assert.rejects(provider.fetchFortnoxSupplierInvoice(
+    'test-token', '1931', capturingFetch({ SupplierInvoice: row }, calls)
+  ), /FORTNOX_INVALID_PROVIDER_RESPONSE/)
+  await assert.rejects(provider.fetchFortnoxSupplierInvoice(
+    'test-token', '../customers', capturingFetch({}, calls)
+  ), /FORTNOX_REQUEST_INVALID/)
+  assert.equal(calls.length, 2)
+  const missing = await capturedError(() => provider.fetchFortnoxSupplierInvoice(
+    'test-token', '1591', async () => response({ details: 'private error data' }, 404)
+  ))
+  assertOpaqueError(missing, 'FORTNOX_SUPPLIER_INVOICE_NOT_FOUND', ['test-token', 'private error data'])
+})
+
 test('Fortnox configuration trims secrets and validates the exact callback shape', () => {
   assert.deepEqual(
     provider.getFortnoxConfiguration({

@@ -958,7 +958,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
               ) : workspaceView === 'action_cases' ? (
                 <ActionCaseWorkspace initialWorkspace={initialActionCases} initialError={initialActionCasesError} people={workspace.people} />
               ) : workspaceView === 'supplier_invoices' ? (
-                <SupplierInvoiceWorkspace cases={initialActionCases?.cases ?? []} />
+                <SupplierInvoiceWorkspace cases={initialActionCases?.cases ?? []} canImportFortnox={workspace.currentUser.isOrgAdmin} />
               ) : (
                 <>
                   <section className="gizmo-task-summary" aria-label="Filtrera uppgifter">

@@ -304,6 +304,25 @@ test('connect accepts a native same-origin form and returns a 303 to the Fortnox
   assertPrivateNoStore(response)
 })
 
+test('only an unambiguous supplier invoice opt-in can extend Fortnox authorization', async () => {
+  const received: unknown[] = []
+  const api = route<ConnectRoute>('src/app/api/integrations/fortnox/connect/route.ts', {
+    createFortnoxAuthorization: async (orgId: string, supplierInvoices: boolean) => {
+      received.push({ orgId, supplierInvoices })
+      return 'https://apps.fortnox.se/oauth-v1/auth'
+    },
+  })
+  const optIn = await api.POST(connectRequest(new URLSearchParams({ orgId: ORG_ID, supplierInvoices: '1' })))
+  assert.equal(redirectLocation(optIn).hostname, 'apps.fortnox.se')
+  const invalid = await api.POST(connectRequest(new URLSearchParams({ orgId: ORG_ID, supplierInvoices: 'invoice supplierinvoice' })))
+  assert.equal(redirectLocation(invalid).searchParams.get('fortnox'), 'failed')
+  const duplicate = await api.POST(connectRequest(new URLSearchParams([
+    ['orgId', ORG_ID], ['supplierInvoices', '1'], ['supplierInvoices', '1'],
+  ])))
+  assert.equal(redirectLocation(duplicate).searchParams.get('fortnox'), 'failed')
+  assert.deepEqual(received, [{ orgId: ORG_ID, supplierInvoices: true }])
+})
+
 test('connect redirects cross-origin and malformed forms safely back to settings', async () => {
   const calls: string[] = []
   const api = route<ConnectRoute>('src/app/api/integrations/fortnox/connect/route.ts', {
