@@ -9,6 +9,8 @@ import { billingCalculation, offerBillingSummary } from './projectPricingFlow.ts
 import { displayedCustomerAmount } from './customerPresentation.ts'
 // @ts-expect-error Shared Node strip-types tests require the extension.
 import { customerPricingParts } from './projectCustomerPricing.ts'
+// @ts-expect-error Shared Node strip-types tests require the extension.
+import { workItemSum } from './workSums.ts'
 
 function budgetEstimate(item: ActionCaseItemView, part: 'combined' | 'labour' | 'material' = 'combined') {
   const full = billingCalculation(item, part)
@@ -20,7 +22,14 @@ function budgetEstimate(item: ActionCaseItemView, part: 'combined' | 'labour' | 
 }
 
 export function projectBudget(items: ActionCaseItemView[], document: CustomerOfferDraft, locked: boolean, invoices: SupplierInvoice[], caseId: string) {
-  const prices = offerBillingSummary(document), commonPrices = prices.filter(p => !p.sourceItemId), hasTotal = commonPrices.some(p => p.id === 'total' && p.mode === 'fixed')
+  const prices = offerBillingSummary(document)
+  const canEstimate = !locked && !document.offerAlternatives
+  const isFixedTotal = (price: typeof prices[number]) => price.id === 'total' && price.mode === 'fixed' && !price.sourceItemId
+  // An empty manual total is not an agreed price. A mixed contract still needs
+  // its separate fixed amount; guessing its scope could double count running work.
+  const useCalculationForTotal = canEstimate && document.contractPricing?.mode === 'fixed' && prices.some(p => isFixedTotal(p) && p.amountOre === null)
+  const commonPrices = prices.filter(p => !p.sourceItemId && !(useCalculationForTotal && isFixedTotal(p)))
+  const hasTotal = commonPrices.some(isFixedTotal)
   const costs = new Map<string, number>()
   for (const invoice of invoices.filter(i => i.approvalStatus !== 'void')) for (const a of invoice.allocations.filter(a => a.caseId === caseId)) {
     const key = a.changeId || a.itemId || 'common'
@@ -33,8 +42,10 @@ export function projectBudget(items: ActionCaseItemView[], document: CustomerOff
     const costOre = budgetedCost === null ? null : Math.round(budgetedCost * 100)
     const costPartial = item.lumpSum ? costOre === null : costOre === null || coverage.missingQuantity > 0 || coverage.missingPrice > 0
     const matched = prices.filter(p => p.sourceItemId === item.id)
-    let priceOre: number | null = null, priceLabel = 'Kundpris saknas', aggregate = false, pricePartial = false
-    if (matched.length) {
+    let priceOre: number | null = null, priceLabel = 'Kundpris saknas', aggregate = false, pricePartial = false, calculationEstimate = false
+    const emptyFixedRow = canEstimate && !hasTotal && matched.length > 0 &&
+      matched.every(p => p.amountOre === null && !p.shared && (p.mode === 'fixed' || p.mode === 'missing'))
+    if (matched.length && !emptyFixedRow) {
       const amounts = matched.map(p => {
         if (p.mode === 'awaiting') return null
         if (p.amountOre !== null) return displayedCustomerAmount(p.amountOre, 'excl')
@@ -50,20 +61,21 @@ export function projectBudget(items: ActionCaseItemView[], document: CustomerOff
     } else if (hasTotal) {
       aggregate = true; priceLabel = 'Ingår i projektets fasta klumpsumma'
     } else if (!locked) {
-      const terms = item.contractWork?.customerPricing?.terms
+      const terms = useCalculationForTotal || emptyFixedRow ? null : item.contractWork?.customerPricing?.terms
       if (terms) {
         const parts = customerPricingParts(terms)
         const amounts = parts.map(p => p.charge.status === 'awaiting' ? null : p.charge.mode === 'fixed' ? displayedCustomerAmount(p.charge.fixedOre, 'excl') : p.charge.mode === 'budget' ? displayedCustomerAmount(p.charge.budgetOre, 'excl') : (() => { const estimate = budgetEstimate(item, p.key as 'combined' | 'labour' | 'material'); pricePartial ||= estimate.partial; return estimate.ore })())
         priceOre = sumKnown(amounts); pricePartial ||= amounts.some(n => n === null)
         priceLabel = parts.some(p => p.charge.status === 'awaiting') ? 'Pris inväntas' : parts.some(p => p.charge.mode !== 'fixed') ? 'Planeringsbelopp · löpande/budget' : 'Kundpris från Projektarbete'
       } else {
-        const estimate = budgetEstimate(item)
-        priceOre = estimate.ore; pricePartial = estimate.partial; priceLabel = 'Kalkylens kundpris, ej avtalat'
+        const estimate = workItemSum(item, 'excl')
+        priceOre = estimate.amountOre; pricePartial = estimate.partial
+        if (priceOre !== null) { calculationEstimate = true; priceLabel = 'Kalkylens kundpris, ej avtalat' }
       }
     }
     const resultOre = priceOre === null || costOre === null ? null : priceOre - costOre
     pricePartial ||= priceOre === null && !aggregate
-    return { id: item.id, title: item.title, priceOre, priceLabel, pricePartial, aggregate, costOre, costPartial, actualOre: costs.get(item.id) || 0, resultOre, margin: resultOre !== null && priceOre! > 0 ? resultOre / priceOre! * 100 : null }
+    return { id: item.id, title: item.title, priceOre, priceLabel, pricePartial, calculationEstimate, aggregate, costOre, costPartial, actualOre: costs.get(item.id) || 0, resultOre, margin: resultOre !== null && priceOre! > 0 ? resultOre / priceOre! * 100 : null }
   })
   const unassigned = [...costs].filter(([key]) => !rows.some(r => r.id === key)).map(([key, actualOre]) => ({ id: key, actualOre }))
   const commonAmounts = commonPrices.map(p => displayedCustomerAmount(p.amountOre, 'excl'))
@@ -74,8 +86,9 @@ export function projectBudget(items: ActionCaseItemView[], document: CustomerOff
   // Supplier actuals are already part of the estimate, not an extra cost to add to it.
   const resultOre = priceOre === null || costOre === null ? null : priceOre - costOre
   const pricePartial = commonAmounts.some(n => n === null) || rows.some(r => r.pricePartial), costPartial = !rows.length || rows.some(r => r.costPartial)
-  const partial = pricePartial || costPartial || unassigned.some(r => r.actualOre !== 0)
-  return { rows, commonPriceOre, commonPrices, commonPricePartial: commonAmounts.some(n => n === null), unassigned, priceOre, costOre, pricePartial, costPartial, partial,
+  const usesCalculationEstimate = priceOre !== null && rows.some(r => r.calculationEstimate)
+  const partial = usesCalculationEstimate || pricePartial || costPartial || unassigned.some(r => r.actualOre !== 0)
+  return { rows, commonPriceOre, commonPrices, commonPricePartial: commonAmounts.some(n => n === null), unassigned, priceOre, costOre, pricePartial, costPartial, partial, usesCalculationEstimate,
     missingPrices: rows.filter(r => r.pricePartial).length, missingCosts: rows.filter(r => r.costPartial).length,
     actualOre: [...costs.values()].reduce((s, n) => s + n, 0), resultOre,
     margin: resultOre !== null && priceOre! > 0 ? resultOre / priceOre! * 100 : null }
