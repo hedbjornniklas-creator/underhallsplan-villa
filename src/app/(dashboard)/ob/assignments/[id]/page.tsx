@@ -687,7 +687,7 @@ function AssignmentDetailsContent() {
                 </button>
               </div>
           </dialog> : null}
-          {assignment?.inspection_id ? <ObAssignmentWorkflowBoundary key={assignment.inspection_id} inspectionId={assignment.inspection_id} onStatusChange={handleWorkflowStatusChange} /> : null}
+          {assignment?.inspection_id ? <ObAssignmentWorkflowBoundary key={assignment.inspection_id} inspectionId={assignment.inspection_id} orgId={orgId} onStatusChange={handleWorkflowStatusChange} /> : null}
           <AssignmentLinkIssueNotice issues={linkIssues} />
 
           {error ? (

@@ -748,7 +748,7 @@ function InspectionDetailContent() {
             <div
               className={`ob-inspection-content${isRoundSection ? ' ob-inspection-content-round' : ''}`}
             >
-              <ObAssignmentWorkflowBoundary key={inspection.id} inspectionId={inspection.id} showStatus={!isRoundSection}>
+              <ObAssignmentWorkflowBoundary key={inspection.id} inspectionId={inspection.id} orgId={orgId} showStatus={!isRoundSection}>
               {buildingError ? <div role="alert" className="p-4 text-red-700">{buildingError}
                 <button type="button" className="ml-3 underline" onClick={() => void reloadBuildings().catch(error => setBuildingError(error.message))}>Försök igen</button>
               </div> : !buildingOverview || navigationReadyFor !== inspectionId ? <p role="status" className="p-4">Hämtar byggnader...</p> :

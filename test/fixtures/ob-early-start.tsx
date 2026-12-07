@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { useEffect, useState } from 'react'
 import AssignmentPage from '../../src/app/(dashboard)/ob/assignments/[id]/page'
 import Boundary from '../../src/components/ob/ObAssignmentWorkflowBoundary'
+import { AppToastProvider } from '../../src/components/ui/AppToastProvider'
 import type { ObAssignmentWorkflow } from '../../src/lib/ob/assignmentWorkflow'
 import { recordObGrunddataWriteResult, trackObGrunddataWrite } from '../../src/lib/ob/grunddataWrites'
 
@@ -41,7 +42,7 @@ function BoundaryFixture() {
     return () => window.removeEventListener('ob-assignment-reconciled', reconcile)
   }, [])
   return <main className="mx-auto max-w-5xl p-4">
-    <Boundary inspectionId="test-inspection" showStatus={!new URLSearchParams(location.search).has('round')}>
+    <Boundary inspectionId="test-inspection" orgId="test-org" showStatus={!new URLSearchParams(location.search).has('round')}>
       <label>Notering<input id="test-note" /></label>
       {showFailedSaveFixture ? <div className="my-4 flex flex-col gap-2">
         <label className="flex min-w-0 flex-col gap-1">Kundnamn<input id="test-customer-name-input" className="w-full min-w-0 rounded border border-slate-300 p-2" value={customerNameDraft}
@@ -58,5 +59,5 @@ function BoundaryFixture() {
 }
 
 createRoot(document.getElementById('root')!).render(
-  location.pathname === '/boundary' ? <BoundaryFixture /> : <AssignmentPage />,
+  <AppToastProvider>{location.pathname === '/boundary' ? <BoundaryFixture /> : <AssignmentPage />}</AppToastProvider>,
 )
