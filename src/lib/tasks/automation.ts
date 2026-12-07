@@ -762,9 +762,10 @@ export async function withProjectQuestionContext(admin: AdminClient, task: Opera
     throw automationError('TASK_AUTOMATION_QUESTION_CONTEXT_READ_FAILED')
   }
   if (!event.data) return task
-  const project = await admin.from('action_cases').select('title').eq('org_id', task.org_id).eq('id', event.data.action_case_id).maybeSingle()
+  const project = await admin.from('action_cases').select('title,question_workspace_owner_id').eq('org_id', task.org_id).eq('id', event.data.action_case_id).maybeSingle()
   if (project.error) throw automationError('TASK_AUTOMATION_QUESTION_CONTEXT_READ_FAILED')
   // Rendering context must not update task.version or reschedule its follow-up.
+  if (project.data?.question_workspace_owner_id) return { ...task, context_label: null }
   return project.data?.title?.trim() ? { ...task, context_label: project.data.title } : task
 }
 

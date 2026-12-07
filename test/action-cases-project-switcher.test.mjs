@@ -16,13 +16,16 @@ test('project options keep the current renamed project, deduplicate IDs and grou
 })
 
 function load(file,deps,jsx=false){const mod={exports:{}};const code=ts.transpileModule(readFileSync(new URL(file,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,...(jsx?{jsx:ts.JsxEmit.ReactJSX}:{})}}).outputText;new Function('require','module','exports',code)(name=>{assert.ok(name in deps,name);return deps[name]},mod,mod.exports);return mod.exports}
-test('directory reads only names, IDs and statuses in the authorized organization and does not truncate at one page',async()=>{
+test('directory skips technical question workspaces without truncating pagination',async()=>{
   const reads=[],source=Array.from({length:501},(_,i)=>({id:String(i),title:`Projekt ${i}`,status:'pricing'}))
+  source[30].question_workspace_owner_id='owner'
   const db={from(table){const read={table,filters:[]};reads.push(read);const q={select(columns){read.columns=columns;return q},eq(...v){read.filters.push(v);return q},order(){return q},async range(from,to){read.range=[from,to];return {data:source.slice(from,to+1),error:null}}};return q}}
   const api=load('../src/lib/action-cases/projectSwitcherServer.ts',{'server-only':{},'@/lib/supabase/admin':{createSupabaseAdminClient:()=>db}})
-  assert.equal((await api.getProjectSwitchOptions({orgId:'allowed'})).length,501)
+  const projects=await api.getProjectSwitchOptions({orgId:'allowed'})
+  assert.equal(projects.length,500)
+  assert.ok(!projects.some(p=>p.id==='30'))
   assert.deepEqual(reads.map(r=>r.range),[[0,499],[500,999]])
-  for(const r of reads){assert.equal(r.table,'action_cases');assert.equal(r.columns,'id,title,status');assert.deepEqual(r.filters,[['org_id','allowed']])}
+  for(const r of reads){assert.equal(r.table,'action_cases');assert.equal(r.columns,'id,title,status,question_workspace_owner_id');assert.deepEqual(r.filters,[['org_id','allowed']])}
 })
 test('directory errors are not returned as a partial successful list',async()=>{
   const db={from(){const q={select(){return q},eq(){return q},order(){return q},async range(){return {data:null,error:{message:'unavailable'}}}};return q}}

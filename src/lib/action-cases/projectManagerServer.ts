@@ -12,9 +12,9 @@ function checked(error: { code?: string; message?: string } | null) {
 export async function getProjectManager(ctx: Context, caseId: string) {
   if (!questionUuid(caseId)) throw new Error('PROJECT_MANAGER_INVALID')
   const db = createSupabaseAdminClient()
-  const project = await db.from('action_cases').select('id,manager_profile_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle()
+  const project = await db.from('action_cases').select('id,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle()
   checked(project.error)
-  if (!project.data) throw new Error('PROJECT_MANAGER_NOT_FOUND')
+  if (!project.data || project.data.question_workspace_owner_id) throw new Error('PROJECT_MANAGER_NOT_FOUND')
   const actor = await db.from('org_members').select('role').eq('org_id', ctx.orgId).eq('profile_id', ctx.userId).eq('is_active', true).maybeSingle()
   checked(actor.error)
   if (!actor.data) throw new Error('PROJECT_MANAGER_FORBIDDEN')

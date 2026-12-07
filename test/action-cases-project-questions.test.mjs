@@ -34,7 +34,7 @@ before(async()=>{
     create table organizations(id uuid primary key);create table profiles(id uuid primary key,full_name text,email text);
     create table org_members(org_id uuid,profile_id uuid,is_active boolean,role text);
     create table organization_contacts(id uuid primary key default gen_random_uuid(),org_id uuid,name text,is_active boolean,email text,phone text,preferred_channel text,created_by uuid,updated_by uuid);
-    create table action_cases(id uuid primary key,org_id uuid,title text,updated_at timestamptz default now(),customer_name text,customer_email text,customer_phone text);
+    create table action_cases(id uuid primary key default gen_random_uuid(),org_id uuid,title text,updated_at timestamptz default now(),customer_name text,customer_email text,customer_phone text,property_address text,created_by uuid,updated_by uuid);
     create table action_case_events(org_id uuid,action_case_id uuid,event_type text,message text,performed_by uuid);
     create table action_case_participants(id uuid primary key,org_id uuid,action_case_id uuid,role text,name text,email text,phone text);
     create table action_case_customer_contract_drafts(org_id uuid,action_case_id uuid,body jsonb);
@@ -70,6 +70,7 @@ before(async()=>{
       insert into test_comment_outbox values(new.id);return new;end$$;
     create trigger trg_enqueue_task_event_notification after insert on task_events for each row execute function enqueue_test_comment();`)
   await db.exec(readFileSync(new URL('../docs/db/2026-11-05_03_project_question_task_replies.sql',import.meta.url),'utf8'))
+  await db.exec(readFileSync(new URL('../docs/db/2026-12-07_02_gizmo_standalone_questions.sql',import.meta.url),'utf8'))
 })
 after(()=>db.close())
 const write=(v,o=org,c=caseId,a=actor)=>db.query('select mutate_project_question($1,$2,$3,$4::jsonb)',[o,c,a,JSON.stringify(questionMutation(v))])
@@ -80,6 +81,30 @@ const chat=(q,request,user=actor,member=null,nonce=null)=>db.query('select mutat
 const version=async q=>(await db.query('select version from action_case_question_conversations where question_id=$1',[q])).rows[0].version
 const member=async(q,person)=>(await db.query('select * from action_case_question_participants where question_id=$1 and person_id=$2',[q,person])).rows[0]
 const canRead=async(q,user)=>(await db.query('select project_question_internal_participant($1,$2,$3,$4) ok',[org,caseId,q,user])).rows[0].ok
+test('a standalone question uses the existing history and is excluded from ordinary project reads',async()=>{
+  const second=id(970), outsider=id(971)
+  await db.query('insert into profiles values($1,$3,null),($2,$4,null)',[second,outsider,'En annan medlem','Inte i organisationen'])
+  await db.query("insert into org_members values($1,$2,true,'member'),($1,$3,false,'member')",[org,second,outsider])
+  const ensure=async user=>(await db.query('select ensure_gizmo_question_workspace($1,$2) id',[org,user])).rows[0].id
+  await assert.rejects(ensure(outsider),/PROJECT_QUESTION_FORBIDDEN/)
+  const first=await ensure(actor)
+  assert.equal(await ensure(actor),first)
+  assert.notEqual(await ensure(second),first)
+  await db.exec("alter table action_cases enable row level security; grant select on action_cases to authenticated; create policy fixture_projects on action_cases for select to authenticated using (true); set role authenticated;")
+  try {
+    assert.deepEqual((await db.query('select id from action_cases')).rows,[{id:caseId}])
+    await assert.rejects(ensure(actor),/permission denied/)
+  } finally { await db.exec('reset role') }
+  const q=id(972)
+  await assert.rejects(write(mutation(q,0,'create',{body:body()}),org,first,second),/PROJECT_QUESTION_FORBIDDEN/)
+  assert.equal(await row(q),undefined)
+  await write(mutation(q,0,'create',{body:body()}),org,first,actor)
+  assert.equal((await row(q)).action_case_id,first)
+  const canOpen=async user=>(await db.query('select project_question_internal_participant($1,$2,$3,$4) ok',[org,first,q,user])).rows[0].ok
+  assert.equal(await canOpen(actor),true)
+  assert.equal(await canOpen(second),false)
+  assert.equal((await db.query('select title from action_cases where id=$1',[caseId])).rows[0].title,'Fiktivt projekt')
+})
 test('create, assign, answer and close preserve original snapshots; replies do not resolve the question',async()=>{
   assert.equal(await canRead(id(18),actor),true)
   assert.equal((await version(id(18))),0)

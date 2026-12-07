@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import TaskDashboardClient from '@/components/tasks/TaskDashboardClient'
 import ProjectQuestions from '@/components/tasks/ProjectQuestions'
+import StandaloneQuestion from '@/components/tasks/StandaloneQuestion'
 import UppdragScope from '@/components/tasks/UppdragScope'
 import { AppToastProvider } from '@/components/ui/AppToastProvider'
 import { emptyQuestion, type ProjectQuestion, type QuestionWorkspace } from '@/lib/action-cases/projectQuestions'
@@ -11,7 +12,7 @@ import type { TaskWorkspace } from '@/lib/tasks/contracts'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const manager = { kind: 'profile' as const, id: id(9), name: 'Testledare', email: 'manager@example.invalid' }
 const recipient = { kind: 'contact' as const, id: id(10), name: 'Testperson A', email: 'a@example.invalid' }
-const now = '2026-11-30T08:00:00Z', caseId = id(99)
+const now = '2026-11-30T08:00:00Z', caseId = id(99), personalWorkspace = id(98)
 const make = (number: number, replied = false): ProjectQuestion => {
   const body = { ...emptyQuestion(), title: number === 21 ? 'Ta in offert från plattsättare' : 'Kontrollera ritningsunderlaget', description: 'Fiktiv testfråga. Ta in ett specificerat underlag för granskning. Inga verkliga personer eller utskick används.', assignee: recipient }
   return { id: id(number), number, revision: 1, body, createdAt: now, updatedAt: now, attachmentIds: [], participants: [],
@@ -36,6 +37,16 @@ window.fetch = async (input, options) => {
   if (url.origin !== location.origin) throw Error('No external traffic in fixture')
   if (options?.method) {
     const request = JSON.parse(String(options.body)); requests.push(request.operation)
+    if (url.pathname === '/api/action-cases/standalone-questions') return Response.json({ caseId: personalWorkspace })
+    if (url.pathname.includes(personalWorkspace) && ['create', 'update'].includes(request.operation)) {
+      const q = workspace.questions.find(q => q.id === request.questionId)
+      if (q) { q.body = request.body; q.revision++ }
+      else workspace.questions.push({ ...make(23), id: request.questionId, body: request.body, revision: 1 })
+      const stored = workspace.questions.find(q => q.id === request.questionId)!
+      const entry: QuestionInboxEntry = { ...entries[0], id: stored.id, body: stored.body, number: stored.number, caseId: personalWorkspace, standalone: true, taskIds: [] }
+      localStorage.setItem('test-new-standalone', JSON.stringify({ stored, entry }))
+      return Response.json({ questionId: request.questionId })
+    }
     if (request.operation === 'task_reply' && request.fileIds?.join() === projectFile.id) {
       const q = questions[1], task = q.tasks[0]
       task.files.push({ id: id(82), name: projectFile.fileName, text: null, createdAt: now })
@@ -53,13 +64,16 @@ window.fetch = async (input, options) => {
   return Response.json(url.pathname === '/api/tasks' ? { workspace: inbox } : workspace)
 }
 function View() {
+  const saved = JSON.parse(localStorage.getItem('test-new-standalone') || 'null') as { stored: ProjectQuestion; entry: QuestionInboxEntry } | null
+  if (saved && !workspace.questions.some(q => q.id === saved.stored.id)) workspace.questions.push(saved.stored)
   const [openRequest, setOpenRequest] = useState<{ id: string | null; token: number } | null>(() => {
     const q = new URLSearchParams(location.search).get('question')
     return q ? { id: q, token: 1 } : null
   })
   const inProject = location.pathname.startsWith('/uppdrag/')
   const todo = new URLSearchParams(location.search).get('from') === 'todo'
-  if (!inProject) return <TaskDashboardClient initialWorkspace={inbox} initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" />
+  if (!inProject) return <TaskDashboardClient initialWorkspace={saved ? { ...inbox, projectQuestions: [...inbox.projectQuestions || [], projectQuestionTask(saved.entry, [], manager.name)] } : inbox} initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" />
+  if (location.pathname.startsWith('/uppdrag/fragor/')) return <StandaloneQuestion caseId={personalWorkspace} questionId={openRequest?.id === 'new' ? null : openRequest?.id || null} />
   return <UppdragScope><main style={{ padding: 24 }}><h1>Fiktivt testprojekt</h1><ProjectQuestions caseId={caseId} active openRequest={openRequest} projectTitle="Fiktivt testprojekt" returnToTodo={todo} onClosed={() => { if (todo) location.href = '/'; else setOpenRequest(null) }} files={[projectFile]} onFiles={() => {}} onDirty={() => {}} /></main></UppdragScope>
 }
 createRoot(document.getElementById('root')!).render(<AppToastProvider><View /></AppToastProvider>)

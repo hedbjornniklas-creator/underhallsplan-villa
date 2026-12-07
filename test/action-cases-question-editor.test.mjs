@@ -263,10 +263,9 @@ test('a direct document upload saves a new question first and selects its acknow
   try {
     await h.start(); h.input('Rubrik', 'Ny fråga med PDF'); h.input('Fråga', 'Fiktivt underlag')
     assert.equal(h.nodes().find(n => n.props?.attachedIds).props.disabled, false)
-    const input = h.nodes().find(n => n.props?.['aria-label'] === 'Ladda upp bilagor till frågan')
-    assert.equal(input.props.multiple, true)
-    input.props.onChange({ target: { files: [new File(['test'], 'Ritning.pdf', { type: 'application/pdf' })] } }); await tick(); h.render()
-    input.props.onChange({ target: { files: [new File(['second'], 'Andra.pdf', { type: 'application/pdf' })] } }); await tick(); h.render()
+    const upload = h.nodes().find(n => n.props?.attachedIds).props.onUpload
+    void upload([new File(['test'], 'Ritning.pdf', { type: 'application/pdf' })]); await tick(); h.render()
+    void upload([new File(['second'], 'Andra.pdf', { type: 'application/pdf' })]); await tick(); h.render()
     assert.equal(h.requests.length,1,'a second file selection cannot race the initial question save')
     assert.equal(h.requests[0].body.operation, 'create'); assert.equal(h.fileRequests.length, 0)
     await h.reply(0); await tick(); h.render()
@@ -284,8 +283,8 @@ test('multi-file selection stays available for retry when the initial question s
   const h=harness({directFiles:true})
   try {
     await h.start();h.input('Rubrik','Fiktivt sparfel');h.input('Fråga','Ingen verklig fråga')
-    const input=h.nodes().find(n=>n.props?.['aria-label']==='Ladda upp bilagor till frågan')
-    input.props.onChange({target:{files:[new File(['a'],'A.pdf'),new File(['b'],'B.jpg')]}});await tick();h.render()
+    const upload=h.nodes().find(n=>n.props?.attachedIds).props.onUpload
+    void upload([new File(['a'],'A.pdf'),new File(['b'],'B.jpg')]);await tick();h.render()
     await h.reply(0,'Fiktivt sparfel');await tick();h.render()
     assert.match(h.text(),/A.pdf/);assert.match(h.text(),/B.jpg/)
     assert.equal(h.fileRequests.length,0)

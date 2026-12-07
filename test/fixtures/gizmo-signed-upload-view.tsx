@@ -40,7 +40,7 @@ window.fetch = async (input, init) => {
     q.body = body.body; q.attachmentIds = body.fileIds; q.revision++
     return json({ questionId })
   }
-  if (url.includes('/attachments/')) { if (failDownload) { failDownload = false; return json({ error: 'Fiktivt nätfel' }, 503) }; return actualFetch('/fixture-photo.png', init) }
+  if (url.includes('/attachments/')) { if (failDownload) { failDownload = false; return json({ error: 'Fiktivt nätfel' }, 503) }; return actualFetch(url.includes(registered.get('Ritning.pdf') ?? 'missing-pdf-id') ? '/fixture-question.pdf' : '/fixture-photo.png', init) }
   return actualFetch(input, init)
 }
 Object.assign(window, {

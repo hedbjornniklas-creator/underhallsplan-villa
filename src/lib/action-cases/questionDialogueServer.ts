@@ -5,6 +5,7 @@ import { createTaskContact } from '@/lib/tasks/server'
 import { buildTaskEmailHtml } from '@/lib/tasks/emailTemplates'
 import { dialogueMutation, type QuestionDialogue, type DialogueMessage } from './questionDialogue'
 import { parseQuestionLink, questionLinkToken } from './questionDialogueLinks'
+import { questionInboxUrl } from './questionActivity'
 import { questionUuid, questionTaskReplyMutation, type QuestionParticipant } from './projectQuestions'
 
 type Context = { orgId: string; userId: string }
@@ -200,14 +201,16 @@ export async function deliverQuestionMessages(questionId?: string) {
       const member = result.data as Member | null
       if (!member || member.email !== delivery.recipient_email) throw new Error('PROJECT_QUESTION_NOT_FOUND')
       if (member.person_kind === 'profile') await requireQuestionParticipant({ orgId: member.org_id, userId: member.person_id }, member.action_case_id, member.question_id)
-      const path = member.person_kind === 'profile' ? `/uppdrag/${member.action_case_id}?view=questions` : `/fraga/${questionLinkToken(member.id, member.link_nonce)}`
       if (member.person_kind !== 'profile') await publicMember(questionLinkToken(member.id, member.link_nonce))
-      const project = await db.from('action_cases').select('title').eq('org_id', member.org_id).eq('id', member.action_case_id).maybeSingle(); checked(project.error)
+      const project = await db.from('action_cases').select('title,question_workspace_owner_id').eq('org_id', member.org_id).eq('id', member.action_case_id).maybeSingle(); checked(project.error)
       const question = await db.from('action_case_questions').select('number').eq('org_id', member.org_id).eq('action_case_id', member.action_case_id).eq('id', member.question_id).maybeSingle(); checked(question.error)
       if (!project.data || !question.data) throw new Error('PROJECT_QUESTION_NOT_FOUND')
+      const standalone = Boolean(project.data.question_workspace_owner_id)
+      const contextLabel = standalone ? null : project.data.title
+      const path = member.person_kind === 'profile' ? questionInboxUrl(member.action_case_id, member.question_id, standalone) : `/fraga/${questionLinkToken(member.id, member.link_nonce)}`
       const title = `F-${String(question.data.number).padStart(3, '0')}: ${delivery.question_title}`
       const url = `${baseUrl()}${path}`
-      const mailed = await sendTaskAccessLinkEmail({ to: delivery.recipient_email, replyTo: null, subject: `${title} · ${project.data.title}`, text: `Projekt: ${project.data.title}\n\n${delivery.body_text}\n\n${title}\n\nÖppna frågan: ${url}\n\nPersonlig länk. Vidarebefordra den inte.`, html: buildTaskEmailHtml({ previewText: delivery.body_text, eyebrow: 'Frågor och beslut', heading: title, recipientName: delivery.recipient_name, lead: delivery.body_text, taskTitle: title, contextLabel: project.data.title, itemLabel: 'Fråga', dueLabel: null, actionUrl: url, actionLabel: 'Öppna frågan', notice: 'Den personliga länken ger bara åtkomst till denna fråga. Vidarebefordra den inte.' }), idempotencyKey: `project-question:${delivery.id}` })
+      const mailed = await sendTaskAccessLinkEmail({ to: delivery.recipient_email, replyTo: null, subject: contextLabel ? `${title} · ${contextLabel}` : title, text: `${contextLabel ? `Projekt: ${contextLabel}\n\n` : ''}${delivery.body_text}\n\n${title}\n\nÖppna frågan: ${url}\n\nPersonlig länk. Vidarebefordra den inte.`, html: buildTaskEmailHtml({ previewText: delivery.body_text, eyebrow: 'Frågor och beslut', heading: title, recipientName: delivery.recipient_name, lead: delivery.body_text, taskTitle: title, contextLabel, itemLabel: 'Fråga', dueLabel: null, actionUrl: url, actionLabel: 'Öppna frågan', notice: 'Den personliga länken ger bara åtkomst till denna fråga. Vidarebefordra den inte.' }), idempotencyKey: `project-question:${delivery.id}` })
       providerId = mailed.providerMessageId; sent++
     } catch { failed++ }
     const finished = await db.rpc('finish_project_question_delivery', { p_id: delivery.id, p_attempt: delivery.attempts, p_provider_id: providerId }); checked(finished.error)

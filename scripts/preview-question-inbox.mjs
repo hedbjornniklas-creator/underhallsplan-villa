@@ -5,6 +5,8 @@ import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
+import assert from 'node:assert/strict'
+import puppeteer from 'puppeteer-core'
 const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
 const output = resolve('tmp/question-inbox-preview')
 await mkdir(output, { recursive: true })
@@ -12,12 +14,12 @@ await new Promise((done, fail) => webpack({ mode: 'development', devtool: false,
   entry: resolve('test/fixtures/question-inbox-view.tsx'), output: { path: output, filename: 'view.js' },
   plugins: [new webpack.DefinePlugin({ 'process.env': JSON.stringify({ NODE_ENV: 'development' }) }),
     new webpack.NormalModuleReplacementPlugin(/^(?:@\/components\/Protected|\.\/ActionCaseWorkspace|\.\/TaskIssuerAnalyticsPanel)$/, resolve('test/fixtures/task-time-estimate-stub.tsx'))],
-  resolve: { extensions: ['.tsx', '.ts', '.js'], alias: { 'next/navigation$': resolve('test/helpers/question-inbox-navigation.ts'), '@/lib/supabaseClient$': resolve('test/helpers/project-supabase-stub.ts'), '@': resolve('src') } },
+  resolve: { extensions: ['.tsx', '.ts', '.js'], alias: { 'next/navigation$': resolve('test/helpers/question-inbox-navigation.ts'), 'next/image$': resolve('test/helpers/fixture-next-image.tsx'), '@/lib/supabaseClient$': resolve('test/helpers/project-supabase-stub.ts'), '@': resolve('src') } },
   module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },
 }, (error, stats) => error || stats.hasErrors() ? fail(error || Error(stats.toString('errors-only'))) : done()))
 const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui/AppToastProvider.tsx";')
 let css = (await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })).css
-for (const file of ['uppdrag-theme.css', 'project-questions.css', 'gizmo-recipient-layout.css']) css += await readFile(`src/components/tasks/${file}`, 'utf8')
+for (const file of ['uppdrag-theme.css', 'project-questions.css', 'gizmo-recipient-layout.css', 'task-attachment-drop-zone.css']) css += await readFile(`src/components/tasks/${file}`, 'utf8')
 const js = await readFile(resolve(output, 'view.js')), font = await readFile('public/uppdrag/brand/manrope.ttf')
 const server = createServer((req, res) => {
   res.setHeader('Cache-Control', 'no-store')
@@ -36,3 +38,41 @@ const server = createServer((req, res) => {
 })
 await new Promise(done => server.listen(0, '127.0.0.1', done))
 console.log(`TEST_URL=http://127.0.0.1:${server.address().port}`)
+if (process.argv.includes('--test')) {
+  let browser
+  try {
+    browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+    const page = await browser.newPage(), errors = []
+    page.on('pageerror', error => errors.push(error.message))
+    for (const width of [1280, 390]) {
+      await page.goto(`http://127.0.0.1:${server.address().port}/`)
+      await page.evaluate(() => localStorage.clear())
+      await page.reload()
+      await page.setViewport({ width, height: 900 })
+      const create = width < 640 ? '.gizmo-task-create-mobile' : '.gizmo-index-header button'
+      await page.locator(create).click()
+      await page.waitForSelector('[aria-label="Stäng fråga"]')
+      await page.locator('::-p-aria(Rubrik)').fill('Fristående fiktiv fråga')
+      await page.locator('textarea').fill('Ingen projektkoppling och inget utskick')
+      await page.waitForFunction(() => /question=[0-9a-f-]{36}$/.test(location.href))
+      assert.equal(await page.$eval('.gizmo-question-attachment-sources', node => node.textContent.includes('Från projektet')), false)
+      await page.click('[aria-label="Tillbaka till Att göra"]')
+      await page.waitForFunction(() => location.search === '?view=current')
+      const row = width < 768 ? 'button' : 'tr'
+      try { await page.locator(`${row}[aria-label="Öppna uppdraget F-023: Fristående fiktiv fråga"]`).setTimeout(5000).click() }
+      catch (error) {
+        const state = await page.evaluate(() => ({
+          path: location.pathname, alerts: [...document.querySelectorAll('[role=alert]')].map(e => e.textContent),
+          titles: [...document.querySelectorAll('[aria-label^="Öppna uppdraget"]')].map(e => e.getAttribute('aria-label')),
+          saved: Boolean(localStorage.getItem('test-new-standalone')),
+        }))
+        throw new Error(JSON.stringify({ state, errors }), { cause: error })
+      }
+      await page.waitForSelector('[aria-label="Stäng fråga"]')
+      assert.equal(await page.$eval('textarea', node => node.value), 'Ingen projektkoppling och inget utskick')
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+    }
+    assert.deepEqual(errors, [])
+    console.log('Fristående fråga: skapa, spara, återvänd till Att göra och öppna från listan på dator och mobil.')
+  } finally { await browser?.close(); server.closeAllConnections(); await new Promise(done => server.close(done)) }
+}

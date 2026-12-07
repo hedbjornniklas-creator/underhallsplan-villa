@@ -104,6 +104,7 @@ function loadRecipient() {
   const attachments=load('src/components/tasks/TaskRecipientAttachments.tsx', {
     '@/lib/tasks/dateTime': dates,
     './ActionCaseImageViewer': { default: empty, ActionCaseAttachmentImage: ({ file, src }) => createElement('img', { alt: file.title, src }) },
+    './GizmoPdfDialog': { default: empty },
   }).default
   return load('src/components/tasks/TaskRecipientClient.tsx',{
     '@/lib/tasks/dateTime':dates,
@@ -111,6 +112,7 @@ function loadRecipient() {
     './UppdragScope':{default:({children})=>createElement('div',null,children)},
     './UppdragBrand':{default:empty}, './TaskStatusBadge':{TaskStatusBadge:empty},
     './RecipientAccountAction':{default:empty}, './TaskAttachmentDropZone':{default:empty},
+    './DraftAttachmentPreview':{default:empty,draftAttachmentKind:()=>null},
     './TaskConversationCard':{default:()=>createElement('textarea',{'aria-label':'Meddelande'})},
     './TaskHistoryDisclosure':{default:empty}, './TaskTimeProgress':{default:empty},
     './TaskRecipientAttachments':{default:attachments},

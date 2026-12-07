@@ -2,6 +2,7 @@
 
 import { useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { Loader2, UploadCloud } from 'lucide-react'
+import './task-attachment-drop-zone.css'
 
 type Props = {
   accept: string
@@ -12,6 +13,8 @@ type Props = {
   busy?: boolean
   multiple?: boolean
   icon?: ReactNode
+  compact?: boolean
+  inputLabel?: string
   onFiles: (files: File[]) => void | Promise<void>
 }
 
@@ -30,6 +33,8 @@ export default function TaskAttachmentDropZone({
   busy = false,
   multiple = true,
   icon,
+  compact = false,
+  inputLabel,
   onFiles,
 }: Props) {
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -82,7 +87,7 @@ export default function TaskAttachmentDropZone({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
-      className={`flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-4 py-5 text-center outline-none transition focus-visible:ring-4 focus-visible:ring-amber-100 ${
+      className={compact ? `gizmo-question-drop-zone${dragActive ? ' is-dragging' : ''}` : `flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-4 py-5 text-center outline-none transition focus-visible:ring-4 focus-visible:ring-amber-100 ${
         dragActive
           ? 'border-amber-500 bg-amber-50 text-amber-950 ring-2 ring-amber-100'
           : 'border-slate-300 bg-slate-50/70 text-slate-600 hover:border-amber-300 hover:bg-amber-50/60'
@@ -94,6 +99,7 @@ export default function TaskAttachmentDropZone({
         accept={accept}
         multiple={multiple}
         disabled={blocked}
+        aria-label={inputLabel}
         className="sr-only"
         tabIndex={-1}
         onClick={(event) => event.stopPropagation()}
@@ -104,12 +110,12 @@ export default function TaskAttachmentDropZone({
         }}
       />
       {busy ? (
-        <Loader2 className="animate-spin text-amber-700" size={24} aria-hidden="true" />
+        <Loader2 className="animate-spin" size={compact ? 17 : 24} aria-hidden="true" />
       ) : (
-        icon ?? <UploadCloud className="text-amber-700" size={24} aria-hidden="true" />
+        icon ?? <UploadCloud className={compact ? undefined : 'text-amber-700'} size={compact ? 17 : 24} aria-hidden="true" />
       )}
-      <p className="mt-2 text-sm font-semibold">{busy ? 'Laddar upp…' : dragActive ? activeTitle : title}</p>
-      <p className="mt-1 text-xs leading-5 text-slate-500">{description}</p>
+      <p className={compact ? 'text-sm font-semibold' : 'mt-2 text-sm font-semibold'}>{busy ? 'Laddar upp…' : dragActive ? activeTitle : title}</p>
+      {!compact && <p className="mt-1 text-xs leading-5 text-slate-500">{description}</p>}
     </div>
   )
 }

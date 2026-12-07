@@ -1,0 +1,5 @@
+.gizmo-question-drop-zone { position:relative; display:inline-flex; min-height:42px; align-items:center; gap:8px; padding:6px 12px; border:1px dashed #82908d; border-radius:6px; cursor:pointer; }
+.gizmo-question-drop-zone svg { flex:none; }
+.gizmo-question-drop-zone:is(:hover, .is-dragging):not([aria-disabled="true"]) { border-color:#206961; background:#edf3f1; }
+.gizmo-question-drop-zone[aria-disabled="true"] { opacity:.55; cursor:default; }
+.gizmo-question-drop-zone:focus-visible { outline:2px solid #206961; outline-offset:2px; }

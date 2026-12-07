@@ -133,7 +133,8 @@
 .gizmo-question-thumbnail img { width:100%; height:100%; object-fit:cover; }
 .gizmo-question-file-sharing { font-size:13px; color:#596368; overflow-wrap:anywhere; }
 .gizmo-question-file-sharing.is-shared { color:#206961; }
-.gizmo-question-file-open { min-height:36px; display:flex; align-items:center; justify-content:center; color:#206961; }
+.gizmo-question-file-open { min-width:36px; min-height:36px; display:flex; align-items:center; justify-content:center; color:#206961; border-radius:4px; }
+.gizmo-question-file-open:is(:hover,:focus-visible) { background:#edf3f1; }
 .gizmo-question-attachment-update { border-left:3px solid #206961; padding-left:14px; margin:20px 0; }
 .gizmo-question-panel .gizmo-question-attachment-update h3 { font-size:18px; font-weight:600; margin-bottom:8px; }
 .gizmo-question-attachment-update p + p { margin-top:5px; }

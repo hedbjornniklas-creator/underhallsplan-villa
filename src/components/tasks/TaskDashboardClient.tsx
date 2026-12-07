@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { questionInboxWorkspace, questionInboxUrl, questionSharingLabel, questionReplyLabel } from '@/lib/action-cases/questionActivity'
+import { questionInboxWorkspace, questionInboxUrl, questionSharingLabel, questionReplyLabel, standaloneQuestionUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
 import {
   AlertTriangle,
@@ -463,11 +463,13 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [composerOpen, setComposerOpen] = useState(false)
   const [composerParentId, setComposerParentId] = useState<string | null>(null)
+  const [openingQuestion, setOpeningQuestion] = useState(false)
+  const [openingQuestionError, setOpeningQuestionError] = useState('')
 
   const selectedTask = workspace?.tasks.find((task) => task.id === selectedTaskId) ?? null
   function openTask(id: string) {
     const question = workspace?.tasks.find(t => t.id === id || t.projectQuestion?.taskIds.includes(id))?.projectQuestion
-    if (question) { router.push(questionInboxUrl(question.caseId, question.id)); return }
+    if (question) { router.push(questionInboxUrl(question.caseId, question.id, question.standalone)); return }
     setSelectedTaskId(id)
   }
   const composerParent = workspace?.tasks.find((task) => task.id === composerParentId) ?? null
@@ -720,7 +722,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
 
   const refresh = async () => {
     setBusy(true)
-    setWorkspaceError(null)
+    setOpeningQuestionError('')
     try {
       const response = await fetch('/api/tasks', { cache: 'no-store' })
       const body = (await response.json().catch(() => ({}))) as { workspace?: TaskWorkspace; error?: string }
@@ -861,6 +863,19 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
     setComposerParentId(parent?.id ?? null)
     setComposerOpen(true)
   }
+  const openNewQuestion = async () => {
+    if (openingQuestion) return
+    setOpeningQuestion(true)
+    setWorkspaceError(null)
+    try {
+      const response = await fetch('/api/action-cases/standalone-questions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      const data = await response.json()
+      if (!response.ok || !data.caseId) throw new Error(data.error || 'Frågan kunde inte öppnas.')
+      router.push(standaloneQuestionUrl(data.caseId, null))
+    } catch (error) {
+      setOpeningQuestionError(error instanceof Error ? error.message : 'Frågan kunde inte öppnas.')
+    } finally { setOpeningQuestion(false) }
+  }
 
   const invoiceView = workspaceView === 'supplier_invoices'
 
@@ -875,15 +890,16 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                 <p className="gizmo-eyebrow">Gizmo</p>
                 <h1>{invoiceView ? 'Leverantörsfakturor' : workspaceView === 'action_cases' ? 'Projekt' : workspaceView === 'statistics' ? 'Statistik' : 'Att göra'}</h1>
               </div>
-              <button
+              {workspaceView === 'current' && <button
                 type="button"
-                onClick={() => openComposer()}
-                disabled={!workspace || busy}
+                onClick={() => void openNewQuestion()}
+                disabled={!workspace || busy || openingQuestion}
                 className={`min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-semibold text-white shadow-lg shadow-slate-900/15 hover:bg-slate-800 disabled:opacity-50 ${workspaceView === 'current' ? 'hidden sm:inline-flex' : 'hidden'}`}
               >
-                <Plus size={18} /> Nytt uppdrag
-              </button>
+                <Plus size={18} /> Ny fråga
+              </button>}
             </header>
+            {workspaceView === 'current' && openingQuestionError && <p className="gizmo-question-error" role="alert">{openingQuestionError}</p>}
 
             {workspace && (
               <div
@@ -1211,7 +1227,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                   <div className="mt-4 rounded-3xl border border-dashed border-slate-300 bg-white/70 px-6 py-12 text-center">
                     <span className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-100 text-slate-500"><CheckCircle2 size={22} /></span>
                     <h2 className="mt-4 text-lg font-semibold text-slate-900">{timeBudgetActive ? 'Inga tidsuppskattade uppgifter matchar' : hasTaskFilters ? 'Inga uppgifter matchar filtren' : 'Inget här just nu'}</h2>
-                    {!timeBudgetActive && <p className="mt-1 text-sm text-slate-500">Byt filter eller skapa ett nytt uppdrag.</p>}
+                    {!timeBudgetActive && <p className="mt-1 text-sm text-slate-500">Byt filter eller skapa en ny fråga.</p>}
                   </div>
                 )}
                 {unestimatedTasks.length > 0 && <details className="mt-4 border-y border-[#D5DCDD] py-3"><summary className="cursor-pointer text-sm font-semibold">Tid ej angiven ({unestimatedTasks.length})</summary>
@@ -1230,11 +1246,11 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
 
         <button
           type="button"
-          onClick={() => openComposer()}
-          disabled={!workspace || busy}
+          onClick={() => void openNewQuestion()}
+          disabled={!workspace || busy || openingQuestion}
           className={`gizmo-task-create-mobile fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-20 min-h-14 items-center gap-2 rounded-full bg-slate-950 px-5 text-sm font-semibold text-white shadow-2xl shadow-slate-950/30 disabled:opacity-50 sm:hidden ${workspaceView === 'current' ? 'inline-flex' : 'hidden'}`}
         >
-          <Plus size={20} /> Nytt uppdrag
+          <Plus size={20} /> Ny fråga
         </button>
 
         {workspace ? (

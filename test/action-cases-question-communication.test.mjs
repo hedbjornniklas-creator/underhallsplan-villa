@@ -28,6 +28,10 @@ function harness(shared = false) {
   deps['./QuestionDiaryImagePicker'] = { default: () => null }
   deps['./ProjectSaveProtection'] = { useProjectSaveProtection() {} }
   deps['./gizmo-recipient-layout.css'] = {}
+  deps['@/lib/supabaseClient'] = {}
+  deps['./ActionCaseImageViewer'] = { default: 'viewer', ActionCaseAttachmentImage: 'image' }
+  deps['./GizmoPdfDialog'] = { default: 'pdf' }
+  deps['./TaskAttachmentDropZone'] = { default: 'drop-zone' }
   const module={exports:{}},source=ts.transpileModule(readFileSync(new URL('../src/components/tasks/QuestionDialogue.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
   new Function('require','module','exports',source)(key=>{assert.ok(key in deps,key);return deps[key]},module,module.exports)
   const props={endpoint:'/dialogue',fileBase:'/files',initial:data,storageKey:'fixture',taskReply:{taskId:id(50),name:'Recipient',recipient:{kind:'contact',id:id(10),email:'recipient@example.invalid'}},hasSharedDialogue:shared,onRefresh:async()=>{refreshes++},onNote:async()=>{throw Error('No notes expected')},internalEvents:[{id:id(70),actorName:'Manager',text:'OLD PRIVATE MESSAGE',createdAt:'2026-11-05T10:00:00Z',label:'Private',files:[]}]}
@@ -83,7 +87,8 @@ test('public question keeps reply above a compact chronological thread and never
     assert.ok(all.some(n=>n.type==='details'&&!n.props.open&&content(n).startsWith('Tidigare meddelanden (')))
     assert.equal(all.filter(n=>n.type==='li').length,5)
     assert.doesNotMatch(output,/OLD PRIVATE MESSAGE|Intern anteckning|Ny extern kontakt|Notifieringsstatus/)
-    assert.ok(all.some(n=>n.type==='a'&&n.props.href===`/files/${id(200)}`))
+    h.button('Förhandsvisa Delad bilaga.pdf').props.onClick()
+    assert.ok(nodes(h.render()).some(n=>n.type==='pdf'&&n.props.source===`/files/${id(200)}`))
     h.type('Ett nytt gruppsvar'); await h.click('Skicka meddelande')
     assert.equal(h.requests[0].body.operation,'reply')
     await h.settle(0); assert.equal(h.data.status,'open')

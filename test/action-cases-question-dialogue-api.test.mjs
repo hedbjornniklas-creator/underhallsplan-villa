@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import { questionUuid, questionTaskReplyMutation } from '../src/lib/action-cases/projectQuestions.ts'
+import { questionInboxUrl } from '../src/lib/action-cases/questionActivity.ts'
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`
 const ctx = { orgId: id(1), userId: id(2) }, caseId = id(3), questionId = id(4)
@@ -12,7 +13,7 @@ function load(path, deps) {
   new Function('require','module','exports',ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText)(key=>{ assert.ok(key in deps,key); return deps[key] },m,m.exports)
   return m.exports
 }
-const base = { 'server-only': {}, './projectQuestions': { questionUuid, questionTaskReplyMutation }, '@/lib/tasks/server': {}, '@/lib/tasks/automation': {}, '@/lib/tasks/emailTemplates': {}, './questionDialogue': {}, './questionDialogueLinks': {} }
+const base = { 'server-only': {}, './projectQuestions': { questionUuid, questionTaskReplyMutation }, '@/lib/tasks/server': {}, '@/lib/tasks/automation': {}, '@/lib/tasks/emailTemplates': {}, './questionDialogue': {}, './questionDialogueLinks': {}, './questionActivity': { questionInboxUrl } }
 
 test('question-to-task reply validates trusted scope and recipient and leaves retry identity to the atomic RPC', async () => {
   let member=true
@@ -55,10 +56,10 @@ test('individual reply route uses module context and the task outbox, not group 
 test('group email identifies the project and question without including private communication', async () => {
   const previous=process.env.APP_BASE_URL;process.env.APP_BASE_URL='https://hushub.test'
   try {
-    const sent=[],finished=[];let claimed=false
+    const sent=[],finished=[];let claimed=false, standalone=false
     const member={id:id(10),person_kind:'profile',person_id:ctx.userId,org_id:ctx.orgId,action_case_id:caseId,question_id:questionId,email:'test@example.invalid'}
     const delivery={id:id(11),participant_id:member.id,link_nonce:id(12),recipient_name:'Test',recipient_email:member.email,question_title:'Fiktiv fraga',body_text:'Open the question to read the reply.',attempts:1}
-    const db={async rpc(name,args){if(name==='claim_project_question_delivery'){const data=claimed?[]:[delivery];claimed=true;return {data}}if(name==='finish_project_question_delivery'){finished.push(args);return {data:null}}return {data:true}},from(table){const q={select(){return q},eq(){return q},async maybeSingle(){return {data:table==='action_case_question_participants'?member:table==='action_cases'?{title:'TEST project'}:{number:13}}}};return q}}
+    const db={async rpc(name,args){if(name==='claim_project_question_delivery'){const data=claimed?[]:[delivery];claimed=true;return {data}}if(name==='finish_project_question_delivery'){finished.push(args);return {data:null}}return {data:true}},from(table){const q={select(){return q},eq(){return q},async maybeSingle(){return {data:table==='action_case_question_participants'?member:table==='action_cases'?{title:'TEST project',question_workspace_owner_id:standalone?ctx.userId:null}:{number:13}}}};return q}}
     const server=load('../src/lib/action-cases/questionDialogueServer.ts',{...base,'@/lib/supabase/admin':{createSupabaseAdminClient:()=>db},'@/lib/tasks/automation':{async sendTaskAccessLinkEmail(value){sent.push(value);return {providerMessageId:'provider-id'}}},'@/lib/tasks/emailTemplates':{buildTaskEmailHtml:value=>`${value.contextLabel}|${value.taskTitle}`}})
     assert.equal((await server.deliverQuestionMessages(questionId)).sent,1)
     assert.match(sent[0].subject,/F-013.*TEST project/)
@@ -66,6 +67,11 @@ test('group email identifies the project and question without including private 
     assert.match(sent[0].text,/Projekt: TEST project/)
     assert.equal(finished[0].p_provider_id,'provider-id')
     assert.equal(sent[0].to,member.email)
+    claimed=false;standalone=true
+    assert.equal((await server.deliverQuestionMessages(questionId)).sent,1)
+    assert.equal(sent[1].subject,'F-013: Fiktiv fraga')
+    assert.match(sent[1].text,/\/uppdrag\/fragor\/.+\?question=/)
+    assert.doesNotMatch(sent[1].text,/Projekt:/)
   }finally{if(previous===undefined)delete process.env.APP_BASE_URL;else process.env.APP_BASE_URL=previous}
 })
 test('individual mail obtains question project context read-only without changing versions or reminder scheduling', async () => {

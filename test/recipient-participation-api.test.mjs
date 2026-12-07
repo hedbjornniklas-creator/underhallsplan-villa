@@ -55,7 +55,7 @@ function dialogueFixture({ revokeAfterSigning = false } = {}) {
     from(table) { return query(table, tables[table] || [], calls) },
     storage: { from() { return { async createSignedUrl(path) { signed.push(path); if (revokeAfterSigning) active = false; return { data: { signedUrl: 'https://storage.invalid/authorized' }, error: null } } } } },
   }
-  const server = load('../src/lib/action-cases/questionDialogueServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './projectQuestions': { questionUuid } })
+  const server = load('../src/lib/action-cases/questionDialogueServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './projectQuestions': { questionUuid }, './questionActivity': {} })
   return { server, calls, signed }
 }
 
@@ -82,7 +82,7 @@ test('file authorization checks the exact published reference and rechecks membe
 
 test('recipient replies cannot invoke participant management or impersonate another session', async () => {
   const calls = [], parser = load('../src/lib/action-cases/questionDialogue.ts', { './projectQuestions': { questionUuid } })
-  const server = load('../src/lib/action-cases/questionDialogueServer.ts', { './projectQuestions': { questionUuid }, './questionDialogue': parser,
+  const server = load('../src/lib/action-cases/questionDialogueServer.ts', { './projectQuestions': { questionUuid }, './questionDialogue': parser, './questionActivity': {},
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ async rpc(name, args) { calls.push({ name, args }); return { data: args.p_request.requestId } } }) } })
   const request = { requestId: id(40), operation: 'reply', text: 'Public', version: 1, fileIds: [], authUserId: id(99), actorName: 'Spoofed' }
   await server.replyRecipientQuestion(user, question, request)

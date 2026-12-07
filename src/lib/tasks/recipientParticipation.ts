@@ -50,10 +50,10 @@ export async function getRecipientSharedItems(session: RecipientPortalSession, a
     checked(questions.error)
     const conversations = await db.from('action_case_question_conversations').select('question_id,shared_body,shared_at').in('question_id', batch)
     checked(conversations.error)
-    const projects = await db.from('action_cases').select('id,title').in('id', [...new Set(members.filter(row => batch.includes(row.question_id)).map(row => row.action_case_id))])
+    const projects = await db.from('action_cases').select('id,title,question_workspace_owner_id').in('id', [...new Set(members.filter(row => batch.includes(row.question_id)).map(row => row.action_case_id))])
     checked(projects.error)
     const published = new Map(rows<{ question_id: string; shared_body: { title?: string }; shared_at: string | null }>(conversations.data).map(row => [row.question_id, row]))
-    const labels = new Map(rows<{ id: string; title: string }>(projects.data).map(row => [row.id, row.title]))
+    const labels = new Map(rows<{ id: string; title: string; question_workspace_owner_id?: string | null }>(projects.data).map(row => [row.id, row.question_workspace_owner_id ? 'Fristående fråga' : row.title]))
     const linkedTasks = new Map<string, Set<string>>()
     for (let taskOffset = 0; taskOffset < assignedTaskIds.length; taskOffset += 200) {
       const ownTasks = assignedTaskIds.slice(taskOffset, taskOffset + 200)

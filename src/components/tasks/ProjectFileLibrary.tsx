@@ -1,39 +1,17 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, Download, ExternalLink, FileText, Folder, FolderInput, FolderPlus, Loader2, Pencil, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react'
 import ActionCaseImageViewer, { ActionCaseAttachmentImage } from './ActionCaseImageViewer'
-import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
+import GizmoPdfDialog from './GizmoPdfDialog'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { projectFilePilotView } from '@/lib/action-cases/projectNavigation'
-import { libraryName, libraryUpload, PROJECT_FILE_CHUNK_BYTES, PROJECT_FILE_MAX_BYTES, type LibraryCommand, type LibraryEntry, type LibraryListing, type LibrarySetup } from '@/lib/action-cases/projectFileLibrary'
+import { libraryName, libraryUpload, PROJECT_FILE_CHUNK_BYTES, type LibraryCommand, type LibraryEntry, type LibraryListing, type LibrarySetup } from '@/lib/action-cases/projectFileLibrary'
 import './project-file-library.css'
 
 type Editor = { kind: 'folder' | 'rename' | 'delete' | 'move'; entry?: LibraryEntry }
 const isImage = (entry: LibraryEntry) => /^image\/(jpeg|png|webp)$/.test(entry.contentType)
 const sizeText = (size: number) => size < 1024 * 1024 ? `${Math.ceil(size / 1024)} kB` : `${(size / 1024 / 1024).toLocaleString('sv-SE', { maximumFractionDigits: 1 })} MB`
-
-function ProjectPdfDialog({ name, source, onClose }: { name: string; source: string; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null), close = useRef<HTMLButtonElement>(null), titleId = useId()
-  useEffect(() => {
-    const element = dialog.current
-    if (!element) return
-    const previous = document.activeElement as HTMLElement | null
-    element.showModal()
-    close.current?.focus()
-    return () => { element.close(); previous?.focus() }
-  }, [])
-  return <dialog ref={dialog} className="gfl-dialog gfl-pdf-dialog" aria-labelledby={titleId} onCancel={event => { event.preventDefault(); onClose() }}>
-    <header>
-      <h3 id={titleId}>{name}</h3>
-      <div className="gfl-actions">
-        <a href={`${source}&download=1`} title="Ladda ned PDF" aria-label="Ladda ned PDF"><Download size={18} /></a>
-        <button ref={close} type="button" title="Stäng PDF" aria-label="Stäng PDF" onClick={onClose}><X size={18} /></button>
-      </div>
-    </header>
-    <SupplierInvoicePdfPreview source={source} label={name} maxBytes={PROJECT_FILE_MAX_BYTES} />
-  </dialog>
-}
 
 export default function ProjectFileLibrary({ caseId, active = true, onBusyChange }: { caseId: string; active?: boolean; onBusyChange?: (busy: boolean) => void }) {
   const endpoint = `/api/action-cases/${caseId}/file-library`
@@ -184,7 +162,7 @@ export default function ProjectFileLibrary({ caseId, active = true, onBusyChange
     </div>}
     {listing && <footer className="gfl-footer"><span>{entries.length} objekt</span><a href={listing.folder.webUrl} target="_blank" rel="noreferrer"><ExternalLink size={15} />Öppna i SharePoint</a></footer>}
     {openedId && <ActionCaseImageViewer caseId={caseId} images={images} openedId={openedId} onOpen={setOpenedId} onClose={() => setOpenedId('')} urlForFile={fileUrl} />}
-    {pdfPreview && <ProjectPdfDialog name={pdfPreview.name} source={fileUrl(pdfPreview.id)} onClose={() => setPdfPreview(null)} />}
+    {pdfPreview && <GizmoPdfDialog name={pdfPreview.name} source={fileUrl(pdfPreview.id)} download={fileUrl(pdfPreview.id) + '&download=1'} onClose={() => setPdfPreview(null)} />}
     {editor && <dialog ref={dialog} className="gfl-dialog" onCancel={event => { event.preventDefault(); closeEditor() }}>
       <form onSubmit={event => { event.preventDefault(); void save() }}>
         <header><h3>{({ folder: 'Ny mapp', rename: 'Byt namn', delete: 'Ta bort fil', move: 'Flytta' })[editor.kind]}</h3><button type="button" disabled={busy} onClick={closeEditor} aria-label="Stäng dialog"><X size={18} /></button></header>

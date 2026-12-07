@@ -66,9 +66,9 @@ function safeName(value: string) {
   return value.replace(/[\u0000-\u001f\u007f/\\]+/g, '_').trim().slice(0, 180) || 'bilaga'
 }
 
-async function requireCase(context: Context, caseId: string) {
-  const { data, error } = await createSupabaseAdminClient().from('action_cases').select('id').eq('id', caseId).eq('org_id', context.orgId).maybeSingle()
-  if (error || !data) throw new Error('ACTION_CASE_NOT_FOUND')
+async function requireCase(context: Context, caseId: string, questionFile = false) {
+  const { data, error } = await createSupabaseAdminClient().from('action_cases').select('id,question_workspace_owner_id').eq('id', caseId).eq('org_id', context.orgId).maybeSingle()
+  if (error || !data || (data.question_workspace_owner_id && !questionFile)) throw new Error('ACTION_CASE_NOT_FOUND')
 }
 
 function mapItem(row: Record<string, unknown>, costLines: ActionCaseCostLineView[] = []): ActionCaseItemView {
@@ -133,7 +133,8 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
     .eq('org_id', context.orgId)
     .order('updated_at', { ascending: false })
   if (caseId) query = query.eq('id', caseId)
-  const { data: cases, error: casesError } = await query
+  const { data: caseRows, error: casesError } = await query
+  const cases = (caseRows ?? []).filter(row => !row.question_workspace_owner_id)
 
   if (casesError) {
     if (casesError.message.includes('action_cases')) throw new Error('ACTION_CASES_SCHEMA_REQUIRED')
@@ -517,8 +518,8 @@ export async function createActionCaseSignedUpload(context: Context, payload: Re
   if (!caseId || !fileName || !allowed || !Number.isFinite(fileSize) || fileSize <= 0 || fileSize > MAX_FILE_BYTES) {
     throw new Error(fileSize > MAX_FILE_BYTES ? 'ACTION_CASE_FILE_TOO_LARGE' : 'ACTION_CASE_FILE_INVALID')
   }
-  await requireCase(context, caseId)
   const questionId = nullableText(payload.questionId)
+  await requireCase(context, caseId, Boolean(questionId))
   if (questionId) await requireQuestionFileScope(context, caseId, questionId)
   const bucket = questionId ? 'project-question-files' : ACTION_CASE_BUCKET
   const filePath = `${context.orgId}/${caseId}/${questionId ? `questions/${questionId}/` : ''}${Date.now()}-${randomUUID()}.${allowed.extension}`
@@ -533,8 +534,8 @@ export async function abortActionCaseUpload(context: Context, payload: Record<st
   if (!caseId || !filePath.startsWith(`${context.orgId}/${caseId}/`) || filePath.includes('..')) {
     throw new Error('ACTION_CASE_FILE_INVALID')
   }
-  await requireCase(context, caseId)
   const questionId = uploadQuestion(filePath)
+  await requireCase(context, caseId, Boolean(questionId))
   if (questionId) await requireQuestionFileScope(context, caseId, questionId)
   const admin = createSupabaseAdminClient()
   // A retry must never remove an original that has already been registered.
@@ -556,8 +557,8 @@ export async function completeActionCaseUpload(context: Context, payload: Record
   if (!caseId || !filePath.startsWith(expectedPrefix) || filePath.includes('..') || !allowed || !fileName || fileSize <= 0 || fileSize > MAX_FILE_BYTES) {
     throw new Error('ACTION_CASE_FILE_INVALID')
   }
-  await requireCase(context, caseId)
   const questionId = nullableText(payload.questionId)
+  await requireCase(context, caseId, Boolean(questionId))
   if (uploadQuestion(filePath) !== questionId) throw new Error('ACTION_CASE_FILE_INVALID')
   if (questionId) await requireQuestionFileScope(context, caseId, questionId)
   const bucket = questionId ? 'project-question-files' : ACTION_CASE_BUCKET
@@ -669,10 +670,10 @@ export async function deleteActionCaseAttachment(context: Context, payload: Reco
 }
 
 export async function createActionCaseAttachmentUrl(context: Context, caseId: string, attachmentId: string, download = false) {
-  await requireCase(context, caseId)
   const admin = createSupabaseAdminClient()
   const { data } = await admin.from('action_case_attachments').select('storage_bucket,file_path,file_name,content_type,question_id').eq('id', attachmentId).eq('action_case_id', caseId).eq('org_id', context.orgId).maybeSingle()
   if (!data) throw new Error('ACTION_CASE_FILE_NOT_FOUND')
+  await requireCase(context, caseId, Boolean(data.question_id))
   if (data.question_id) await requireQuestionFileScope(context, caseId, data.question_id)
   const inline = !download && (data.content_type.startsWith('image/') || data.content_type === 'application/pdf')
   const { data: signed, error } = await admin.storage.from(data.storage_bucket).createSignedUrl(data.file_path, 60, inline ? undefined : { download: data.file_name })

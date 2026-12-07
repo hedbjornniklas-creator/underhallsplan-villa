@@ -1,7 +1,7 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink, Loader2, Paperclip, Plus, RefreshCw, Send, X } from 'lucide-react'
+import { Download, Eye, Loader2, Plus, RefreshCw, Send, X } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import type { QuestionDialogue as Dialogue } from '@/lib/action-cases/questionDialogue'
 import type { QuestionAssignee, QuestionTaskReplyTarget } from '@/lib/action-cases/projectQuestions'
@@ -13,14 +13,20 @@ import { useQuestionAutosave } from './useQuestionAutosave'
 import TaskContactFields, { type TaskContactDraft } from './TaskContactFields'
 import QuestionDiaryImagePicker from './QuestionDiaryImagePicker'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
+import ActionCaseImageViewer, { ActionCaseAttachmentImage, actionCaseImageUrl } from './ActionCaseImageViewer'
+import GizmoPdfDialog from './GizmoPdfDialog'
+import TaskAttachmentDropZone from './TaskAttachmentDropZone'
 
 const refKey = (p: { kind: string; id: string }) => `${p.kind}:${p.id}`
+type PreviewFile = { id: string; name: string; href: string; image?: boolean; download?: string }
+const looksLikeImage = (f: PreviewFile) => f.image || /\.(avif|gif|heic|heif|jpe?g|png|webp)$/i.test(f.name)
+const looksLikePdf = (f: PreviewFile) => /\.pdf$/i.test(f.name)
 export default function QuestionDialogue({ endpoint, fileBase, initial, mode = 'dialogue', publicView = false, people = [], files = [], internalNoteFileIds = [], responsible, taskReply, hasSharedDialogue = false, preview, footerTarget, storageKey, internalEvents = [], noteRevision = 0, onNote, onFlush, onBusy, onDirty, onChanged, onRefresh, onStatus, onRead, project }: {
   endpoint: string; fileBase: string; initial?: Dialogue; mode?: 'dialogue' | 'participants'; publicView?: boolean;
   people?: QuestionAssignee[]; files?: ActionCaseAttachmentView[]; responsible?: QuestionAssignee | null; preview?: { title: string; description: string };
   taskReply?: QuestionTaskReplyTarget; hasSharedDialogue?: boolean;
   internalNoteFileIds?: string[];
-  project?: { caseId: string; questionId: string };
+  project?: { caseId: string; questionId: string; standalone?: boolean };
   footerTarget?: HTMLElement | null;
   storageKey?: string; onFlush?: (flush: (() => Promise<boolean>) | null) => void;
   internalEvents?: Array<{ id: string; actorName: string; text: string; createdAt: string; label: string; files: Array<{ id: string; name: string; href: string; image?: boolean }> }>;
@@ -31,11 +37,12 @@ export default function QuestionDialogue({ endpoint, fileBase, initial, mode = '
   useEffect(() => { if (data && mode === 'dialogue' && !publicView) onRead?.() }, [data, mode, publicView, onRead])
   const [text, setText] = useState(''), [selected, setSelected] = useState<string[]>([]), [fileIds, setFileIds] = useState<string[]>([])
   const [extraFiles, setExtraFiles] = useState<ActionCaseAttachmentView[]>([])
+  const [openedFile, setOpenedFile] = useState<PreviewFile | null>(null)
   const [confirmed, setConfirmed] = useState(false), [busy, setBusy] = useState(false)
   const [importing, setImporting] = useState(false)
   const running = useRef(false), pending = useRef<{ key: string; id: string } | null>(null), selectionDirty = useRef(false)
   const resendAttempt = useRef<{ participantId: string; requestId: string } | null>(null)
-  const seeded = useRef(false), bodyInput = useRef<HTMLTextAreaElement>(null), messageFileInput = useRef<HTMLInputElement>(null)
+  const seeded = useRef(false), bodyInput = useRef<HTMLTextAreaElement>(null)
   const [composerReady, setComposerReady] = useState(false), [localError, setLocalError] = useState('')
   const [audience, setAudience] = useState<'shared' | 'internal' | 'responsible'>(taskReply && !hasSharedDialogue ? 'responsible' : 'shared')
   const [taskDraftTarget, setTaskDraftTarget] = useState(taskReply)
@@ -227,27 +234,31 @@ export default function QuestionDialogue({ endpoint, fileBase, initial, mode = '
           if (stored.error) throw new Error('Uppladdningen kunde inte bekräftas.')
           const { attachmentId } = await post('complete_upload', { ...meta, filePath: upload.filePath, participantIds: [] })
           if (typeof attachmentId !== 'string') throw new Error('Filen kunde inte kopplas till svaret.')
-          setExtraFiles(previous => [...previous, { id: attachmentId, actionCaseItemId: null, type: file.type.startsWith('image/') ? 'image' : 'document',
-            title: null, fileName: file.name, contentType: file.type, fileSizeBytes: file.size, grantedParticipantIds: [], createdAt: new Date().toISOString() }])
+          setExtraFiles(previous => [...previous, { id: attachmentId, actionCaseItemId: null, type: upload.contentType.startsWith('image/') ? 'image' : 'document',
+            title: null, fileName: file.name, contentType: upload.contentType, fileSizeBytes: file.size, grantedParticipantIds: [], createdAt: new Date().toISOString() }])
           setFileIds(previous => [...new Set([...previous, attachmentId])])
         } catch { failures.push(file.name) }
       }
       if (failures.length) setError(`Kunde inte bifoga: ${failures.join(', ')}. Välj filerna igen för att försöka på nytt.`)
     } finally { running.current = false; setImporting(false); setBusy(false); onBusy?.(false) }
   }
-  const diaryPicker = !publicView && project ? <QuestionDiaryImagePicker caseId={project.caseId} questionId={project.questionId} remaining={20 - fileIds.length} disabled={busy || Boolean(closed) || Boolean(pending.current)} onWorking={value => { running.current = value; setImporting(value); setBusy(value); onBusy?.(value) }} onAttached={added => {
+  const diaryPicker = !publicView && project && !project.standalone ? <QuestionDiaryImagePicker caseId={project.caseId} questionId={project.questionId} remaining={20 - fileIds.length} disabled={busy || Boolean(closed) || Boolean(pending.current)} onWorking={value => { running.current = value; setImporting(value); setBusy(value); onBusy?.(value) }} onAttached={added => {
     setExtraFiles(current => [...new Map([...current, ...added].map(file => [file.id, file])).values()])
     setFileIds(current => [...new Set([...current, ...added.map(file => file.id)])]); setConfirmed(false)
     onChanged?.()
   }} /> : null
   const timeline = data ? [...data.messages.map(m => ({ ...m, label: 'Delat med deltagarna', files: m.files.map(f => ({ ...f, href: `${fileBase}/${f.id}` })) })), ...(!publicView ? internalEvents.map(e => ({ ...e, operation: 'note', snapshot: null })) : [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) : []
+  const previewControl = (f: PreviewFile, thumbnail = false) => looksLikeImage(f) || looksLikePdf(f)
+    ? <button type="button" className={thumbnail && looksLikeImage(f) ? 'mt-2 inline-flex max-w-full flex-col gap-1 text-left text-sm underline' : 'gizmo-question-file-link text-left'} onClick={() => setOpenedFile(f)}
+        aria-label={`Förhandsvisa ${f.name}`}>
+      {thumbnail && looksLikeImage(f)
+        ? <span className="relative block h-24 w-36 overflow-hidden rounded border border-slate-200"><ActionCaseAttachmentImage caseId="" src={f.href} file={{ id: f.id, title: null, fileName: f.name }} /></span>
+        : <Eye size={16} aria-hidden="true" />}<span className="break-all">{f.name}</span>
+    </button>
+    : <a className="gizmo-question-file-link" href={f.download || f.href} target="_blank" rel="noreferrer"><Download size={16} />{f.name}</a>
   const message = (m: (typeof timeline)[number]) => <li key={m.id}><div className="gizmo-question-message-meta"><strong>{m.actorName}</strong><time dateTime={m.createdAt}>{formatTaskDateTime(m.createdAt, 'Europe/Stockholm', 'compact')}</time><span>{m.label}</span></div>
     {m.operation === 'share' ? <details><summary>Frågan delades / uppdaterades</summary><strong>{m.snapshot?.title}</strong><p className="whitespace-pre-wrap">{m.snapshot?.description}</p></details> : <p className="whitespace-pre-wrap">{m.text}</p>}
-    {m.files.map(f => 'image' in f && f.image ? <a key={f.id} className="mt-2 inline-flex max-w-full flex-col gap-1 text-sm underline" href={f.href} target="_blank" rel="noreferrer">
-      {/* eslint-disable-next-line @next/next/no-img-element -- private attachment URLs require the browser session */}
-      <img src={f.href} alt="" className="h-24 w-36 rounded border border-slate-200 object-contain" loading="lazy" referrerPolicy="no-referrer" />
-      <span className="break-all">{f.name}</span>
-    </a> : <a key={f.id} className="gizmo-question-file-link" href={f.href} target="_blank" rel="noreferrer"><ExternalLink size={16} />{f.name}</a>)}
+    {m.files.map(f => <div key={f.id}>{previewControl(f, true)}</div>)}
   </li>
   const latestSharedFiles = publicView ? [...new Map(timeline.flatMap(m => m.files).map(f => [f.id, f])).values()] : []
   const participantActions = mode === 'participants' && data?.canManage ? <>
@@ -278,7 +289,7 @@ export default function QuestionDialogue({ endpoint, fileBase, initial, mode = '
       </> : <>
         {data.snapshot && <section className="gizmo-question-shared-body">{publicView ? <h1>{data.snapshot.title}</h1> : <h3>{data.snapshot.title}</h3>}<p className="whitespace-pre-wrap">{data.snapshot.description}</p></section>}
         {publicView ? <details className="gizmo-question-roster-disclosure"><summary>Deltagare ({data.participants.filter(p => p.shared).length})</summary><p>{data.participants.filter(p => p.shared).map(p => p.name).join(', ')}</p></details> : <p className="gizmo-secondary">Deltagare: {data.participants.map(p => p.name).join(', ')}</p>}
-        {latestSharedFiles.length > 0 && <details className="gizmo-question-reply-files" open={latestSharedFiles.length <= 3}><summary>Bilagor ({latestSharedFiles.length})</summary>{latestSharedFiles.map(f => <a key={f.id} className="gizmo-question-file-link" href={f.href} target="_blank" rel="noreferrer"><ExternalLink size={16} />{f.name}</a>)}</details>}
+        {latestSharedFiles.length > 0 && <details className="gizmo-question-reply-files" open={latestSharedFiles.length <= 3}><summary>Bilagor ({latestSharedFiles.length})</summary>{latestSharedFiles.map(f => <div key={f.id}>{previewControl(f)}</div>)}</details>}
         {!data.sharedAt && <p>{taskReply ? `Enskild dialog med ${taskReply.name} via Gizmo. Inte delad med övriga frågedeltagare.` : 'Frågan är inte delad ännu.'}</p>}
         {!publicView && <ol className="gizmo-question-messages">{timeline.map(message)}</ol>}
         {!closed && <fieldset disabled={busy}>{!publicView && onNote && <fieldset className="gizmo-question-audience" disabled={Boolean(pending.current)}><legend>Synlighet och mottagare</legend>{audiences.map(([key, label]) => <label key={key}><input type="radio" name={`${storageKey}-audience`} checked={audience === key} onChange={() => { if (remember()) { setComposerReady(false); setText(''); setFileIds([]); setAudience(key); if (key === 'responsible') setTaskDraftTarget(taskReply) } }} />{label}</label>)}</fieldset>}
@@ -287,14 +298,16 @@ export default function QuestionDialogue({ endpoint, fileBase, initial, mode = '
           {audience === 'responsible' && taskRecipientChanged && <div className="gizmo-question-error" role="alert"><p>Uppgiftens mottagare har ändrats. Ditt utkast har inte skickats.</p>{taskReply && !pending.current && <button type="button" className={btn} onClick={() => setTaskDraftTarget(taskReply)}>Använd aktuell mottagare: {taskReply.name}</button>}</div>}
           <label className="gizmo-question-answer-label">{composerLabel}<textarea ref={bodyInput} className="gizmo-question-field" rows={4} maxLength={12000} value={text} disabled={Boolean(pending.current) || (audience === 'shared' && !data.sharedAt)} onChange={e => setText(e.target.value)} /></label>
           {!publicView && audience === 'responsible' && project && <div className="mt-2">
-            <input ref={messageFileInput} type="file" multiple hidden accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt" aria-label="Välj filer till meddelandet"
-              onChange={e => { const chosen = Array.from(e.currentTarget.files || []); e.currentTarget.value = ''; void uploadMessageFiles(chosen) }} />
-            <button type="button" className={btn} disabled={Boolean(pending.current) || taskRecipientChanged || fileIds.length >= 20} onClick={() => messageFileInput.current?.click()}><Paperclip size={16} /> Bifoga filer</button>
-            {fileIds.length > 0 && <ul aria-label="Bilagor till meddelandet">{fileIds.map(id => <li key={id} className="gizmo-question-file-link">
-              <span>{sharedFiles.find(f => f.id === id)?.fileName || 'Sparad bilaga'}</span><button type="button" className={`${btn} gizmo-icon-button`} aria-label={`Ta bort ${sharedFiles.find(f => f.id === id)?.fileName || 'bilagan'} från meddelandet`} disabled={Boolean(pending.current)} onClick={() => setFileIds(current => current.filter(f => f !== id))}><X size={15} /></button>
-            </li>)}</ul>}
+            <TaskAttachmentDropZone compact title="Släpp filer här eller välj filer" description="" inputLabel="Välj filer till meddelandet" accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt" busy={importing} disabled={busy || Boolean(pending.current) || taskRecipientChanged || fileIds.length >= 20} onFiles={uploadMessageFiles} />
+            {fileIds.length > 0 && <ul aria-label="Bilagor till meddelandet">{fileIds.map(id => {
+              const file = sharedFiles.find(f => f.id === id), href = actionCaseImageUrl(project.caseId, id)
+              return <li key={id} className="gizmo-question-file-link">
+                {file ? previewControl({ id, name: file.fileName, image: file.type === 'image', href, download: href + '?download=1' }) : <span>Sparad bilaga</span>}
+                <button type="button" className={`${btn} gizmo-icon-button`} aria-label={`Ta bort ${file?.fileName || 'bilagan'} från meddelandet`} disabled={Boolean(pending.current)} onClick={() => setFileIds(current => current.filter(f => f !== id))}><X size={15} /></button>
+              </li>
+            })}</ul>}
           </div>}
-          {!publicView && replyFiles.length > 0 && <details className="gizmo-question-reply-files"><summary>Bifoga projektfil</summary>{replyFiles.map(f => <label key={f.id} className="gizmo-question-confirm"><input type="checkbox" checked={fileIds.includes(f.id)} disabled={Boolean(pending.current) || (!fileIds.includes(f.id) && fileIds.length >= 20)} onChange={e => setFileIds(current => e.target.checked ? [...current, f.id] : current.filter(id => id !== f.id))} />{f.fileName}</label>)}</details>}
+          {!publicView && replyFiles.length > 0 && <details className="gizmo-question-reply-files"><summary>{project?.standalone ? 'Välj fil från frågan' : 'Bifoga befintlig fil'}</summary>{replyFiles.map(f => <label key={f.id} className="gizmo-question-confirm"><input type="checkbox" checked={fileIds.includes(f.id)} disabled={Boolean(pending.current) || (!fileIds.includes(f.id) && fileIds.length >= 20)} onChange={e => setFileIds(current => e.target.checked ? [...current, f.id] : current.filter(id => id !== f.id))} />{f.fileName}</label>)}</details>}
           {audience !== 'responsible' && diaryPicker}
           <div className="gizmo-question-commands"><button type="button" className={`${btn} gizmo-question-primary`} disabled={busy || (!text.trim() && !(audience === 'responsible' && fileIds.length)) || (audience === 'shared' && !data.sharedAt) || (audience === 'responsible' && !pending.current && (!taskDraftTarget || taskRecipientChanged))} onClick={() => void write(audience === 'internal' ? 'note' : audience === 'responsible' ? 'task_reply' : 'reply')}>{busy ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}{importing ? 'Bifogar filer…' : busy ? audience === 'internal' ? 'Sparar anteckning…' : 'Skickar…' : pending.current ? 'Försök igen' : audience === 'internal' ? 'Publicera intern anteckning' : 'Skicka meddelande'}</button></div>
         </fieldset>}
@@ -306,5 +319,8 @@ export default function QuestionDialogue({ endpoint, fileBase, initial, mode = '
       </>}
       {!publicView && data.deliveries.some(d => ['failed', 'sending', 'pending'].includes(d.status)) && <details className="gizmo-question-delivery-status"><summary>Notifieringsstatus</summary><ul>{data.deliveries.map(d => <li key={d.id}>{d.name}: {({ sent: 'E-posttjänsten har tagit emot utskicket', pending: 'I kö', sending: 'Skickas', failed: 'Utskicket misslyckades', cancelled: 'Återkallad' } as Record<string, string>)[d.status] || d.status}</li>)}</ul></details>}
     </>}
+    {openedFile && (looksLikeImage(openedFile)
+      ? <ActionCaseImageViewer caseId="" images={[{ id: openedFile.id, fileName: openedFile.name, title: null }]} openedId={openedFile.id} urlForFile={() => openedFile.href} onOpen={() => {}} onClose={() => setOpenedFile(null)} />
+      : <GizmoPdfDialog name={openedFile.name} source={openedFile.href} download={openedFile.download || openedFile.href} onClose={() => setOpenedFile(null)} />)}
   </section>
 }

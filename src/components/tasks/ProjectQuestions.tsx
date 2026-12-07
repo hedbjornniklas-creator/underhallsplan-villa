@@ -23,12 +23,12 @@ const button = 'gizmo-button', field = 'gizmo-question-field'
 const stamp = (value: string) => formatTaskDateTime(value, 'Europe/Stockholm', 'compact')
 export type QuestionOpenRequest = { id: string | null; token: number }
 
-export default function ProjectQuestions({ caseId, active, refreshKey = 0, openRequest, files, onDirty, onWorkspaceChanged, projectClosed = false, contractVersions = [], onOpenContract, projectTitle, returnToTodo = false, onOpened, onClosed }: {
+export default function ProjectQuestions({ caseId, active, refreshKey = 0, openRequest, files, onDirty, onWorkspaceChanged, projectClosed = false, contractVersions = [], onOpenContract, projectTitle, standalone = false, returnToTodo = false, onOpened, onNewDraft, onClosed }: {
   caseId: string; active: boolean; refreshKey?: number; openRequest?: QuestionOpenRequest | null; files: ActionCaseAttachmentView[]; onFiles: (files: ActionCaseAttachmentView[]) => void; onDirty: (dirty: boolean) => void
   projectClosed?: boolean
   onWorkspaceChanged?: () => void
   contractVersions?: ContractSigningVersion[]; onOpenContract?: () => void
-  projectTitle?: string; returnToTodo?: boolean; onOpened?: (id: string) => void; onClosed?: () => void
+  projectTitle?: string; standalone?: boolean; returnToTodo?: boolean; onOpened?: (id: string) => void; onNewDraft?: () => void; onClosed?: () => void
 }) {
   const [data, setData] = useState<QuestionWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [refreshError, setRefreshError] = useState('')
@@ -48,7 +48,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   const compositionEdited = useRef(false)
   const dialogueFlush = useRef<(() => Promise<boolean>) | null>(null)
   const registerDialogueFlush = useCallback((flush: (() => Promise<boolean>) | null) => { dialogueFlush.current = flush }, [])
-  const running = useRef(false), dialog = useRef<HTMLDivElement>(null), uploadInput = useRef<HTMLInputElement>(null), pending = useRef<{ key: string; id: string } | null>(null)
+  const running = useRef(false), dialog = useRef<HTMLDivElement>(null), pending = useRef<{ key: string; id: string } | null>(null)
   const backdrop = useRef(false)
   const titleInput = useRef<HTMLInputElement>(null)
   const headingId = useId(), focusBefore = useRef<HTMLElement | null>(null), initialized = useRef(false)
@@ -79,6 +79,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       if (!response.ok || result.questionId !== attempt.value.questionId) throw new Error(result.error || 'Sparningen kunde inte bekräftas. Utkastet finns kvar.')
     },
     onSaved: (value, revision) => {
+      if (standalone && revision === 1 && selected === value.questionId) onOpened?.(value.questionId)
       try { if (localStorage.getItem(draftKey('new', 'identity')) === value.questionId) localStorage.removeItem(draftKey('new', 'identity')) } catch { /* Server acknowledgement is authoritative. */ }
       setData(current => {
         if (!current) return current
@@ -176,6 +177,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     const body = q ? structuredClone(q.body) : emptyQuestion()
     reset(body); setSelected(id); setNotice(''); setError('')
     if (q) onOpened?.(q.id)
+    else onNewDraft?.()
     const attached = questionAttachmentIds(q); setFileIds(attached)
     const restored = autosave.seed(draftKey(id, 'details'), { questionId: id, body, fileIds: attached, attachmentSelection: 1 }, q?.revision || 0)
     if (restored) { setDraft(restored.body); setFileIds(restored.fileIds) }
@@ -274,7 +276,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   }
   async function upload(chosen: File[], retry = false) {
     if (!chosen.length || running.current) return
-    if (fileIds.length + chosen.length + (retry ? 0 : failedUploads.length) > 20) { setError('Högst 20 filer kan bifogas. Välj färre filer eller ta bort en bilaga från frågan först.'); if (uploadInput.current) uploadInput.current.value = ''; return }
+    if (fileIds.length + chosen.length + (retry ? 0 : failedUploads.length) > 20) { setError('Högst 20 filer kan bifogas. Välj färre filer eller ta bort en bilaga från frågan först.'); return }
     const entries: QuestionUploadEntry[] = retry ? failedUploads : chosen.map(file => ({ id: crypto.randomUUID(), file, status: 'pending' }))
     running.current = true; setBusy(true); setError('')
     if (!retry) setUploadEntries(current => [...current, ...entries])
@@ -315,7 +317,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       setUploadEntries(current => current.map(entry => entries.find(value => value.id === entry.id) || entry))
       setError(message)
     }
-    finally { running.current = false; setBusy(false); if (uploadInput.current) uploadInput.current.value = '' }
+    finally { running.current = false; setBusy(false) }
   }
   const rows = (data?.questions || []).filter(q => (filter === 'all' || (filter === 'closed' ? q.body.status === 'closed' : q.body.status !== 'closed')) && `${q.number} ${q.body.title} ${q.body.description} ${q.body.assignee?.name || ''}`.toLocaleLowerCase('sv').includes(search.toLocaleLowerCase('sv')))
   const historicalFiles = [...new Map((question?.events.flatMap(e => e.files) || []).map(f => [f.id, f])).values()]
@@ -360,7 +362,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       if (e.shiftKey && (document.activeElement === controls[0] || document.activeElement === dialog.current)) { e.preventDefault(); controls.at(-1)?.focus() }
       else if (!e.shiftKey && document.activeElement === controls.at(-1)) { e.preventDefault(); controls[0]?.focus() }
     }}>
-      <header><div className="flex min-w-0 items-center gap-4"><button className={`${button} gizmo-icon-button`} title={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} aria-label={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} disabled={busy} onClick={close}><ArrowLeft size={18} /></button><div className="min-w-0"><p className="gizmo-secondary">Gizmo · {projectTitle || 'Projektfråga'} · {question ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
+      <header><div className="flex min-w-0 items-center gap-4"><button className={`${button} gizmo-icon-button`} title={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} aria-label={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} disabled={busy} onClick={close}><ArrowLeft size={18} /></button><div className="min-w-0"><p className="gizmo-secondary">Gizmo · {standalone ? 'Fristående fråga' : projectTitle || 'Projektfråga'} · {question ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
       {question && <div className="gizmo-register-tabs gizmo-question-tabs" role="tablist" aria-label="Frågans innehåll" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -420,12 +422,11 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
             {awaitingDispatch ? <p>Den nya ansvariga är sparad men uppgiften är inte skickad. Befintlig status och svarstid behålls: {stamp(activeTask!.dueAt)}. Tidigare uppgiftsbilagor finns kvar.</p> : <div className="gizmo-question-pair"><label>Svar senast<input className={field} type="date" min="0001-01-01" max="9999-12-31" value={due} onChange={e => compose(setDue, e.target.value)} required /></label><label>Klockslag för svar (Stockholm)<input className={field} type="time" value={dueTime} onChange={e => compose(setDueTime, e.target.value)} required /></label><label>Första uppföljning (valfritt)<input className={field} type="date" min="0001-01-01" max={due || '9999-12-31'} value={followup} onChange={e => compose(setFollowup, e.target.value)} /></label><label>Klockslag för uppföljning (Stockholm)<input className={field} type="time" value={followupTime} disabled={!followup} onChange={e => compose(setFollowupTime, e.target.value)} required={Boolean(followup)} /></label></div>}
             <QuestionReminderSchedule />
           </></details>}
-          {['details', 'send'].includes(mode) && <QuestionAttachments caseId={caseId} questionId={question?.id || null} attachedIds={fileIds} files={questionFiles} historicalFiles={historicalFiles} projectFiles={files} task={activeTask} disabled={busy || Boolean(pending.current) || !draft.title.trim() || !draft.description.trim()} readOnly={Boolean(closed)} onChange={changeFiles} onUpload={() => uploadInput.current?.click()} onWorking={value => { running.current = value; setBusy(value) }} onAttached={added => {
+          {['details', 'send'].includes(mode) && <QuestionAttachments caseId={caseId} questionId={question?.id || null} standalone={standalone} attachedIds={fileIds} files={questionFiles} historicalFiles={historicalFiles} projectFiles={files} task={activeTask} disabled={busy || Boolean(pending.current) || !draft.title.trim() || !draft.description.trim()} readOnly={Boolean(closed)} onChange={changeFiles} onUpload={upload} onWorking={value => { running.current = value; setBusy(value) }} onAttached={added => {
             if (!question) return
             setData(current => current ? { ...current, privateFiles: [...new Map([...(current.privateFiles || []), ...added.map(file => ({ ...file, questionId: question.id }))].map(file => [file.id, file])).values()] } : current)
             changeFiles([...new Set([...fileIds, ...added.map(file => file.id)])])
           }} />}
-          <input className="hidden" ref={uploadInput} type="file" multiple accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.txt" aria-label="Ladda upp bilagor till frågan" onChange={e => void upload(Array.from(e.target.files || []))} />
           {uploadEntries.length > 0 && <div className="mt-3 text-sm" aria-label="Uppladdning av bilagor"><p role="status" aria-live="polite">{uploadEntries.filter(entry => entry.status === 'done').length} av {uploadEntries.length} filer bifogade</p>
             <ul className="mt-2 space-y-2">{uploadEntries.filter(entry => entry.status !== 'done').map(entry => <li key={entry.id} className="flex min-w-0 flex-wrap items-center gap-2"><span className="min-w-0 break-all">{entry.file.name}</span><span className={entry.status === 'error' ? 'text-red-800' : ''}>{entry.status === 'uploading' ? 'Laddar upp…' : entry.error || 'Väntar'}</span>{entry.status === 'error' && <button type="button" className={`${button} gizmo-icon-button`} aria-label={`Ta bort misslyckad uppladdning: ${entry.file.name}`} title="Ta bort från uppladdningskön" disabled={busy} onClick={() => setUploadEntries(current => current.filter(value => value.id !== entry.id))}><X size={16} /></button>}</li>)}</ul>
             {failedUploads.length > 0 && <button type="button" className={`${button} mt-2`} disabled={busy} onClick={() => void upload(failedUploads.map(entry => entry.file), true)}><RefreshCw size={16} />Försök igen med misslyckade filer</button>}
@@ -435,7 +436,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
           {mode === 'send' && !taskOpen && !pending.current && sendRequirements.length > 0 && <section className="gizmo-question-callout" aria-label="Kvar inför utskick" id={`${headingId}-send-requirements`}><h3>Kvar inför utskick</h3><ul className="gizmo-question-requirements">{sendRequirements.map(item => <li key={item.field}>{item.message}</li>)}</ul></section>}
         </fieldset>
         {question && ['dialogue', 'participants'].includes(mode) && <QuestionDialogue key={`${question.id}:${mode}`}
-          project={{ caseId, questionId: question.id }}
+          project={{ caseId, questionId: question.id, standalone }}
           endpoint={`/api/action-cases/${caseId}/questions/${question.id}/dialogue`} fileBase={`/api/action-cases/${caseId}/questions/${question.id}/files`}
           mode={mode as 'dialogue' | 'participants'} footerTarget={mode === 'participants' ? dialogueFooter : undefined} onRead={acknowledgeTaskReplies}
           storageKey={draftKey(question.id, 'dialogue')} onFlush={registerDialogueFlush} onRefresh={refreshLinkedTasks}
@@ -493,6 +494,8 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       </footer>
     </div>
   </div>, document.body) : null
+  if (standalone) return <>{!selected && (error || refreshError) && <p role="alert" className="gizmo-question-error">{error || refreshError}</p>}
+    {!selected && loading && <p role="status" className="gizmo-secondary">Hämtar frågan…</p>}{panel}</>
   return <section className="gizmo-questions" aria-label="Frågor och beslut" hidden={!active}>
     <div className="gizmo-section-heading"><h2>Frågor och beslut</h2><div className="flex gap-2"><button className={`${button} gizmo-icon-button`} disabled={loading || busy} title="Hämta sparade frågor och svar" aria-label="Hämta sparade frågor och svar" onClick={() => void refresh()}><RefreshCw size={17} /></button><button className={button} disabled={!data || loading || projectClosed} title={projectClosed ? 'Återöppna projektet först' : undefined} onClick={() => open()}><Plus size={17} />Ny fråga</button></div></div>
     {data && onOpenContract && contractVersions.some(version => version.signedCopyTask && !version.releasedAt && (data.canManageParticipants || version.signedCopyTask.assigneeProfileId === data.userId)) && <section className="mb-5 border-b border-slate-200 pb-4" aria-label="Interna projektuppgifter"><h3 className="mb-2 font-semibold">Interna projektuppgifter</h3>

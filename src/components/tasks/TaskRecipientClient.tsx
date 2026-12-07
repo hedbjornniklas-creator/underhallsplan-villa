@@ -14,6 +14,7 @@ import {
   CircleDashed,
   Clock3,
   Copy,
+  Eye,
   FileText,
   Link2Off,
   Loader2,
@@ -41,6 +42,7 @@ import type { ExternalTaskWorkspace } from '@/lib/tasks/external'
 import { maxTaskMessageFiles } from '@/lib/tasks/messageFiles'
 import RecipientAccountAction from './RecipientAccountAction'
 import TaskAttachmentDropZone from './TaskAttachmentDropZone'
+import DraftAttachmentPreview, { draftAttachmentKind } from './DraftAttachmentPreview'
 import TaskRecipientAttachments from './TaskRecipientAttachments'
 import TaskConversationCard from './TaskConversationCard'
 import TaskHistoryDisclosure from './TaskHistoryDisclosure'
@@ -157,7 +159,7 @@ export default function TaskRecipientClient({
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const { comment, setComment, evidenceText, setEvidenceText, hasDraft, storageAvailable } = useTaskRecipientDraft(initialWorkspace.draftScope)
   const [commentFiles, setCommentFiles] = useState<Array<{ file: File; key: string; attachmentId?: string }>>([])
-  const commentFileInput = useRef<HTMLInputElement>(null)
+  const [commentPreview, setCommentPreview] = useState<File | null>(null)
   const sendingComment = useRef(false)
   const commentAttempt = useRef<{ key: string; id: string } | null>(null)
   useEffect(() => {
@@ -611,9 +613,7 @@ export default function TaskRecipientClient({
       showErrorToast(error instanceof Error ? error.message : 'Filen kunde inte laddas upp.')
     } finally { sendingComment.current = false; setBusyAction(null) }
   }
-  function chooseCommentFiles(event: ChangeEvent<HTMLInputElement>) {
-    const chosen = Array.from(event.currentTarget.files ?? [])
-    event.currentTarget.value = ''
+  function chooseCommentFiles(chosen: File[]) {
     if (commentFiles.length + chosen.length > maxTaskMessageFiles) { showErrorToast('Högst 20 filer kan bifogas per meddelande.'); return }
     if (chosen.some(file => !file.size || file.size > maxMessageAttachmentBytes)) { showErrorToast('Välj filer som inte är tomma och som är högst 4 MB per fil.'); return }
     setCommentFiles(previous => [...previous, ...chosen.map(file => ({ file, key: crypto.randomUUID() }))])
@@ -1059,13 +1059,14 @@ export default function TaskRecipientClient({
               return file ? [<li key={id}><a className="inline-flex items-center gap-2 break-all underline" href={`${endpoint}/attachments/${encodeURIComponent(id)}`} target="_blank" rel="noreferrer"><Paperclip size={15} aria-hidden="true" />{file.fileName || file.title || 'Bilaga'}</a></li>] : []
             })}</ul>}
             composerExtra={conversationCanSend && (activeForAssignee || commentFiles.length > 0) ? <div className="mt-2">
-              <input ref={commentFileInput} type="file" hidden multiple accept={taskAttachmentAccept} aria-label="Välj filer till meddelandet" onChange={chooseCommentFiles} />
-              <button type="button" className="gizmo-button" disabled={isBusy || !activeForAssignee || commentFiles.length >= maxTaskMessageFiles} onClick={() => commentFileInput.current?.click()}><Paperclip size={16} aria-hidden="true" /> Bifoga filer</button>
-              {commentFiles.length > 0 && <ul className="mt-2 space-y-1" aria-label="Bilagor till utkastet">{commentFiles.map(entry => <li key={entry.key} className="flex items-center gap-2 text-sm"><span className="min-w-0 break-all">{entry.file.name}</span>
+              <TaskAttachmentDropZone compact title="Släpp filer här eller välj filer" description="" inputLabel="Välj filer till meddelandet" accept={taskAttachmentAccept} disabled={isBusy || !activeForAssignee || commentFiles.length >= maxTaskMessageFiles} onFiles={chooseCommentFiles} />
+              {commentFiles.length > 0 && <ul className="mt-2 space-y-1" aria-label="Bilagor till utkastet">{commentFiles.map(entry => <li key={entry.key} className="flex items-center gap-2 text-sm">
+                {draftAttachmentKind(entry.file) ? <button type="button" className="inline-flex min-w-0 items-center gap-2 text-left underline" aria-label={`Förhandsvisa ${entry.file.name}`} onClick={() => setCommentPreview(entry.file)}><Eye size={16} className="shrink-0" /><span className="break-all">{entry.file.name}</span></button> : <span className="min-w-0 break-all">{entry.file.name}</span>}
                 <button type="button" className="gizmo-button gizmo-icon-button" aria-label={`Ta bort ${entry.file.name} från meddelandet`} disabled={isBusy} onClick={() => setCommentFiles(current => current.filter(file => file.key !== entry.key))}><X size={15} aria-hidden="true" /></button>
               </li>)}</ul>}
             </div> : null}
           />
+          {commentPreview && <DraftAttachmentPreview file={commentPreview} onClose={() => setCommentPreview(null)} />}
         </div>
 
         {task.requirements.length > 0 ? (

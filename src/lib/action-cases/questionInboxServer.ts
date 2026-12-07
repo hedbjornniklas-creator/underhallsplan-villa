@@ -35,7 +35,7 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[]): 
     const caseIds = [...new Set(questions.map(q => String(q.action_case_id)))]
     if (!caseIds.length) continue
     const [projects, participants, events, messages, conversations] = await Promise.all([
-      pages((a, b) => db.from('action_cases').select('id,title,manager_profile_id').eq('org_id', ctx.orgId).in('id', caseIds).order('id').range(a, b)),
+      pages((a, b) => db.from('action_cases').select('id,title,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).in('id', caseIds).order('id').range(a, b)),
       pages((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,active,shared').eq('org_id', ctx.orgId).in('question_id', batch).order('id').range(a, b)),
       // Deliberately no note text, internal files, or message bodies in this overview.
       pages((a, b) => db.from('action_case_question_events').select('id,question_id,operation,actor_name,reported_by,task_id,created_at').eq('org_id', ctx.orgId).in('question_id', batch).order('created_at').order('id').range(a, b)),
@@ -80,6 +80,7 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[]): 
       incoming.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       const latest = incoming.at(-1)
       result.push({ id: question.id, caseId: project.id, projectTitle: project.title, managerId: project.manager_profile_id,
+        ...(project.question_workspace_owner_id ? { standalone: true } : {}),
         number: question.number, body, revision: question.revision, createdAt: history.find(e => e.operation === 'create')?.created_at || null,
         updatedAt: question.updated_at, taskIds: linkedIds,
         activity: { shared: Boolean(conversations.find(c => c.question_id === question.id)?.shared_at || history.some(e => e.operation === 'send')),
