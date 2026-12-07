@@ -355,7 +355,8 @@
 .gizmo-empty { padding: 40px 0; color: var(--uppdrag-muted); }
 .gizmo-empty p, .gizmo-empty button { margin-top: 16px; }
 .gizmo-pagination { display: flex; justify-content: flex-end; align-items: center; gap: 16px; margin-top: 20px; }
-.gizmo-work-columns, .gizmo-work-row { display: grid; grid-template-columns: minmax(140px, 1.4fr) minmax(150px, 1.4fr) minmax(90px, .8fr) minmax(145px, 1fr) 20px; align-items: center; gap: 16px; padding: 12px 16px; }
+.gizmo-project-work { container: gizmo-project-work / inline-size; }
+.gizmo-work-columns, .gizmo-work-row, .gizmo-work-total { display: grid; grid-template-columns: minmax(124px, 1.4fr) minmax(140px, 1.4fr) minmax(76px, .8fr) minmax(112px, 1fr) minmax(150px, 1.1fr) 20px; align-items: center; gap: 12px; padding: 12px 16px; }
 .gizmo-work-columns { min-height: 44px; color: var(--uppdrag-ink); background: var(--uppdrag-table-head); border-bottom: 2px solid var(--uppdrag-line); font-size: 12px; font-weight: 600; }
 .gizmo-work-rows { list-style: none; margin: 0; padding: 0; }
 .uppdrag-scope .gizmo-work-row { width: 100%; border: 0; border-bottom: 1px solid var(--uppdrag-line); background: white; color: var(--uppdrag-ink); box-shadow: inset 3px 0 transparent; text-align: left; }
@@ -370,8 +371,12 @@
 .gizmo-work-amount b { color: var(--uppdrag-ink); font-weight: 600; }
 .gizmo-work-amount small, .gizmo-work-total small { display: block; margin-top: 3px; color: var(--uppdrag-muted); font-size: 12px; font-weight: 400; }
 .gizmo-work-amount-label { display: none; }
-.gizmo-work-total { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 52px 14px 16px; background: var(--uppdrag-table-head); border-bottom: 2px solid var(--uppdrag-line); }
-.gizmo-work-total > strong { flex-shrink: 0; font-variant-numeric: tabular-nums; text-align: right; }
+.gizmo-work-margin-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.gizmo-work-margin-values { display: flex; justify-content: flex-end; align-items: baseline; flex-wrap: wrap; gap: 1px 8px; }
+.gizmo-work-margin-values > span { flex: none; font-size: 13px; }
+.gizmo-work-total { padding-block: 14px; background: var(--uppdrag-table-head); border-bottom: 2px solid var(--uppdrag-line); }
+.gizmo-work-total > div { grid-column: 1 / 4; }
+.gizmo-work-total > strong { grid-column: 4; flex-shrink: 0; font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 .uppdrag-scope .gizmo-work-row:hover, .uppdrag-scope .gizmo-work-row:focus-visible { background: var(--uppdrag-row-hover); box-shadow: inset 3px 0 var(--uppdrag-link); }
 .uppdrag-scope .gizmo-work-row:focus-visible { outline-offset: -2px; }
 .uppdrag-scope .gizmo-work-row:active, .uppdrag-scope .gizmo-work-row[aria-expanded='true'] { background: var(--uppdrag-selected); box-shadow: inset 3px 0 var(--uppdrag-accent); }
@@ -426,15 +431,20 @@
   .gizmo-mobile-label { display: inline; color: var(--uppdrag-muted); margin-right: 8px; }
   .gizmo-mobile-label::after { content: ':'; }
 }
-@media (max-width: 1100px) {
+@container gizmo-project-work (max-width: 740px) {
   .gizmo-work-columns { grid-template-columns: 1fr; }
   .gizmo-work-columns > span:not(:first-child) { display: none; }
-  .gizmo-work-row { grid-template-columns: minmax(0, 1fr) 20px; gap: 4px 12px; }
-  .gizmo-work-row strong, .gizmo-work-row span { grid-column: 1; }
-  .gizmo-work-row svg { grid-column: 2; grid-row: 1; }
-  .gizmo-work-row .gizmo-work-amount { text-align: left; margin-top: 4px; }
+  .gizmo-work-row { grid-template-columns: repeat(2, minmax(0, 1fr)) 20px; gap: 4px 10px; }
+  .gizmo-work-row > :is(strong, span) { grid-column: 1 / 3; }
+  .gizmo-work-row > svg { grid-column: 3; grid-row: 1; }
+  .gizmo-work-row > .gizmo-work-amount { grid-column: 1; align-self: start; text-align: left; margin-top: 4px; }
+  .gizmo-work-row > .gizmo-work-margin { grid-column: 2; }
   .gizmo-work-amount-label { display: block; font-size: 12px; margin-bottom: 2px; }
-  .gizmo-work-total { flex-wrap: wrap; padding-right: 16px; }
+  .gizmo-work-margin-label { position: static; width: auto; height: auto; clip-path: none; white-space: normal; display: block; font-size: 12px; margin-bottom: 2px; }
+  .gizmo-work-margin-values { justify-content: flex-start; }
+  .gizmo-work-total { flex-wrap: wrap; display: flex; justify-content: space-between; }
+}
+@media (max-width: 1100px) {
   .gizmo-overview-facts { grid-template-columns: 1fr; gap: 20px; }
 }
 @media (max-width: 767px) {

@@ -36,7 +36,7 @@ import { useActionCalculationAutosave } from './useActionCalculationAutosave'
 import { useProjectCustomerPricingAutosave } from './useProjectCustomerPricingAutosave'
 import { useActionSaveCoordinator } from './useActionSaveCoordinator'
 import { mergeCalculationSave, overlayCalculation, sameCalculationVersion } from '@/lib/action-cases/calculationSave'
-import { workItemSum, workProjectSum } from '@/lib/action-cases/workSums'
+import { workItemMargin, workItemSum, workProjectSum } from '@/lib/action-cases/workSums'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCustomerPriceDisplay } from './CustomerPriceDisplay'
 
@@ -61,6 +61,7 @@ const ITEM_STATUS: Record<ActionCaseItemView['status'], string> = {
 }
 const sumFormat = new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' })
 const sumLabel = (value: number | null) => value === null ? 'Ej beräknat' : sumFormat.format(value / 100)
+const marginPercent = new Intl.NumberFormat('sv-SE', { style: 'percent', maximumFractionDigits: 1 })
 
 function completion(item: ActionCaseItemView) {
   return actionCaseItemCompletion(item)
@@ -541,9 +542,12 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const projectSum = workProjectSum(selectedCase.items, basis)
 
   return <>
-    <section hidden={section !== 'work'} aria-label="Projektarbete">
+    <section className="gizmo-project-work" hidden={section !== 'work'} aria-label="Projektarbete">
       <div className="gizmo-section-heading"><div><h2>Projektarbete</h2><p>{selectedCase.items.length} åtgärder · {selectedCase.items.filter((item) => completion(item) === 100).length} kalkylklara</p></div></div>
-      <div className="gizmo-work-columns" aria-hidden="true"><span>Åtgärd</span><span>Behöver hanteras</span><span>Status</span><span className="gizmo-work-amount">{vatText('Kalkyl inkl. moms')}</span><span /></div>
+      <div className="gizmo-work-columns" aria-hidden="true">
+        <span>Åtgärd</span><span>Behöver hanteras</span><span>Status</span><span className="gizmo-work-amount">{vatText('Kalkyl inkl. moms')}</span>
+        <span className="gizmo-work-amount">Marginal exkl. moms</span><span />
+      </div>
       <ul className="gizmo-work-rows" aria-label="Projektets åtgärder">{selectedCase.items.map((item) => {
         const save = scopeAutosave.states[item.id]
         const calculationEntries = Object.values(calculation.states).filter(entry => entry.edit.itemId === item.id)
@@ -552,6 +556,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
           : calculationEntries.some(entry => entry.status === 'invalid') ? 'Komplettera kalkylrad'
           : calculationEntries.some(entry => entry.status === 'pending' || entry.status === 'saving') ? 'Sparar kalkyl' : null
         const sum = workItemSum(item, basis)
+        const margin = workItemMargin(item, basis === 'excl' ? sum : undefined)
         const excluded = ['cancelled', 'declined'].includes(item.status)
         const guidance = workItemGuidance(item, saveIssue)
         const hintId = `gizmo-work-guidance-${item.id}`
@@ -567,7 +572,15 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
             {showHint && <span className="gizmo-work-hint" aria-hidden="true"><span>{guidance.reason}</span>{guidance.recommendation && <span>{guidance.recommendation}</span>}</span>}
           </span>
           <span>{item.contractWork?.locked ? 'Låst' : saveIssue ?? ITEM_STATUS[item.status]}</span>
-          <span className="gizmo-work-amount"><span className="gizmo-work-amount-label">{vatText('Kalkyl inkl. moms')}</span><b>{sumLabel(sum.amountOre)}</b>{excluded ? <small>Ej i totalsumman</small> : sum.partial && sum.amountOre !== null ? <small>Preliminärt</small> : null}</span><ChevronRight size={18} aria-hidden="true" />
+          <span className="gizmo-work-amount"><span className="gizmo-work-amount-label">{vatText('Kalkyl inkl. moms')}</span><b>{sumLabel(sum.amountOre)}</b>{excluded ? <small>Ej i totalsumman</small> : sum.partial && sum.amountOre !== null ? <small>Preliminärt</small> : null}</span>
+          <span className="gizmo-work-amount gizmo-work-margin">
+            <span className="gizmo-work-margin-label">Marginal exkl. moms</span>
+            <span className="gizmo-work-margin-values"><b>{sumLabel(margin.resultOre)}</b>
+              {margin.resultOre !== null && <span>{margin.margin === null ? '—' : marginPercent.format(margin.margin / 100)}</span>}
+            </span>
+            {margin.partial && margin.resultOre !== null && <small>Preliminärt</small>}
+          </span>
+          <ChevronRight size={18} aria-hidden="true" />
         </button><span id={hintId} hidden>{guidance.reason} {guidance.recommendation}</span></li>
       })}</ul>
       {!selectedCase.items.length && <p className="gizmo-empty">Inga åtgärder ännu.</p>}

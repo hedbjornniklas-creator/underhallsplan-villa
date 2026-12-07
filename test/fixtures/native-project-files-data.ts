@@ -1,4 +1,4 @@
-import type { ActionCaseAttachmentView, ActionCaseView, ActionCaseWorkspace } from '@/lib/action-cases/contracts'
+import type { ActionCaseAttachmentView, ActionCaseCostLineView, ActionCaseView, ActionCaseWorkspace } from '@/lib/action-cases/contracts'
 
 export const caseId = 'c0d0e0a0-0000-4000-8000-000000000001'
 export const participantId = 'c0d0e0a0-0000-4000-8000-000000000006'
@@ -17,6 +17,11 @@ attachments.push({
   type: 'image', fileName: 'Z-Detaljbild.png', title: null, contentType: 'image/png',
   fileSizeBytes: 1200, grantedParticipantIds: [], createdAt: '2026-12-01T08:00:00Z',
 })
+const workLine: ActionCaseCostLineView = {
+  id: 'c0d0e0a0-0000-4000-8000-000000000008',
+  category: 'material', description: 'Köksmaterial', quantity: 1, unit: 'st', unitCost: 1000, markupPercent: 15, reservePercent: 5, vatRate: 25,
+  priceSource: 'manual', sourceUrl: null, sourceCheckedAt: null, verified: false, sortOrder: 1, quantityBasis: 'provided', notes: null,
+}
 const project: ActionCaseView = {
   id: caseId, title: 'Fiktivt köksprojekt', customerName: 'Testbeställare', customerEmail: null, customerPhone: null,
   propertyAddress: 'Fiktiv adress', sourceKind: 'manual', sourceReference: null, description: null, status: 'in_progress', siteVisitAt: null,
@@ -24,7 +29,9 @@ const project: ActionCaseView = {
   items: [{
     id: itemId, title: 'Köksmontage', scope: null, status: 'scope_needed', sortOrder: 1, updatedAt: '2026-12-02T12:00:00Z',
     ownLaborReady: false, materialPriceReady: false, subcontractorPriceReady: false, wasteSolutionReady: false,
-    requiresSubcontractor: false, estimatedCost: null, customerPrice: null, costLines: [], costSuggestion: null,
+    requiresSubcontractor: false, estimatedCost: null, customerPrice: null,
+    costLines: [workLine, { ...workLine, id: 'c0d0e0a0-0000-4000-8000-000000000009', description: 'Oprisat material', unitCost: null, sortOrder: 2 }],
+    costSuggestion: null,
   }],
   participants: [{ id: participantId, role: 'customer', name: 'Testbeställare', companyName: null, email: null, phone: null }],
   attachments,

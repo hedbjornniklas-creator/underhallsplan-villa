@@ -1,6 +1,6 @@
 import type { ActionCaseItemView } from './contracts'
 // @ts-expect-error Node strip-types tests require the explicit extension.
-import { costLineCustomerAmount } from './domain.ts'
+import { actionCaseCostCoverage, costLineCustomerAmount } from './domain.ts'
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const nonnegative = (value: unknown): value is number => finite(value) && value >= 0
@@ -17,6 +17,28 @@ export function workItemSum(item: Pick<ActionCaseItemView, 'costLines' | 'lumpSu
   const known = lines.filter(line => nonnegative(line.quantity) && nonnegative(line.unitCost) && finite(line.markupPercent) && line.markupPercent >= -100 && nonnegative(line.reservePercent ?? 0) && nonnegative(line.vatRate))
   const amountOre = known.length ? ore(known.reduce((sum, line) => sum + costLineCustomerAmount(line)! * (basis === 'incl' ? 1 + line.vatRate / 100 : 1), 0)) : null
   return { amountOre, partial: !lines.length || known.length !== lines.length || amountOre === null }
+}
+
+export function workItemCost(item: Pick<ActionCaseItemView, 'costLines' | 'lumpSum'>) {
+  if (item.lumpSum) {
+    const amountOre = item.lumpSum.internalCost === null ? null : ore(item.lumpSum.internalCost)
+    return { amountOre, partial: amountOre === null }
+  }
+  const coverage = actionCaseCostCoverage(item.costLines.map(line => ({ ...line, markupPercent: 0 })))
+  const reservedCost = coverage.knownTotals.customerPrice
+  const amountOre = reservedCost === null ? null : ore(reservedCost)
+  return { amountOre, partial: amountOre === null || coverage.missingQuantity > 0 || coverage.missingPrice > 0 }
+}
+
+export function calculationMargin(netPriceOre: number | null, netCostOre: number | null) {
+  if (netPriceOre === null || netCostOre === null) return { resultOre: null, margin: null }
+  const resultOre = netPriceOre - netCostOre
+  return { resultOre, margin: netPriceOre > 0 ? resultOre / netPriceOre * 100 : null }
+}
+
+export function workItemMargin(item: Pick<ActionCaseItemView, 'costLines' | 'lumpSum'>, netPrice = workItemSum(item, 'excl')) {
+  const cost = workItemCost(item)
+  return { ...calculationMargin(netPrice.amountOre, cost.amountOre), partial: netPrice.partial || cost.partial }
 }
 
 export function workProjectSum(items: Pick<ActionCaseItemView, 'costLines' | 'lumpSum' | 'status'>[], basis: 'incl' | 'excl' = 'incl') {

@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { workItemSum, workProjectSum } from '../src/lib/action-cases/workSums.ts'
+import { workItemMargin, workItemSum, workProjectSum } from '../src/lib/action-cases/workSums.ts'
+import { emptyCustomerOffer } from '../src/lib/action-cases/customerOffers.ts'
+import { projectBudget } from '../src/lib/action-cases/projectBudget.ts'
 
 const line = (patch={}) => ({quantity:2,unitCost:100,markupPercent:20,vatRate:25,verified:false,...patch})
 const item = (lines=[line()],patch={}) => ({status:'pricing_needed',costLines:lines,...patch})
@@ -33,6 +35,27 @@ test('project total equals displayed rounded action amounts and excludes cancell
   assert.deepEqual(workProjectSum([item([])]),{amountOre:null,partial:true,incompleteItems:1})
   assert.deepEqual(workProjectSum([]),{amountOre:0,partial:false,incompleteItems:0})
 })
+
+test('work margin agrees with the budget estimate and uses net price, reserve and not the markup percent', () => {
+  const work = item([line({ quantity: 1, unitCost: 1000, reservePercent: 5, markupPercent: 15, vatRate: 12 }),
+    line({ quantity: null }), line({ coveredByQuoteId: 'quote', unitCost: 8000 })], { id: 'one', title: 'Moment' })
+  const before = structuredClone(work)
+  const margin = workItemMargin(work)
+  assert.deepEqual(margin, { resultOre: 15750, margin: 15750 / 120750 * 100, partial: true })
+  const budget = projectBudget([work], emptyCustomerOffer('Provprojekt'), false, [], 'project')
+  assert.equal(budget.rows[0].resultOre, margin.resultOre)
+  assert.equal(budget.rows[0].margin, margin.margin)
+  assert.deepEqual(work, before)
+})
+
+test('work margin represents losses and zero prices without inventing a percent or an unknown cost', () => {
+  assert.deepEqual(workItemMargin(item([line({ markupPercent: -25 })])), { resultOre: -5000, margin: -5000 / 15000 * 100, partial: false })
+  assert.deepEqual(workItemMargin(item([line({ markupPercent: -100 })])), { resultOre: -20000, margin: null, partial: false })
+  assert.deepEqual(workItemMargin(item([line({ unitCost: null })])), { resultOre: null, margin: null, partial: true })
+  const lump = { customerPrice: 500, internalCost: 400, vatRate: 25 }
+  assert.deepEqual(workItemMargin(item([line()], { lumpSum: lump })), { resultOre: 10000, margin: 20, partial: false })
+  assert.deepEqual(workItemMargin(item([line()], { lumpSum: { ...lump, internalCost: null } })), { resultOre: null, margin: null, partial: true })
+})
 test('work list exposes a gross calculation column and matching total with responsive labels, without write paths',()=>{
   const ui=readFileSync(new URL('../src/components/tasks/ActionCaseWorkspace.tsx',import.meta.url),'utf8')
   const css=readFileSync(new URL('../src/components/tasks/uppdrag-theme.css',import.meta.url),'utf8')
@@ -40,6 +63,8 @@ test('work list exposes a gross calculation column and matching total with respo
   assert.match(ui,/aria-label="Projektarbetets totalsumma"/)
   assert.match(ui,/workItemSum\(item, basis\)/)
   assert.match(ui,/workProjectSum\(selectedCase.items, basis\)/)
+  assert.match(ui,/workItemMargin\(item,/)
+  assert.match(ui,/Marginal exkl\. moms/)
   assert.match(ui,/Preliminärt kalkylerat kundpris inkl\. moms/)
   assert.match(css,/\.gizmo-work-amount-label \{ display: block/)
   assert.match(css,/\.gizmo-work-total \{ flex-wrap: wrap/)

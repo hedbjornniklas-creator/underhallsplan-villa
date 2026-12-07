@@ -106,10 +106,11 @@ test('hover, keyboard focus and dialog selection use inset marks without shiftin
 })
 
 test('narrow screens retain the header band and stack the action details', () => {
-  const responsive = css.nodes.find((node) => node.type === 'atrule' && node.params === '(max-width: 1100px)')
+  const responsive = css.nodes.find((node) => node.type === 'atrule' && node.name === 'container' && node.params === 'gizmo-project-work (max-width: 740px)')
   assert.ok(responsive)
   const rule = (selector) => Object.fromEntries(responsive.nodes.find((node) => node.selector === selector).nodes.filter((node) => node.type === 'decl').map((node) => [node.prop, node.value]))
   assert.equal(rule('.gizmo-work-columns')['grid-template-columns'], '1fr')
   assert.equal(rule('.gizmo-work-columns > span:not(:first-child)').display, 'none')
-  assert.equal(rule('.gizmo-work-row')['grid-template-columns'], 'minmax(0, 1fr) 20px')
+  assert.equal(rule('.gizmo-work-row')['grid-template-columns'], 'repeat(2, minmax(0, 1fr)) 20px')
+  assert.equal(rule('.gizmo-work-row > .gizmo-work-margin')['grid-column'], '2')
 })
