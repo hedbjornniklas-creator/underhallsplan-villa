@@ -78,7 +78,7 @@ export default function CustomerContractPricing({ value, sources, blocked, impor
   }
   const budgetInput = (row: ContractPriceRow) => <span className="gizmo-budget-input"><small className="gizmo-budget-mobile-label">{vatText("Budget inkl. moms")}</small><PriceInput hideLabel label={vatText(`Budget för ${row.title || 'nytt moment'} inkl. moms (kr)`)} value={value.budget!.rows.find(entry => entry.id === row.id)?.amountOre ?? null} onChange={amountOre => patch({ budget: { ...value.budget!, rows: [...value.budget!.rows.filter(entry => entry.id !== row.id), { id: row.id, amountOre }] } })} /></span>
   return <fieldset disabled={blocked} className="gizmo-contract-pricing min-w-0 space-y-6" aria-label={purpose === 'offer' ? 'Offertens pris' : 'Avtalets pris'}>
-    {shared && <p className="text-sm">Prisformer och kundvillkor för kopplade moment ändras i Projektarbete. Redovisningen nedan gäller bara detta dokument.</p>}
+    {shared && <p className="text-sm">Prisformer och kundvillkor för kopplade moment ändras i Kalkyl. Redovisningen nedan gäller bara detta dokument.</p>}
     <fieldset disabled={shared}><Modes title="Prisform" value={value.mode === 'running' && value.budget ? 'budget' : value.mode} choices={[
       { value: 'fixed', label: modeLabels.fixed }, { value: 'running', label: modeLabels.running },
       { value: 'budget', label: 'Löpande räkning med budget' }, { value: 'mixed', label: modeLabels.mixed },
@@ -110,7 +110,7 @@ export default function CustomerContractPricing({ value, sources, blocked, impor
     </section>}
     <section aria-label={pricesTitle}>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">{value.mode === 'running' ? value.budget ? 'Budgeterade moment' : 'Moment på löpande räkning' : pricesTitle}</h3><div className="flex flex-wrap gap-2">
-        <button type="button" className="gizmo-button" disabled={blocked || importBlocked} onClick={() => { setPicker(!picker); setSelected([]); setImportError('') }}><Download size={17} />Hämta från Projektarbete</button>
+        <button type="button" className="gizmo-button" disabled={blocked || importBlocked} onClick={() => { setPicker(!picker); setSelected([]); setImportError('') }}><Download size={17} />Hämta från Kalkyl</button>
         <button type="button" className="gizmo-button" disabled={value.rows.length >= 200} onClick={() => {
           const id = crypto.randomUUID(); patch({ rows: [...value.rows, { id, title: '', kind: value.mode === 'running' ? 'running' : 'fixed', amountOre: null, labourOre: null, materialOre: null }] }); setExpanded(id); setEditHiddenRows(value.display === 'total')
         }}><Plus size={17} />Lägg till</button>
@@ -119,7 +119,7 @@ export default function CustomerContractPricing({ value, sources, blocked, impor
       {picker && <section className="mb-4 border-y border-[#D5DCDD]" aria-label="Hämta projektpriser">
         <label className="flex min-h-12 items-center gap-3 bg-[#EDF1F1] px-3 text-sm font-semibold"><input type="checkbox" disabled={blocked || importBlocked || !priced.length} checked={priced.length > 0 && selected.length === priced.length}
           onChange={(e) => setSelected(e.target.checked ? priced.map((row) => row.id) : [])} />Välj alla kontrollerade kundpriser</label>
-        {!available.length && <p className="py-3 text-sm">Inga moment i Projektarbete.</p>}
+        {!available.length && <p className="py-3 text-sm">Inga moment i Kalkyl.</p>}
         {available.map((row) => <label key={row.id} className="flex min-h-14 items-center gap-3 border-t border-[#D5DCDD] px-3 text-sm">
           <input type="checkbox" disabled={blocked || importBlocked || (row.amountOre === null && !row.projectPricing)} checked={selected.includes(row.id)} aria-label={`Hämta pris för ${row.title}`}
             onChange={(e) => setSelected(e.target.checked ? [...selected, row.id] : selected.filter((id) => id !== row.id))} /><span className="min-w-0 flex-1 break-words font-semibold">{row.title}</span><span>{row.projectPricing ? 'Gemensamma kundprisvillkor' : row.amountOre === null ? 'Pris ej kontrollerat' : money(row.amountOre)}</span>
@@ -137,7 +137,7 @@ export default function CustomerContractPricing({ value, sources, blocked, impor
       <div className="gizmo-price-table" role="table" aria-label="Prisrader" data-columns={showSplit ? 'split' : showPriceColumn ? 'priced' : 'unpriced'}>
         {visibleRows.length > 0 && <div role="row" className="gizmo-price-header"><span role="columnheader">Moment</span>{showSplit ? <><span role="columnheader">{vatText("Arbete inkl. moms")}</span><span role="columnheader">{vatText("Material inkl. moms")}</span><span role="columnheader">{value.budget ? vatText('Pris / budget inkl. moms') : 'Summa'}</span></> : showPriceColumn && <span role="columnheader">{value.budget ? value.mode === 'mixed' ? vatText('Pris / budget inkl. moms') : vatText('Budget inkl. moms') : showPrices ? vatText('Pris inkl. moms') : 'Prisform'}</span>}<span role="columnheader" className="sr-only">Redigera</span></div>}
         {visibleRows.map((row) => row.projectPricing ? <div key={row.id} className="border-b border-[#D5DCDD] px-3 py-3 text-sm">
-          <div className="flex flex-wrap justify-between gap-2"><strong>{row.title}</strong>{!blocked && <a href="?view=work" className="underline">Ändra i Projektarbete</a>}</div>
+          <div className="flex flex-wrap justify-between gap-2"><strong>{row.title}</strong>{!blocked && <a href="?view=work" className="underline">Ändra i Kalkyl</a>}</div>
           <dl className="mt-2 space-y-2">{customerPricingParts(row.projectPricing.terms).map(part => <div key={part.key} className="flex flex-wrap justify-between gap-x-4 gap-y-1"><dt>{part.label || 'Samlat pris'} · {part.charge.status === 'awaiting' ? 'Pris inväntas' : customerChargeLabels[part.charge.mode]}</dt><dd className="text-right">{part.charge.status === 'awaiting' ? 'Ingår inte i fastprissumman' : part.charge.mode === 'fixed' ? showPrices ? money(part.charge.fixedOre) : 'Fast pris' : <>{part.charge.mode === 'budget' && <span className="block">Budget {money(part.charge.budgetOre)}</span>}{customerChargeUsesHourly(part.key, part.charge) && <span className="block">{money(part.charge.hourlyOre)}{vatText("/tim inkl. moms")}</span>}{part.key !== 'labour' && <span className="block">Självkostnad + {part.charge.markupPercent ?? 'Ej angivet'} % exkl. moms</span>}</>}</dd></div>)}</dl>
         </div> : <div key={row.id}>
           <div role="row" className={`gizmo-price-row ${expanded === row.id ? 'open' : ''}`}>

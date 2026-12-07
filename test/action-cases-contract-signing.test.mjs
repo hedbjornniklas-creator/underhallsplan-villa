@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { activeSigningVersion, signingPdfFilename } from '../src/lib/action-cases/contractSigning.ts'
+import { activeSigningVersion, currentSigningPdfFilename, signingPdfContentDisposition, signingPdfFilename } from '../src/lib/action-cases/contractSigning.ts'
 import { contractSigningHeading, contractSigningSections, renderContractSigningPdf } from '../src/lib/action-cases/contractSigningPdf.ts'
 import { emptyCustomerOffer, offerPublishIssues } from '../src/lib/action-cases/customerOffers.ts'
 import { signingSnapshot, signingId } from './fixtures/contract-signing.ts'
@@ -254,6 +254,16 @@ test('released versions do not lock a new draft; filenames never expose names', 
   assert.equal(signingPdfFilename(input()),'Avtal-v1-00000000.pdf')
 })
 
+test('downloaded signing drafts preserve Swedish text in a safe attachment filename', () => {
+  const fileName = currentSigningPdfFilename('Köksavtal / Etapp 2\r\n"A:B" (tillägg)', 53)
+  assert.equal(fileName, 'Avtal för signering - Köksavtal Etapp 2 A B (tillägg) - rev 53.pdf')
+  const headers = new Headers({ 'Content-Disposition': signingPdfContentDisposition(fileName) })
+  const header = headers.get('Content-Disposition')
+  assert.match(header, /^attachment; filename="Avtal for signering - Koksavtal Etapp 2 A B \(tillagg\) - rev 53\.pdf";/)
+  assert.equal(decodeURIComponent(header.split("filename*=UTF-8''")[1]), fileName)
+  assert.equal(currentSigningPdfFilename(' / . ', 1), 'Avtal för signering - rev 1.pdf')
+})
+
 test('all signature lines stay in one nonbreaking group on printable PDFs', () => {
   const source=readFileSync(new URL('../src/lib/action-cases/contractSigningPdf.ts',import.meta.url),'utf8')
   assert.match(source,/h\(View, \{ style: \[styles\.sectionFrame, \{ paddingBottom: 12 \}\], wrap: false \},\s*band\(groups\.length \+ 1, 'Underskrifter'/)
@@ -265,6 +275,6 @@ test('signing routes never send, accept or expose anonymous downloads', () => {
   assert.match(route,/customerOfferContext/); assert.match(route,/offerRequestBody/)
   assert.match(download,/customerOfferContext/); assert.match(download,/attachment; filename/)
   assert.match(draftPdf,/customerOfferContext/); assert.match(draftPdf,/private, no-store/)
-  assert.match(draftPdf,/attachment; filename/)
+  assert.match(draftPdf,/'Content-Disposition': signingPdfContentDisposition\(file\.fileName\)/)
   assert.doesNotMatch(route + download + draftPdf,/sendAssignmentEmail|acceptCustomerOffer|createSignedUrl/)
 })

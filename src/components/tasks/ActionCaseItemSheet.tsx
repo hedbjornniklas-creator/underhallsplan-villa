@@ -193,7 +193,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   const selectLines = (lineIds: string[], checked: boolean) => setSelectedLineIds((ids) => checked ? [...new Set([...ids, ...lineIds])] : ids.filter((id) => !lineIds.includes(id)))
   const working = busy || pending || instructionWorking
   const costDirty = (!calculation && lineDirty) || quoteEditing || partEditing || bulkEditing || lumpDirty || agreedPriceDirty
-  useProjectSaveProtection({ label: `Projektarbete · ${item.title}`, pending: costDirty, view: 'work', detail: agreedPriceDirty ? 'Kundprisvillkor är påbörjade men inte använda.' : 'Kalkylformuläret har osparade ändringar.' })
+  useProjectSaveProtection({ label: `Kalkyl · ${item.title}`, pending: costDirty, view: 'work', detail: agreedPriceDirty ? 'Kundprisvillkor är påbörjade men inte använda.' : 'Kalkylformuläret har osparade ändringar.' })
   const mutationBlocked = working || locked
   useEffect(() => { onDirtyChange?.(costDirty || instructionDirty); return () => onDirtyChange?.(false) }, [costDirty, instructionDirty, onDirtyChange])
   const dirty = scopeBlocked
@@ -334,7 +334,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
       <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
         {item.contractWork && (locked || item.contractWork.price.editable || item.contractWork.customerPricing?.terms) && <div className="mb-4 border-l-2 border-[#3D6763] bg-[#EDF1F0] p-3 text-sm" role="status">
           <strong className="flex items-center gap-2">{locked && <LockKeyhole size={16} />}{locked ? `Ingår i låst avtal · version ${item.contractWork.version}` : 'Kopplad till Avtal'}</strong>
-          <p className="mt-1">{locked ? 'Omfattning, avtalat pris och kalkyl är låsta.' : 'Omfattning och avtalat kundpris hålls lika i Projektarbete och Avtal.'}</p>
+          <p className="mt-1">{locked ? 'Omfattning, avtalat pris och kalkyl är låsta.' : 'Omfattning och avtalat kundpris hålls lika i Kalkyl och Avtal.'}</p>
           {item.contractWork.differences.length > 0 && <p className="mt-2 text-amber-900">Befintlig skillnad mot avtalet: {item.contractWork.differences.map(key => contractWorkFields.find(([field]) => field === key)?.[1] ?? key).join(', ')}. Ingen uppgift har skrivits över.</p>}
         </div>}
         {confirmDelete && onDelete && <section ref={deleteConfirmation} tabIndex={-1} role="alert" aria-label="Bekräfta borttagning" className="mb-5 border-b border-rose-200 pb-5 outline-none">

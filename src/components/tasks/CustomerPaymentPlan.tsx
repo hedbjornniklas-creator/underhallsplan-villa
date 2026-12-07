@@ -150,10 +150,10 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
         <div key={String(label)}><dt className="text-sm text-slate-600">{label}</dt><dd className="mt-1 text-lg font-semibold">{value === null ? 'Pris saknas' : money(Number(value))}</dd></div>)}
     </dl>
     <div className="flex flex-wrap items-center gap-3 py-3">
-      <button type="button" className={button} disabled={importBlocked || !sources.length} onClick={() => { setImportOpen(!importOpen); setSelected([]); setImportError('') }}><Download size={16} /> Hämta från Projektarbete</button>
-      {importBlocked && <span className="text-sm text-slate-600">Vänta tills Projektarbete har sparats.</span>}
+      <button type="button" className={button} disabled={importBlocked || !sources.length} onClick={() => { setImportOpen(!importOpen); setSelected([]); setImportError('') }}><Download size={16} /> Hämta från Kalkyl</button>
+      {importBlocked && <span className="text-sm text-slate-600">Vänta tills kalkylen har sparats.</span>}
     </div>
-    {importOpen && <section aria-label="Hämta delbetalningar från Projektarbete" className="border-y border-slate-200 py-3">
+    {importOpen && <section aria-label="Hämta delbetalningar från Kalkyl" className="border-y border-slate-200 py-3">
       <p className="mb-3 text-sm">{vatText("Valda moment ersätter alla vanliga delbetalningar, inklusive deras villkor och datum. Eventuell första- och slutbetalning behålls. Kundpriser hämtas inklusive moms utan omfördelning.")}</p>
       <label className="flex min-h-9 items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={priced.length > 0 && priced.every((row) => selected.includes(row.id))} disabled={importBlocked || !priced.length} onChange={(e) => setSelected(e.target.checked ? priced.map((row) => row.id) : [])} />Välj alla moment med kontrollerat pris</label>
       <div className="max-h-80 overflow-y-auto divide-y divide-slate-200">

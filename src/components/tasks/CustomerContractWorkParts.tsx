@@ -70,11 +70,11 @@ export default function CustomerContractWorkParts({ items, projectItems, offerIt
       <h3 className="font-semibold">Arbetsdelar och avgränsningar</h3>
       <div className="flex flex-wrap gap-2">
         {(['project', 'offer'] as const).map((key) => <button key={key} type="button" className="gizmo-button" disabled={rowsBlocked || importBlocked}
-          onClick={() => { setSource(source === key ? null : key); setSelected([]); setPrices(false) }}><Download size={17} />{key === 'project' ? 'Hämta från Projektarbete' : 'Hämta från Offert'}</button>)}
+          onClick={() => { setSource(source === key ? null : key); setSelected([]); setPrices(false) }}><Download size={17} />{key === 'project' ? 'Hämta från Kalkyl' : 'Hämta från Offert'}</button>)}
       </div>
     </div>
     {source && <fieldset disabled={rowsBlocked || importBlocked} className="mb-4 border-y border-slate-300 py-3">
-      <div className="flex items-center justify-between gap-2"><strong className="text-sm">{source === 'project' ? 'Projektarbete' : 'Offert'}</strong>
+      <div className="flex items-center justify-between gap-2"><strong className="text-sm">{source === 'project' ? 'Kalkyl' : 'Offert'}</strong>
         <button type="button" className="gizmo-button" title="Stäng import" aria-label="Stäng import" onClick={() => setSource(null)}><X size={17} /></button></div>
       <label className="flex min-h-11 items-center gap-3 text-sm"><input type="checkbox" className="h-5 w-5" checked={sources.length > 0 && sources.every((row) => selected.includes(row.id))}
         onChange={(event) => setSelected(event.target.checked ? sources.map((row) => row.id) : [])} />Välj alla</label>
@@ -102,7 +102,7 @@ export default function CustomerContractWorkParts({ items, projectItems, offerIt
       <div role="alert">
         <p className="font-semibold">{bulkAction.kind === 'remove' ? 'Ta bort' : 'Ändra'} {pendingLabel} {bulkAction.kind === 'remove' ? 'från avtalet' : `till ${bulkAction.kind === 'included' ? 'grundåtagande' : pendingItems.length === 1 ? 'avgränsning' : 'avgränsningar'}`}?</p>
         <p className="mt-1 text-sm">{pendingItems.slice(0, 5).map((row) => row.title || 'Ny arbetsdel').join(', ')}{pendingItems.length > 5 ? ` och ${pendingItems.length - 5} till` : ''}.</p>
-        {bulkAction.kind === 'remove' ? <p className="mt-1 text-sm">Projektarbete och Offert behålls.</p>
+        {bulkAction.kind === 'remove' ? <p className="mt-1 text-sm">Kalkylen och offerten behålls.</p>
           : bulkAction.kind === 'excluded' ? <p className="mt-1 text-sm">Arbetsdelarna ingår inte i grundåtagandet. Deras kundpriser tas bort.</p>
           : <p className="mt-1 text-sm">Arbetsdelarna blir en del av grundåtagandet. Saknade kundpriser behöver fyllas i.</p>}
       </div>
@@ -126,7 +126,7 @@ export default function CustomerContractWorkParts({ items, projectItems, offerIt
           onChange={(event) => selectRow(item.id, event.target.checked)} /></label>
         <ProjectEditorRow title={item.title || 'Ny arbetsdel'} summary={item.scope.trim().slice(0, 90) || 'Omfattning saknas'}
         amount={item.kind === 'excluded' ? 'Ingår inte' : itemized ? money(item.amountOre) : 'Ingår'} open={expanded === item.id} onToggle={() => setExpanded(expanded === item.id ? null : item.id)}>
-        {projectItems.some(source => source.id === (item.sourceItemId ?? item.id) && source.contractWork) && <p className="mt-2 text-sm text-[#3D6763]">Kopplad till Projektarbete</p>}
+        {projectItems.some(source => source.id === (item.sourceItemId ?? item.id) && source.contractWork) && <p className="mt-2 text-sm text-[#3D6763]">Kopplad till Kalkyl</p>}
         <div className="flex flex-wrap items-center justify-end gap-2">
           {([-1, 1] as const).map((delta) => <button type="button" key={delta} className="gizmo-button" disabled={delta < 0 ? index === 0 : index === items.length - 1}
             title={delta < 0 ? 'Flytta upp' : 'Flytta ned'} aria-label={`${delta < 0 ? 'Flytta upp' : 'Flytta ned'} ${item.title}`} onClick={() => move(index, delta)}>{delta < 0 ? <ArrowUp size={17} /> : <ArrowDown size={17} />}</button>)}

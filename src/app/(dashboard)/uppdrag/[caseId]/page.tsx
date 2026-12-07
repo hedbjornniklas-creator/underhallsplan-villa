@@ -35,7 +35,7 @@ export default async function ProjectPage({ params, searchParams }: {
   const [workspace, offerResult, peopleResult, organization, profile, company, projectOptions] = await Promise.all([
     workspaceRead,
     workspaceRead.then(() => getCustomerOfferWorkspace(ctx, caseId)).then((data) => ({ data, error: null })).catch(() => ({
-      data: null, error: 'Offertuppgifterna kunde inte hämtas. Försök igen. Projektarbete och filer är fortfarande tillgängliga.',
+      data: null, error: 'Offertuppgifterna kunde inte hämtas. Försök igen. Kalkyl och filer är fortfarande tillgängliga.',
     })),
     getTaskPeople({ ...ctx, isOrgAdmin: org.role === 'admin' }).then((people) => ({ people, unavailable: false }))
       .catch(() => ({ people: [], unavailable: true })),

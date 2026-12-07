@@ -80,7 +80,7 @@ const WorkInstructions = forwardRef<WorkInstructionsHandle, Props>(function Work
   const dirty = autosave.dirty || uploads.length > 0
   useEffect(() => { callbacks.current.onDirty(dirty); return () => callbacks.current.onDirty(false) }, [dirty])
   useEffect(() => { callbacks.current.onWorking(uploadBusy || loading); return () => callbacks.current.onWorking(false) }, [uploadBusy, loading])
-  useProjectSaveProtection({ label: 'Projektarbete · Instruktioner', pending: dirty, lossRisk: uploads.length > 0 || !autosave.local,
+  useProjectSaveProtection({ label: 'Kalkyl · Instruktioner', pending: dirty, lossRisk: uploads.length > 0 || !autosave.local,
     detail: uploads.length ? `${uploads.length} filer är inte färdiguppladdade.` : autosave.error || (autosave.local ? 'Textutkastet finns på den här enheten.' : 'Texten kunde inte sparas på den här enheten.'), view: 'work',
     flush: async () => !transferring.current && !uploadQueue.current.length && await auto.current.flush() })
   useImperativeHandle(ref, () => ({ flush: async () => !transferring.current && !uploadQueue.current.length && await auto.current.flush(), isBusy: () => transferring.current || auto.current.isBusy(), canRecover: () => !uploadQueue.current.length && auto.current.isLocal() }), [])

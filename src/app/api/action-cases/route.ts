@@ -60,7 +60,7 @@ function errorResponse(error: unknown) {
   if (code === 'ACTION_CASES_SCHEMA_REQUIRED') return NextResponse.json({ error: 'Databasmigrationen för åtgärdsärenden behöver köras.', code }, { status: 503 })
   const quoteErrors: Record<string, [number, string]> = {
     PROJECT_PRICE_STALE: [409, 'Kundprisvillkoren eller dokumenten har ändrats. Dina ändringar är kvar; hämta aktuellt underlag innan du fortsätter.'],
-    PROJECT_PRICE_READ_ONLY: [409, 'Momentets kundpris ändras i Projektarbete, inte i Offert eller Avtal.'],
+    PROJECT_PRICE_READ_ONLY: [409, 'Momentets kundpris ändras i Kalkyl, inte i Offert eller Avtal.'],
     PROJECT_PRICE_HOURS: [409, 'Offerten har en separat timuppskattning med ett gemensamt timpris. Granska och ta bort den under Priset innan momentens egna prisvillkor kopplas in. Inga timmar eller belopp fördelas automatiskt.'],
     PROJECT_PRICE_ADOPT_REQUIRED: [409, 'Bekräfta först vilka gemensamma kundprisvillkor som ska användas.'],
     PROJECT_PRICE_MANUAL_TOTAL: [409, 'Utkastet har en manuell klumpsumma. Välj summan av prisraderna i dokumentets prisinställningar innan du kopplar momentets kundpris. Belopp fördelas inte automatiskt.'],
@@ -71,7 +71,7 @@ function errorResponse(error: unknown) {
     ACTION_CASE_CALCULATION_SCHEMA: [503, 'Bakgrundssparning av kalkylen behöver aktiveras i databasen. Dina ändringar är kvar.'],
     ACTION_CASE_CALCULATION_REQUEST_CONFLICT: [409, 'Kalkylen kunde inte bekräftas. Hämta sparade uppgifter innan du fortsätter. Dina ändringar är kvar.'],
     ACTION_CASE_CONTRACT_LOCKED: [409, 'Momentet ingår i ett låst avtal. Omfattning, pris och kalkyl kan inte ändras.'],
-    ACTION_CASE_CONTRACT_SCHEMA: [503, 'Databasmigrationen för kopplingen mellan Projektarbete och Avtal behöver köras.'],
+    ACTION_CASE_CONTRACT_SCHEMA: [503, 'Databasmigrationen för kopplingen mellan Kalkyl och Avtal behöver köras.'],
     ACTION_CASE_CONTRACT_READ_FAILED: [503, 'Avtalslåsningen kunde inte kontrolleras. Försök igen.'],
     CONTRACT_WORK_INVALID: [400, 'Ange ett belopp eller lämna priset tomt.'],
     CUSTOMER_OFFER_INVALID: [400, 'Priset kan inte ändras på detta sätt. Kontrollera prisformen i Avtal.'],

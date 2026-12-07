@@ -17,10 +17,11 @@ await new Promise((ok, fail) => webpack({
   entry: resolve('test/fixtures/ob-early-start.tsx'), output: { path: output, filename: 'view.js' },
   resolve: { extensions: ['.tsx', '.ts', '.js'], alias: {
     '@/components/Protected': resolve('test/fixtures/ob-early-start-navigation.tsx'),
+    '@/components/organizations/OrganizationContextProvider': resolve('test/fixtures/ob-early-start-navigation.tsx'),
     'next/navigation': resolve('test/fixtures/ob-early-start-navigation.tsx'),
     'next/link': resolve('test/helpers/preview-link.tsx'), '@': resolve('src'),
   } },
-  module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }] },
+  module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },
 }, (error, stats) => error || stats.hasErrors() ? fail(error ?? new Error(stats.toString('errors-only'))) : ok()))
 const { css } = await postcss([tailwind()]).process(await readFile('src/app/globals.css', 'utf8'), { from: resolve('src/app/globals.css') })
 const js = await readFile(resolve(output, 'view.js'))
@@ -28,7 +29,7 @@ let assignment, workflow, readFails = false, reviewFails = false
 let workflowReadDelay = 0, workflowReadHangs = false, workflowReads = 0, workflowReadStatus = 200
 const posts = []
 function reset() {
-  assignment = { id: 'test-assignment', org_id: 'test-org', status: 'sent', assignment_type: 'OB',
+  assignment = { id: 'test-assignment', org_id: 'test-org', canEdit: true, status: 'sent', assignment_type: 'OB',
     customer_name: 'Testkund', customer_email: 'customer@example.invalid', currency: 'SEK', price_amount: 2500,
     orderer_role: 'seller', property_address: 'Testgatan 1', archived_at: null, accepted_at: null, inspection_id: null,
     created_at: '2026-09-10T08:00:00Z', updated_at: '2026-09-10T08:00:00Z', last_sent_at: '2026-09-10T08:00:00Z' }
@@ -48,6 +49,7 @@ const server = createServer(async (request, response) => {
   if (route.startsWith('/api/')) {
     response.setHeader('Content-Type', 'application/json; charset=utf-8')
     if (route.endsWith('/assignment-workflow') && request.method === 'GET') {
+      assert.equal(new URL(request.url, 'http://127.0.0.1').searchParams.get('orgId'), 'test-org')
       workflowReads++
       if (workflowReadHangs) return
       const payload = readFails ? { error: 'Uppdragsstatus kunde inte kontrolleras.' } : { workflow }
@@ -66,6 +68,7 @@ const server = createServer(async (request, response) => {
       response.end(JSON.stringify({ saved: true }))
     } else if (route.endsWith('/convert')) response.end(JSON.stringify({ propertyId: 'test-property', inspectionId: 'test-inspection' }))
     else if (route.endsWith('/assignment-workflow')) {
+      assert.equal(new URL(request.url, 'http://127.0.0.1').searchParams.get('orgId'), 'test-org')
       if (reviewFails) { response.statusCode = 409; response.end(JSON.stringify({ error: 'Uppdragsbekräftelsen har ändrats. Uppdatera sidan.' })); return }
       assert.equal(payload.reviewToken, workflow.reviewToken)
       assert.equal(payload.reconciliationToken, workflow.reconciliationToken)
@@ -84,6 +87,12 @@ const server = createServer(async (request, response) => {
   response.end(`<!doctype html><html lang="sv"><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/view.js"></script></body></html>`)
 })
 await new Promise(ok => server.listen(0, '127.0.0.1', ok))
+if (process.argv.includes('--preview')) {
+  workflow = { ...workflow, status: 'ordered', acceptedAt: '2026-09-10T09:00:00Z',
+    reason: 'Kunden har godkänt. Besiktningsmannen behöver acceptera uppdraget.' }
+  console.log(`OB reconciliation preview (synthetic only): http://127.0.0.1:${server.address().port}/boundary`)
+  await new Promise(() => {})
+}
 let browser, page
 try {
   browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
@@ -201,6 +210,33 @@ try {
     await page.waitForSelector('[role=alert]')
     assert.equal(await page.$eval('#test-note', node => node.matches(':disabled')), true)
   }
+  for (const width of [1440, 390, 320]) {
+    reset()
+    workflow = { ...workflow, status: 'ordered', acceptedAt: '2026-09-10T09:00:00Z',
+      reason: 'Kunden har godkänt. Besiktningsmannen behöver acceptera uppdraget.' }
+    await page.setViewport({ width, height: 900 })
+    await page.goto(`${base}/boundary`, { waitUntil: 'networkidle0' })
+    await openComparison()
+    await page.waitForFunction(() => document.querySelector('details')?.textContent.includes('Din accept av uppdraget saknas.'))
+    assert.equal(await page.$eval(confirmation, node => node.disabled), true)
+    await expectDisabledButton(saveLabel)
+    const acceptanceLink = await page.$('details a')
+    assert.equal(await acceptanceLink.evaluate(node => node.getAttribute('href')), '/ob/assignments/test-assignment?orgId=test-org')
+    assert.ok(await page.$$eval('button', (nodes, label) => nodes.find(node => node.textContent.trim() === label)?.getAttribute('aria-describedby'), saveLabel))
+    assert.equal(await overflow(), false)
+    assert.equal(await page.$eval('details', node => node.scrollWidth > node.clientWidth), false)
+    await page.screenshot({ path: resolve(output, `acceptance-required-${width}.png`), fullPage: true })
+    assert.equal(posts.length, 0, 'guidance must never accept or reconcile the live assignment automatically')
+    setAccepted()
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await page.waitForFunction(() => !document.querySelector('details')?.textContent.includes('Din accept av uppdraget saknas.'))
+    await page.waitForFunction(() => !document.querySelector('input[aria-label="Bekräfta avstämningen"]').disabled)
+    await expectDisabledButton(saveLabel)
+    await page.click(confirmation)
+    await expectDisabledButton(saveLabel, false)
+    assert.equal(posts.length, 0, 'registered acceptance still requires an explicit reconciliation')
+  }
+  console.log('PASS: missing inspector acceptance is explained with an organization-scoped link on desktop and mobile, without bypassing consent.')
   reset()
   await page.goto(`${base}/boundary?round`, { waitUntil: 'networkidle0' })
   const noteBeforeResume = await page.$eval('#test-note', node => node.value)

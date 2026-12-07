@@ -30,7 +30,7 @@ import type { ProjectSwitchOption } from '@/lib/action-cases/projectSwitcher'
 
 const sections = [
   { key: 'overview', label: 'Översikt', icon: LayoutDashboard },
-  { key: 'work', label: 'Projektarbete', icon: Wrench },
+  { key: 'work', label: 'Kalkyl', icon: Wrench },
   { key: 'offer', label: 'Offert', icon: FileText },
   { key: 'contract', label: 'Avtal', icon: FilePenLine },
   { key: 'choices', label: 'Val och tillval', icon: ListChecks },
@@ -341,7 +341,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
         <div hidden={!offerViews[view] || view === 'offer' || view === 'offerReview'}>
           {initialOffer ? <CustomerOfferEditor key={`contract:${senderReset}`} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
             embedded draftTarget="contract" linkedRevision={Math.max(0, ...project.items.map(item => item.contractWork?.revision ?? 0))} offerItems={estimate?.draft.items ?? []} active={Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview'} view={view !== 'offer' && view !== 'offerReview' ? offerViews[view] ?? 'contract' : 'contract'} onViewChange={navigateOffer} onWorkspaceChange={receiveContract} onCustomerChanged={customerChanged} onDirtyChange={setOfferDirty} sharedSchedule={sharedSchedule} sourcePending={workDirty || workBusy || scheduleDirty} />
-            : <section className="gizmo-empty" role="alert"><h2>{sectionLabel}</h2><p>{initialOfferError || 'Offertuppgifterna kunde inte hämtas. Projektarbete och filer är fortfarande tillgängliga.'}</p><button className="gizmo-button" onClick={() => window.location.reload()}>Försök igen</button></section>}
+            : <section className="gizmo-empty" role="alert"><h2>{sectionLabel}</h2><p>{initialOfferError || 'Offertuppgifterna kunde inte hämtas. Kalkyl och filer är fortfarande tillgängliga.'}</p><button className="gizmo-button" onClick={() => window.location.reload()}>Försök igen</button></section>}
         </div>
         <div hidden={view !== 'offer' && view !== 'offerReview'}>
           {estimate && <CustomerOfferEditor key={`offer:${senderReset}`} actionCase={project} initial={estimate} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}

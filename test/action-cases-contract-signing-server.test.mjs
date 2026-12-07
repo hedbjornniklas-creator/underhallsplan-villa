@@ -6,6 +6,8 @@ import ts from 'typescript'
 import * as domain from '../src/lib/action-cases/customerOffers.ts'
 import * as signing from '../src/lib/action-cases/contractSigning.ts'
 import * as standardTerms from '../src/lib/action-cases/standardContractTerms.ts'
+import { buildSigningExport } from '../src/lib/action-cases/contractSigningExport.ts'
+import { PDFDocument } from 'pdf-lib'
 import { signingDraft, signingId as id } from './fixtures/contract-signing.ts'
 
 const code = ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/contractSigningServer.ts',import.meta.url),'utf8'),{
@@ -22,8 +24,9 @@ function harness(options={}) {
     draft.contractParties.business={organizationNumber:'769600-0000',contactName:'Anna Test',signatoryName:'Bo Test'}
     delete draft.contractDetails.assignment?.standardConditions
   }
-  const file={id:fileId,file_name:'Ritning.pdf',content_type:'application/pdf',file_size_bytes:1000,storage_bucket:'action-case-files',file_path:sourcePath}
-  const blobs=new Map([[sourcePath,Buffer.alloc(1000,1)]])
+  const source=options.source??Buffer.alloc(1000,1)
+  const file={id:fileId,file_name:'Ritning.pdf',content_type:'application/pdf',file_size_bytes:source.length,storage_bucket:'action-case-files',file_path:sourcePath}
+  const blobs=new Map([[sourcePath,source]])
   const admin={
     from(table) {
       const read={table,filters:[]}; reads.push(read)
@@ -61,7 +64,8 @@ function harness(options={}) {
   const deps={ 'server-only':{},'node:crypto':crypto,'@/lib/supabase/admin':{createSupabaseAdminClient:()=>admin},'./customerOffers':domain,'./contractSigning':signing,
     './standardContractTerms':standardTerms,
     './standardContractTermsServer':{standardTermsFileId:(_org,_case,form='abs18')=>form===(options.hf17?'hf17':'abs18')?fileId:id(5),async verifyStandardTermsFile(){if(options.corruptTerms)throw Error('CUSTOMER_OFFER_STANDARD_TERMS')}},
-    './contractSigningPdf':{async renderContractSigningPdf(input){rendered.push(input);if(options.pdfFailed)throw Error('PDF failed');return Buffer.from('%PDF-'+'.'.repeat(1000))}} }
+    './contractSigningExport':{buildSigningExport},
+    './contractSigningPdf':{async renderContractSigningPdf(input){rendered.push(input);if(options.pdfFailed)throw Error('PDF failed');return options.basePdf??Buffer.from('%PDF-'+'.'.repeat(1000))}} }
   const mod={exports:{}};new Function('module','exports','require',code)(mod,mod.exports,(name)=>{assert.ok(name in deps,name);return deps[name]})
   return {...mod.exports,stored,calls,reads,removed,rendered,blobs,draft}
 }
@@ -142,7 +146,7 @@ test('commercial paper locking freezes saved legal identity and still permits in
 test('draft PDF uses only saved contract data and does not archive, lock, send or mutate anything',async()=>{
   const h=harness({empty:true}), before=JSON.stringify(h.draft)
   const pdf=await h.downloadCurrentContractPdf(ctx,caseId,1)
-  assert.equal(pdf.fileName,'Avtal-utkast-r1.pdf');assert.equal(pdf.contentType,'application/pdf')
+  assert.equal(pdf.fileName,'Avtal för signering - rev 1.pdf');assert.equal(pdf.contentType,'application/pdf')
   assert.equal(h.rendered[0].draftRevision,1);assert.equal(h.rendered[0].snapshot.customerName,'')
   assert.equal(JSON.stringify(h.draft),before);assert.equal(h.calls.length,0);assert.equal(h.stored.length,0)
   assert.equal(h.blobs.size,1);assert.equal(h.removed.length,0)
@@ -151,9 +155,37 @@ test('draft PDF uses only saved contract data and does not archive, lock, send o
   for (const revision of [0,-1,NaN,1.5]) await assert.rejects(h.downloadCurrentContractPdf(ctx,caseId,revision),/INVALID/)
   await assert.rejects(harness({otherTenant:true}).downloadCurrentContractPdf(ctx,caseId,1),/NOT_FOUND/)
   await assert.rejects(harness({online:'accepted'}).downloadCurrentContractPdf(ctx,caseId,1),/ACCEPTED/)
-  const selected=harness();await selected.downloadCurrentContractPdf(ctx,caseId,1)
+  const selected=harness();selected.draft.title='Köksrenovering'
+  const named=await selected.downloadCurrentContractPdf(ctx,caseId,1)
+  assert.equal(named.fileName,'Avtal för signering - Köksrenovering - rev 1.pdf')
   assert.equal(selected.rendered[0].files[0].fileName,'Ritning.pdf')
   assert.equal(selected.blobs.size,1);assert.equal(selected.calls.length,0)
+})
+
+test('print export uses selected draft files and then the frozen copies without changing the archive', async () => {
+  const pdf = await PDFDocument.create()
+  pdf.addPage()
+  const basePdf = Buffer.from(await pdf.save())
+  const source = readFileSync(new URL('../public/hf17-2017.pdf', import.meta.url))
+  const h = harness({ hf17:true, source, basePdf })
+  const draft = await h.downloadCurrentContractPdf(ctx,caseId,1,'print')
+  assert.equal((await PDFDocument.load(draft.bytes)).getPageCount(),2)
+  assert.equal(h.calls.length,0)
+  const [sourcePath] = h.blobs.keys()
+  h.blobs.set(sourcePath,Buffer.alloc(source.length,1))
+  await assert.rejects(h.downloadCurrentContractPdf(ctx,caseId,1,'zip'),/CUSTOMER_OFFER_EXPORT_TERMS/)
+  h.blobs.set(sourcePath,source)
+  await freeze(h)
+  const frozen = h.stored[0]
+  h.blobs.set(frozen.files[0].sourcePath,Buffer.from('live file replaced'))
+  const printed = await h.downloadContractSigningFile(ctx,caseId,frozen.id,'pdf','print')
+  assert.equal((await PDFDocument.load(printed.bytes)).getPageCount(),2)
+  assert.deepEqual((await h.downloadContractSigningFile(ctx,caseId,frozen.id,'pdf')).bytes,basePdf)
+  assert.deepEqual(h.blobs.get(frozen.pdf_path),basePdf)
+  assert.equal(h.calls.length,1)
+  h.blobs.set(frozen.files[0].path,Buffer.alloc(source.length,1))
+  await assert.rejects(h.downloadContractSigningFile(ctx,caseId,frozen.id,'pdf','print'),/CUSTOMER_OFFER_FILES/)
+  await assert.rejects(harness({ missingAttachment:true }).downloadCurrentContractPdf(ctx,caseId,1,'print'),/CUSTOMER_OFFER_EXPORT_FILES/)
 })
 
 test('missing attachment references retain availability metadata and saved data, but cannot be frozen',async()=>{

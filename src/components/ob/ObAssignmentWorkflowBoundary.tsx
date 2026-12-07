@@ -1,18 +1,21 @@
 'use client'
 
 import Link from 'next/link'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, Check, RefreshCw } from 'lucide-react'
+import { withObOrganization } from './ObOrganizationBoundary'
 import { formatObAssignmentValue, getObAssignmentChanges, getObAssignmentTransferRows, obAssignmentFieldLabels, obAssignmentTransferFields, type ObAssignmentTransferField, type ObAssignmentWorkflow } from '@/lib/ob/assignmentWorkflow'
 import { ObGrunddataWriteError, waitForObGrunddataWrites } from '@/lib/ob/grunddataWrites'
 import { OB_WORKFLOW_CONNECTION_ERROR, OB_WORKFLOW_READ_TIMEOUT_MS, ObWorkflowAccessError, startObWorkflowRead } from '@/lib/ob/workflowRead'
 
-export default function ObAssignmentWorkflowBoundary({ inspectionId, children, onStatusChange, showStatus = true }: {
+export default function ObAssignmentWorkflowBoundary({ inspectionId, orgId, children, onStatusChange, showStatus = true }: {
   inspectionId: string
+  orgId: string
   children?: ReactNode
   onStatusChange?: (workflow: ObAssignmentWorkflow) => void
   showStatus?: boolean
 }) {
+  const acceptanceHelpId = useId()
   const [workflow, setWorkflow] = useState<ObAssignmentWorkflow | null>()
   const [error, setError] = useState<string | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
@@ -48,7 +51,7 @@ export default function ObAssignmentWorkflowBoundary({ inspectionId, children, o
         // import, not the user's ability to close the comparison and retry editing.
       }
       signal.throwIfAborted()
-      const response = await fetch(`/api/ob/inspections/${inspectionId}/assignment-workflow`, { cache: 'no-store', signal })
+      const response = await fetch(withObOrganization(`/api/ob/inspections/${inspectionId}/assignment-workflow`, orgId), { cache: 'no-store', signal })
       if (response.status === 401) throw new ObWorkflowAccessError('Inloggningen behöver förnyas. Logga in igen för att fortsätta.')
       if (response.status === 403) throw new ObWorkflowAccessError('Du saknar åtkomst till uppdraget. Kontakta administratören om detta inte stämmer.')
       const body = await response.json()
@@ -75,7 +78,7 @@ export default function ObAssignmentWorkflowBoundary({ inspectionId, children, o
       if (readRequest.current === request) readRequest.current = null
       if (sequence === requestSequence.current) setRefreshing(false)
     })
-  }, [inspectionId, onStatusChange])
+  }, [inspectionId, orgId, onStatusChange])
   useEffect(() => {
     void load()
     let interrupted = false
@@ -117,8 +120,11 @@ export default function ObAssignmentWorkflowBoundary({ inspectionId, children, o
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workflow?.reviewToken, workflow?.reconciliationToken])
   const transferReady = Boolean(workflow?.inspectionSnapshot && workflow.reconciliationToken)
+  const awaitingInspectorAcceptance = Boolean(workflow?.acceptedAt &&
+    (!workflow.bookedAt || !['booked', 'completed'].includes(workflow.status)))
+  const showAcceptanceHelp = awaitingInspectorAcceptance && !workflow?.paused && !workflow?.inspectionLocked
   const reviewDisabled = !transferReady || !confirmed || saving || refreshing || Boolean(error || writeError) ||
-    !workflow?.bookedAt || workflow.paused || workflow.inspectionLocked || selectionToken !== workflow.reconciliationToken
+    !workflow?.bookedAt || awaitingInspectorAcceptance || workflow.paused || workflow.inspectionLocked || selectionToken !== workflow.reconciliationToken
   const review = async () => {
     if (!workflow || reviewDisabled || posting.current) return
     const fields = [...selected]
@@ -130,7 +136,7 @@ export default function ObAssignmentWorkflowBoundary({ inspectionId, children, o
     readRequest.current = null
     try {
       await waitForObGrunddataWrites(inspectionId)
-      const response = await fetch(`/api/ob/inspections/${inspectionId}/assignment-workflow`, {
+      const response = await fetch(withObOrganization(`/api/ob/inspections/${inspectionId}/assignment-workflow`, orgId), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ reviewToken: workflow.reviewToken, reconciliationToken: workflow.reconciliationToken, fields, confirmed: true }),
       })
@@ -162,7 +168,7 @@ export default function ObAssignmentWorkflowBoundary({ inspectionId, children, o
       <div className="flex flex-wrap items-center gap-2">
         {workflow.canDeliver ? <Check size={18} /> : <AlertTriangle size={18} />}
         <strong>{workflow.canDeliver ? 'Uppdrag godkänt och avstämt' : workflow.reason}</strong>
-        <Link className="ml-auto underline" href={`/ob/assignments/${workflow.assignmentId}`}>Uppdragsbekräftelse</Link>
+        <Link className="ml-auto underline" href={withObOrganization(`/ob/assignments/${workflow.assignmentId}`, orgId)}>Uppdragsbekräftelse</Link>
       </div>
       <p className="mt-1">Startad före godkännande {new Date(workflow.startedAt).toLocaleString('sv-SE')}. {workflow.startReason}</p>
       {!workflow.canDeliver ? <p className="mt-1">Slutmarkering, låsning och slutligt utlåtande är spärrade.</p> : null}
@@ -210,11 +216,19 @@ export default function ObAssignmentWorkflowBoundary({ inspectionId, children, o
         </dl>
         {selected.includes('preferred_date') ? <p className="mt-3">Uppdragsnumret anpassas till den valda besiktningsdagen om det inte redan stämmer med datumet.</p> : null}
         {workflow.inspectionLocked ? <p className="mt-3 font-medium">Besiktningen är låst eller slutmarkerad. Grunddata kan inte uppdateras här.</p> : null}
+        {showAcceptanceHelp ? <div id={acceptanceHelpId} className="mt-3 border-l-2 border-amber-600 pl-3">
+          <p className="font-medium">Din accept av uppdraget saknas.</p>
+          <p className="mt-1">Kunden har godkänt. Avstämningen kan bekräftas när du också har accepterat uppdraget.</p>
+          <Link className="mt-2 inline-flex min-h-11 items-center gap-2 underline" href={withObOrganization(`/ob/assignments/${workflow.assignmentId}`, orgId)}>
+            Öppna uppdragsbekräftelsen
+          </Link>
+        </div> : null}
         <label className="mt-4 flex min-h-11 items-center gap-2"><input type="checkbox" aria-label="Bekräfta avstämningen" checked={confirmed} onChange={event => setConfirmed(event.target.checked)}
-          disabled={saving || refreshing || Boolean(error || writeError) || !transferReady || workflow.inspectionLocked || workflow.paused} />
+          aria-describedby={showAcceptanceHelp ? acceptanceHelpId : undefined}
+          disabled={saving || refreshing || Boolean(error || writeError) || !transferReady || awaitingInspectorAcceptance || workflow.inspectionLocked || workflow.paused} />
           Jag har granskat mina val och stämt av omfattning och tillägg. Endast markerade uppgifter ska uppdateras i Grunddata.
         </label>
-        <button type="button" onClick={() => void review()} disabled={reviewDisabled}
+        <button type="button" onClick={() => void review()} disabled={reviewDisabled} aria-describedby={showAcceptanceHelp ? acceptanceHelpId : undefined}
           className="mt-3 inline-flex min-h-11 max-w-full items-center gap-2 rounded-lg border border-emerald-700 bg-emerald-700 px-3 py-2 text-left font-medium text-white hover:bg-emerald-800 disabled:border-emerald-200 disabled:bg-emerald-50 disabled:text-emerald-800">
           <Check size={16} className="shrink-0" />{saving ? 'Sparar...' : selected.length ? 'Uppdatera Grunddata och bekräfta avstämning' : 'Bekräfta avstämning'}
         </button>

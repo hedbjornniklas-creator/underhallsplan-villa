@@ -7,7 +7,7 @@ const costTypes = 'Kalkyl → … → Kostnadsslag'
 export function workItemGuidance(item: ActionCaseItemView, saveIssue?: string | null): Guidance {
   if (item.contractWork?.locked) return item.contractWork.differences.length ? {
     label: 'Befintlig skillnad mot avtalet',
-    reason: 'Projektarbetet och den låsta avtalsversionen har olika uppgifter.',
+    reason: 'Kalkylen och den låsta avtalsversionen har olika uppgifter.',
     recommendation: 'Jämför uppgifterna med den låsta versionen under Avtal. Ingen uppgift har skrivits över.',
   } : { label: 'Ingår i låst avtal', reason: 'Omfattning och pris är låsta. Kalkylen går fortfarande att läsa.' }
   if (saveIssue === 'Sparar kalkyl') return { label: 'Ändringar sparas i bakgrunden', reason: 'En kalkyländring väntar på att sparas.', recommendation: 'Vänta på bekräftelse innan du utgår från de nya uppgifterna.' }

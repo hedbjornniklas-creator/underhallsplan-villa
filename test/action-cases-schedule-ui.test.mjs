@@ -133,7 +133,7 @@ test('sharing remains an explicit command and uses only the saved schedule', asy
 })
 test('bulk import selects and clears available sources without writing or duplicating existing moments', async t => {
   const h = await ready(t, { rows: [{ ...row(a, 'Grund'), sourceItemId: a }], items: [{ id: a, title: 'Grund' }, { id: b, title: 'Tak' }, { id: c, title: 'Fasad' }] })
-  h.button('Hämta från projektarbete').props.onClick(); h.render()
+  h.button('Hämta från Kalkyl').props.onClick(); h.render()
   assert.equal(h.checkbox('Grund'), undefined)
   h.checkbox('Välj alla moment för import').props.onChange({ target: { checked: true } })
   assert.match(text(h.render()), /2 av 2 valda/)
@@ -155,7 +155,7 @@ test('bulk import selects and clears available sources without writing or duplic
 })
 test('the master checkbox indicates a partial selection and ignores sources no longer available', async t => {
   const h = await ready(t, { items: [{ id: b, title: 'Tak' }, { id: c, title: 'Fasad' }] })
-  h.button('Hämta från projektarbete').props.onClick(); h.render()
+  h.button('Hämta från Kalkyl').props.onClick(); h.render()
   h.checkbox('Tak').props.onChange({ target: { checked: true } })
   const input = {}; h.checkbox('Välj alla moment för import').props.ref(input)
   assert.equal(input.indeterminate, true)
@@ -170,7 +170,7 @@ test('the master checkbox indicates a partial selection and ignores sources no l
 test('bulk import never silently truncates a selection at the two-hundred-moment limit', async t => {
   const rows = Array.from({ length: 199 }, (_, i) => row(`00000000-0000-4000-8000-${String(i + 1).padStart(12,'0')}`, `Moment ${i + 1}`))
   const h = await ready(t, { rows, items: [{ id: b, title: 'Tak' }, { id: c, title: 'Fasad' }] })
-  h.button('Hämta från projektarbete').props.onClick(); h.render()
+  h.button('Hämta från Kalkyl').props.onClick(); h.render()
   h.checkbox('Välj alla moment för import').props.onChange({ target: { checked: true } })
   assert.equal(h.button('Lägg till valda moment (2)').props.disabled, true)
   assert.match(text(h.render()), /Det finns plats för 1 moment till/)
@@ -179,7 +179,7 @@ test('bulk import never silently truncates a selection at the two-hundred-moment
   h.checkbox('Fasad').props.onChange({ target: { checked: false } })
   h.button('Lägg till valda moment (1)').props.onClick()
   assert.equal(h.rows().length, 200); assert.equal(h.rows().at(-1).sourceItemId, b)
-  assert.equal(h.button('Hämta från projektarbete').props.disabled, true)
+  assert.equal(h.button('Hämta från Kalkyl').props.disabled, true)
 })
 test('visible row arrows move the same ID on rapid clicks and retain later order after a slow save', async t => {
   const original = [row(a, 'Grund'), row(b, 'Tak'), row(c, 'Fasad')]

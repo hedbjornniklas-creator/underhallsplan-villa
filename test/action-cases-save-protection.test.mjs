@@ -32,7 +32,7 @@ test('project protection names real pending editors, not an open request or a ba
   const guard=workspace.match(/const guarded = ([^\n]+)/)?.[1]
   assert.ok(guard);assert.doesNotMatch(guard,/Boolean\(requestEditor\)|\bbusy\b/)
   assert.match(guard,/writePending/)
-  for(const part of ['Omfattning','Kalkyl','Kundpris'])assert.ok(workspace.includes(`Projektarbete · ${part}`))
+  for(const part of ['Omfattning','Kalkylrader','Kundpris'])assert.ok(workspace.includes(`Kalkyl · ${part}`))
   assert.match(read('src/components/tasks/ActionCaseQuoteRequests.tsx'),/const formDirty = dirty && formBaseline !== JSON.stringify\(form\)/)
 })
 test('the coordinator only flushes existing queues and never mutates a project, sends a message or clears drafts',()=>{

@@ -91,7 +91,7 @@ export default function ActionCaseRequestSheet({ actionCase, requestId, preselec
   const [responseDirty, setResponseDirty] = useState(false), [groupDirty, setGroupDirty] = useState(false)
   const [formBaseline, setFormBaseline] = useState(() => JSON.stringify(form))
   const formDirty = dirty && formBaseline !== JSON.stringify(form)
-  useProjectSaveProtection({ label: `Projektarbete · Offertförfrågan${form.supplierName ? ` · ${form.supplierName}` : ''}`, pending: formDirty || responseDirty || groupDirty, view: 'work', detail: responseDirty ? 'Ändrade prisvillkor är inte sparade.' : groupDirty ? 'Grupppriset är inte sparat.' : 'Ändrade mottagare, texter eller bilagor är inte sparade.' })
+  useProjectSaveProtection({ label: `Kalkyl · Offertförfrågan${form.supplierName ? ` · ${form.supplierName}` : ''}`, pending: formDirty || responseDirty || groupDirty, view: 'work', detail: responseDirty ? 'Ändrade prisvillkor är inte sparade.' : groupDirty ? 'Grupppriset är inte sparat.' : 'Ändrade mottagare, texter eller bilagor är inte sparade.' })
   const [recipientId, setRecipientId] = useState('')
   const [openedAt] = useState(Date.now)
   const contacts = people.filter((person) => person.isActive)

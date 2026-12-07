@@ -27,6 +27,7 @@ export const HF17_TERMS = {
   date: '',
   sourceUrl: 'https://publikationer.konsumentverket.se/downloads/bo-2017-03-hantverkarformularet-17/230/view',
   assetPath: 'public/hf17-2017.pdf',
+  termsPageIndices: [3],
   sha256: 'bd580d75e19e19ada7e2144d271e35a055cd119dbf3eb05f904e10203349e4ff',
   size: 3316217,
   reference: 'För entreprenaden används Hantverkarformuläret 17 med tillhörande allmänna bestämmelser. Originalhandlingen bifogas.',

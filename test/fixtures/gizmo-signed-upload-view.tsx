@@ -12,7 +12,8 @@ import { signingSnapshot, signingId as id } from './contract-signing'
 import type { ContractSigningVersion } from '@/lib/action-cases/customerOffers'
 
 const caseId = id(1), questionId = id(21), createdAt = '2026-11-16T09:00:00Z'
-const version: ContractSigningVersion = { id: id(8), version: 1, revision: 7, createdAt, releasedAt: null, snapshot: signingSnapshot(), pdfSha256: 'a'.repeat(64), fileSizeBytes: 1000, files: [],
+const version: ContractSigningVersion = { id: id(8), version: 1, revision: 7, createdAt, releasedAt: null, snapshot: signingSnapshot(), pdfSha256: 'a'.repeat(64), fileSizeBytes: 1000,
+  files: [{ id: id(4), fileName: 'Fiktiv ritning.pdf', contentType: 'application/pdf', fileSizeBytes: 1000 }],
   signedCopyTask: { id: id(9), status: 'assigned', assigneeProfileId: id(10), dueAt: '2026-11-23T09:00:00Z' } }
 const workspace: QuestionWorkspace = { userId: id(10), managerId: id(10), canManageParticipants: true, assignees: [], questions: [{ id: questionId, number: 1, revision: 1, createdAt, updatedAt: createdAt, body: { ...emptyQuestion(), title: 'TEST - Bilder och dokument', description: 'Fiktivt underlag, inga verkliga projektuppgifter.' }, events: [], tasks: [], participants: [], attachmentIds: [] }], privateFiles: [] }
 let sequence = 50, uploadCalls = 0, completeCalls = 0, newDrafts = 0, failPhoto = true, failDownload = false

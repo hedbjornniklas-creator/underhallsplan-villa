@@ -44,7 +44,7 @@ test('contract has its own row editor and two explicit imports; offer retains it
   assert.match(editor, /\{!contractView && <CustomerOfferSourcePicker/)
   assert.doesNotMatch(editor, /onReviewCountChange|sourceReviewCount/)
   const picker = readFileSync('src/components/tasks/CustomerContractWorkParts.tsx', 'utf8')
-  assert.match(picker, /Hämta från Projektarbete/)
+  assert.match(picker, /Hämta från Kalkyl/)
   assert.match(picker, /Hämta från Offert/)
   assert.match(picker, /Hämta valda/)
   assert.match(picker, /Välj alla/)

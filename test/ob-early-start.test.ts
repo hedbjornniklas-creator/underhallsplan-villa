@@ -9,6 +9,7 @@ import type { ObAssignmentWorkflow } from '../src/lib/ob/assignmentWorkflow'
 const db = new PGlite()
 const migration = readFileSync(new URL('../docs/db/2026-09-10_02_ob_early_start.sql', import.meta.url), 'utf8')
 const reconciliationMigration = readFileSync(new URL('../docs/db/2026-09-12_12_ob_assignment_reconciliation.sql', import.meta.url), 'utf8')
+const reconciliationTimeMigration = readFileSync(new URL('../docs/db/2026-12-07_01_ob_assignment_reconciliation_time_type.sql', import.meta.url), 'utf8')
 const org = '00000000-0000-4000-8000-000000000001'
 const actor = '00000000-0000-4000-8000-000000000002'
 const stranger = '00000000-0000-4000-8000-000000000003'
@@ -30,7 +31,7 @@ before(async () => {
       client_name text, owner_name text, created_at timestamptz default now());
     create table public.inspections (id uuid primary key default gen_random_uuid(), property_id uuid references public.properties(id),
       type text, inspection_family text, inspection_variant text, status text, inspection_side text,
-      date date, inspection_time time, client_name text, client_contact text, customer_name text,
+      date date, inspection_time text, client_name text, client_contact text, customer_name text,
       customer_email text, customer_phone text, customer_address text, customer_postal_code text,
       customer_city text, assignment_number text, assignment_confirmation_delivered_date date, scope text,
       locked_at timestamptz, locked_by uuid);
@@ -74,6 +75,8 @@ before(async () => {
   await db.exec(migration)
   await db.exec(reconciliationMigration)
   await db.exec(reconciliationMigration)
+  await db.exec(reconciliationTimeMigration)
+  await db.exec(reconciliationTimeMigration)
 })
 after(async () => { await db.close() })
 
@@ -339,6 +342,55 @@ async function approvedEarly() {
   await db.query(`update assignments set status='booked',booked_at=now() where id=$1`, [a.id])
   return { a, inspection }
 }
+
+test('time-type repair changes only the installed expression and preserves guards and permissions on rerun', async () => {
+  const signature = 'public.ob_reconcile_assignment_workflow(uuid,uuid,uuid,text,text,text[])'
+  const definition = async () => (await db.query<{ value: string }>('select pg_get_functiondef($1::regprocedure) as value', [signature])).rows[0].value
+  const before = await definition()
+  const fixed = "inspection_time = case when 'preferred_time' = any(selected_fields) then a.preferred_time::text else i.inspection_time end"
+  const old = fixed.replace('a.preferred_time::text', 'a.preferred_time')
+  const guard = '-- Preserve later organization guard here.\n  perform 1;'
+  const installed = before.replace(fixed, old).replace(/(\bbegin\r?\n)/i, `$1  ${guard}\n`)
+  assert.notEqual(installed, before)
+  await db.exec(installed)
+  try {
+    await db.exec(reconciliationTimeMigration)
+    assert.equal(await definition(), installed.replace(old, fixed))
+    await db.exec(reconciliationTimeMigration)
+    assert.equal(await definition(), installed.replace(old, fixed))
+    const permissions = (await db.query<{ anon: boolean; authenticated: boolean; service: boolean }>(
+      `select has_function_privilege('anon',$1,'EXECUTE') as anon,
+        has_function_privilege('authenticated',$1,'EXECUTE') as authenticated,
+        has_function_privilege('service_role',$1,'EXECUTE') as service`, [signature])).rows[0]
+    assert.deepEqual(permissions, { anon: false, authenticated: false, service: true })
+  } finally { await db.exec(before) }
+})
+
+test('approved time imports as text, while unselected inspection time is preserved during contact import', async () => {
+  const { a, inspection } = await approvedEarly()
+  await db.query(`update assignments set preferred_time='13:45' where id=$1`, [a.id])
+  await db.query(`update inspections set inspection_time='10:45:00' where id=$1`, [inspection.inspectionId])
+  const phone = await reconcile(inspection.inspectionId, ['customer_phone'])
+  assert.equal(phone.inspectionSnapshot?.preferred_time, '10:45:00')
+  const time = await reconcile(inspection.inspectionId, ['preferred_time'])
+  assert.equal(time.inspectionSnapshot?.preferred_time, '13:45:00')
+  assert.equal(time.inspectionSnapshot?.customer_phone, '0701234567')
+  assert.equal(time.canDeliver, true)
+})
+
+test('phone, city and cadastral imports are atomic with the production text/time schema', async () => {
+  const { a, inspection } = await approvedEarly()
+  await db.query(`update assignments set property_city='Approved city',cadastral_id='APPROVED 1:1' where id=$1`, [a.id])
+  await db.query(`update inspections set inspection_time='10:45:00' where id=$1`, [inspection.inspectionId])
+  const before = await reconciliationState(inspection.inspectionId)
+  const after = await reconcile(inspection.inspectionId, ['customer_phone', 'property_city', 'cadastral_id'], { state: before })
+  assert.equal(after.inspectionSnapshot?.customer_phone, '0701234567')
+  assert.equal(after.inspectionSnapshot?.property_city, 'Approved city')
+  assert.equal(after.inspectionSnapshot?.cadastral_id, 'APPROVED 1:1')
+  assert.equal(after.inspectionSnapshot?.preferred_time, before.inspectionSnapshot?.preferred_time)
+  assert.equal(after.needsReview, false)
+  assert.equal(after.canDeliver, true)
+})
 
 test('reconciliation copies an approved phone into Grunddata and keeps all nonselected work', async () => {
   const { a, inspection } = await approvedEarly()
