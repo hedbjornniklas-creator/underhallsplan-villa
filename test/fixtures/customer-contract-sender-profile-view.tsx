@@ -6,11 +6,15 @@ import { emptyContractParties } from '@/lib/action-cases/customerContractParties
 import type { CustomerOfferWorkspace } from '@/lib/action-cases/customerOffers'
 import { contractSenderFixture } from './contract-sender-profile'
 
-const params = new URLSearchParams(location.search), snapshot = contractSenderFixture()
+const params = new URLSearchParams(location.search)
+const external = params.has('other-company')
+const snapshot = contractSenderFixture()
+if (external) snapshot.legalNameVersion = snapshot.profileVersion
 const caseId = '00000000-0000-4000-8000-000000000001'
-const org = { id: snapshot.organizationId, name: 'Tidigare visningsnamn', legalName: snapshot.legalName,
-  organizationNumber: snapshot.organizationNumber, legalNameVersion: snapshot.legalNameVersion }
+const org = { id: snapshot.organizationId, name: 'Tidigare visningsnamn', legalName: external ? null : snapshot.legalName,
+  organizationNumber: external ? null : snapshot.organizationNumber, legalNameVersion: external ? 0 : snapshot.legalNameVersion }
 const profile = { id: snapshot.profileId, orgId: org.id, version: snapshot.profileVersion, name: snapshot.name, address: snapshot.address,
+  legalName: external ? snapshot.legalName : null, organizationNumber: external ? snapshot.organizationNumber : null,
   postalCode: snapshot.postalCode, city: snapshot.city, email: snapshot.email, phone: snapshot.phone, website: snapshot.website,
   logoPath: null, reportFooterText: snapshot.reportFooterText, isActive: true }
 const parties = emptyContractParties('Anna Exempel', 'anna@example.test', '0701234567', { companyName: 'Tidigare företagsuppgifter',
@@ -49,7 +53,7 @@ function Preview() {
   return <div style={{ maxWidth: params.has('mobile') ? 390 : 1056, margin: '0 auto' }}>
     <p className="rounded-lg bg-slate-900 px-4 py-3 text-sm text-white">Lokal förhandsvisning · fiktivt uppdrag · inget sparas i HusHub</p>
     <header className="py-6"><p className="text-sm text-slate-500">Uppdrag · Exempelvägen 12</p><h1 className="mt-2 text-2xl font-semibold">Avtal</h1></header>
-    <CustomerContractSenderProfile caseId={caseId} organizationId={org.id} selected={workspace.draft.senderProfile ?? null}
+    <CustomerContractSenderProfile project={external} caseId={caseId} organizationId={org.id} selected={workspace.draft.senderProfile ?? null}
       revision={workspace.revision} currentCompanyName={contractor.companyName}
       blockedReason={pending ? 'Ett arbete pågår.' : params.has('locked') ? 'Avtalet är låst. Skapa ett nytt avtalsutkast först.' : dirty ? 'Spara avtalsutkastet innan du väljer avsändarprofil.' : null}
       onPendingChange={setPending} onApplied={setWorkspace} onReload={async () => { setWorkspace(structuredClone(server)); return true }} />

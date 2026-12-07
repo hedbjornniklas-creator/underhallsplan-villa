@@ -170,6 +170,85 @@ test('project sender selection updates editable documents together and is locked
   } finally { await f.db.close() }
 })
 
+test('sender profiles can freeze another company in both drafts without changing project ownership', async () => {
+  const f = await fixture()
+  try {
+    await f.db.exec(senderMigration())
+    await f.db.exec(migration('2026-11-03_02_project_sender_profile'))
+    const oldProject = await f.project()
+    const apply = (project, request) => f.db.query('select select_action_case_project_sender($1,$2,$3,$4::jsonb,null) result',
+      [f.org, project, f.actor, JSON.stringify(request)])
+    await apply(oldProject.id, selection(f.sender))
+    const oldDraft = await saved(f.db, oldProject.id)
+    const install = migration('2026-12-07_01_gizmo_sender_company_details')
+    await f.db.exec(install)
+    await f.db.exec(install)
+    assert.deepEqual(await saved(f.db, oldProject.id), oldDraft)
+    assert.deepEqual((await f.db.query('select legal_name,organization_number from organization_sender_profiles where id=$1', [f.sender])).rows[0],
+      { legal_name: null, organization_number: null })
+
+    const sender = randomUUID()
+    const external = { ...values('Partner brand'), legalName: 'Partnerbolaget AB', organizationNumber: '5560160680' }
+    const save = (version, data, actor = f.actor) => f.db.query('select organization_sender_profile_save($1,$2,$3,$4,$5::jsonb) result',
+      [actor, f.org, sender, version, JSON.stringify(data)])
+    await assert.rejects(save(0, external, f.inspector), /ORG_ADMIN_REQUIRED/)
+    for (const candidate of [
+      { ...external, organizationNumber: undefined },
+      { ...external, organizationNumber: null },
+      { ...external, legalName: ' ' },
+      { ...external, organizationNumber: '556016-0681' },
+      { ...external, organizationNumber: 'SE556016068001' },
+    ]) await assert.rejects(save(0, candidate), /ORG_INPUT_INVALID/)
+    await save(0, external)
+    await save(0, external)
+    await save(1, { ...values(external.name), phone: '0708888888' })
+    const profile = (await f.db.query('select legal_name,organization_number,version from organization_sender_profiles where id=$1', [sender])).rows[0]
+    assert.deepEqual(profile, { legal_name: external.legalName, organization_number: '556016-0680', version: 2 })
+    await assert.rejects(save(1, { ...external, legalName: null, organizationNumber: null }), /ORG_CONFLICT/)
+
+    const p = await f.project()
+    const ownIdentity = (await f.db.query('select id,legal_name,organization_number from organizations where id=$1', [f.org])).rows[0]
+    const request = selection(sender, 1, { profileVersion: 2, legalNameVersion: 0, organizationNumber: '556016-0680' })
+    await assert.rejects(apply(p.id, { ...request, organizationNumber: ownIdentity.organization_number }), /CUSTOMER_SENDER_STALE/)
+    await assert.rejects(apply(p.id, { ...request, legalNameVersion: 1 }), /CUSTOMER_SENDER_STALE/)
+    await assert.rejects(apply(p.id, { ...request, profileId: f.otherSender }), /CUSTOMER_SENDER_PROFILE/)
+    await assert.rejects(select(f, p.id, selection(sender, 1, { profileVersion: 2 })), /CUSTOMER_SENDER_STALE/)
+    await apply(p.id, request)
+    const contract = await saved(f.db, p.id)
+    const offer = (await f.db.query('select body,org_id from action_case_customer_offer_drafts where action_case_id=$1', [p.id])).rows[0]
+    const snapshot = contract.body.senderProfile
+    assert.deepEqual(offer.body.senderProfile, snapshot)
+    assert.equal(snapshot.legalName, external.legalName)
+    assert.equal(snapshot.organizationNumber, '556016-0680')
+    assert.equal(snapshot.organizationId, f.org)
+    assert.equal(snapshot.legalNameVersion, 2)
+    assert.equal(offer.body.contractParties.contractor.organizationNumber, '556016-0680')
+    assert.equal(offer.body.contractParties.contractor.phone, '0708888888')
+    assert.equal(offer.org_id, f.org)
+    assert.deepEqual(normalizeCustomerOffer(offer.body), offer.body)
+    assert.deepEqual((await f.db.query('select id,legal_name,organization_number from organizations where id=$1', [f.org])).rows[0], ownIdentity)
+
+    const locked = await paper(f, p.id)
+    const historical = (await f.db.query('select snapshot from action_case_contract_signing_documents where id=$1', [locked.id])).rows[0]
+    await save(2, { ...external, organizationNumber: ownIdentity.organization_number })
+    const sameNumber = await f.project()
+    await assert.rejects(apply(sameNumber.id, selection(sender, 1, { profileVersion: 3 })), /CUSTOMER_SENDER_STALE/)
+    await assert.rejects(apply(p.id, selection(sender, 2, { profileVersion: 3, legalNameVersion: 0 })), /CUSTOMER_OFFER_LOCKED/)
+    await save(3, { ...external, legalName: null, organizationNumber: null })
+    const inherited = await f.project()
+    await apply(inherited.id, selection(sender, 1, { profileVersion: 4 }))
+    assert.equal((await saved(f.db, inherited.id)).body.senderProfile.legalName, ownIdentity.legal_name)
+    assert.deepEqual(await saved(f.db, p.id), contract)
+    assert.deepEqual((await f.db.query('select snapshot from action_case_contract_signing_documents where id=$1', [locked.id])).rows[0], historical)
+
+    await save(4, external)
+    await f.db.query('update organizations set legal_name=null,legal_name_version=0,organization_number=null where id=$1', [f.org])
+    const independent = await f.project()
+    await apply(independent.id, { ...request, requestId: randomUUID(), profileVersion: 5 })
+    assert.equal((await saved(f.db, independent.id)).body.senderProfile.legalName, external.legalName)
+  } finally { await f.db.close() }
+})
+
 test('sender selection SQL preserves authority, immutable document identity and exact retries', async t => {
   const f = await fixture()
   try {

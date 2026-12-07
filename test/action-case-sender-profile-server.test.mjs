@@ -100,6 +100,16 @@ test('logo-free sender selection uses session context and only scalar confirmed 
   assert.deepEqual(h.reads[0].filters, [['org_id', ctx.orgId], ['id', caseId]])
 })
 
+test('project sender selection accepts the confirmed alternate company and keeps the project scope', async () => {
+  const h = harness()
+  const external = { ...selection(), revision: 0, legalNameVersion: 0, organizationNumber: '556016-0680' }
+  const result = await h.route.POST(request(external), params)
+  assert.equal(result.status, 200)
+  assert.deepEqual(h.calls, [{ name: 'select_action_case_project_sender', args: {
+    p_org_id: ctx.orgId, p_case_id: caseId, p_user_id: ctx.userId, p_data: external, p_logo_data_url: null,
+  } }])
+})
+
 test('exact replay reconciles before reading current profile or downloading a changed/removed logo', async () => {
   const h = harness({ replay: true, logo: true, profileMissing: true })
   await h.server.selectContractSenderProfile(ctx, caseId, selection())

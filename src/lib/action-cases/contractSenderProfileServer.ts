@@ -31,7 +31,9 @@ export function parseContractSenderSelection(value: unknown, project = false): C
   const keys = ['requestId', 'revision', 'profileId', 'profileVersion', 'legalNameVersion', 'organizationNumber', 'confirmed']
   if (Object.keys(input).length !== keys.length || keys.some(key => !Object.hasOwn(input, key)) || input.confirmed !== true ||
     !isOrganizationUuid(input.requestId) || !isOrganizationUuid(input.profileId) ||
-    ['revision', 'profileVersion', 'legalNameVersion'].some(key => !Number.isSafeInteger(input[key]) || Number(input[key]) < (project && key === 'revision' ? 0 : 1)) ||
+    !Number.isSafeInteger(input.profileVersion) || Number(input.profileVersion) < 1 ||
+    !Number.isSafeInteger(input.revision) || Number(input.revision) < (project ? 0 : 1) ||
+    !Number.isSafeInteger(input.legalNameVersion) || Number(input.legalNameVersion) < (project ? 0 : 1) ||
     Number(input.revision) > 2147483646 || typeof input.organizationNumber !== 'string' || !/^\d{6}-?\d{4}$/u.test(input.organizationNumber)) throw new Error('CUSTOMER_SENDER_INVALID')
   return { requestId: input.requestId.toLowerCase(), revision: Number(input.revision), profileId: input.profileId.toLowerCase(),
     profileVersion: Number(input.profileVersion), legalNameVersion: Number(input.legalNameVersion), organizationNumber: input.organizationNumber, confirmed: true }

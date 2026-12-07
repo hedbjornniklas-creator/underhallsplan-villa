@@ -27,7 +27,8 @@ function load<T>(file: string, dependencies: Record<string, unknown>, globals: R
 const snapshotModule = load('src/lib/action-cases/contractSenderProfile.ts', {})
 function profile(overrides: Partial<OrganizationSenderProfile> = {}): OrganizationSenderProfile {
   return { id: PROFILE, orgId: ORG, version: 4, name: 'Styr Projekt Stockholm', address: 'Testgatan 1', postalCode: '111 22',
-    city: 'Stockholm', email: 'styr@example.test', phone: '08-123456', website: null, logoPath: null, reportFooterText: null, isActive: true, ...overrides }
+    city: 'Stockholm', email: 'styr@example.test', phone: '08-123456', website: null, logoPath: null, reportFooterText: null,
+    isActive: true, legalName: null, organizationNumber: null, ...overrides }
 }
 function snapshot(overrides: Partial<ContractSenderProfileSnapshot> = {}): ContractSenderProfileSnapshot {
   return { version: 1, organizationId: ORG, profileId: PROFILE, profileVersion: 4, legalNameVersion: 2,
@@ -254,4 +255,36 @@ test('project profile can be selected before either document has been saved', as
   assert.equal(ui.applied.length, 1)
   assert.match(text(ui.render()), /Offert- och avtalsutkasten har uppdaterats/)
   ui.dispose()
+})
+
+test('a project can select an external sender while the owning company still lacks company details', async t => {
+  const ui = harness({ project: true })
+  t.after(ui.dispose)
+  const otherCompanyId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd'
+  const external = profile({ id: otherCompanyId, name: 'Spånga Projekt', legalName: 'Spånga Projekt AB', organizationNumber: '559999-1006' })
+  const settings = choices()
+  const projectChoices = { ...settings, organization: { ...settings.organization, legalName: null, organizationNumber: null, legalNameVersion: 0 },
+    profiles: [profile(), external] }
+  const result = workspace()
+  result.draft.senderProfile = snapshot({ profileId: otherCompanyId, profileVersion: external.version,
+    legalNameVersion: external.version, name: external.name, legalName: external.legalName!, organizationNumber: external.organizationNumber! })
+  ui.setResponder(call => call.init?.method === 'POST'
+    ? Response.json({ saved: true, workspace: result })
+    : Response.json(projectChoices))
+  const tree = await ui.settle()
+  assert.equal(nodes(tree).find(node => node.type === 'option' && node.props.value === PROFILE)?.props.disabled, true)
+  const externalOption = nodes(tree).find(node => node.type === 'option' && node.props.value === otherCompanyId)
+  assert.equal(externalOption?.props.disabled, false)
+  assert.match(text(externalOption), /Spånga Projekt AB · 559999-1006/)
+  ui.select(otherCompanyId)
+  ui.click('Använd profil')
+  assert.match(text(ui.render()), /Juridiskt företag: Spånga Projekt ABOrganisationsnummer: 559999-1006/)
+  ui.click('Bekräfta profilbyte')
+  await ui.settle()
+  const request = JSON.parse(String(posts(ui)[0]?.init?.body))
+  assert.equal(request.legalNameVersion, 0)
+  assert.equal(request.organizationNumber, '559999-1006')
+  assert.equal(ui.applied[0].draft.senderProfile?.organizationId, ORG)
+  assert.equal(ui.button('Uppdatera profiluppgifter').props.disabled, true)
+  assert.match(text(ui.render()), /Offert- och avtalsutkasten har uppdaterats/)
 })

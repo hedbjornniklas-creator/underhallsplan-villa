@@ -18,7 +18,8 @@ type SaveRequest = { action: 'legalName'; expectedVersion: number; legalName: st
 
 export function senderProfileValues(profile?: OrganizationSenderProfile): OrganizationSenderProfileValues {
   return {
-    name: profile?.name ?? '', address: profile?.address ?? null, postalCode: profile?.postalCode ?? null,
+    name: profile?.name ?? '', legalName: profile?.legalName ?? null, organizationNumber: profile?.organizationNumber ?? null,
+    address: profile?.address ?? null, postalCode: profile?.postalCode ?? null,
     city: profile?.city ?? null, email: profile?.email ?? null, phone: profile?.phone ?? null,
     website: profile?.website ?? null, logoPath: profile?.logoPath ?? null,
     reportFooterText: profile?.reportFooterText ?? null, isActive: profile?.isActive ?? true,
@@ -45,9 +46,12 @@ export function validSenderWorkspace(value: unknown, orgId: string): value is Or
   return workspace.profiles.every((profile: unknown) => {
     if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return false
     const row = profile as Record<string, unknown>
+    const inheritsCompany = row.legalName == null && row.organizationNumber == null
+    const hasCompany = typeof row.legalName === 'string' && Boolean(row.legalName.trim()) &&
+      typeof row.organizationNumber === 'string' && /^\d{6}-?\d{4}$/u.test(row.organizationNumber)
     if (row.orgId !== orgId || typeof row.id !== 'string' || !row.id || ids.has(row.id) ||
       !Number.isSafeInteger(row.version) || Number(row.version) < 1 || typeof row.name !== 'string' ||
-      !row.name.trim() || typeof row.isActive !== 'boolean' ||
+      !row.name.trim() || typeof row.isActive !== 'boolean' || (!inheritsCompany && !hasCompany) ||
       !['address', 'postalCode', 'city', 'email', 'phone', 'website', 'logoPath', 'reportFooterText'].every(key => nullableText(row[key]))) return false
     ids.add(row.id)
     return true
@@ -72,6 +76,12 @@ export default function OrganizationSenderProfiles({ orgId }: { orgId: string })
   const canEdit = Boolean(workspace?.canEdit && !workspace.migrationRequired)
   const locked = busy || Boolean(pending)
   const editorId = editor?.id
+  const profileCompanyName = editor?.values.legalName
+  const usesOtherCompany = profileCompanyName != null
+  const senderName = editor?.values.name.trim() || profileCompanyName?.trim() || ''
+  const companyReady = usesOtherCompany
+    ? Boolean(profileCompanyName.trim() && /^\d{6}-?\d{4}$/u.test(editor?.values.organizationNumber?.trim() ?? ''))
+    : Boolean(workspace?.organization.legalName)
 
   useEffect(() => {
     if (editorId) {
@@ -185,6 +195,13 @@ export default function OrganizationSenderProfiles({ orgId }: { orgId: string })
     setNotice('')
   }
 
+  function setOtherCompany(checked: boolean) {
+    setEditor(current => current ? { ...current, values: { ...current.values,
+      legalName: checked ? '' : null, organizationNumber: checked ? '' : null,
+    } } : null)
+    setNotice('')
+  }
+
   async function upload(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     event.target.value = ''
@@ -203,15 +220,16 @@ export default function OrganizationSenderProfiles({ orgId }: { orgId: string })
 
   function submitProfile(event: FormEvent) {
     event.preventDefault()
-    if (editor) void save({ action: 'saveProfile', id: editor.id, expectedVersion: editor.version, values: editor.values })
+    if (editor && companyReady && senderName) {
+      void save({ action: 'saveProfile', id: editor.id, expectedVersion: editor.version, values: { ...editor.values, name: senderName } })
+    }
   }
 
   if (loading) return <section aria-busy="true" className="rounded-2xl border border-slate-200 bg-white p-6"><p role="status" className="text-sm text-slate-600">Hämtar avsändarprofiler…</p></section>
 
   return <section className="space-y-5" aria-label="Avsändarprofiler">
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold text-slate-950">Ett företag – flera avsändarprofiler</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Samla företagets olika namn, logotyper och kontaktuppgifter här. Alla profiler tillhör samma organisation och delar organisationsnummer, kundregister, medlemmar och Fortnox-anslutning.</p></div><button type="button" className={buttonClass} disabled={busy} onClick={() => void refresh()}><RotateCcw size={16} aria-hidden />Hämta om</button></div>
-      <p className="mt-4 rounded-xl bg-indigo-50 p-4 text-sm leading-6 text-indigo-950">Första steget: hantera profiler. Val av avsändarprofil i uppdrag och dokument införs i nästa steg. Att spara här byter inte avsändare i befintliga flöden eller ändrar skickade dokument.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold text-slate-950">Avsändare i offert och avtal</h2><p className="mt-2 max-w-3xl text-sm leading-6 text-slate-600">Spara uppgifterna för de bolag du skickar offerter och avtal åt. I Gizmo väljer du avsändarprofil under Projektegenskaper.</p></div><button type="button" className={buttonClass} disabled={busy} onClick={() => void refresh()}><RotateCcw size={16} aria-hidden />Hämta om</button></div>
       {workspace?.migrationRequired && <p role="status" className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Databasstödet för avsändarprofiler behöver installeras innan uppgifter kan sparas. Befintliga företagsuppgifter och dokument fungerar som tidigare.</p>}
       {workspace && !workspace.canEdit && <p className="mt-4 text-sm text-slate-600">Du kan läsa profilerna. Organisationens administratör gör ändringar.</p>}
     </div>
@@ -222,47 +240,82 @@ export default function OrganizationSenderProfiles({ orgId }: { orgId: string })
 
     {workspace && <>
       <form onSubmit={event => { event.preventDefault(); void save({ action: 'legalName', expectedVersion: workspace.organization.legalNameVersion, legalName }) }} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <h3 className="text-lg font-semibold text-slate-950">Juridiskt företag</h3>
-        <p className="mt-1 text-sm leading-6 text-slate-600">Det registrerade bolagsnamnet är gemensamt för alla avsändarprofiler. Organisationsnumret ändras endast under Organisation.</p>
+        <h3 className="text-lg font-semibold text-slate-950">Organisationens bolagsuppgifter</h3>
+        <p className="mt-1 text-sm leading-6 text-slate-600">De här uppgifterna används som standard på avsändarprofilerna.</p>
         <div className="mt-4 grid gap-4 sm:grid-cols-[2fr_1fr]">
           <label className="text-sm font-medium text-slate-700">Registrerat bolagsnamn<input name="legalName" value={legalName} maxLength={240} required disabled={!canEdit || locked || Boolean(editor)} onChange={event => { setLegalName(event.target.value); setNotice('') }} placeholder="Bolagets registrerade namn" className={inputClass} /><span className="mt-1 block text-xs font-normal text-slate-500">Visningsnamnet {workspace.organization.name} och tidigare dokument lämnas oförändrade.</span></label>
           <div className="text-sm"><p className="font-medium text-slate-700">Organisationsnummer</p><p className="mt-1.5 rounded-xl bg-slate-50 px-3 py-2.5 text-slate-700">{workspace.organization.organizationNumber || 'Saknas – fyll i under Organisation'}</p></div>
         </div>
-        {canEdit && <div className="mt-4 flex flex-wrap items-center justify-between gap-3"><p className="text-sm text-slate-500">{workspace.organization.legalName ? 'Samma juridiska företag bakom alla profiler.' : 'Ange bolagets registrerade namn innan du skapar profiler.'}</p><button type="submit" className={primaryClass} disabled={locked || Boolean(editor) || !legalDirty || !legalName.trim()}><Save size={16} aria-hidden />Spara bolagsnamn</button></div>}
+        {canEdit && <div className="mt-4 flex justify-end"><button type="submit" className={primaryClass} disabled={locked || Boolean(editor) || !legalDirty || !legalName.trim()}><Save size={16} aria-hidden />Spara bolagsnamn</button></div>}
       </form>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-lg font-semibold text-slate-950">Avsändarprofiler</h3><p className="mt-1 text-sm text-slate-600">Till exempel bolagets huvudnamn och ett särskilt företagsnamn, tidigare kallat bifirma.</p></div>{canEdit && <button type="button" className={primaryClass} disabled={locked || !workspace.organization.legalName || legalDirty || workspace.profiles.length >= 20} onClick={() => openEditor()}><Plus size={17} aria-hidden />Ny avsändarprofil</button>}</div>
+        <div className="flex flex-wrap items-center justify-between gap-3"><h3 className="text-lg font-semibold text-slate-950">Avsändarprofiler</h3>{canEdit && <button type="button" className={primaryClass} disabled={locked || legalDirty || workspace.profiles.length >= 20} onClick={() => openEditor()}><Plus size={17} aria-hidden />Ny avsändarprofil</button>}</div>
         {workspace.profiles.some(profile => !profile.isActive) && <label className="mt-4 flex items-center gap-2 text-sm text-slate-600"><input type="checkbox" checked={showArchived} onChange={event => setShowArchived(event.target.checked)} />Visa arkiverade profiler</label>}
         {workspace.profiles.length >= 20 && <p className="mt-3 text-sm text-slate-600">Högst 20 profiler kan sparas, inklusive arkiverade.</p>}
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
-          {workspace.profiles.filter(profile => showArchived || profile.isActive).map(profile => <article key={profile.id} className={`flex items-start gap-3 rounded-xl border p-4 ${profile.isActive ? 'border-slate-200' : 'border-slate-200 bg-slate-50'}`}>
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-slate-50 p-1">{logoUrl(profile.logoPath) ? <img src={logoUrl(profile.logoPath)!} alt="" className="max-h-full max-w-full object-contain" /> : <Building2 size={24} className="text-slate-400" aria-hidden />}</div>
-            <div className="min-w-0 flex-1"><h4 className="break-words font-semibold text-slate-950">{profile.name}</h4><p className="mt-1 text-xs text-slate-500">{profile.isActive ? 'Aktiv profil' : 'Arkiverad profil'} · Samma organisation</p>{profile.email && <p className="mt-2 break-all text-sm text-slate-600">{profile.email}</p>}{profile.phone && <p className="text-sm text-slate-600">{profile.phone}</p>}{canEdit && <button type="button" disabled={locked} onClick={() => openEditor(profile)} className="mt-3 min-h-9 text-sm font-semibold text-indigo-700 underline disabled:opacity-50">Öppna profil</button>}</div>
-          </article>)}
+          {workspace.profiles.filter(profile => showArchived || profile.isActive).map(profile => {
+            const companyName = profile.legalName ?? workspace.organization.legalName
+            const companyNumber = profile.organizationNumber ?? workspace.organization.organizationNumber
+            const companyDetails = [companyName !== profile.name ? companyName : null, companyNumber].filter(Boolean).join(' · ')
+            return <article key={profile.id} className={`flex items-start gap-3 rounded-xl border p-4 ${profile.isActive ? 'border-slate-200' : 'border-slate-200 bg-slate-50'}`}>
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-slate-50 p-1">{logoUrl(profile.logoPath) ? <img src={logoUrl(profile.logoPath)!} alt="" className="max-h-full max-w-full object-contain" /> : <Building2 size={24} className="text-slate-400" aria-hidden />}</div>
+              <div className="min-w-0 flex-1">
+                <h4 className="break-words font-semibold text-slate-950">{profile.name}</h4>
+                <p className="mt-1 break-words text-sm text-slate-600">{companyDetails || 'Bolagsuppgifter saknas'}</p>
+                <p className="mt-1 text-xs text-slate-500">{profile.isActive ? 'Aktiv profil' : 'Arkiverad profil'}</p>
+                {profile.email && <p className="mt-2 break-all text-sm text-slate-600">{profile.email}</p>}
+                {profile.phone && <p className="text-sm text-slate-600">{profile.phone}</p>}
+                {canEdit && <button type="button" disabled={locked} onClick={() => openEditor(profile)} className="mt-3 min-h-9 text-sm font-semibold text-indigo-700 underline disabled:opacity-50">Öppna profil</button>}
+              </div>
+            </article>
+          })}
         </div>
         {!workspace.profiles.some(profile => showArchived || profile.isActive) && <p className="mt-4 rounded-xl bg-slate-50 p-5 text-sm text-slate-600">{workspace.profiles.length ? 'Inga aktiva avsändarprofiler. Välj Visa arkiverade för att se sparade profiler.' : 'Inga avsändarprofiler har skapats ännu. Den nuvarande företagsprofilen används som tidigare.'}</p>}
       </div>
 
       {editor && canEdit && <form onSubmit={submitProfile} className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm sm:p-6">
-        <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div><h3 ref={editorHeading} tabIndex={-1} className="scroll-mt-28 text-lg font-semibold text-slate-950 outline-none">{editor.version ? 'Redigera avsändarprofil' : 'Ny avsändarprofil'}</h3><p className="mt-1 text-sm text-slate-600">Tillhör {workspace.organization.legalName} · {workspace.organization.organizationNumber || 'Organisationsnummer saknas'}</p></div><button type="button" className={buttonClass} disabled={locked} onClick={() => { if (!dirty || window.confirm('Lämna osparade profiluppgifter?')) { setEditor(null); setError('') } }}><X size={16} aria-hidden />Stäng</button></div>
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3"><h3 ref={editorHeading} tabIndex={-1} className="scroll-mt-28 text-lg font-semibold text-slate-950 outline-none">{editor.version ? 'Redigera avsändarprofil' : 'Ny avsändarprofil'}</h3><button type="button" className={buttonClass} disabled={locked} onClick={() => { if (!dirty || window.confirm('Lämna osparade profiluppgifter?')) { setEditor(null); setError('') } }}><X size={16} aria-hidden />Stäng</button></div>
         <fieldset disabled={locked} className="grid gap-6 md:grid-cols-[180px_1fr]"><legend className="sr-only">Avsändarprofilens uppgifter</legend>
           <div><p className="text-sm font-medium text-slate-700">Logotyp</p><div className="mt-2 flex h-36 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4">{logoUrl(editor.values.logoPath) ? <img src={logoUrl(editor.values.logoPath)!} alt="Profilens logotyp" className="max-h-full max-w-full object-contain" /> : <Building2 size={36} className="text-slate-300" aria-hidden />}</div><label className={`${buttonClass} mt-3 w-full cursor-pointer`}><ImagePlus size={16} aria-hidden />Ladda upp<input aria-label="Ladda upp profilens logotyp" type="file" accept="image/png,image/jpeg,image/webp" onChange={event => void upload(event)} className="sr-only" /></label><p className="mt-2 text-xs leading-5 text-slate-500">PNG, JPG eller WebP, högst 5 MB. Spara profilen efter uppladdning.</p>{editor.values.logoPath && <button type="button" onClick={() => update('logoPath', null)} className="mt-2 min-h-9 text-sm text-rose-700 underline">Ta bort från profilen</button>}</div>
-          <div className="grid gap-4 sm:grid-cols-2">{([
-            { key: 'name', label: 'Avsändarnamn', max: 240, required: true, type: 'text' },
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 sm:col-span-2">
+              <label className="flex min-h-9 items-center gap-2 text-sm font-semibold text-slate-700">
+                <input type="checkbox" name="useOtherCompany" checked={usesOtherCompany} onChange={event => setOtherCompany(event.target.checked)} />
+                Använd ett annat bolags uppgifter
+              </label>
+              {usesOtherCompany ? <>
+                <p className="text-sm leading-6 text-slate-600">Bolagets uppgifter visas i projektets offert och avtal när du väljer den här profilen.</p>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2">
+                  <label className="text-sm font-medium text-slate-700">Juridiskt bolagsnamn
+                    <input name="profileLegalName" value={editor.values.legalName ?? ''} maxLength={240} required onChange={event => update('legalName', event.target.value)} className={inputClass} />
+                  </label>
+                  <label className="text-sm font-medium text-slate-700">Organisationsnummer
+                    <input name="profileOrganizationNumber" value={editor.values.organizationNumber ?? ''} inputMode="numeric" maxLength={11} placeholder="XXXXXX-XXXX" required onChange={event => update('organizationNumber', event.target.value)} className={inputClass} />
+                    <span className="mt-1 block text-xs font-normal text-slate-500">Tio siffror, med eller utan bindestreck.</span>
+                  </label>
+                </div>
+              </> : <p className="text-sm leading-6 text-slate-600">
+                {workspace.organization.legalName
+                  ? [workspace.organization.legalName, workspace.organization.organizationNumber || 'Organisationsnummer saknas'].join(' · ')
+                  : 'Fyll i organisationens registrerade bolagsnamn ovan för att använda dess uppgifter.'}
+              </p>}
+            </div>
+            {([
+            { key: 'name', label: usesOtherCompany ? 'Avsändarnamn (valfritt)' : 'Avsändarnamn', max: 240, required: !usesOtherCompany, type: 'text' },
             { key: 'email', label: 'Kontaktmejl', max: 254, type: 'email' },
             { key: 'phone', label: 'Telefon', max: 50, type: 'tel' },
             { key: 'website', label: 'Webbplats', max: 500, type: 'text' },
             { key: 'address', label: 'Adress', max: 300, type: 'text' },
             { key: 'postalCode', label: 'Postnummer', max: 40, type: 'text' },
             { key: 'city', label: 'Ort', max: 160, type: 'text' },
-          ] as const).map(field => <label key={field.key} className="text-sm font-medium text-slate-700">{field.label}<input name={field.key} type={field.type} required={'required' in field && field.required} maxLength={field.max} value={editor.values[field.key] ?? ''} onChange={event => update(field.key, event.target.value || null)} className={inputClass} /></label>)}
-            <label className="text-sm font-medium text-slate-700 sm:col-span-2">Dokumentsidfot<textarea name="reportFooterText" value={editor.values.reportFooterText ?? ''} onChange={event => update('reportFooterText', event.target.value || null)} rows={3} maxLength={2000} className={inputClass} /><span className="mt-1 block text-xs font-normal leading-5 text-slate-500">Förbered profilens kontaktuppgifter för kommande dokumentkoppling. Ingen egen e-postdomän eller utskickstjänst ansluts här.</span></label>
+          ] as const).map(field => <label key={field.key} className="text-sm font-medium text-slate-700">{field.label}<input name={field.key} type={field.type} required={'required' in field && field.required} maxLength={field.max} value={editor.values[field.key] ?? ''} placeholder={field.key === 'name' && usesOtherCompany ? 'Juridiskt bolagsnamn används' : undefined} onChange={event => update(field.key, event.target.value || null)} className={inputClass} /></label>)}
+            <label className="text-sm font-medium text-slate-700 sm:col-span-2">Dokumentsidfot<textarea name="reportFooterText" value={editor.values.reportFooterText ?? ''} onChange={event => update('reportFooterText', event.target.value || null)} rows={3} maxLength={2000} className={inputClass} /></label>
           </div>
         </fieldset>
         <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
           <div>{editor.version > 0 && <button type="button" className={buttonClass} disabled={locked || JSON.stringify(editor.values) !== editor.saved} onClick={() => { if (window.confirm(editor.values.isActive ? 'Arkivera profilen? Den sparas och kan återaktiveras. Befintliga dokument ändras inte.' : 'Återaktivera avsändarprofilen?')) void save({ action: 'saveProfile', id: editor.id, expectedVersion: editor.version, values: { ...editor.values, isActive: !editor.values.isActive } }) }}>{editor.values.isActive ? <Archive size={16} aria-hidden /> : <RotateCcw size={16} aria-hidden />}{editor.values.isActive ? 'Arkivera profil' : 'Återaktivera profil'}</button>}</div>
-          <button type="submit" className={primaryClass} disabled={locked || !editor.values.name.trim() || (editor.version > 0 && JSON.stringify(editor.values) === editor.saved)}><Save size={16} aria-hidden />{busy ? 'Sparar…' : 'Spara avsändarprofil'}</button>
+          <button type="submit" className={primaryClass} disabled={locked || !companyReady || !senderName || (editor.version > 0 && JSON.stringify(editor.values) === editor.saved)}><Save size={16} aria-hidden />{busy ? 'Sparar…' : 'Spara avsändarprofil'}</button>
         </div>
       </form>}
     </>}

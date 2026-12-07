@@ -1,6 +1,12 @@
+import { normalizeFortnoxOrganizationNumber } from '@/lib/fortnox/domain'
 import { isOrganizationUuid } from '@/lib/organizations/administrationHttp'
 
-export type OrganizationSenderProfileValues = {
+type SenderCompanyDetails = {
+  legalName: string | null
+  organizationNumber: string | null
+}
+
+type SenderProfileFields = {
   name: string
   address: string | null
   postalCode: string | null
@@ -13,6 +19,7 @@ export type OrganizationSenderProfileValues = {
   isActive: boolean
 }
 
+export type OrganizationSenderProfileValues = SenderProfileFields & SenderCompanyDetails
 export type OrganizationSenderProfile = OrganizationSenderProfileValues & { id: string; orgId: string; version: number }
 export type OrganizationSenderWorkspace = {
   organization: { id: string; name: string; organizationNumber: string | null; legalName: string | null; legalNameVersion: number }
@@ -22,7 +29,7 @@ export type OrganizationSenderWorkspace = {
 }
 export type OrganizationSenderMutation =
   | { action: 'legalName'; expectedVersion: number; legalName: string }
-  | { action: 'saveProfile'; id: string; expectedVersion: number; values: OrganizationSenderProfileValues }
+  | { action: 'saveProfile'; id: string; expectedVersion: number; values: SenderProfileFields & Partial<SenderCompanyDetails> }
 
 function exact(value: unknown, keys: string[]): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('ORG_INPUT_INVALID')
@@ -49,7 +56,22 @@ export function parseOrganizationSenderMutation(value: unknown): OrganizationSen
     return { action, expectedVersion, legalName }
   }
   if (action !== 'saveProfile' || !isOrganizationUuid(input.id)) throw new Error('ORG_INPUT_INVALID')
-  const fields = exact(input.values, ['name', 'address', 'postalCode', 'city', 'email', 'phone', 'website', 'logoPath', 'reportFooterText', 'isActive'])
+  const fieldNames = ['name', 'address', 'postalCode', 'city', 'email', 'phone', 'website', 'logoPath', 'reportFooterText', 'isActive']
+  const companyFields = ['legalName', 'organizationNumber']
+  const hasCompanyDetails = input.values !== null && typeof input.values === 'object' &&
+    companyFields.some(key => Object.hasOwn(input.values as object, key))
+  const fields = exact(input.values, hasCompanyDetails ? [...fieldNames, ...companyFields] : fieldNames)
+  let companyDetails: SenderCompanyDetails | undefined
+  if (hasCompanyDetails) {
+    if (fields.legalName === null && fields.organizationNumber === null) {
+      companyDetails = { legalName: null, organizationNumber: null }
+    } else {
+      const legalName = text(fields.legalName, 240)
+      const organizationNumber = normalizeFortnoxOrganizationNumber(fields.organizationNumber)
+      if (!legalName || !organizationNumber) throw new Error('ORG_SENDER_COMPANY_INVALID')
+      companyDetails = { legalName, organizationNumber }
+    }
+  }
   const name = text(fields.name, 240)
   if (!name || typeof fields.isActive !== 'boolean' || (expectedVersion === 0 && !fields.isActive)) throw new Error('ORG_INPUT_INVALID')
   const email = text(fields.email, 320)?.toLowerCase() ?? null
@@ -67,5 +89,6 @@ export function parseOrganizationSenderMutation(value: unknown): OrganizationSen
     name, address: text(fields.address, 300), postalCode: text(fields.postalCode, 40), city: text(fields.city, 160),
     email, phone: text(fields.phone, 80), website, logoPath: text(fields.logoPath, 2048),
     reportFooterText: text(fields.reportFooterText, 2000, true), isActive: fields.isActive,
+    ...companyDetails,
   } }
 }

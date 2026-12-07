@@ -21,8 +21,10 @@ function load<T>(file: string, dependencies: Record<string, unknown>): T {
   return compiled.exports as T
 }
 const http = load<Record<string, unknown>>('src/lib/organizations/administrationHttp.ts', {})
+const organizationNumbers = load<Record<string, unknown>>('src/lib/fortnox/domain.ts', {})
 const parser = load<{ parseOrganizationSenderMutation: (value: unknown) => unknown }>('src/lib/organizations/senderProfileTypes.ts', {
   '@/lib/organizations/administrationHttp': http,
+  '@/lib/fortnox/domain': organizationNumbers,
 })
 type DbResult = { data: unknown; error: { code?: string; message?: string } | null }
 class Query implements PromiseLike<DbResult> {
@@ -81,7 +83,7 @@ function request(body: unknown = draft(), headers: Record<string, string> = {}, 
     body: raw ? String(body) : JSON.stringify(body) })
 }
 
-test('strict sender parser rejects privilege, organization number, binding and field injections', () => {
+test('strict sender parser rejects privilege, incomplete company details and binding injections', () => {
   for (const input of [null, [], {}, { ...draft(), actor: ACTOR }, { ...draft(), orgId: ORG }, { ...draft(), id: 'bad' },
     { ...draft(), expectedVersion: -1 }, { ...draft(), expectedVersion: 1.2 }, { ...draft(), expectedVersion: '0' },
     ...['orgId', 'organizationNumber', 'isDefault', 'role'].map(key => ({ ...draft(), values: { ...values(), [key]: 'bad' } })),
@@ -91,6 +93,28 @@ test('strict sender parser rejects privilege, organization number, binding and f
     ...['javascript:alert(1)', 'https://u:p@example.test', 'localhost'].map(website => ({ ...draft(), values: { ...values(), website } })),
     { action: 'legalName', expectedVersion: 0, legalName: null }, { action: 'legalName', expectedVersion: 0, legalName: 'Bad\nname' },
   ]) assert.throws(() => parser.parseOrganizationSenderMutation(input), { message: 'ORG_INPUT_INVALID' })
+})
+
+test('an alternate company identity round trips without changing the owner company', async () => {
+  const h = harness({ profiles: { data: [{ id: ID, org_id: ORG, version: 1, legal_name: 'Konsultbolaget AB',
+    organization_number: '556016-0680', name: 'Brand', is_active: true }], error: null } })
+  const response = await h.route.PUT(request({ ...draft(), values: {
+    ...values(), legalName: ' Konsultbolaget AB ', organizationNumber: '5560160680',
+  } }))
+  assert.equal(response.status, 200)
+  const { workspace } = await response.json()
+  assert.equal(workspace.organization.organizationNumber, '559281-0823')
+  assert.equal(workspace.profiles[0].legalName, 'Konsultbolaget AB')
+  assert.equal(workspace.profiles[0].organizationNumber, '556016-0680')
+  assert.equal(h.rpcs[0].args.p_org, ORG)
+  assert.deepEqual(h.rpcs[0].args.p_values, { ...values(), name: 'Brand', address: null, email: 'info@example.test',
+    website: 'https://example.test/', legalName: 'Konsultbolaget AB', organizationNumber: '556016-0680' })
+  const invalid = await h.route.PUT(request({ ...draft(), values: {
+    ...values(), legalName: 'Konsultbolaget AB', organizationNumber: '556016-0681',
+  } }))
+  assert.equal(invalid.status, 400)
+  assert.equal((await invalid.json()).code, 'ORG_SENDER_COMPANY_INVALID')
+  assert.equal(h.rpcs.length, 1)
 })
 
 test('server authorizes before service access and sends normalized values with session actor only', async () => {

@@ -103,6 +103,14 @@ Kor `docs/db/2026-11-03_01_running_price_budget.sql` och darefter
 Profilandringen ateranvander den befintliga projektkopplingen och requestloggen.
 Den tillfor ingen anonym eller inloggad direktatkomst till de privata rutinerna.
 
+Kör även `docs/db/2026-12-07_01_gizmo_sender_company_details.sql` före
+publicering av stödet för ett annat bolags avsändaruppgifter. Under
+**Inställningar → Organisation → Avsändarprofiler** kan en administratör
+ange juridiskt bolagsnamn och organisationsnummer för en profil. I Gizmo
+kopieras den valda profilens uppgifter till offert- och avtalsutkasten
+under **Projektegenskaper**. Åtkomst och integrationer följer projektets
+organisation. Utskick och låsta dokument använder sina sparade uppgifter.
+
 ## Verifiering
 
 - Sender SQL- och servertester: bada utkast, revisionskontroll, aterforsok,

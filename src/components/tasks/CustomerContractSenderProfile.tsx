@@ -34,6 +34,12 @@ export function validSenderChoices(value: unknown, expectedOrganizationId?: stri
       ids.has(profile.id) || profile.orgId !== org.id || !Number.isSafeInteger(profile.version) || profile.version < 1 ||
       typeof profile.name !== 'string' || !profile.name.trim() || typeof profile.isActive !== 'boolean' ||
       !['address', 'postalCode', 'city', 'email', 'phone', 'website', 'logoPath', 'reportFooterText'].every(key => nullableText(profile[key as keyof OrganizationSenderProfile]))) return false
+    // Older responses omit both company fields. A profile supplying its own
+    // identity must provide the complete pair.
+    const inheritsIdentity = (profile.legalName === null && profile.organizationNumber === null) ||
+      (!Object.hasOwn(profile, 'legalName') && !Object.hasOwn(profile, 'organizationNumber'))
+    if (!inheritsIdentity && (typeof profile.legalName !== 'string' || !profile.legalName.trim() ||
+      typeof profile.organizationNumber !== 'string' || !/^\d{6}-?\d{4}$/u.test(profile.organizationNumber))) return false
     ids.add(profile.id); return true
   })) return false
   try { return input.selected === null || normalizeContractSenderProfile(input.selected).organizationId === org.id } catch { return false }
@@ -98,19 +104,37 @@ export default function CustomerContractSenderProfile({ caseId, organizationId, 
     })()
     return () => controller.abort()
   }, [active, endpoint, expectedOrganization, pending, reload])
-  const available = choices?.profiles.filter(profile => profile.isActive) ?? []
-  const candidate = available.find(profile => profile.id === choice)
-  const changed = candidate && (candidate.id !== selected?.profileId || candidate.version !== selected.profileVersion ||
-    choices?.organization.legalNameVersion !== selected.legalNameVersion || choices?.organization.organizationNumber !== selected.organizationNumber)
-  const identityReady = Boolean(choices?.organization.legalName?.trim() && choices.organization.organizationNumber?.trim() && choices.organization.legalNameVersion > 0)
-  const disabled = Boolean(blockedReason || loading || pending || !choices?.available || !identityReady)
+  const organization = choices?.organization
+  const organizationIdentityReady = Boolean(organization?.legalName?.trim() && organization.organizationNumber?.trim() &&
+    organization.legalNameVersion > 0)
+  const available = choices?.profiles.filter(profile => profile.isActive && (project || !profile.organizationNumber)) ?? []
+  const options = available.map(profile => {
+    const hasOwnIdentity = Boolean(profile.legalName && profile.organizationNumber)
+    return {
+      profile,
+      legalName: profile.legalName ?? organization?.legalName,
+      organizationNumber: profile.organizationNumber ?? organization?.organizationNumber,
+      legalNameVersion: hasOwnIdentity ? 0 : organization?.legalNameVersion ?? 0,
+      selectable: hasOwnIdentity || organizationIdentityReady,
+    }
+  })
+  const candidate = options.find(option => option.profile.id === choice && option.selectable)
+  const changed = candidate && (candidate.profile.id !== selected?.profileId || candidate.profile.version !== selected.profileVersion ||
+    (candidate.legalNameVersion || candidate.profile.version) !== selected.legalNameVersion || candidate.organizationNumber !== selected.organizationNumber ||
+    candidate.legalName !== selected.legalName)
+  const disabled = Boolean(blockedReason || loading || pending || !choices?.available ||
+    (!organizationIdentityReady && !options.some(option => option.selectable)))
 
   async function apply() {
-    if (inFlight.current || (!pending && (disabled || !candidate || !changed || revision < (project ? 0 : 1) || !choices))) return
-    const request = pending ?? { requestId: crypto.randomUUID(), revision, profileId: candidate!.id,
-      profileVersion: candidate!.version, legalNameVersion: choices!.organization.legalNameVersion,
-      organizationNumber: choices!.organization.organizationNumber!, confirmed: true as const }
-    const orgId = choices?.organization.id ?? expectedOrganization
+    if (inFlight.current) return
+    let request = pending
+    if (!request) {
+      if (disabled || !candidate?.organizationNumber || !changed || revision < (project ? 0 : 1) || !organization) return
+      request = { requestId: crypto.randomUUID(), revision, profileId: candidate.profile.id,
+        profileVersion: candidate.profile.version, legalNameVersion: candidate.legalNameVersion,
+        organizationNumber: candidate.organizationNumber, confirmed: true }
+    }
+    const orgId = organization?.id ?? expectedOrganization
     if (!orgId) return
     inFlight.current = true; setPosting(true); setPending(request); onPendingChange(true); setError(''); setNotice('')
     try {
@@ -125,7 +149,7 @@ export default function CustomerContractSenderProfile({ caseId, organizationId, 
       if (mounted.current) {
         const current = data.workspace.draft.senderProfile!
         const sameSelection = current.profileId === request.profileId && current.profileVersion === request.profileVersion &&
-          current.legalNameVersion === request.legalNameVersion && current.organizationNumber === request.organizationNumber
+          current.legalNameVersion === (request.legalNameVersion || request.profileVersion) && current.organizationNumber === request.organizationNumber
         onApplied(data.workspace); setPending(null); onPendingChange(false); setConfirming(false)
         setNotice(sameSelection ? project ? 'Projektets avsändarprofil är vald. Offert- och avtalsutkasten har uppdaterats.' : 'Avsändarprofilen är vald. Entreprenörens företagsuppgifter har uppdaterats i avtalsutkastet.'
           : project ? 'Profilbytet sparades. Projektet har därefter ändrats; de aktuella uppgifterna visas.' : 'Profilbytet sparades. Avtalet har därefter ändrats; de aktuella uppgifterna visas.')
@@ -147,14 +171,17 @@ export default function CustomerContractSenderProfile({ caseId, organizationId, 
     {loading && <p role="status" className="mt-3 text-sm text-slate-500">Hämtar avsändarprofiler…</p>}
     {choices && !choices.available && <p className="mt-3 text-sm text-slate-600">Profilval behöver aktiveras innan det kan användas. Avtalsutkastet är kvar.</p>}
     {choices?.available && <>
-      {!identityReady && <p className="mt-3 text-sm text-slate-600">Organisationens registrerade bolagsnamn och organisationsnummer behöver fyllas i först.</p>}
+      {!organizationIdentityReady && (!options.length || options.some(option => !option.selectable)) && <p className="mt-3 text-sm text-slate-600">Fyll i organisationens bolagsnamn och organisationsnummer för att välja profiler som använder organisationens uppgifter.</p>}
       <div className="mt-4 flex min-w-0 flex-wrap items-end gap-3">
         <label className="min-w-0 flex-[1_1_16rem] text-sm font-medium">Välj avsändarprofil
           <select aria-label="Välj avsändarprofil" className="mt-1 block min-h-11 w-full min-w-0 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm disabled:bg-slate-50" disabled={disabled} value={choice}
             onChange={event => { setChoice(event.target.value); setConfirming(false); setError(''); setNotice('') }}>
             <option value="">Välj en profil</option>
             {selected && !available.some(profile => profile.id === selected.profileId) && <option value={selected.profileId} disabled>{selected.name} (arkiverad eller inte tillgänglig)</option>}
-            {available.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+            {options.map(({ profile, selectable }) => <option key={profile.id} value={profile.id} disabled={!selectable}>{profile.name}
+              {profile.legalName && profile.legalName !== profile.name ? ` · ${profile.legalName}` : ''}
+              {profile.organizationNumber ? ` · ${profile.organizationNumber}` : ''}
+            </option>)}
           </select>
         </label>
         <button type="button" className={button} disabled={disabled || !changed || revision < (project ? 0 : 1)} onClick={() => setConfirming(true)}>{choice === selected?.profileId ? 'Uppdatera profiluppgifter' : 'Använd profil'}</button>
@@ -164,12 +191,12 @@ export default function CustomerContractSenderProfile({ caseId, organizationId, 
       <a className="mt-3 inline-block text-sm underline" href={`/settings/organisation?orgId=${encodeURIComponent(choices.organization.id)}&tab=sender-profiles`} target="_blank" rel="noreferrer">Hantera organisationens avsändarprofiler</a>
     </>}
     {confirming && candidate && !pending && <div className="mt-4 rounded-lg border border-indigo-200 bg-indigo-50 p-4" role="group" aria-label="Bekräfta avsändarprofil">
-      <p className="break-words text-sm font-semibold">{project ? `Använd ${candidate.name} i projektets offert- och avtalsutkast?` : `Använd ${candidate.name} i det här uppdragets avtal?`}</p>
+      <p className="break-words text-sm font-semibold">{project ? `Använd ${candidate.profile.name} i projektets offert- och avtalsutkast?` : `Använd ${candidate.profile.name} i det här uppdragets avtal?`}</p>
       <p className="mt-2 text-sm leading-6">Entreprenörens företagsnamn, organisationsnummer, adress, telefon och kontaktmejl ersätts. Kontaktperson, mobilnummer, F-skatt, beställare, pris och övrigt {project ? 'dokumentinnehåll' : 'avtalsinnehåll'} behålls.</p>
-      <dl className="mt-3 space-y-1 break-words text-sm"><div><dt className="inline font-medium">Juridiskt företag: </dt><dd className="inline">{choices?.organization.legalName}</dd></div>
-        <div><dt className="inline font-medium">Organisationsnummer: </dt><dd className="inline">{choices?.organization.organizationNumber}</dd></div>
-        <div><dt className="inline font-medium">Adress: </dt><dd className="inline">{[candidate.address, candidate.postalCode, candidate.city].filter(Boolean).join(', ') || 'Saknas i profilen'}</dd></div>
-        <div><dt className="inline font-medium">Kontaktmejl: </dt><dd className="inline break-all">{candidate.email || 'Saknas i profilen'}</dd></div></dl>
+      <dl className="mt-3 space-y-1 break-words text-sm"><div><dt className="inline font-medium">Juridiskt företag: </dt><dd className="inline">{candidate.legalName}</dd></div>
+        <div><dt className="inline font-medium">Organisationsnummer: </dt><dd className="inline">{candidate.organizationNumber}</dd></div>
+        <div><dt className="inline font-medium">Adress: </dt><dd className="inline">{[candidate.profile.address, candidate.profile.postalCode, candidate.profile.city].filter(Boolean).join(', ') || 'Saknas i profilen'}</dd></div>
+        <div><dt className="inline font-medium">Kontaktmejl: </dt><dd className="inline break-all">{candidate.profile.email || 'Saknas i profilen'}</dd></div></dl>
       <div className="mt-4 flex flex-wrap gap-2"><button type="button" className={`${button} border-indigo-700 text-indigo-900`} disabled={disabled} onClick={() => void apply()}><Check size={16} aria-hidden />Bekräfta profilbyte</button>
         <button type="button" className={button} onClick={() => setConfirming(false)}>Avbryt</button></div>
     </div>}

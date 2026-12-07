@@ -23,6 +23,7 @@ function workspace(overrides: Partial<OrganizationSenderWorkspace> = {}): Organi
 
 function profile(overrides: Partial<OrganizationSenderProfile> = {}): OrganizationSenderProfile {
   return { id: PROFILE, orgId: ORG, version: 4, name: 'Besiktningsbolaget Stockholm',
+    legalName: null, organizationNumber: null,
     address: 'Testgatan 1', postalCode: '111 22', city: 'Stockholm', email: 'kontakt@example.test',
     phone: '08-123456', website: 'https://example.test/', logoPath: null,
     reportFooterText: 'Profilens sidfot', isActive: true, ...overrides }
@@ -141,6 +142,11 @@ function harness(initial = workspace()) {
       ;(control.props.onChange as (event: { target: { value: string } }) => void)({ target: { value } })
       render()
     },
+    check(name: string, checked: boolean) {
+      const control = input(name); assert.equal(control.disabled, false, `${name} must be editable`)
+      ;(control.props.onChange as (event: { target: { checked: boolean } }) => void)({ target: { checked } })
+      render()
+    },
     click(label: string) {
       const control = button(label); assert.equal(control.disabled, false, `${label} must be enabled`)
       ;(control.props.onClick as () => void)(); render()
@@ -197,13 +203,16 @@ test('missing migration permits reading but disables even an administrator from 
   assert.equal(writes(ui).length, 0)
 })
 
-test('administrator explicitly saves the legal name before creating a separate sender profile', async t => {
+test('a profile that inherits company details uses the explicitly saved organization name', async t => {
   const initial = workspace()
   initial.organization.legalName = null
   const ui = harness(initial); t.after(ui.dispose)
   await ui.settle()
   assert.equal(ui.input('legalName').props.value, '', 'The current display name must not be assumed to be the legal name')
-  assert.equal(ui.button('Ny avsändarprofil').disabled, true)
+  ui.click('Ny avsändarprofil')
+  ui.change('name', 'Besiktningsbolaget Stockholm')
+  assert.equal(ui.button('Spara avsändarprofil').disabled, true, 'An inherited profile needs the organization legal name')
+  ui.click('Stäng')
   ui.change('legalName', 'Styr Projekt Stockholm AB')
   ui.submit('legalName'); await ui.settle()
   assert.deepEqual(JSON.parse(String(writes(ui)[0].init?.body)), {
@@ -223,11 +232,39 @@ test('administrator explicitly saves the legal name before creating a separate s
   assert.equal(request.values.name, 'Besiktningsbolaget Stockholm')
   assert.equal(request.values.email, 'besiktning@example.test')
   assert.equal(request.values.isActive, true)
+  assert.equal(request.values.legalName, null)
+  assert.equal(request.values.organizationNumber, null)
   assert.deepEqual(Object.keys(request).sort(), ['action', 'expectedVersion', 'id', 'values'])
-  for (const forbidden of ['legalName', 'organizationNumber', 'orgId', 'isDefault', 'permissions', 'fortnox']) assert.equal(Object.hasOwn(request.values, forbidden), false)
+  for (const forbidden of ['orgId', 'isDefault', 'permissions', 'fortnox']) assert.equal(Object.hasOwn(request.values, forbidden), false)
   assert.equal(ui.input('legalName').props.value, 'Styr Projekt Stockholm AB')
   assert.match(text(ui.render()), /Befintliga dokument har inte ändrats/)
   assert.ok(ui.calls.every(call => call.url === `/api/organizations/sender-profiles?orgId=${ORG}`))
+})
+
+test('an administrator can save and reopen the other company’s identity independently of the organization identity', async t => {
+  const initial = workspace()
+  initial.organization.legalName = null
+  const ui = harness(initial); t.after(ui.dispose)
+  await ui.settle()
+  ui.click('Ny avsändarprofil')
+  ui.check('useOtherCompany', true)
+  ui.change('profileLegalName', 'Projektbolaget AB')
+  assert.equal(ui.button('Spara avsändarprofil').disabled, true)
+  ui.submit('name'); await ui.settle()
+  assert.equal(writes(ui).length, 0)
+  ui.change('profileOrganizationNumber', '556016-0680')
+  assert.equal(ui.button('Spara avsändarprofil').disabled, false)
+  ui.submit('name'); await ui.settle()
+  const request = JSON.parse(String(writes(ui)[0].init?.body))
+  assert.equal(request.values.name, 'Projektbolaget AB')
+  assert.equal(request.values.legalName, 'Projektbolaget AB')
+  assert.equal(request.values.organizationNumber, '556016-0680')
+  assert.match(text(ui.render()), /Projektbolaget AB.*556016-0680/u)
+  assert.equal(ui.input('legalName').props.value, '')
+  ui.click('Öppna profil')
+  assert.equal(ui.input('useOtherCompany').props.checked, true)
+  assert.equal(ui.input('profileLegalName').props.value, 'Projektbolaget AB')
+  assert.equal(ui.input('profileOrganizationNumber').props.value, '556016-0680')
 })
 
 test('unknown save outcomes freeze the exact UUID and payload across retries and suppress double submission', async t => {

@@ -25,6 +25,7 @@ const failures: Record<string, [number, string]> = {
   ORG_NUMBER_EXISTS: [409, 'Organisationsnumret används redan. Be en administratör för organisationen att bjuda in dig. Ingen organisation har skapats.'],
   ORG_CREATE_LIMIT: [429, 'Du har skapat flera organisationer det senaste dygnet. Försök igen senare eller kontakta HusHub-administratören.'],
   ORG_SENDER_SCHEMA_REQUIRED: [503, 'Databasstödet för avsändarprofiler behöver installeras.'],
+  ORG_SENDER_COMPANY_INVALID: [400, 'Ange bolagets juridiska namn och ett giltigt organisationsnummer.'],
   ORG_SENDER_LIMIT: [409, 'Organisationen kan ha högst 20 avsändarprofiler, inklusive arkiverade.'],
   ORG_SENDER_NAME_EXISTS: [409, 'Det finns redan en avsändarprofil med detta namn, även bland arkiverade profiler.'],
   ORG_SENDER_MEDIA_INVALID: [400, 'Logotypen måste vara uppladdad till den här organisationen. Ladda upp bilden igen.'],
