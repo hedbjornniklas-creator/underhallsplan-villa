@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
-import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace } from '../src/lib/action-cases/questionActivity.ts'
+import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace, questionAppearsInTodo } from '../src/lib/action-cases/questionActivity.ts'
 import * as navigation from '../src/lib/action-cases/projectNavigation.ts'
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -53,6 +53,20 @@ test('an assigned but unsent question appears without creating an operational ta
   assert.equal(row.status, 'draft'); assert.equal(row.canDelete, false)
   assert.deepEqual(f.rows, before)
   assert.doesNotMatch(JSON.stringify(entries), /PRIVATE NOTE|PRIVATE TOKEN|link_nonce|attachments/)
+})
+
+test('Att göra includes its own unassigned private drafts without listing ordinary unassigned project drafts', async () => {
+  const entry = (await fixture().load())[0]
+  assert.equal(questionAppearsInTodo(entry), true)
+  const draft = { ...entry, body: { ...entry.body, assignee: null } }
+  assert.equal(questionAppearsInTodo(draft), false)
+  const standalone = { ...draft, standalone: true }
+  assert.equal(questionAppearsInTodo(standalone), true)
+  const row = projectQuestionTask(standalone, [], 'Manager')
+  assert.equal(row.status, 'draft')
+  assert.equal(row.assignee.name, 'Ej tilldelad')
+  assert.equal(questionSharingLabel(row.projectQuestion.activity), 'Ej skickad')
+  assert.equal(questionAppearsInTodo({ ...draft, activity: { ...draft.activity, shared: true } }), true)
 })
 
 test('only active internal question membership grants overview access, not admin/name/task ownership', async () => {

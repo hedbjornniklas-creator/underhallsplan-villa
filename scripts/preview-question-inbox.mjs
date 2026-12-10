@@ -59,7 +59,12 @@ if (process.argv.includes('--test')) {
       await page.click('[aria-label="Tillbaka till Att göra"]')
       await page.waitForFunction(() => location.search === '?view=current')
       const row = width < 768 ? 'button' : 'tr'
-      try { await page.locator(`${row}[aria-label="Öppna uppdraget F-023: Fristående fiktiv fråga"]`).setTimeout(5000).click() }
+      const inboxRow = `${row}[aria-label="Öppna uppdraget F-023: Fristående fiktiv fråga"]`
+      try {
+        await page.waitForSelector(inboxRow, {visible:true,timeout:5000})
+        assert.match(await page.$eval(inboxRow, node => node.textContent), /Ej skickad/)
+        await page.locator(inboxRow).setTimeout(5000).click()
+      }
       catch (error) {
         const state = await page.evaluate(() => ({
           path: location.pathname, alerts: [...document.querySelectorAll('[role=alert]')].map(e => e.textContent),

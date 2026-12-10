@@ -1,6 +1,6 @@
 import 'server-only'
 import { loadQuestionInbox } from '@/lib/action-cases/questionInboxServer'
-import { projectQuestionTask } from '@/lib/action-cases/questionActivity'
+import { projectQuestionTask, questionAppearsInTodo } from '@/lib/action-cases/questionActivity'
 import { MANUAL_COMPLETION_STATUSES, MANUAL_COMPLETION_COMMENT_LIMIT } from './manualCompletion'
 import { normalizeTaskEstimate } from './timeEstimate'
 import { canEditPersonalDueDate, normalizePersonalDueDate } from './personalDueDate'
@@ -1144,7 +1144,7 @@ export async function getTaskWorkspace(input: InternalTaskContext): Promise<Task
 
   return {
     timeZone: rows.timeZone,
-    projectQuestions: questionInbox.filter(q => q.body.assignee || q.activity.shared).map(q => projectQuestionTask(q, taskViews, profilesById.get(q.managerId)?.full_name || 'Projektansvarig')),
+    projectQuestions: questionInbox.filter(questionAppearsInTodo).map(q => projectQuestionTask(q, taskViews, profilesById.get(q.managerId)?.full_name || 'Projektansvarig')),
     timeEstimatesAvailable: rows.timeEstimatesAvailable,
     currentUser: {
       id: input.userId,

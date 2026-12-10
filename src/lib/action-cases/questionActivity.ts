@@ -29,6 +29,10 @@ export function questionInboxUrl(caseId: string, questionId: string, standalone 
   return `/uppdrag/${encodeURIComponent(caseId)}?view=questions&question=${encodeURIComponent(questionId)}&from=todo`
 }
 
+export function questionAppearsInTodo(entry: QuestionInboxEntry) {
+  return entry.standalone === true || Boolean(entry.body.assignee || entry.activity.shared)
+}
+
 // These are overview rows, never new operational tasks or independent edit targets.
 export function projectQuestionTask(entry: QuestionInboxEntry, tasks: TaskView[], managerName: string): TaskView {
   const linked = tasks.filter(t => entry.taskIds.includes(t.id))

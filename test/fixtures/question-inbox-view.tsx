@@ -6,7 +6,7 @@ import StandaloneQuestion from '@/components/tasks/StandaloneQuestion'
 import UppdragScope from '@/components/tasks/UppdragScope'
 import { AppToastProvider } from '@/components/ui/AppToastProvider'
 import { emptyQuestion, type ProjectQuestion, type QuestionWorkspace } from '@/lib/action-cases/projectQuestions'
-import { projectQuestionTask, type QuestionInboxEntry } from '@/lib/action-cases/questionActivity'
+import { projectQuestionTask, questionAppearsInTodo, type QuestionInboxEntry } from '@/lib/action-cases/questionActivity'
 import type { TaskWorkspace } from '@/lib/tasks/contracts'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -27,9 +27,12 @@ const make = (number: number, replied = false): ProjectQuestion => {
 const questions = [make(21), make(22, true)]
 const workspace: QuestionWorkspace = { userId: manager.id, managerId: manager.id, canManageParticipants: true, assignees: [manager, recipient], questions, privateFiles: [] }
 const entries: QuestionInboxEntry[] = questions.map(q => ({ id: q.id, caseId, number: q.number, projectTitle: 'Fiktivt testprojekt', managerId: manager.id, body: q.body, revision: q.revision, createdAt: now, updatedAt: now, taskIds: q.tasks.map(t => t.id), activity: q.activity! }))
-const inbox: TaskWorkspace = { timeZone: 'Europe/Stockholm', currentUser: { id: manager.id, name: manager.name, isOrgAdmin: false }, tasks: [], projectQuestions: entries.map(q => projectQuestionTask(q, [], manager.name)), people: [],
+const inbox: TaskWorkspace = { timeZone: 'Europe/Stockholm', currentUser: { id: manager.id, name: manager.name, isOrgAdmin: false }, tasks: [], projectQuestions: entries.filter(questionAppearsInTodo).map(q => projectQuestionTask(q, [], manager.name)), people: [],
   summary: { totalActive: 2, userHasBall: 1, awaitingReview: 0, overdue: 0, green: 2, yellow: 0, red: 0, unreadMessages: 0 }, analytics: { defaultPeriod: '90d' } as TaskWorkspace['analytics'], limits: { maxDepth: 2, maxOpenChildren: 5, maxActiveDescendants: 15 } }
 const requests: string[] = []
+const savedStandalone = () => JSON.parse(localStorage.getItem('test-new-standalone') || 'null') as { stored: ProjectQuestion; entry: QuestionInboxEntry } | null
+const currentInbox = (saved = savedStandalone()) => saved && questionAppearsInTodo(saved.entry)
+  ? { ...inbox, projectQuestions: [...inbox.projectQuestions || [], projectQuestionTask(saved.entry, [], manager.name)] } : inbox
 const projectFile = { id: id(81), actionCaseItemId: null, type: 'document' as const, title: null, fileName: 'Fiktiv projektbilaga.pdf',
   contentType: 'application/pdf', fileSizeBytes: 1234, createdAt: now, grantedParticipantIds: [] }
 window.fetch = async (input, options) => {
@@ -61,10 +64,10 @@ window.fetch = async (input, options) => {
     const q = questions.find(q => url.pathname.includes(q.id))!
     return Response.json({ questionId: q.id, version: 0, sharedAt: q.activity?.shared ? now : null, snapshot: null, status: q.body.status, managerId: manager.id, canManage: true, viewerId: id(90), participants: [manager, recipient].map((p, i) => ({ id: id(90 + i), personId: p.id, kind: p.kind, name: p.name, email: p.email, shared: Boolean(q.activity?.shared) })), messages: [], deliveries: [] })
   }
-  return Response.json(url.pathname === '/api/tasks' ? { workspace: inbox } : workspace)
+  return Response.json(url.pathname === '/api/tasks' ? { workspace: currentInbox() } : workspace)
 }
 function View() {
-  const saved = JSON.parse(localStorage.getItem('test-new-standalone') || 'null') as { stored: ProjectQuestion; entry: QuestionInboxEntry } | null
+  const saved = savedStandalone()
   if (saved && !workspace.questions.some(q => q.id === saved.stored.id)) workspace.questions.push(saved.stored)
   const [openRequest, setOpenRequest] = useState<{ id: string | null; token: number } | null>(() => {
     const q = new URLSearchParams(location.search).get('question')
@@ -72,7 +75,7 @@ function View() {
   })
   const inProject = location.pathname.startsWith('/uppdrag/')
   const todo = new URLSearchParams(location.search).get('from') === 'todo'
-  if (!inProject) return <TaskDashboardClient initialWorkspace={saved ? { ...inbox, projectQuestions: [...inbox.projectQuestions || [], projectQuestionTask(saved.entry, [], manager.name)] } : inbox} initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" />
+  if (!inProject) return <TaskDashboardClient initialWorkspace={currentInbox(saved)} initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" />
   if (location.pathname.startsWith('/uppdrag/fragor/')) return <StandaloneQuestion caseId={personalWorkspace} questionId={openRequest?.id === 'new' ? null : openRequest?.id || null} />
   return <UppdragScope><main style={{ padding: 24 }}><h1>Fiktivt testprojekt</h1><ProjectQuestions caseId={caseId} active openRequest={openRequest} projectTitle="Fiktivt testprojekt" returnToTodo={todo} onClosed={() => { if (todo) location.href = '/'; else setOpenRequest(null) }} files={[projectFile]} onFiles={() => {}} onDirty={() => {}} /></main></UppdragScope>
 }
