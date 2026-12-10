@@ -58,6 +58,7 @@ function harness({ onWorkspaceChanged, directFiles = false } = {}) {
     './QuestionDialogue': { default: () => null },
     './QuestionAttachments': { default: () => null },
     './QuestionReminderSchedule': { default: () => null },
+    './QuestionProjectField': { default: () => null },
     'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) }
   }
   let queue = Promise.resolve()

@@ -75,9 +75,32 @@ if (process.argv.includes('--test')) {
       }
       await page.waitForSelector('[aria-label="Stäng fråga"]')
       assert.equal(await page.$eval('textarea', node => node.value), 'Ingen projektkoppling och inget utskick')
+      const originalQuestion = await page.evaluate(() => new URLSearchParams(location.search).get('question'))
+      await page.locator('::-p-text(Koppla till projekt)').click()
+      const select = '[aria-label="Projektkoppling"] select'
+      await page.waitForSelector(select)
+      const projectId = await page.$eval(select, select => select.options[1].value)
+      await page.select(select, projectId)
+      await page.locator('::-p-text(Spara projektkoppling)').click()
+      await page.waitForFunction(() => document.body.innerText.includes('Frågan är kopplad till projektet. Inget utskick har gjorts.'))
+      assert.equal(await page.evaluate(() => new URLSearchParams(location.search).get('question')), originalQuestion)
+      await page.click('[aria-label="Tillbaka till Att göra"]')
+      await page.waitForSelector(inboxRow, {visible:true})
+      assert.match(await page.$eval(inboxRow, node => node.textContent), /Fiktivt testprojekt/)
+      await page.goto(`http://127.0.0.1:${server.address().port}/uppdrag/${projectId}?view=questions`)
+      const projectRow = `a.gizmo-question-open[href*="${originalQuestion}"]`
+      await page.waitForSelector(projectRow, {visible:true})
+      assert.equal((await page.$$(projectRow)).length, 1)
+      await page.click(projectRow)
+      await page.waitForSelector('[aria-label="Tillbaka till projektets frågor"]', {visible:true})
+      assert.equal(await page.$eval('textarea', node => node.value), 'Ingen projektkoppling och inget utskick')
+      await page.locator('[role="tab"]::-p-text(Historik)').click()
+      await page.waitForFunction(() => document.body.innerText.includes('Kopplad till Fiktivt testprojekt'))
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true)
+      await page.click('[aria-label="Tillbaka till projektets frågor"]')
+      await page.waitForSelector(projectRow)
     }
     assert.deepEqual(errors, [])
-    console.log('Fristående fråga: skapa, spara, återvänd till Att göra och öppna från listan på dator och mobil.')
+    console.log('Fristående fråga: skapa, spara, koppla till projekt, öppna samma fråga från båda listorna och kontrollera historiken på dator och mobil.')
   } finally { await browser?.close(); server.closeAllConnections(); await new Promise(done => server.close(done)) }
 }

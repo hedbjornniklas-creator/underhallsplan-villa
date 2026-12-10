@@ -75,6 +75,8 @@ export function customerOfferError(error: unknown) {
     PROJECT_QUESTION_RATE_LIMITED: [429, 'För många meddelanden. Vänta en stund och försök igen.'],
     PROJECT_QUESTION_LINK_CONFIG: [503, 'Frågornas personliga länkar behöver konfigureras av administratören.'],
     PROJECT_QUESTION_INVALID: [400, 'Kontrollera frågans rubrik, text och valda filer.'],
+    PROJECT_QUESTION_LINK_PROJECT_INVALID: [409, 'Välj ett öppet projekt i din organisation.'],
+    PROJECT_QUESTION_ALREADY_LINKED: [409, 'Frågan är redan kopplad till ett projekt. Hämta den sparade frågan.'],
     PROJECT_QUESTION_DATES: [400, 'Ange svarsdatum och uppföljning. Uppföljningen får inte ligga efter svarsdatumet. Bekräfta utskicket.'],
     PROJECT_QUESTION_ASSIGNEE: [400, 'Välj en tillgänglig ansvarig. Vid utskick behöver en extern mottagare en e-postadress.'],
     PROJECT_QUESTION_RECIPIENT_CHANGED: [409, 'Den ansvariges kontaktuppgifter har ändrats. Hämta frågorna, välj den ansvarige igen och spara före utskick.'],

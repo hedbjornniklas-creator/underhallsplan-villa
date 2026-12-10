@@ -8,10 +8,13 @@ export type QuestionActivity = {
   dueAt: string | null
   latestReply: { actorName: string; createdAt: string; source: 'dialogue' | 'task' | 'recorded' } | null
 }
+export type QuestionProjectLink = {
+  projectId: string; projectTitle: string; linkedAt: string; actorName: string
+}
 export type QuestionInboxEntry = {
   id: string; caseId: string; projectTitle: string; managerId: string; number: number
   body: QuestionBody; revision: number; createdAt: string | null; updatedAt: string
-  taskIds: string[]; activity: QuestionActivity; standalone?: boolean
+  taskIds: string[]; activity: QuestionActivity; standalone?: boolean; projectLink?: QuestionProjectLink
 }
 export function questionSharingLabel(activity: QuestionActivity) {
   if (activity.awaitingDispatch) return 'Ny ansvarig · ej skickad'
@@ -21,8 +24,8 @@ export function questionSharingLabel(activity: QuestionActivity) {
 export function questionReplyLabel(activity: QuestionActivity) {
   return activity.latestReply ? `Svar från ${activity.latestReply.actorName}` : 'Inget svar registrerat'
 }
-export function standaloneQuestionUrl(caseId: string, questionId: string | null) {
-  return `/uppdrag/fragor/${encodeURIComponent(caseId)}?question=${encodeURIComponent(questionId ?? 'new')}`
+export function standaloneQuestionUrl(caseId: string, questionId: string | null, fromProject?: string) {
+  return `/uppdrag/fragor/${encodeURIComponent(caseId)}?question=${encodeURIComponent(questionId ?? 'new')}${fromProject ? `&fromProject=${encodeURIComponent(fromProject)}` : ''}`
 }
 export function questionInboxUrl(caseId: string, questionId: string, standalone = false) {
   if (standalone) return standaloneQuestionUrl(caseId, questionId)
@@ -44,7 +47,7 @@ export function projectQuestionTask(entry: QuestionInboxEntry, tasks: TaskView[]
   return {
     id: entry.id, projectQuestion: entry, detailsManaged: true, parentTaskId: null, rootTaskId: entry.id, depth: 0,
     title: `F-${String(entry.number).padStart(3, '0')}: ${entry.body.title}`, description: entry.body.description,
-    contextLabel: entry.standalone ? 'Fristående fråga' : entry.projectTitle, taskKind: 'general', status, risk: closed ? 'green' : current?.risk || 'green',
+    contextLabel: entry.projectLink?.projectTitle ?? (entry.standalone ? 'Fristående fråga' : entry.projectTitle), taskKind: 'general', status, risk: closed ? 'green' : current?.risk || 'green',
     ballHolder: closed ? 'nobody' : status === 'draft' || status === 'ready_for_review' ? 'issuer' : 'assignee',
     dueAt: entry.activity.dueAt, dueTimeZone: current?.dueTimeZone || 'Europe/Stockholm', nextFollowupAt: null,
     recurrenceInterval: null, recurrenceSequence: null, primaryChannel: 'email', fallbackChannel: null,

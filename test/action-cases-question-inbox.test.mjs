@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
-import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace, questionAppearsInTodo } from '../src/lib/action-cases/questionActivity.ts'
+import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace, standaloneQuestionUrl, questionAppearsInTodo } from '../src/lib/action-cases/questionActivity.ts'
 import * as navigation from '../src/lib/action-cases/projectNavigation.ts'
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -40,7 +40,7 @@ function fixture() {
   const compiled = ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/questionInboxServer.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const module = { exports: {} }
   new Function('require', 'module', 'exports', compiled)(name => name === 'server-only' ? {} : { createSupabaseAdminClient: () => db }, module, module.exports)
-  return { rows, calls, load: ids => module.exports.loadQuestionInbox(ctx, ids) }
+  return { rows, calls, load: ids => module.exports.loadQuestionInbox(ctx, ids), forProject: project => module.exports.loadProjectLinkedQuestions(ctx, project) }
 }
 
 test('an assigned but unsent question appears without creating an operational task or claiming receipt', async () => {
@@ -90,6 +90,26 @@ test('same authoritative question replaces every linked task once while old link
   assert.match(questionInboxUrl(caseId, questionId), /view=questions&question=.*&from=todo$/)
   const view = questionInboxWorkspace({ tasks: [old, previous, independent], projectQuestions: [row], currentUser: { id: ctx.userId }, summary: {}, analytics: { unchanged: true } })
   assert.equal(view.summary.totalActive, 2); assert.equal(view.analytics.unchanged, true)
+})
+
+test('a project link changes the inbox context but never the original question route or membership', async () => {
+  const f = fixture(), project = id(52)
+  f.rows.action_cases[0].question_workspace_owner_id = ctx.userId
+  f.rows.action_cases[0].title = 'Private workspace'
+  f.rows.action_cases.push({ id: project, org_id: ctx.orgId, title: 'Destination project', manager_profile_id: id(90) })
+  f.rows.action_case_question_project_links = [{ question_id: questionId, workspace_id: caseId, project_id: project, org_id: ctx.orgId, linked_at: stamp, linked_by_name: 'Manager' }]
+  const [entry] = await f.load()
+  assert.equal(entry.id, questionId)
+  assert.equal(entry.caseId, caseId)
+  assert.equal(entry.managerId, ctx.userId)
+  assert.equal(entry.standalone, true)
+  assert.equal(projectQuestionTask(entry, [], 'Manager').contextLabel, 'Destination project')
+  assert.equal(questionInboxUrl(entry.caseId, entry.id, entry.standalone), standaloneQuestionUrl(caseId, questionId))
+  assert.match(standaloneQuestionUrl(caseId, questionId, project), new RegExp(`fromProject=${project}$`))
+  assert.deepEqual(await f.forProject(project), [entry])
+  assert.deepEqual(await f.forProject(caseId), [])
+  f.rows.action_case_question_participants[0].active = false
+  assert.deepEqual(await f.forProject(project), [])
 })
 
 test('outgoing messages, acknowledgements and internal notes are not an incoming answer', async () => {

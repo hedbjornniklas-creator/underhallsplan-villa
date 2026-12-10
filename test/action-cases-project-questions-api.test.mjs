@@ -26,7 +26,7 @@ test('assignment input binds both versions and exact identities, strips spoofed 
 })
 function load(path,deps) {
   deps = { './sharePointPilotConfig': { sharePointPilotAvailable: () => false, sharePointProjectsAvailable: () => false }, ...deps }
-  deps = { './questionInboxServer': { loadQuestionInbox: async () => [] }, '@/lib/tasks/messageFiles': messageFiles, '@/lib/tasks/conversation': { taskEventAuthorSide: (event, viewer) => event.actor_type === 'system' ? 'system' : event.actor_profile_id === viewer.profileId ? 'self' : 'other' }, ...deps }
+  deps = { './questionInboxServer': { loadQuestionInbox: async () => [], loadProjectLinkedQuestions: async () => [] }, '@/lib/tasks/messageFiles': messageFiles, '@/lib/tasks/conversation': { taskEventAuthorSide: (event, viewer) => event.actor_type === 'system' ? 'system' : event.actor_profile_id === viewer.profileId ? 'self' : 'other' }, ...deps }
   const code=ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const m={exports:{}};new Function('require','module','exports',code)(key=>{assert.ok(key in deps,key);return key === './projectQuestions' ? { ...questionModel, ...deps[key] } : deps[key]},m,m.exports);return m.exports
 }

@@ -34,7 +34,7 @@ before(async()=>{
     create table organizations(id uuid primary key);create table profiles(id uuid primary key,full_name text,email text);
     create table org_members(org_id uuid,profile_id uuid,is_active boolean,role text);
     create table organization_contacts(id uuid primary key default gen_random_uuid(),org_id uuid,name text,is_active boolean,email text,phone text,preferred_channel text,created_by uuid,updated_by uuid);
-    create table action_cases(id uuid primary key default gen_random_uuid(),org_id uuid,title text,updated_at timestamptz default now(),customer_name text,customer_email text,customer_phone text,property_address text,created_by uuid,updated_by uuid);
+    create table action_cases(id uuid primary key default gen_random_uuid(),org_id uuid,title text,updated_at timestamptz default now(),status text not null default 'preparing',customer_name text,customer_email text,customer_phone text,property_address text,created_by uuid,updated_by uuid);
     create table action_case_events(org_id uuid,action_case_id uuid,event_type text,message text,performed_by uuid);
     create table action_case_participants(id uuid primary key,org_id uuid,action_case_id uuid,role text,name text,email text,phone text);
     create table action_case_customer_contract_drafts(org_id uuid,action_case_id uuid,body jsonb);
@@ -71,6 +71,7 @@ before(async()=>{
     create trigger trg_enqueue_task_event_notification after insert on task_events for each row execute function enqueue_test_comment();`)
   await db.exec(readFileSync(new URL('../docs/db/2026-11-05_03_project_question_task_replies.sql',import.meta.url),'utf8'))
   await db.exec(readFileSync(new URL('../docs/db/2026-12-07_02_gizmo_standalone_questions.sql',import.meta.url),'utf8'))
+  await db.exec(readFileSync(new URL('../docs/db/2026-12-08_01_gizmo_link_standalone_questions.sql',import.meta.url),'utf8'))
 })
 after(()=>db.close())
 const write=(v,o=org,c=caseId,a=actor)=>db.query('select mutate_project_question($1,$2,$3,$4::jsonb)',[o,c,a,JSON.stringify(questionMutation(v))])
@@ -554,4 +555,35 @@ test('current attachments and supplements preserve the existing question, privac
     assert.equal((await db.query('select count(*)::int n from action_case_question_messages where question_id=$1',[q])).rows[0].n,0)
     assert.deepEqual(await effective(q),[])
   })
+})
+
+test('linking a sent standalone question retains its IDs, files, participants, history and outbox', async () => {
+  const q = id(973), file = id(974), closedProject = id(975), foreignProject = id(976), otherProject = id(977), colleague = id(970)
+  const workspaceId = (await db.query('select ensure_gizmo_question_workspace($1,$2) id',[org,actor])).rows[0].id
+  await db.query("insert into action_cases(id,org_id,title,status) values($1,$4,'Closed','completed'),($2,$5,'Foreign','pricing'),($3,$4,'Other','pricing')",[closedProject,foreignProject,otherProject,org,other])
+  const contents = { ...body(), assignee: { id: contact, kind: 'contact', name: 'Test' } }
+  await write(mutation(q,0,'create',{ body: contents }),org,workspaceId)
+  await db.query("insert into action_case_attachments(id,org_id,action_case_id,question_id,file_name,storage_bucket,file_path,content_type,file_size_bytes,attachment_type) values($1,$2,$3,$4,'Fixture.pdf','project-question-files','fixture.pdf','application/pdf',200,'document')",[file,org,workspaceId,q])
+  await write(mutation(q,1,'send',{ confirmed:true, body:contents, fileIds:[file], dueAt:'2026-12-10T10:00:00Z', followupAt:'2026-12-10T09:00:00Z' }),org,workspaceId)
+  await db.query("insert into action_case_question_participants(org_id,action_case_id,question_id,person_kind,person_id,name) values($1,$2,$3,'profile',$4,'Colleague')",[org,workspaceId,q,colleague])
+
+  const link = async (target, user=actor, source=workspaceId, question=q) => (await db.query('select link_gizmo_question_to_project($1,$2,$3,$4,$5) result',[org,user,source,question,target])).rows[0].result
+  await assert.rejects(link(caseId,colleague),/FORBIDDEN/)
+  await assert.rejects(link(otherProject,actor,caseId,id(21)),/FORBIDDEN/)
+  for (const invalid of [closedProject,foreignProject,workspaceId]) await assert.rejects(link(invalid),/LINK_PROJECT_INVALID/)
+  const snapshot = async () => {
+    const records = {}
+    for (const table of ['action_case_questions','action_case_question_events','action_case_question_participants','action_case_question_files','action_case_attachments','operational_tasks','task_attachments','test_outbox','test_comment_outbox','action_case_question_deliveries']) {
+      records[table] = (await db.query(`select * from ${table} order by 1`)).rows
+    }
+    return records
+  }
+  const before = await snapshot(), saved = await link(caseId)
+  assert.equal(saved.question_id,q); assert.equal(saved.project_id,caseId)
+  assert.deepEqual(await link(caseId),saved)
+  await assert.rejects(link(otherProject),/ALREADY_LINKED/)
+  assert.deepEqual(await snapshot(),before)
+  await db.exec('set role authenticated')
+  try { await assert.rejects(link(caseId),/permission denied/) }
+  finally { await db.exec('reset role') }
 })

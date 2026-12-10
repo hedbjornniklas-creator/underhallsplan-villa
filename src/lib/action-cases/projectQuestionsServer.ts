@@ -1,5 +1,5 @@
 import 'server-only'
-import { loadQuestionInbox } from './questionInboxServer'
+import { loadProjectLinkedQuestions, loadQuestionInbox } from './questionInboxServer'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getTaskPeople } from '@/lib/tasks/server'
 import { createTaskAttachmentSignedUrl } from '@/lib/tasks/attachments'
@@ -44,7 +44,7 @@ export async function questionAssignees(ctx: Context, caseId: string) {
 export async function getProjectQuestions(ctx: Context, caseId: string): Promise<QuestionWorkspace> {
   await requireProject(ctx, caseId)
   const db = createSupabaseAdminClient()
-  const project = await db.from('action_cases').select('manager_profile_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle(); checked(project.error)
+  const project = await db.from('action_cases').select('manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle(); checked(project.error)
   const managerId: string | null = project.data?.manager_profile_id ?? null
   const directory = await questionAssignees(ctx, caseId)
   const ownMemberships = await pages<{ question_id: string }>((a, b) => db.from('action_case_question_participants').select('question_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId).eq('person_kind', 'profile').eq('person_id', ctx.userId).eq('active', true).order('question_id').range(a, b))
@@ -120,11 +120,18 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
       files: ((e.files || []) as Array<{ attachment_id: string; file_name: string }>).map(f => ({ id: f.attachment_id, name: f.file_name })) })),
     tasks: [...new Set(events.filter(e => e.question_id === r.id && typeof e.task_id === 'string').map(e => String(e.task_id)))].flatMap(id => tasks.has(id) ? [tasks.get(id)!] : []) }))
   for (const question of questions) question.attachmentIds = questionAttachmentIds(question)
-  const activity = visible.length ? await loadQuestionInbox(ctx, visible) : []
-  for (const question of questions) question.activity = activity.find(q => q.id === question.id)?.activity
+  const [activity, linkedQuestions] = await Promise.all([
+    visible.length ? loadQuestionInbox(ctx, visible) : [],
+    project.data?.question_workspace_owner_id ? [] : loadProjectLinkedQuestions(ctx, caseId),
+  ])
+  for (const question of questions) {
+    const entry = activity.find(q => q.id === question.id)
+    question.activity = entry?.activity
+    if (entry?.projectLink) question.projectLink = entry.projectLink
+  }
   const privateRows = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_attachments').select('id,question_id,file_name,content_type,file_size_bytes,created_at,attachment_type').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('created_at').order('id').range(a, b)) : []
   const privateFiles = privateRows.map(f => ({ id: String(f.id), questionId: String(f.question_id), fileName: String(f.file_name), contentType: String(f.content_type), fileSizeBytes: Number(f.file_size_bytes), type: f.attachment_type as 'image' | 'document', createdAt: String(f.created_at), actionCaseItemId: null, title: null, grantedParticipantIds: [] }))
-  return { questions, privateFiles, userId: ctx.userId, managerId, canManageParticipants: managerId === ctx.userId, ...directory }
+  return { questions, privateFiles, ...(linkedQuestions.length ? { linkedQuestions } : {}), userId: ctx.userId, managerId, canManageParticipants: managerId === ctx.userId, ...directory }
 }
 export async function mutateProjectQuestion(ctx: Context, caseId: string, payload: Record<string, unknown>) {
   if (payload.operation === 'share_files') {

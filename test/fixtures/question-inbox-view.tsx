@@ -38,15 +38,28 @@ const projectFile = { id: id(81), actionCaseItemId: null, type: 'document' as co
 window.fetch = async (input, options) => {
   const url = new URL(String(input), location.origin)
   if (url.origin !== location.origin) throw Error('No external traffic in fixture')
+  if (url.pathname.endsWith('/project') && url.pathname.includes(personalWorkspace)) {
+    const saved = savedStandalone()
+    if (!saved || !url.pathname.includes(saved.stored.id)) return Response.json({ error: 'Saknar testfråga' }, {status:404})
+    if (!options?.method) return Response.json({ projects: [{ id: caseId, title: 'Fiktivt testprojekt', status: 'pricing' }] })
+    const { projectId } = JSON.parse(String(options.body))
+    if (projectId !== caseId) return Response.json({ error: 'Okänt testprojekt' }, {status:400})
+    const projectLink = { projectId, projectTitle: 'Fiktivt testprojekt', linkedAt: now, actorName: manager.name }
+    saved.stored.projectLink = projectLink
+    saved.entry.projectLink = projectLink
+    localStorage.setItem('test-new-standalone', JSON.stringify(saved))
+    return Response.json({ questionId: saved.stored.id, ...projectLink })
+  }
   if (options?.method) {
     const request = JSON.parse(String(options.body)); requests.push(request.operation)
     if (url.pathname === '/api/action-cases/standalone-questions') return Response.json({ caseId: personalWorkspace })
     if (url.pathname.includes(personalWorkspace) && ['create', 'update'].includes(request.operation)) {
-      const q = workspace.questions.find(q => q.id === request.questionId)
-      if (q) { q.body = request.body; q.revision++ }
-      else workspace.questions.push({ ...make(23), id: request.questionId, body: request.body, revision: 1 })
-      const stored = workspace.questions.find(q => q.id === request.questionId)!
+      const previous = savedStandalone()?.stored
+      const stored: ProjectQuestion = previous && previous.id === request.questionId
+        ? { ...previous, body: request.body, revision: previous.revision + 1 }
+        : { ...make(23), id: request.questionId, body: request.body, revision: 1 }
       const entry: QuestionInboxEntry = { ...entries[0], id: stored.id, body: stored.body, number: stored.number, caseId: personalWorkspace, standalone: true, taskIds: [] }
+      if (stored.projectLink) entry.projectLink = stored.projectLink
       localStorage.setItem('test-new-standalone', JSON.stringify({ stored, entry }))
       return Response.json({ questionId: request.questionId })
     }
@@ -64,11 +77,13 @@ window.fetch = async (input, options) => {
     const q = questions.find(q => url.pathname.includes(q.id))!
     return Response.json({ questionId: q.id, version: 0, sharedAt: q.activity?.shared ? now : null, snapshot: null, status: q.body.status, managerId: manager.id, canManage: true, viewerId: id(90), participants: [manager, recipient].map((p, i) => ({ id: id(90 + i), personId: p.id, kind: p.kind, name: p.name, email: p.email, shared: Boolean(q.activity?.shared) })), messages: [], deliveries: [] })
   }
-  return Response.json(url.pathname === '/api/tasks' ? { workspace: currentInbox() } : workspace)
+  const saved = savedStandalone()
+  return Response.json(url.pathname === '/api/tasks' ? { workspace: currentInbox(saved) }
+    : url.pathname.includes(personalWorkspace) ? { ...workspace, questions: saved ? [saved.stored] : [] }
+    : { ...workspace, linkedQuestions: saved?.entry.projectLink ? [saved.entry] : [] })
 }
 function View() {
   const saved = savedStandalone()
-  if (saved && !workspace.questions.some(q => q.id === saved.stored.id)) workspace.questions.push(saved.stored)
   const [openRequest, setOpenRequest] = useState<{ id: string | null; token: number } | null>(() => {
     const q = new URLSearchParams(location.search).get('question')
     return q ? { id: q, token: 1 } : null
@@ -76,7 +91,8 @@ function View() {
   const inProject = location.pathname.startsWith('/uppdrag/')
   const todo = new URLSearchParams(location.search).get('from') === 'todo'
   if (!inProject) return <TaskDashboardClient initialWorkspace={currentInbox(saved)} initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" />
-  if (location.pathname.startsWith('/uppdrag/fragor/')) return <StandaloneQuestion caseId={personalWorkspace} questionId={openRequest?.id === 'new' ? null : openRequest?.id || null} />
+  if (location.pathname.startsWith('/uppdrag/fragor/')) return <StandaloneQuestion caseId={personalWorkspace} questionId={openRequest?.id === 'new' ? null : openRequest?.id || null}
+    returnProject={new URLSearchParams(location.search).get('fromProject') === saved?.entry.projectLink?.projectId ? saved?.entry.projectLink?.projectId : undefined} />
   return <UppdragScope><main style={{ padding: 24 }}><h1>Fiktivt testprojekt</h1><ProjectQuestions caseId={caseId} active openRequest={openRequest} projectTitle="Fiktivt testprojekt" returnToTodo={todo} onClosed={() => { if (todo) location.href = '/'; else setOpenRequest(null) }} files={[projectFile]} onFiles={() => {}} onDirty={() => {}} /></main></UppdragScope>
 }
 createRoot(document.getElementById('root')!).render(<AppToastProvider><View /></AppToastProvider>)

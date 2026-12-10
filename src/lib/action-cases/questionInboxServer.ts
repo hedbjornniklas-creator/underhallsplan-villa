@@ -5,14 +5,26 @@ import type { QuestionActivity, QuestionInboxEntry } from './questionActivity'
 
 type Context = { orgId: string; userId: string }
 type Row = Record<string, any>
-async function pages(query: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: { code?: string } | null }>) {
+async function pages(query: (from: number, to: number) => PromiseLike<{ data: Row[] | null; error: { code?: string } | null }>, optionalSchema = false) {
   const rows: Row[] = []
   for (let from = 0; ; from += 400) {
     const result = await query(from, from + 399)
+    if (optionalSchema && ['42P01', 'PGRST205'].includes(result.error?.code || '')) return []
     if (result.error) throw new Error('PROJECT_QUESTION_READ_FAILED')
     rows.push(...result.data || [])
     if ((result.data?.length || 0) < 400) return rows
   }
+}
+export async function loadProjectLinkedQuestions(ctx: Context, projectId: string): Promise<QuestionInboxEntry[]> {
+  const db = createSupabaseAdminClient()
+  const links = await pages((a, b) => db.from('action_case_question_project_links').select('question_id')
+    .eq('org_id', ctx.orgId).eq('project_id', projectId).order('question_id').range(a, b), true)
+  const result: QuestionInboxEntry[] = []
+  for (let i = 0; i < links.length; i += 80) {
+    const visible = await loadQuestionInbox(ctx, links.slice(i, i + 80).map(link => link.question_id))
+    result.push(...visible.filter(question => question.projectLink?.projectId === projectId))
+  }
+  return result
 }
 // All queries are read-only. Scope is the same active internal membership as the question editor,
 // not organization-wide admin access, task ownership, a matching name, or a shared external link.
@@ -42,6 +54,14 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[]): 
       pages((a, b) => db.from('action_case_question_messages').select('id,question_id,participant_id,operation,actor_name,created_at').in('question_id', batch).eq('operation', 'reply').order('created_at').order('id').range(a, b)),
       pages((a, b) => db.from('action_case_question_conversations').select('question_id,shared_at').in('question_id', batch).order('question_id').range(a, b)),
     ])
+    const standaloneIds = new Set(projects.filter(project => project.question_workspace_owner_id).map(project => project.id))
+    const linkedIds = questions.filter(question => standaloneIds.has(question.action_case_id)).map(question => question.id)
+    const projectLinks = linkedIds.length ? await pages((a, b) => db.from('action_case_question_project_links')
+      .select('question_id,workspace_id,project_id,linked_at,linked_by_name').eq('org_id', ctx.orgId).in('question_id', linkedIds).order('question_id').range(a, b), true) : []
+    const linkedProjects = projectLinks.length ? await pages((a, b) => db.from('action_cases').select('id,title').eq('org_id', ctx.orgId)
+      .in('id', [...new Set(projectLinks.map(link => link.project_id))]).order('id').range(a, b)) : []
+    const linkedByQuestion = new Map(projectLinks.map(link => [link.question_id, link]))
+    const titleByProject = new Map(linkedProjects.map(project => [project.id, project.title]))
     const taskIds = [...new Set(events.flatMap(e => e.task_id ? [String(e.task_id)] : []))]
     const tasks: Row[] = [], rules: Row[] = [], replies: Row[] = []
     for (let start = 0; start < taskIds.length; start += 80) {
@@ -79,8 +99,13 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[]): 
       for (const event of history.filter(e => e.operation === 'answer')) incoming.push({ id: event.id, actorName: event.reported_by || event.actor_name, createdAt: event.created_at, source: 'recorded' })
       incoming.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       const latest = incoming.at(-1)
+      const link = linkedByQuestion.get(question.id)
+      const linkedTitle = link ? titleByProject.get(link.project_id) : undefined
+      const projectLink = link && link.workspace_id === project.id && typeof linkedTitle === 'string'
+        ? { projectId: link.project_id, projectTitle: linkedTitle, linkedAt: link.linked_at, actorName: link.linked_by_name } : undefined
       result.push({ id: question.id, caseId: project.id, projectTitle: project.title, managerId: project.manager_profile_id,
         ...(project.question_workspace_owner_id ? { standalone: true } : {}),
+        ...(projectLink ? { projectLink } : {}),
         number: question.number, body, revision: question.revision, createdAt: history.find(e => e.operation === 'create')?.created_at || null,
         updatedAt: question.updated_at, taskIds: linkedIds,
         activity: { shared: Boolean(conversations.find(c => c.question_id === question.id)?.shared_at || history.some(e => e.operation === 'send')),

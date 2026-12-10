@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowLeft, CalendarClock, ClipboardList, ExternalLink, History, Loader2, MessageSquare, Plus, RefreshCw, Save, Search, Send, Users, X } from 'lucide-react'
-import { questionSharingLabel, questionReplyLabel } from '@/lib/action-cases/questionActivity'
+import { questionSharingLabel, questionReplyLabel, standaloneQuestionUrl } from '@/lib/action-cases/questionActivity'
+import type { ProjectSwitchOption } from '@/lib/action-cases/projectSwitcher'
 import { supabase } from '@/lib/supabaseClient'
 import { taskDateTimeInputToIso, taskIsoToDateTimeInput, formatTaskDateTime } from '@/lib/tasks/dateTime'
 import { emptyQuestion, questionAttachmentIds, questionAssigneeOptions, questionStatuses, questionSendRequirements, questionTaskEventText, questionDeliveryLabels, type ProjectQuestion, type QuestionBody, type QuestionWorkspace } from '@/lib/action-cases/projectQuestions'
@@ -12,6 +13,7 @@ import './project-questions.css'
 import QuestionDialogue from './QuestionDialogue'
 import QuestionAttachments from './QuestionAttachments'
 import QuestionReminderSchedule from './QuestionReminderSchedule'
+import QuestionProjectField from './QuestionProjectField'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { runQuestionUploadBatch, type QuestionUploadEntry } from '@/lib/action-cases/questionUploadBatch'
@@ -198,11 +200,13 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       handledOpen.current = openRequest.token
       if (openContext.current.dirty || openContext.current.busy) return
       const requested = next.questions.find(q => q.id === openRequest.id)
+      const linked = next.linkedQuestions?.find(q => q.id === openRequest.id)
+      if (linked) { window.location.replace(standaloneQuestionUrl(linked.caseId, linked.id, caseId)); return }
       if (openRequest.id && !requested) { setError('Frågan är inte längre tillgänglig för dig.'); return }
       openContext.current.open(requested)
     })
     return () => controller.abort()
-  }, [active, openRequest, refresh])
+  }, [active, caseId, openRequest, refresh])
   async function close() { if (running.current || busy || !rememberMode()) return; if (failedUploads.length && !window.confirm('Några filer har inte laddats upp. Stäng ändå? Dessa filer behöver väljas igen.')) return; if (dialogueFlush.current && !await dialogueFlush.current()) return; await autosave.flush(); if (!autosave.isLocal()) return; setUploadEntries([]); setSelected(null); setError(''); onClosed?.(); void refresh() }
   function patch(value: Partial<QuestionBody>) { const next = { ...draft, ...value }; setDraft(next); if (selected) autosave.change({ questionId: selected, body: next, fileIds, attachmentSelection: 1 }) }
   function changeFiles(next: string[]) { setFileIds(next); if (selected) autosave.change({ questionId: selected, body: draft, fileIds: next, attachmentSelection: 1 }) }
@@ -319,7 +323,25 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     }
     finally { running.current = false; setBusy(false) }
   }
-  const rows = (data?.questions || []).filter(q => (filter === 'all' || (filter === 'closed' ? q.body.status === 'closed' : q.body.status !== 'closed')) && `${q.number} ${q.body.title} ${q.body.description} ${q.body.assignee?.name || ''}`.toLocaleLowerCase('sv').includes(search.toLocaleLowerCase('sv')))
+  const rows = [...data?.questions || [], ...data?.linkedQuestions || []].filter(q => (filter === 'all' || (filter === 'closed' ? q.body.status === 'closed' : q.body.status !== 'closed')) && `${q.number} ${q.body.title} ${q.body.description} ${q.body.assignee?.name || ''}`.toLocaleLowerCase('sv').includes(search.toLocaleLowerCase('sv')))
+  const linkEndpoint = question ? `/api/action-cases/${caseId}/questions/${question.id}/project` : ''
+  async function linkQuestion(project: ProjectSwitchOption) {
+    if (!standalone || !question || !data?.canManageParticipants || running.current || pending.current || question.projectLink) return
+    running.current = true; setBusy(true); setNotice('')
+    try {
+      if (!await autosave.flush()) throw new Error('Frågan behöver sparas innan den kan kopplas till ett projekt.')
+      const response = await fetch(linkEndpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectId: project.id }) })
+      const result = await response.json().catch(() => null)
+      if (!response.ok || result?.questionId !== question.id || result.projectId !== project.id) {
+        if (response.status === 409) void refresh(undefined, true)
+        throw new Error(result?.error || 'Projektkopplingen kunde inte bekräftas.')
+      }
+      const projectLink = { projectId: project.id, projectTitle: project.title, linkedAt: result.linkedAt, actorName: result.actorName }
+      setData(current => current ? { ...current, questions: current.questions.map(q => q.id === question.id ? { ...q, projectLink } : q) } : current)
+      setNotice('Frågan är kopplad till projektet. Inget utskick har gjorts.')
+      await refresh(undefined, true)
+    } finally { running.current = false; setBusy(false) }
+  }
   const historicalFiles = [...new Map((question?.events.flatMap(e => e.files) || []).map(f => [f.id, f])).values()]
   const questionFiles = [...files, ...(data?.privateFiles || []).filter(f => f.questionId === selected)]
   const closed = question?.body.status === 'closed'
@@ -346,7 +368,9 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   const taskReply = awaitingDispatch ? undefined : (question?.tasks.find(t => t.active && t.replyTarget) || question?.tasks.filter(t => t.replyTarget).at(-1))?.replyTarget || undefined
   const detailsDisabled = busy || autosave.busy || !draft.title.trim() || !draft.description.trim()
   const sendRequirements = questionSendRequirements({ assignee: draft.assignee, dueAt: awaitingDispatch ? activeTask!.dueAt : taskDateTimeInputToIso(due, dueTime, 'Europe/Stockholm'), followupAt: awaitingDispatch ? null : taskDateTimeInputToIso(followup, followupTime, 'Europe/Stockholm'), hasFollowup: !awaitingDispatch && Boolean(followup), confirmed })
-  const history = [...question?.events || [], ...question?.dialogueHistory || []].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+  const projectLink = question?.projectLink
+  const history = [...question?.events || [], ...question?.dialogueHistory || [],
+    ...(projectLink ? [{ ...projectLink, id: question!.id, createdAt: projectLink.linkedAt }] : [])].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
   const availablePeople = (data?.assignees || []).filter(p => data?.canManageParticipants || (p.kind === 'profile' && [data?.userId, data?.managerId].includes(p.id)) || question?.participants?.some(m => m.kind === p.kind && m.personId === p.id))
   const assignees = questionAssigneeOptions(availablePeople, draft.assignee)
   const selectedTab = ['send', 'close', 'reopen', 'reassign', 'reschedule'].includes(mode) ? 'details' : mode
@@ -362,7 +386,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       if (e.shiftKey && (document.activeElement === controls[0] || document.activeElement === dialog.current)) { e.preventDefault(); controls.at(-1)?.focus() }
       else if (!e.shiftKey && document.activeElement === controls.at(-1)) { e.preventDefault(); controls[0]?.focus() }
     }}>
-      <header><div className="flex min-w-0 items-center gap-4"><button className={`${button} gizmo-icon-button`} title={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} aria-label={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} disabled={busy} onClick={close}><ArrowLeft size={18} /></button><div className="min-w-0"><p className="gizmo-secondary">Gizmo · {standalone ? 'Fristående fråga' : projectTitle || 'Projektfråga'} · {question ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
+      <header><div className="flex min-w-0 items-center gap-4"><button className={`${button} gizmo-icon-button`} title={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} aria-label={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} disabled={busy} onClick={close}><ArrowLeft size={18} /></button><div className="min-w-0"><p className="gizmo-secondary">Gizmo · {projectLink?.projectTitle ?? (standalone ? 'Fristående fråga' : projectTitle || 'Projektfråga')} · {question ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
       {question && <div className="gizmo-register-tabs gizmo-question-tabs" role="tablist" aria-label="Frågans innehåll" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -397,6 +421,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         {localError && <p role="alert" className="gizmo-question-error">{localError}</p>}
         {notice && <p role="status">{notice}</p>}
         <fieldset className="gizmo-question-form" disabled={busy || Boolean(pending.current)}>
+          {mode === 'details' && standalone && question && <QuestionProjectField key={question.id} endpoint={linkEndpoint} link={projectLink} canLink={Boolean(data?.canManageParticipants)} busy={busy || autosave.busy} onLink={linkQuestion} />}
           {['details', 'send'].includes(mode) && <>
             <label>Rubrik<input ref={titleInput} className={field} value={draft.title} maxLength={250} readOnly={closed} onChange={e => patch({ title: e.target.value })} /></label>
             <label>Fråga<textarea className={field} rows={5} value={draft.description} maxLength={12000} readOnly={closed} onChange={e => patch({ description: e.target.value })} /></label>
@@ -462,7 +487,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         }} onBusy={setBusy} onDirty={setDialogueDirty} onChanged={dialogueChanged} onStatus={setDialogueSaveStatus} />}
         {mode === 'history' && <>
           {question?.dialogueHistory?.some(e => e.operation === 'participants') && <p className="gizmo-secondary gizmo-question-notice">Äldre deltagarurval sparades med personreferenser. Namnen visas enligt kontaktregistret.</p>}
-          <ol className="gizmo-question-history">{history.map(e => 'revision' in e ? <li key={e.id}><h3>{labels[e.operation] || e.operation}</h3><p className="gizmo-secondary">{e.actorName} · {stamp(e.createdAt)}</p>{e.reportedBy && <p>Återgivet svar från {e.reportedBy}, registrerat av {e.actorName}</p>}{e.text && <p className="whitespace-pre-wrap">{e.text}</p>}<details><summary>Frågans version {e.revision}</summary><p><strong>{e.body.title}</strong></p><p className="whitespace-pre-wrap">{e.body.description}</p><p>{e.body.source} {e.body.meetingDate}</p><p>Ansvarig: {e.body.assignee?.name || 'Ej tilldelad'} · {questionStatuses[e.body.status]}</p></details>{e.files.map(f => <a key={f.id} className="gizmo-question-file-link" target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/attachments/${f.id}`}><ExternalLink size={16} />{f.name}</a>)}</li> : <li key={e.id}>
+          <ol className="gizmo-question-history">{history.map(e => 'projectTitle' in e ? <li key={e.id}><h3>Kopplad till {e.projectTitle}</h3><p className="gizmo-secondary">{e.actorName} · {stamp(e.createdAt)}</p></li> : 'revision' in e ? <li key={e.id}><h3>{labels[e.operation] || e.operation}</h3><p className="gizmo-secondary">{e.actorName} · {stamp(e.createdAt)}</p>{e.reportedBy && <p>Återgivet svar från {e.reportedBy}, registrerat av {e.actorName}</p>}{e.text && <p className="whitespace-pre-wrap">{e.text}</p>}<details><summary>Frågans version {e.revision}</summary><p><strong>{e.body.title}</strong></p><p className="whitespace-pre-wrap">{e.body.description}</p><p>{e.body.source} {e.body.meetingDate}</p><p>Ansvarig: {e.body.assignee?.name || 'Ej tilldelad'} · {questionStatuses[e.body.status]}</p></details>{e.files.map(f => <a key={f.id} className="gizmo-question-file-link" target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/attachments/${f.id}`}><ExternalLink size={16} />{f.name}</a>)}</li> : <li key={e.id}>
             <h3>{e.operation === 'participants' ? 'Deltagarurval sparat' : 'Frågan delad med deltagarna'}</h3><p className="gizmo-secondary">{e.actorName} · {stamp(e.createdAt)}</p>
             {e.operation === 'participants' ? <>
               {e.added === null || e.removed === null ? <p>Tidigare urval saknas som jämförelseunderlag.</p> : <>{e.added.length > 0 && <p>Tillagda i urvalet: {e.added.map(p => p.name).join(', ')}</p>}{e.removed.length > 0 && <p>Borttagna ur urvalet: {e.removed.map(p => p.name).join(', ')}</p>}{!e.added.length && !e.removed.length && <p>Oförändrat urval.</p>}</>}
@@ -484,7 +509,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
           <button className={button} onClick={close} disabled={busy}>Stäng</button>
           {mode === 'participants' && <div ref={setDialogueFooter} className="gizmo-question-footer-actions" />}
           {mode === 'details' && !question && <button className={`${button} gizmo-question-primary`} disabled={detailsDisabled} onClick={() => void write('create')}><Save size={16} />{autosave.busy ? 'Skapar…' : autosave.error ? 'Försök skapa igen' : 'Skapa fråga'}</button>}
-          {mode === 'details' && !closed && <button className={`${button}${activeTask ? ' gizmo-icon-button' : ''}`} title="Spara och skapa nästa" aria-label="Spara och skapa nästa" disabled={detailsDisabled || Boolean(pending.current)} onClick={() => void write(question ? 'update' : 'create', true)}><Plus size={16} />{!activeTask && 'Spara och skapa nästa'}</button>}
+          {mode === 'details' && !closed && (!standalone || returnToTodo) && <button className={`${button}${activeTask ? ' gizmo-icon-button' : ''}`} title="Spara och skapa nästa" aria-label="Spara och skapa nästa" disabled={detailsDisabled || Boolean(pending.current)} onClick={() => void write(question ? 'update' : 'create', true)}><Plus size={16} />{!activeTask && 'Spara och skapa nästa'}</button>}
           {mode === 'details' && activeTask && !awaitingDispatch && !closed && data?.canManageParticipants && <button className={`${button} gizmo-question-primary`} disabled={busy || autosave.busy || autosave.dirty || !activeTask.version || (!pending.current && !newFileIds.length)} onClick={() => void write('share_files')}><Send size={16} />{busy ? pending.current ? 'Skickar uppdateringen…' : 'Arbetar…' : pending.current ? 'Försök skicka uppdateringen igen' : `Skicka uppdatering till ${activeTask.assigneeName}`}</button>}
           {mode === 'send' && !taskOpen && !pending.current && sendRequirements.length > 0 && <span className="gizmo-secondary">{sendRequirements.length} {sendRequirements.length === 1 ? 'uppgift' : 'uppgifter'} kvar inför utskick</span>}
           {mode === 'reassign' && !pending.current && <button className={button} disabled={busy} onClick={() => void switchMode('details')}>Avbryt byte</button>}
@@ -506,12 +531,19 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     <div className="gizmo-question-toolbar"><label className="gizmo-question-search"><Search size={17} /><input className={field} placeholder="Sök frågor" aria-label="Sök frågor" value={search} onChange={e => setSearch(e.target.value)} /></label><label>Visa<select className={field} aria-label="Filtrera frågor" value={filter} onChange={e => setFilter(e.target.value)}><option value="active">Aktiva</option><option value="all">Alla</option><option value="closed">Avslutade</option></select></label><span className="gizmo-secondary" role="status">{loading ? 'Hämtar…' : `${rows.length} ${rows.length === 1 ? 'fråga' : 'frågor'}`}</span></div>
     <div className="gizmo-question-table" role="table" aria-label="Projektfrågor">
       <div role="row" className="gizmo-question-table-head"><span role="columnheader">Nr / Fråga</span><span role="columnheader">Ansvarig</span><span role="columnheader">Status</span><span role="columnheader">Skapad</span><span role="columnheader">Uppdaterad</span></div>
-      {rows.map(q => <div role="row" key={q.id} className="gizmo-question-table-row" onClick={event => { if (!(event.target as HTMLElement).closest('button,a,input,select,textarea')) open(q) }}>
-        <div role="cell"><button className="gizmo-question-open" onClick={() => open(q)}><span className="gizmo-secondary">F-{String(q.number).padStart(3, '0')}</span><strong>{q.body.title}</strong></button></div>
+      {rows.map(q => {
+        const href = 'caseId' in q ? standaloneQuestionUrl(q.caseId, q.id, caseId) : null
+        const title = <><span className="gizmo-secondary">F-{String(q.number).padStart(3, '0')}{href ? ' · Från Att göra' : ''}</span><strong>{q.body.title}</strong></>
+        return <div role="row" key={q.id} className="gizmo-question-table-row" onClick={event => {
+          if ((event.target as HTMLElement).closest('button,a,input,select,textarea')) return
+          if ('caseId' in q) window.location.assign(standaloneQuestionUrl(q.caseId, q.id, caseId))
+          else open(q)
+        }}>
+        <div role="cell">{'caseId' in q ? <a className="gizmo-question-open" href={href!}>{title}</a> : <button className="gizmo-question-open" onClick={() => open(q)}>{title}</button>}</div>
         <span role="cell">{q.body.assignee?.name || 'Ej tilldelad'}</span><span role="cell">{questionStatuses[q.body.status]}{q.activity && <><small className="gizmo-question-row-status">{questionSharingLabel(q.activity)}</small><small className="gizmo-question-row-status">{questionReplyLabel(q.activity)}</small></>}</span>
         <span role="cell" className="gizmo-secondary gizmo-question-date"><span className="gizmo-question-date-label">Skapad: </span>{q.createdAt ? <time dateTime={q.createdAt}>{stamp(q.createdAt)}</time> : '-'}</span>
         <span role="cell" className="gizmo-secondary gizmo-question-date"><span className="gizmo-question-date-label">Uppdaterad: </span><time dateTime={q.updatedAt}>{stamp(q.updatedAt)}</time></span>
-      </div>)}
+      </div>})}
     </div>
     {data && !rows.length && <div className="gizmo-question-empty"><MessageSquare size={22} /><p>{search || filter === 'closed' ? 'Inga frågor matchar urvalet.' : 'Inga öppna projektfrågor.'}</p></div>}{panel}
   </section>

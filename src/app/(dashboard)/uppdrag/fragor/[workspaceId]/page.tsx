@@ -3,25 +3,28 @@ import { requireOrgContext } from '@/lib/assignments/server'
 import { requireModuleAccess } from '@/lib/access/server'
 import { authLoginUrl } from '@/lib/auth/returnPath'
 import { currentAuthReturnPath } from '@/lib/auth/serverRecovery'
-import { canOpenStandaloneQuestion } from '@/lib/action-cases/standaloneQuestionServer'
+import { canOpenStandaloneQuestion, standaloneQuestionReturnProject } from '@/lib/action-cases/standaloneQuestionServer'
+import { questionUuid } from '@/lib/action-cases/projectQuestions'
 import { standaloneQuestionUrl } from '@/lib/action-cases/questionActivity'
 import StandaloneQuestion from '@/components/tasks/StandaloneQuestion'
 
 export const dynamic = 'force-dynamic'
 
 export default async function StandaloneQuestionPage({ params, searchParams }: {
-  params: Promise<{ workspaceId: string }>; searchParams: Promise<{ question?: string }>
+  params: Promise<{ workspaceId: string }>; searchParams: Promise<{ question?: string; fromProject?: string }>
 }) {
   const { workspaceId } = await params
-  const { question } = await searchParams
+  const { question, fromProject } = await searchParams
   if (typeof question !== 'string') notFound()
   const org = await requireOrgContext().catch(async (error: unknown) => {
     if (error instanceof Error && error.message === 'UNAUTHORIZED')
-      redirect(authLoginUrl(await currentAuthReturnPath(standaloneQuestionUrl(workspaceId, question === 'new' ? null : question))))
+      redirect(authLoginUrl(await currentAuthReturnPath(standaloneQuestionUrl(workspaceId, question === 'new' ? null : question, questionUuid(fromProject) ? fromProject : undefined))))
     throw error
   })
   await requireModuleAccess({ productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: org.orgId })
   const questionId = question === 'new' ? null : question
-  if (!await canOpenStandaloneQuestion({ orgId: org.orgId, userId: org.userId }, workspaceId, questionId)) notFound()
-  return <StandaloneQuestion key={`${workspaceId}:${question}`} caseId={workspaceId} questionId={questionId} />
+  const ctx = { orgId: org.orgId, userId: org.userId }
+  if (!await canOpenStandaloneQuestion(ctx, workspaceId, questionId)) notFound()
+  const returnProject = questionId && questionUuid(fromProject) ? await standaloneQuestionReturnProject(ctx, workspaceId, questionId, fromProject) : undefined
+  return <StandaloneQuestion key={`${workspaceId}:${question}`} caseId={workspaceId} questionId={questionId} returnProject={returnProject} />
 }
