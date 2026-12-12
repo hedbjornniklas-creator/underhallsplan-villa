@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import Topbar from '@/components/Topbar'
 import ActionCaseWorkspace from '@/components/tasks/ActionCaseWorkspace'
 import ProjectQuestions from '@/components/tasks/ProjectQuestions'
 import StandaloneQuestion from '@/components/tasks/StandaloneQuestion'
@@ -135,7 +136,9 @@ function View() {
     </div>
   </main></UppdragScope>
   return <main><TaskDashboardClient initialWorkspace={taskWorkspace()} initialError={null} initialActionCases={projects}
-    initialActionCasesError={null} initialView={parseGizmoLobbyView(query.get('view'), query.get('task'))} lobby="fixture" /></main>
+    initialActionCasesError={null} initialView={parseGizmoLobbyView(query.get('view'), query.get('task'))}
+    initialTaskId={query.get('task') ?? undefined} preview
+    accountControls={query.get('account') === 'test' ? <Topbar layout="gizmo-actions" /> : undefined} /></main>
 }
 
 createRoot(document.getElementById('root')!).render(<AppToastProvider><View /></AppToastProvider>)

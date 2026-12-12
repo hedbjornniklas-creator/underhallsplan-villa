@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { questionInboxWorkspace, questionInboxUrl, questionSharingLabel, questionReplyLabel, standaloneQuestionUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
@@ -8,7 +8,6 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
-  BarChart3,
   ChevronDown,
   ChevronLeft,
   CheckCircle2,
@@ -16,7 +15,6 @@ import {
   ChevronsUpDown,
   CircleDot,
   Clock3,
-  FileText,
   ListFilter,
   MessageCircle,
   Plus,
@@ -25,7 +23,6 @@ import {
   RotateCcw,
   Search,
   UserRoundCheck,
-  Wrench,
   X,
 } from 'lucide-react'
 import Protected from '@/components/Protected'
@@ -82,7 +79,9 @@ type Props = {
   initialActionCases: ActionCaseWorkspaceData | null
   initialActionCasesError: string | null
   initialView?: WorkspaceView
-  lobby?: 'development' | 'fixture'
+  initialTaskId?: string
+  preview?: boolean
+  accountControls?: ReactNode
 }
 
 type TaskDrilldown = {
@@ -429,17 +428,21 @@ function TaskTableRow({
   )
 }
 
-export default function TaskDashboardClient({ initialWorkspace, initialError, initialActionCases, initialActionCasesError, initialView = 'action_cases', lobby }: Props) {
+export default function TaskDashboardClient({
+  initialWorkspace, initialError, initialActionCases, initialActionCasesError,
+  initialView = 'overview', initialTaskId, preview = false, accountControls,
+}: Props) {
   const router = useRouter()
   const { success: showSuccess, error: showError, warning: showWarning } = useToast()
-  const deepLinkHandled = useRef(false)
+  const deepLinkHandled = useRef<string | null>(null)
   const taskListRef = useRef<HTMLElement>(null)
   const [rawWorkspace, setWorkspace] = useState(initialWorkspace)
   const workspace = useMemo(() => rawWorkspace ? questionInboxWorkspace(rawWorkspace) : null, [rawWorkspace])
   const [workspaceError, setWorkspaceError] = useState(initialError)
   const [busy, setBusy] = useState(false)
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(initialView)
-  const [lobbyProjects, setLobbyProjects] = useState(initialActionCases)
+  const [projects, setProjects] = useState(initialActionCases)
+  const [linkedTaskId, setLinkedTaskId] = useState<string | null>(initialTaskId ?? null)
   const [analyticsPeriod, setAnalyticsPeriod] = useState<TaskAnalyticsPeriod>(
     initialWorkspace?.analytics.defaultPeriod ?? '90d'
   )
@@ -472,20 +475,28 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
 
   const navigateLobbyView = useCallback((view: LobbyView) => {
     setWorkspaceView(view)
-    if (!lobby) return
-    const url = gizmoLobbyUrl(view)
+    setLinkedTaskId(null)
+    if (view !== 'current') setSelectedTaskId(null)
+    const url = gizmoLobbyUrl(view, window.location.search)
     if (window.location.pathname + window.location.search !== url) window.history.pushState(null, '', url)
-  }, [lobby])
+  }, [])
 
   useEffect(() => {
-    if (!lobby) return
+    setWorkspaceView(initialView)
+    setLinkedTaskId(initialTaskId ?? null)
+  }, [initialView, initialTaskId])
+
+  useEffect(() => {
     const readView = () => {
       const query = new URLSearchParams(window.location.search)
-      setWorkspaceView(parseGizmoLobbyView(query.get('view'), query.get('task')))
+      const taskId = query.get('task')
+      setWorkspaceView(parseGizmoLobbyView(query.get('view'), taskId))
+      setLinkedTaskId(taskId)
+      setSelectedTaskId(null)
     }
     window.addEventListener('popstate', readView)
     return () => window.removeEventListener('popstate', readView)
-  }, [lobby])
+  }, [])
 
   const selectedTask = workspace?.tasks.find((task) => task.id === selectedTaskId) ?? null
   function openTask(id: string) {
@@ -507,15 +518,14 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
   }, [facetOptions, workspace])
 
   useEffect(() => {
-    if (deepLinkHandled.current || !workspace) return
-
-    deepLinkHandled.current = true
-    const taskId = new URLSearchParams(window.location.search).get('task')
-    if (taskId && workspace.tasks.some((task) => task.id === taskId || task.projectQuestion?.taskIds.includes(taskId))) {
+    if (!linkedTaskId) { deepLinkHandled.current = null; return }
+    if (!workspace || deepLinkHandled.current === linkedTaskId) return
+    if (workspace.tasks.some((task) => task.id === linkedTaskId || task.projectQuestion?.taskIds.includes(linkedTaskId))) {
+      deepLinkHandled.current = linkedTaskId
       setWorkspaceView('current')
-      openTask(taskId)
+      openTask(linkedTaskId)
     }
-  }, [workspace])
+  }, [workspace, linkedTaskId])
 
   const drilldownTaskIds = useMemo(
     () => taskDrilldown ? new Set(taskDrilldown.taskIds) : null,
@@ -906,77 +916,30 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
   }
 
   const invoiceView = workspaceView === 'supplier_invoices'
-  const WorkspaceRoot = lobby ? 'div' : 'main'
 
-  const content = workspace && lobby && workspaceView === 'overview' ? <>
-    <GizmoLobbyOverview workspace={workspace} projects={lobbyProjects} projectsError={initialActionCasesError}
+  const content = workspace && workspaceView === 'overview' ? (
+    <GizmoLobbyOverview workspace={workspace} projects={projects} projectsError={initialActionCasesError} createError={openingQuestionError}
       openingQuestion={busy || openingQuestion} onCreate={() => void openNewQuestion()}
       onView={navigateLobbyView} onTodo={openLobbyTodo} />
-    {openingQuestionError && <p className="gizmo-question-error" role="alert">{openingQuestionError}</p>}
-  </> : (
-      <WorkspaceRoot className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : ''}`}>
+  ) : (
+      <div className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : ''}`}>
         <div className="gizmo-index-inner">
           <div className={invoiceView ? 'gizmo-invoice-navigation' : undefined}>
             <header className="gizmo-index-header flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div className={invoiceView ? 'gizmo-invoice-title' : undefined}>
-                {!lobby && <p className="gizmo-eyebrow">Gizmo</p>}
                 <h1>{invoiceView ? 'Leverantörsfakturor' : workspaceView === 'action_cases' ? 'Projekt' : workspaceView === 'statistics' ? 'Statistik' : workspaceView === 'overview' ? 'Startsida' : 'Att göra'}</h1>
               </div>
               {workspaceView === 'current' && <button
                 type="button"
                 onClick={() => void openNewQuestion()}
                 disabled={!workspace || busy || openingQuestion}
-                className={`min-h-12 items-center justify-center gap-2 rounded-xl bg-slate-950 px-5 text-sm font-semibold text-white shadow-lg shadow-slate-900/15 hover:bg-slate-800 disabled:opacity-50 ${workspaceView === 'current' ? 'hidden sm:inline-flex' : 'hidden'}`}
+                className="gizmo-lobby-primary gizmo-lobby-task-create"
               >
                 <Plus size={18} /> Ny fråga
               </button>}
             </header>
             {workspaceView === 'current' && openingQuestionError && <p className="gizmo-question-error" role="alert">{openingQuestionError}</p>}
 
-            {workspace && !lobby && (
-              <div
-                className="gizmo-index-tabs mt-6 inline-flex w-full flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm sm:w-auto"
-                role="tablist"
-                aria-label="Välj uppdragsvy"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={workspaceView === 'action_cases'}
-                  onClick={() => setWorkspaceView('action_cases')}
-                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition sm:flex-none ${workspaceView === 'action_cases' ? 'bg-slate-950 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`}
-                >
-                  <Wrench size={17} aria-hidden="true" /> Projekt
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={workspaceView === 'current'}
-                  onClick={() => setWorkspaceView('current')}
-                  className={`min-h-11 flex-1 rounded-xl px-4 text-sm font-semibold transition sm:flex-none ${workspaceView === 'current' ? 'bg-slate-950 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`}
-                >
-                  Att göra
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={invoiceView}
-                  onClick={() => setWorkspaceView('supplier_invoices')}
-                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition sm:flex-none ${invoiceView ? 'bg-slate-950 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`}
-                >
-                  <FileText size={17} aria-hidden="true" /> Leverantörsfakturor
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={workspaceView === 'statistics'}
-                  onClick={() => setWorkspaceView('statistics')}
-                  className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold transition sm:flex-none ${workspaceView === 'statistics' ? 'bg-slate-950 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'}`}
-                >
-                  <BarChart3 size={17} aria-hidden="true" /> Statistik
-                </button>
-              </div>
-            )}
           </div>
 
           {!workspace ? (
@@ -1010,10 +973,10 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                   onDrilldown={openAnalyticsDrilldown}
                 />
               ) : workspaceView === 'action_cases' ? (
-                <ActionCaseWorkspace initialWorkspace={lobby ? lobbyProjects : initialActionCases} initialError={initialActionCasesError} people={workspace.people}
-                  onWorkspaceChange={lobby ? setLobbyProjects : undefined} />
+                <ActionCaseWorkspace initialWorkspace={projects} initialError={initialActionCasesError} people={workspace.people}
+                  onWorkspaceChange={setProjects} />
               ) : workspaceView === 'supplier_invoices' ? (
-                <SupplierInvoiceWorkspace cases={(lobby ? lobbyProjects : initialActionCases)?.cases ?? []} canImportFortnox={workspace.currentUser.isOrgAdmin} />
+                <SupplierInvoiceWorkspace cases={projects?.cases ?? []} canImportFortnox={workspace.currentUser.isOrgAdmin} />
               ) : (
                 <>
                   <section className="gizmo-task-summary" aria-label="Filtrera uppgifter">
@@ -1502,12 +1465,12 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
             ) : null}
           </>
         ) : null}
-      </WorkspaceRoot>
+      </div>
   )
 
   return <Protected><UppdragScope>
-    {lobby ? <GizmoLobbyShell view={workspaceView} onView={navigateLobbyView} onTodo={openLobbyTodo}
+    <GizmoLobbyShell view={workspaceView} onView={navigateLobbyView} onTodo={openLobbyTodo}
       user={workspace?.currentUser.name} unread={workspace?.summary.unreadMessages ?? 0}
-      fixture={lobby === 'fixture'}>{content}</GizmoLobbyShell> : content}
+      preview={preview} accountControls={accountControls}>{content}</GizmoLobbyShell>
   </UppdragScope></Protected>
 }

@@ -9,10 +9,12 @@ import { supabase } from '@/lib/supabaseClient'
 import { useProfile } from '@/hooks/useProfile'
 import ActiveOrganizationSwitcher from '@/components/organizations/ActiveOrganizationSwitcher'
 
-export default function Topbar() {
+type TopbarLayout = 'full' | 'gizmo-actions'
+
+export default function Topbar({ layout = 'full' }: { layout?: TopbarLayout }) {
   return (
-    <Suspense fallback={<TopbarFallback />}>
-      <TopbarContent />
+    <Suspense fallback={layout === 'full' ? <TopbarFallback /> : null}>
+      <TopbarContent layout={layout} />
     </Suspense>
   )
 }
@@ -27,7 +29,7 @@ function TopbarFallback() {
   )
 }
 
-function TopbarContent() {
+function TopbarContent({ layout }: { layout: TopbarLayout }) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -38,6 +40,7 @@ function TopbarContent() {
   const [moduleMenuOpen, setModuleMenuOpen] = useState(false)
   const lastScrollYRef = useRef(0)
   const moduleMenuRef = useRef<HTMLDivElement | null>(null)
+  const gizmoActions = layout === 'gizmo-actions'
 
   useEffect(() => {
     let mounted = true
@@ -59,7 +62,7 @@ function TopbarContent() {
   }, [])
 
   useEffect(() => {
-    if (typeof window === 'undefined') return
+    if (gizmoActions) return
 
     const mobileQuery = window.matchMedia('(max-width: 767px)')
     lastScrollYRef.current = window.scrollY
@@ -100,7 +103,7 @@ function TopbarContent() {
       window.removeEventListener('scroll', updateCompactState)
       mobileQuery.removeEventListener('change', handleMediaChange)
     }
-  }, [])
+  }, [gizmoActions])
 
   useEffect(() => {
     if (!moduleMenuOpen) return
@@ -217,61 +220,14 @@ function TopbarContent() {
     router.refresh()
   }
 
-  return (
-    <header
-      data-app-topbar="true"
-      className={`sticky top-0 z-50 border-b border-black/5 bg-white/90 backdrop-blur-sm transition-[transform,box-shadow] duration-200 ease-out md:translate-y-0 ${
-        isMobileCompact ? '-translate-y-full shadow-none' : 'translate-y-0'
-      }`}
-    >
-      <div
-        className={`mx-auto grid w-full max-w-6xl grid-cols-3 items-center px-3 transition-[height,padding] duration-200 ease-out md:h-14 md:px-6 ${
-          isMobileCompact ? 'h-11 shadow-sm' : 'h-14'
-        }`}
-      >
-        <div className="min-w-0">
-          <Link
-            href={logoHref}
-            className="inline-flex max-w-full items-center gap-2 text-sm font-medium text-gray-800 transition hover:text-gray-900"
-          >
-            <Image
-              src={logoSrc}
-              alt={logoAlt}
-              width={148}
-              height={36}
-              className={`w-auto object-contain transition-[height] duration-200 ease-out md:h-8 ${
-                isMobileCompact ? 'h-6' : 'h-8'
-              }`}
-            />
-            {isAdminContext || isDashboardLanding ? (
-              <span
-                className={`font-semibold tracking-tight text-stone-900 transition-all duration-200 md:text-2xl ${
-                  isMobileCompact ? 'text-lg' : 'text-2xl'
-                }`}
-              >
-                HusHub
-              </span>
-            ) : null}
-            <span className="sr-only">{srLabel}</span>
-          </Link>
-        </div>
-
-        <div className="min-w-0 px-3 text-center">
-          <ActiveOrganizationSwitcher
-            isLoggedIn={hasUser}
-            displayName={displayName}
-            email={email}
-            compact={isMobileCompact}
-          />
-        </div>
-
-        <div className="flex items-center justify-end gap-2">
+  const actions = (
+        <div className={gizmoActions ? 'gizmo-lobby-account-actions' : 'flex items-center justify-end gap-2'}>
           {showModuleSwitcher ? (
             <div ref={moduleMenuRef} className="relative">
               <button
                 type="button"
                 onClick={() => setModuleMenuOpen((current) => !current)}
-                className={`inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-xs font-semibold text-emerald-800 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 md:h-10 md:px-4 md:text-sm ${
+                className={gizmoActions ? 'gizmo-lobby-account-control gizmo-lobby-module-button' : `inline-flex items-center justify-center gap-1.5 rounded-full border border-emerald-200 bg-white px-3 text-xs font-semibold text-emerald-800 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 md:h-10 md:px-4 md:text-sm ${
                   isMobileCompact ? 'h-8 px-2' : 'h-10'
                 }`}
                 aria-label="Välj modul"
@@ -280,18 +236,18 @@ function TopbarContent() {
                 title="Välj modul"
               >
                 <LayoutGrid size={isMobileCompact ? 14 : 16} aria-hidden strokeWidth={2.25} />
-                {activeModule ? (
+                {activeModule && !gizmoActions ? (
                   <span className="inline-flex min-w-7 items-center justify-center rounded-full bg-emerald-700 px-1.5 py-0.5 text-[11px] font-bold leading-none text-white">
                     {activeModule.code}
                   </span>
                 ) : null}
-                <span className={isMobileCompact ? 'hidden sm:inline' : 'hidden sm:inline'}>Moduler</span>
+                <span className={gizmoActions ? 'gizmo-lobby-module-label' : 'hidden sm:inline'}>Moduler</span>
               </button>
 
               {moduleMenuOpen ? (
                 <div
                   role="menu"
-                  className="absolute right-0 top-full mt-2 w-72 overflow-hidden rounded-lg border border-emerald-100 bg-white py-1 text-left shadow-xl ring-1 ring-black/5"
+                  className={gizmoActions ? 'gizmo-lobby-module-menu' : 'absolute right-0 top-full mt-2 w-72 overflow-hidden rounded-lg border border-emerald-100 bg-white py-1 text-left shadow-xl ring-1 ring-black/5'}
                 >
                   {modules.map((module) => (
                     <Link
@@ -299,14 +255,15 @@ function TopbarContent() {
                       href={module.href}
                       role="menuitem"
                       onClick={() => setModuleMenuOpen(false)}
-                      className={`block px-4 py-3 transition hover:bg-emerald-50 ${
+                      className={gizmoActions ? 'gizmo-lobby-module-item' : `block px-4 py-3 transition hover:bg-emerald-50 ${
                         module.active ? 'bg-emerald-50 text-emerald-950' : 'text-gray-900'
                       }`}
+                      aria-current={module.active ? 'page' : undefined}
                     >
                       <span className="flex items-center justify-between gap-3">
                         <span className="block text-sm font-semibold">{module.label}</span>
                         <span
-                          className={`inline-flex min-w-8 items-center justify-center rounded-full px-2 py-0.5 text-xs font-bold ${
+                          className={`inline-flex min-w-8 items-center justify-center rounded-full px-2 py-0.5 text-xs font-bold ${gizmoActions ? '' :
                             module.active ? 'bg-emerald-700 text-white' : 'bg-gray-100 text-gray-600'
                           }`}
                         >
@@ -325,7 +282,7 @@ function TopbarContent() {
               href={organizationHref('/settings')}
               aria-label="Öppna profil och inställningar"
               title={displayName ? `Profil och inställningar – ${displayName}` : 'Profil och inställningar'}
-              className={`inline-flex items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-sm transition hover:-translate-y-0.5 hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 md:h-10 md:w-10 ${
+              className={gizmoActions ? 'gizmo-lobby-account-control' : `inline-flex items-center justify-center rounded-full border border-gray-200 bg-white text-gray-600 shadow-sm transition hover:-translate-y-0.5 hover:bg-gray-50 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 md:h-10 md:w-10 ${
                 isMobileCompact ? 'h-8 w-8' : 'h-10 w-10'
               }`}
             >
@@ -334,23 +291,51 @@ function TopbarContent() {
           ) : null}
           <button
             onClick={handleLogout}
-            className={`inline-flex items-center justify-center rounded-full bg-gradient-to-b from-rose-400 to-red-600 p-[3px] shadow-[0_10px_18px_-10px_rgba(185,28,28,0.95)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_20px_-10px_rgba(185,28,28,0.95)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 md:h-10 md:w-10 ${
+            className={gizmoActions ? 'gizmo-lobby-account-control' : `inline-flex items-center justify-center rounded-full bg-gradient-to-b from-rose-400 to-red-600 p-[3px] shadow-[0_10px_18px_-10px_rgba(185,28,28,0.95)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_14px_20px_-10px_rgba(185,28,28,0.95)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2 md:h-10 md:w-10 ${
               isMobileCompact ? 'h-8 w-8' : 'h-10 w-10'
             }`}
             type="button"
             aria-label="Logga ut"
             title="Logga ut"
           >
-            <span className="flex h-full w-full items-center justify-center rounded-full bg-white ring-1 ring-red-200/70 shadow-inner">
+            {gizmoActions ? <Power size={18} aria-hidden /> : <span className="flex h-full w-full items-center justify-center rounded-full bg-white ring-1 ring-red-200/70 shadow-inner">
               <Power
                 size={isMobileCompact ? 15 : 18}
                 aria-hidden
                 className="text-red-500"
                 strokeWidth={2.25}
               />
-            </span>
+            </span>}
           </button>
         </div>
+  )
+
+  if (gizmoActions) return hasUser ? actions : null
+  return (
+    <header
+      data-app-topbar="true"
+      className={`sticky top-0 z-50 border-b border-black/5 bg-white/90 backdrop-blur-sm transition-[transform,box-shadow] duration-200 ease-out md:translate-y-0 ${
+        isMobileCompact ? '-translate-y-full shadow-none' : 'translate-y-0'
+      }`}
+    >
+      <div
+        className={`mx-auto grid w-full max-w-6xl grid-cols-3 items-center px-3 transition-[height,padding] duration-200 ease-out md:h-14 md:px-6 ${
+          isMobileCompact ? 'h-11 shadow-sm' : 'h-14'
+        }`}
+      >
+        <div className="min-w-0">
+          <Link href={logoHref} className="inline-flex max-w-full items-center gap-2 text-sm font-medium text-gray-800 transition hover:text-gray-900">
+            <Image src={logoSrc} alt={logoAlt} width={148} height={36}
+              className={`w-auto object-contain transition-[height] duration-200 ease-out md:h-8 ${isMobileCompact ? 'h-6' : 'h-8'}`} />
+            {isAdminContext || isDashboardLanding ? <span className={`font-semibold tracking-tight text-stone-900 transition-all duration-200 md:text-2xl ${isMobileCompact ? 'text-lg' : 'text-2xl'}`}>HusHub</span> : null}
+            <span className="sr-only">{srLabel}</span>
+          </Link>
+        </div>
+
+        <div className="min-w-0 px-3 text-center">
+          <ActiveOrganizationSwitcher isLoggedIn={hasUser} displayName={displayName} email={email} compact={isMobileCompact} />
+        </div>
+        {actions}
       </div>
     </header>
   )

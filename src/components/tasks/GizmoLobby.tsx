@@ -31,13 +31,14 @@ function subscribeToDesktop(callback: () => void) {
 }
 const isDesktop = () => window.matchMedia(desktopQuery).matches
 
-export function GizmoLobbyShell({ view, onView, onTodo, user, unread, fixture, children }: {
+export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, accountControls, children }: {
   view: LobbyView
   onView: (view: LobbyView) => void
   onTodo: (filter: LobbyTaskFilter) => void
   user?: string
   unread: number
-  fixture: boolean
+  preview: boolean
+  accountControls?: ReactNode
   children: ReactNode
 }) {
   const desktop = useSyncExternalStore(subscribeToDesktop, isDesktop, () => true)
@@ -63,20 +64,21 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, fixture, c
       menuButton.current?.focus()
     }
   }}>
-    <header className="gizmo-lobby-topbar">
-      <button ref={menuButton} type="button" className="gizmo-lobby-menu-toggle" aria-expanded={menuOpen}
+    <header className={`gizmo-lobby-topbar${accountControls ? ' gizmo-lobby-topbar-live' : ''}`} data-app-topbar="true">
+      <button ref={menuButton} type="button" className="gizmo-lobby-menu-toggle" aria-expanded={menuOpen} aria-label="Meny"
         aria-controls={menuId} onClick={() => setMenuOverride(!menuOpen)}>
-        {menuOpen ? <X size={19} aria-hidden /> : <Menu size={19} aria-hidden />} Meny
+        {menuOpen ? <X size={19} aria-hidden /> : <Menu size={19} aria-hidden />} <span>Meny</span>
       </button>
       <button type="button" className="gizmo-lobby-brand" onClick={() => navigate('overview')} aria-label="Gizmo startsida"><UppdragBrand /></button>
       <div className="gizmo-lobby-topbar-actions">
-        {fixture ? <span className="gizmo-lobby-test-label">Lokalt test</span> : <a className="gizmo-lobby-module-link" href="/dashboard-v1">Moduler</a>}
+        {preview && <span className="gizmo-lobby-test-label">Lokalt test</span>}
         <button type="button" className="gizmo-lobby-notifications" title="Olästa meddelanden"
           aria-label={`Olästa meddelanden: ${unread}`} onClick={() => onTodo('unread')} disabled={!user}>
           <Bell size={20} aria-hidden />
           {unread > 0 && <span className="gizmo-lobby-notification-dot" aria-hidden />}
         </button>
         {user && <span className="gizmo-lobby-user" title={user}><span className="gizmo-lobby-avatar" aria-hidden>{initials}</span><span>{user}</span></span>}
+        {accountControls}
       </div>
     </header>
     <div className="gizmo-lobby-body" data-menu-open={menuOpen}>
@@ -105,11 +107,12 @@ const attention = [
   { filter: 'my_ball', key: 'userHasBall', icon: UserRoundCheck, tone: 'action', label: 'Din åtgärd', detail: 'Frågor och uppdrag där nästa steg är ditt.' },
 ] as const
 
-export function GizmoLobbyOverview({ workspace, projects, projectsError, openingQuestion, onCreate, onView, onTodo }: {
+export function GizmoLobbyOverview({ workspace, projects, projectsError, openingQuestion, createError, onCreate, onView, onTodo }: {
   workspace: TaskWorkspace
   projects: ActionCaseWorkspace | null
   projectsError: string | null
   openingQuestion: boolean
+  createError: string
   onCreate: () => void
   onView: (view: LobbyView) => void
   onTodo: (filter: LobbyTaskFilter) => void
@@ -120,8 +123,8 @@ export function GizmoLobbyOverview({ workspace, projects, projectsError, opening
   const recent = [...(projects?.cases ?? [])].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4)
   const projectMetrics = [
     { label: 'Aktiva projekt', value: projects?.summary.active },
-    { label: 'Behöver kalkyl', value: projects?.summary.pricingNeeded },
-    { label: 'Väntar på UE', value: projects?.summary.waitingSubcontractor },
+    { label: 'Åtgärder att prissätta', value: projects?.summary.pricingNeeded },
+    { label: 'Åtgärder väntar på UE', value: projects?.summary.waitingSubcontractor },
     { label: 'Väntar på kund', value: projects?.summary.awaitingCustomer },
   ]
 
@@ -132,6 +135,7 @@ export function GizmoLobbyOverview({ workspace, projects, projectsError, opening
         <Plus size={19} aria-hidden /> {openingQuestion ? 'Öppnar…' : 'Ny fråga'}
       </button>
     </header>
+    {createError && <p className="gizmo-question-error" role="alert">{createError}</p>}
     <section className="gizmo-lobby-banner" aria-label="Aktuellt i Gizmo">
       <span className="gizmo-lobby-banner-icon"><ClipboardList size={23} strokeWidth={1.7} aria-hidden /></span>
       <div><h2>{workspace.summary.totalActive} aktiva frågor och uppdrag</h2>

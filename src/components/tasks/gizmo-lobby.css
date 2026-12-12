@@ -56,7 +56,13 @@
   font-size: 12px;
   font-weight: 700;
 }
-.gizmo-lobby-module-link { color: var(--uppdrag-link); font-size: 13px; font-weight: 700; }
+.gizmo-lobby-account-actions { display: flex; flex: none; align-items: center; gap: 3px; }
+.gizmo-lobby-account-control { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 36px; min-height: 36px; color: var(--lobby-blue); border-radius: 5px; font-size: 13px; font-weight: 750; }
+.gizmo-lobby-account-control:hover, .gizmo-lobby-account-control[aria-expanded="true"] { background: var(--lobby-blue-light); }
+.gizmo-lobby-module-button { padding-inline: 8px; }
+.gizmo-lobby-module-menu { position: absolute; z-index: 20; inset: 100% 0 auto auto; width: min(280px, calc(100dvw - 24px)); margin-top: 5px; padding: 4px; background: white; border: 1px solid var(--uppdrag-line); border-radius: 6px; box-shadow: 0 8px 20px rgb(37 42 45 / 12%); }
+.gizmo-lobby-module-item { display: block; color: var(--uppdrag-ink); padding: 8px; border-radius: 4px; }
+.gizmo-lobby-module-item:hover, .gizmo-lobby-module-item[aria-current="page"] { color: var(--lobby-blue); background: var(--lobby-blue-light); }
 .gizmo-lobby-notifications { position: relative; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 5px; flex: none; }
 .gizmo-lobby-notifications:hover:not(:disabled) { background: var(--uppdrag-row-hover); }
 .gizmo-lobby-notification-dot { position: absolute; width: 8px; height: 8px; right: 7px; top: 6px; background: var(--uppdrag-info); border-radius: 50%; }
@@ -167,4 +173,13 @@
   .gizmo-lobby-primary { padding-inline: 9px; font-size: 13px; }
   .gizmo-lobby-project-list a { grid-template-columns: 16px minmax(0, 1fr) minmax(0, 91px) 13px; gap: 5px; }
   .gizmo-lobby-topbar .gizmo-lobby-avatar { display: none; }
+}
+@media (max-width: 430px) {
+  .gizmo-lobby-topbar-live .gizmo-lobby-menu-toggle span,
+  .gizmo-lobby-module-label { display: none; }
+  .gizmo-lobby-topbar-live .gizmo-lobby-menu-toggle { min-width: 38px; }
+  .gizmo-lobby-module-menu { position: fixed; inset: 55px 12px auto auto; }
+}
+@media (max-width: 639px) {
+  .gizmo-lobby .gizmo-lobby-task-create { display: none; }
 }

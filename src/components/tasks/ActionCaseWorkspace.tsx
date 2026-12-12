@@ -548,7 +548,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
       }
     }} />}
   </>
-  if (!selectedCase) return <p role="alert">Projektet är inte tillgängligt. <PendingLink autoPending pendingLabel="Öppnar projektlistan…" href="/uppdrag">Till projektlistan</PendingLink></p>
+  if (!selectedCase) return <p role="alert">Projektet är inte tillgängligt. <PendingLink autoPending pendingLabel="Öppnar projektlistan…" href="/uppdrag?view=projects">Till projektlistan</PendingLink></p>
   const projectSum = workProjectSum(selectedCase.items, basis)
   const projectMargin = workProjectMargin(selectedCase.items)
 

@@ -27,7 +27,7 @@ const files = await new Promise((done, fail) => webpack({
     'server-only$': false,
     'next/navigation$': resolve('test/helpers/question-inbox-navigation.ts'),
     'next/image$': resolve('test/helpers/fixture-next-image.tsx'),
-    '@/lib/supabaseClient$': resolve('test/helpers/project-supabase-stub.ts'),
+    '@/lib/supabaseClient$': resolve('test/fixtures/gizmo-lobby-supabase.ts'),
     '@': resolve('src'),
   } },
   module: { rules: [
@@ -39,7 +39,7 @@ const files = await new Promise((done, fail) => webpack({
   done(Array.from(stats.compilation.modules, module => module.resource).filter(file => file?.endsWith('.css')))
 }))
 const global = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";',
-  '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui";')
+  '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui";\n@source "../components/Topbar.tsx";')
 const globalCss = (await postcss([tailwind()]).process(global, { from: resolve('src/app/globals.css') })).css
 const bundleCss = await Promise.all([...new Set(files)].sort((a, b) =>
   Number(a.endsWith('gizmo-lobby.css')) - Number(b.endsWith('gizmo-lobby.css'))
@@ -128,6 +128,14 @@ if (testing) {
     await section('Att göra')
     await page.select('#task-list-selection', 'active')
     await page.waitForFunction(() => document.body.innerText.includes('Prova en ny fråga'))
+    await page.goto(`${url}?view=statistics&task=00000000-0000-4000-8000-000000000051`)
+    await page.waitForSelector('[aria-label="Stäng fråga"]', { visible: true })
+    assert.match(page.url(), /view=questions&question=.*&from=todo$/)
+    await page.goto(`${url}?view=projects&embed=1`)
+    await section('Projekt')
+    await page.click(nav(1))
+    await overview()
+    assert.equal(new URL(page.url()).search, '?embed=1')
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await page.goto(url)
     await overview()
@@ -145,6 +153,22 @@ if (testing) {
     await page.goto(url)
     await overview()
     assert.equal((await assertLayout()).fits, true)
+    await page.goto(`${url}?account=test`)
+    await overview()
+    await page.waitForSelector('[aria-label="Välj modul"]', { visible: true })
+    assert.equal((await assertLayout()).fits, true)
+    await page.click('[aria-label="Välj modul"]')
+    const menu = await page.waitForSelector('.gizmo-lobby-module-menu', { visible: true })
+    const bounds = await menu.evaluate(node => {
+      const { left, right } = node.getBoundingClientRect()
+      return { left, right, viewport: innerWidth, position: getComputedStyle(node).position }
+    })
+    assert.ok(bounds.left >= -1 && bounds.right <= bounds.viewport + 1, JSON.stringify(bounds))
+    assert.equal(await page.$eval('[role="menuitem"][aria-current="page"]', a => a.getAttribute('href')), '/uppdrag')
+    assert.equal(await page.$eval('[aria-label="Öppna profil och inställningar"]', a => a.getAttribute('href')), '/settings')
+    assert.ok(await page.$('[aria-label="Logga ut"]'))
+    await page.keyboard.press('Escape')
+    await page.waitForSelector('.gizmo-lobby-module-menu', { hidden: true })
     assert.deepEqual(errors, [])
     assert.deepEqual(external, [])
     console.log('Chrome: desktop and mobile layouts, menu, filters, navigation, project link and local question draft passed. No external requests.')

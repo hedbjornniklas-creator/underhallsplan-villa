@@ -19,7 +19,7 @@ await new Promise((done, fail) => webpack({ mode: 'development', devtool: false,
 }, (error, stats) => error || stats.hasErrors() ? fail(error || Error(stats.toString('errors-only'))) : done()))
 const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui/AppToastProvider.tsx";')
 let css = (await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })).css
-for (const file of ['uppdrag-theme.css', 'project-questions.css', 'gizmo-recipient-layout.css', 'task-attachment-drop-zone.css']) css += await readFile(`src/components/tasks/${file}`, 'utf8')
+for (const file of ['uppdrag-theme.css', 'project-questions.css', 'gizmo-recipient-layout.css', 'task-attachment-drop-zone.css', 'gizmo-lobby.css']) css += await readFile(`src/components/tasks/${file}`, 'utf8')
 const js = await readFile(resolve(output, 'view.js')), font = await readFile('public/uppdrag/brand/manrope.ttf')
 const server = createServer((req, res) => {
   res.setHeader('Cache-Control', 'no-store')

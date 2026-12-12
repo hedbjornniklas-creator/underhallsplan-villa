@@ -42,5 +42,5 @@ window.fetch = async (_url, options) => {
   }
   return Response.json({ workspace })
 }
-createRoot(document.getElementById('root')!).render(<AppToastProvider><TaskDashboardClient initialWorkspace={workspace}
-  initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" /></AppToastProvider>)
+createRoot(document.getElementById('root')!).render(<AppToastProvider><main><TaskDashboardClient initialWorkspace={workspace}
+  initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" /></main></AppToastProvider>)

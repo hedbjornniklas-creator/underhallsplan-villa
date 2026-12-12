@@ -2,6 +2,7 @@ import { authLoginUrl } from '@/lib/auth/returnPath'
 import { currentAuthReturnPath } from '@/lib/auth/serverRecovery'
 import { redirect } from 'next/navigation'
 import TaskDashboardClient from '@/components/tasks/TaskDashboardClient'
+import Topbar from '@/components/Topbar'
 import { parseGizmoLobbyView } from '@/lib/tasks/lobbyNavigation'
 import { requireModuleAccess } from '@/lib/access/server'
 import { requireOrgContext } from '@/lib/assignments/server'
@@ -12,7 +13,7 @@ import type { ActionCaseWorkspace } from '@/lib/action-cases/contracts'
 
 export const dynamic = 'force-dynamic'
 
-export default async function TasksPage({ searchParams }: { searchParams: Promise<{ view?: string; task?: string }> }) {
+export default async function TasksPage({ searchParams }: { searchParams: Promise<{ view?: string; task?: string; embed?: string }> }) {
   const query = await searchParams
   let initialWorkspace: TaskWorkspace | null = null
   let initialError: string | null = null
@@ -46,8 +47,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       : 'Kunde inte läsa uppgifterna just nu.'
   }
 
-  const lobby = process.env.NODE_ENV === 'development' && process.env.GIZMO_LOBBY_PREVIEW === '1'
+  const embedded = query.embed === '1' || query.embed === 'true'
   return <TaskDashboardClient initialWorkspace={initialWorkspace} initialError={initialError} initialActionCases={initialActionCases} initialActionCasesError={initialActionCasesError}
-    lobby={lobby ? 'development' : undefined}
-    initialView={lobby ? parseGizmoLobbyView(query.view, query.task) : query.task || query.view === 'current' ? 'current' : query.view === 'statistics' ? 'statistics' : 'action_cases'} />
+    initialView={parseGizmoLobbyView(query.view, query.task)} initialTaskId={query.task}
+    accountControls={embedded ? null : <Topbar layout="gizmo-actions" />} />
 }

@@ -31,7 +31,8 @@ function render(overrides = {}, busy = false) {
 
 test('Att göra changes visible labels, not the current view key or existing task links', () => {
   const source = read('src/components/tasks/TaskDashboardClient.tsx')
-  assert.equal((source.match(/Att göra/g) ?? []).length, 2)
+  const menu = read('src/components/tasks/GizmoLobby.tsx')
+  assert.match(menu, /id: 'current', label: 'Att göra'/)
   assert.doesNotMatch(source, /Aktuellt/)
   assert.match(source, /setWorkspaceView\('current'\)/)
   assert.match(source, /get\('task'\)/)

@@ -14,14 +14,22 @@ await new Promise((done, reject) => webpack({ mode: 'development', devtool: fals
   entry: resolve(entry),
   plugins: [new webpack.DefinePlugin({ 'process.env': JSON.stringify({ NODE_ENV: 'development' }) }),
     new webpack.NormalModuleReplacementPlugin(/^(?:@\/components\/Protected|\.\/ActionCaseWorkspace|\.\/TaskIssuerAnalyticsPanel)$/, resolve('test/fixtures/task-time-estimate-stub.tsx'))],
-  output: { path: output, filename: 'view.js' }, resolve: { extensions: ['.tsx', '.ts', '.js'], alias: { '@': resolve('src') } },
+  output: { path: output, filename: 'view.js' }, resolve: { extensions: ['.tsx', '.ts', '.js'], alias: {
+    'next/navigation$': resolve('test/helpers/question-inbox-navigation.ts'),
+    'next/image$': resolve('test/helpers/fixture-next-image.tsx'),
+    '@': resolve('src'),
+  } },
   module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },
 }, (error, stats) => error || stats.hasErrors() ? reject(error ?? Error(stats.toString('errors-only'))) : done()))
 const globals = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', `@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui/AppToastProvider.tsx";\n@source "../../${entry}";`)
 const { css } = await postcss([tailwind({ base: resolve('src') })]).process(globals, { from: resolve('src/app/globals.css') })
-await writeFile(resolve(output, 'style.css'), css + await readFile('src/components/tasks/uppdrag-theme.css', 'utf8'))
+await writeFile(resolve(output, 'style.css'), css + await readFile('src/components/tasks/uppdrag-theme.css', 'utf8') + await readFile('src/components/tasks/gizmo-lobby.css', 'utf8'))
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, 'http://localhost').pathname
+  if (path === '/uppdrag/brand/symbol.svg') {
+    response.setHeader('Content-Type', 'image/svg+xml')
+    return response.end(await readFile('public/uppdrag/brand/symbol.svg'))
+  }
   const file = path === '/view.js' ? resolve(output, 'view.js') : path === '/style.css' ? resolve(output, 'style.css') : path === '/uppdrag/brand/manrope.ttf' ? resolve('public/uppdrag/brand/manrope.ttf') : null
   if (file) { response.setHeader('Content-Type', path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : 'font/ttf'); response.end(await readFile(file)); return }
   response.setHeader('Content-Type', 'text/html; charset=utf-8')
