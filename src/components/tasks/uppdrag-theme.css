@@ -18,6 +18,11 @@
   --uppdrag-line: #d5dcdd;
   --uppdrag-control: #7c888d;
   --uppdrag-link: #206961;
+  --uppdrag-nav-bg: #f2f5f4;
+  --uppdrag-nav-hover: #eaf0ee;
+  --uppdrag-nav-active: #e2eeeb;
+  --uppdrag-nav-active-ink: #234f48;
+  --uppdrag-nav-indicator: #aaa35c;
   --uppdrag-success: #24664b;
   --uppdrag-success-bg: #eaf4ee;
   --uppdrag-warning: #7b5012;
@@ -327,12 +332,12 @@
 .gizmo-text-button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 600; color: var(--uppdrag-link); text-align: left; }
 .gizmo-project-layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); min-height: min(660px, calc(100dvh - 138px)); }
 .gizmo-project-layout[data-desktop-menu='compact'] { grid-template-columns: 48px minmax(0, 1fr); }
-.uppdrag-scope .gizmo-project-nav[role='tablist'] { display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; background: #f2f5f4; border: 0; border-right: 1px solid var(--uppdrag-line); }
+.uppdrag-scope .gizmo-project-nav[role='tablist'] { display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; background: var(--uppdrag-nav-bg); border: 0; border-right: 1px solid var(--uppdrag-line); }
 .uppdrag-scope .gizmo-project-nav a[role='tab'] { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px; border: 0; border-left: 3px solid transparent; border-radius: 4px; color: var(--uppdrag-muted); font-size: 13px; line-height: 1.25; text-decoration: none; }
 .gizmo-project-nav a svg { flex-shrink: 0; }
 .gizmo-project-nav a span { min-width: 0; overflow-wrap: anywhere; }
-.uppdrag-scope .gizmo-project-nav a:hover { background: #eaf0ee; color: var(--uppdrag-ink); }
-.uppdrag-scope .gizmo-project-nav a[role='tab'][aria-current='page'] { background: #e2eeeb; border-left-color: #aaa35c; color: #234f48; font-weight: 600; }
+.uppdrag-scope .gizmo-project-nav a:hover { background: var(--uppdrag-nav-hover); color: var(--uppdrag-ink); }
+.uppdrag-scope .gizmo-project-nav a[role='tab'][aria-current='page'] { background: var(--uppdrag-nav-active); border-left-color: var(--uppdrag-nav-indicator); color: var(--uppdrag-nav-active-ink); font-weight: 600; }
 .gizmo-project-nav a:focus-visible { outline-offset: -2px; }
 .gizmo-project-content { min-width: 0; padding: 16px 0 24px 18px; }
 @media (min-width: 768px) {
