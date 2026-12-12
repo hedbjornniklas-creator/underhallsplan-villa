@@ -2,6 +2,7 @@ import { authLoginUrl } from '@/lib/auth/returnPath'
 import { currentAuthReturnPath } from '@/lib/auth/serverRecovery'
 import { redirect } from 'next/navigation'
 import TaskDashboardClient from '@/components/tasks/TaskDashboardClient'
+import { parseGizmoLobbyView } from '@/lib/tasks/lobbyNavigation'
 import { requireModuleAccess } from '@/lib/access/server'
 import { requireOrgContext } from '@/lib/assignments/server'
 import { getTaskWorkspace } from '@/lib/tasks/server'
@@ -45,6 +46,8 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
       : 'Kunde inte läsa uppgifterna just nu.'
   }
 
+  const lobby = process.env.NODE_ENV === 'development' && process.env.GIZMO_LOBBY_PREVIEW === '1'
   return <TaskDashboardClient initialWorkspace={initialWorkspace} initialError={initialError} initialActionCases={initialActionCases} initialActionCasesError={initialActionCasesError}
-    initialView={query.task || query.view === 'current' ? 'current' : query.view === 'statistics' ? 'statistics' : 'action_cases'} />
+    lobby={lobby ? 'development' : undefined}
+    initialView={lobby ? parseGizmoLobbyView(query.view, query.task) : query.task || query.view === 'current' ? 'current' : query.view === 'statistics' ? 'statistics' : 'action_cases'} />
 }

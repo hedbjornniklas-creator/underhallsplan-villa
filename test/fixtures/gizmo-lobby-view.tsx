@@ -1,0 +1,141 @@
+import { createRoot } from 'react-dom/client'
+import ActionCaseWorkspace from '@/components/tasks/ActionCaseWorkspace'
+import ProjectQuestions from '@/components/tasks/ProjectQuestions'
+import StandaloneQuestion from '@/components/tasks/StandaloneQuestion'
+import TaskDashboardClient from '@/components/tasks/TaskDashboardClient'
+import UppdragScope from '@/components/tasks/UppdragScope'
+import { AppToastProvider } from '@/components/ui/AppToastProvider'
+import type { ActionCaseView, ActionCaseWorkspace as Projects } from '@/lib/action-cases/contracts'
+import { projectQuestionTask, type QuestionInboxEntry } from '@/lib/action-cases/questionActivity'
+import { emptyQuestion, type ProjectQuestion, type QuestionBody } from '@/lib/action-cases/projectQuestions'
+import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
+import { buildTaskAnalyticsScope } from '@/lib/tasks/analytics'
+import type { TaskView, TaskWorkspace } from '@/lib/tasks/contracts'
+import { parseGizmoLobbyView } from '@/lib/tasks/lobbyNavigation'
+
+const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const now = '2026-12-12T10:00:00Z'
+const inboxId = id(90)
+const person = { id: id(1), kind: 'profile' as const, name: 'Alex Lind', email: 'alex@example.invalid' }
+const colleague = { id: id(2), kind: 'contact' as const, name: 'Kim Berg', email: 'kim@example.invalid' }
+const projectNames = ['Ekdungen 12', 'Kvarteret Verkstaden', 'Björkallén 8', 'Brf Växthuset', 'Stenbacka 4', 'Bryggan 6']
+const projects: Projects = {
+  cases: projectNames.map((title, index): ActionCaseView => ({
+    id: id(10 + index), title, customerName: `Testbeställare ${index + 1}`, customerEmail: null, customerPhone: null,
+    propertyAddress: title, sourceKind: 'manual', sourceReference: null, description: null,
+    status: (['in_progress', 'pricing', 'awaiting_customer', 'pricing', 'in_progress', 'approved'] as const)[index],
+    siteVisitAt: null, createdAt: now, updatedAt: `2026-12-${String(12 - index).padStart(2, '0')}T09:00:00Z`,
+    items: [], participants: [], attachments: [],
+  })),
+  summary: { active: 6, pricingNeeded: 2, waitingSubcontractor: 0, awaitingCustomer: 1, readyToSchedule: 1, readyToInvoice: 0 },
+}
+
+function makeQuestion(number: number, title: string, project: ActionCaseView | null, kind: 'overdue' | 'review' | 'unread' | 'draft') {
+  const body: QuestionBody = { ...emptyQuestion(), title, description: 'Fiktivt underlag för layoutprovet.',
+    assignee: kind === 'draft' ? null : colleague, status: kind === 'review' ? 'answered' : 'open' }
+  const shared = kind !== 'draft'
+  const questionId = id(50 + number)
+  const entry: QuestionInboxEntry = {
+    id: questionId, caseId: project?.id ?? inboxId, number, projectTitle: project?.title ?? '', managerId: person.id,
+    body, revision: 1, createdAt: now, updatedAt: now, taskIds: [], standalone: !project,
+    activity: { shared, responsibleShared: shared, awaitingDispatch: false,
+      dueAt: kind === 'overdue' ? '2026-12-10T15:00:00Z' : null,
+      latestReply: kind === 'review' || kind === 'unread' ? { actorName: colleague.name, createdAt: now, source: 'task' } : null },
+  }
+  const task: TaskView = { ...projectQuestionTask(entry, [], person.name),
+    risk: kind === 'overdue' ? 'red' : 'green', unreadMessageCount: kind === 'unread' || kind === 'review' ? 1 : 0 }
+  const question: ProjectQuestion = { id: questionId, number, revision: 1, body, activity: entry.activity,
+    createdAt: now, updatedAt: now, attachmentIds: [], participants: [], tasks: [], events: [] }
+  return { task, question, caseId: entry.caseId }
+}
+
+const sample = [
+  makeQuestion(1, 'Bekräfta mått för nya dörrar', projects.cases[0], 'overdue'),
+  makeQuestion(2, 'Granska offert för markarbete', projects.cases[1], 'review'),
+  makeQuestion(3, 'Stäm av ritningsrevision', projects.cases[2], 'unread'),
+  makeQuestion(4, 'Förbered underlag inför byggmöte', null, 'draft'),
+  makeQuestion(5, 'Ta in pris på belysning', null, 'draft'),
+]
+const draftKey = 'gizmo-lobby-fixture-draft'
+const savedDraft = () => JSON.parse(sessionStorage.getItem(draftKey) ?? 'null') as ProjectQuestion | null
+function taskWorkspace(): TaskWorkspace {
+  const draft = savedDraft()
+  const questions = sample.map(({ task }) => task)
+  if (draft) questions.push(projectQuestionTask({
+    id: draft.id, caseId: inboxId, number: draft.number, projectTitle: '', managerId: person.id, body: draft.body,
+    revision: draft.revision, createdAt: now, updatedAt: now, taskIds: [], standalone: true,
+    activity: { shared: false, responsibleShared: false, awaitingDispatch: false, dueAt: null, latestReply: null },
+  }, [], person.name))
+  const scope = buildTaskAnalyticsScope({ asOf: now, deadlineRequests: [], tasks: questions.map(task => ({
+    ...task, submittedForReviewAt: null, approvedAt: null,
+  })) })
+  return { timeZone: 'Europe/Stockholm', currentUser: { id: person.id, name: person.name, isOrgAdmin: false },
+    tasks: [], projectQuestions: questions, people: [],
+    summary: { totalActive: 0, userHasBall: 0, awaitingReview: 0, overdue: 0, green: 0, yellow: 0, red: 0, unreadMessages: 0 },
+    analytics: { asOf: now, defaultPeriod: '90d', self: scope, issuedByMe: { ...scope, assignees: [] } },
+    limits: { maxDepth: 2, maxOpenChildren: 5, maxActiveDescendants: 15 },
+  }
+}
+
+const invoices: SupplierInvoice[] = [{
+  id: id(70), revision: 1, source: 'manual', externalId: null, supplierName: 'Exempelmaterial AB', supplierOrgNumber: '',
+  invoiceNumber: 'TEST-1042', invoiceDate: '2026-12-02', dueDate: '2026-12-30', documentKind: 'invoice',
+  creditReferenceInvoiceId: null, currency: 'SEK', netAmountOre: 483000, vatAmountOre: 120750,
+  approvalStatus: 'registered', paymentStatus: 'unpaid', paidOn: null, notes: '', sourceText: '',
+  allocations: [{ caseId: projects.cases[0].id, itemId: null, category: 'material', description: 'Testmaterial', amountOre: 300000 }],
+  createdAt: now, updatedAt: now, attachments: [],
+}]
+
+window.fetch = async (input, options) => {
+  const url = new URL(String(input), location.origin)
+  const method = options?.method ?? 'GET'
+  const path = url.pathname
+  if (url.origin !== location.origin) return Response.json({ error: 'Endast lokala testuppgifter.' }, { status: 403 })
+  if (method === 'GET') {
+    if (path === '/api/tasks') return Response.json({ workspace: taskWorkspace() })
+    if (path === '/api/action-cases') return Response.json({ workspace: projects })
+    if (path === '/api/supplier-invoices') return Response.json({ invoices })
+    const match = /^\/api\/action-cases\/([^/]+)\/questions$/.exec(path)
+    if (match) {
+      const questions = sample.filter(q => q.caseId === match[1]).map(q => q.question)
+      const draft = savedDraft()
+      if (draft && match[1] === inboxId) questions.push(draft)
+      return Response.json({ userId: person.id, managerId: person.id, canManageParticipants: false,
+        assignees: [person, colleague], questions, privateFiles: [] })
+    }
+    if (path.endsWith('/dialogue')) return Response.json({ questionId: path.split('/').at(-2), version: 0,
+      sharedAt: null, snapshot: null, status: 'open', canManage: false, viewerId: person.id, participants: [], messages: [], deliveries: [] })
+  }
+  if (method === 'POST' && path === '/api/action-cases/standalone-questions') return Response.json({ caseId: inboxId })
+  if (method === 'POST' && path === `/api/action-cases/${inboxId}/questions`) {
+    const request = JSON.parse(String(options?.body)) as { operation: string; questionId: string; body: QuestionBody }
+    const existing = savedDraft()
+    if (request.operation === 'create' || (request.operation === 'update' && existing?.id === request.questionId)) {
+      const draft: ProjectQuestion = { id: request.questionId, number: 6, revision: (existing?.revision ?? 0) + 1,
+        body: request.body, createdAt: now, updatedAt: now, attachmentIds: [], participants: [], tasks: [], events: [] }
+      sessionStorage.setItem(draftKey, JSON.stringify(draft))
+      return Response.json({ questionId: draft.id })
+    }
+  }
+  return Response.json({ error: 'Åtgärden är inte ansluten i den lokala testversionen.' }, { status: 403 })
+}
+
+function View() {
+  const query = new URLSearchParams(location.search)
+  const question = query.get('question')
+  if (location.pathname.startsWith('/uppdrag/fragor/')) {
+    return <StandaloneQuestion caseId={inboxId} questionId={question === 'new' ? null : question} />
+  }
+  const project = projects.cases.find(entry => location.pathname === `/uppdrag/${entry.id}`)
+  if (project) return <UppdragScope><main className="gizmo-workspace gizmo-index">
+    <div className="gizmo-index-inner"><a className="gizmo-button" href="/uppdrag?view=projects">Alla projekt</a><h1>{project.title}</h1>
+      {question ? <ProjectQuestions caseId={project.id} projectTitle={project.title} active openRequest={{ id: question, token: 1 }}
+        returnToTodo files={[]} onFiles={() => {}} onDirty={() => {}} onClosed={() => { location.href = '/uppdrag?view=current' }} />
+        : <ActionCaseWorkspace initialWorkspace={projects} initialError={null} caseId={project.id} />}
+    </div>
+  </main></UppdragScope>
+  return <main><TaskDashboardClient initialWorkspace={taskWorkspace()} initialError={null} initialActionCases={projects}
+    initialActionCasesError={null} initialView={parseGizmoLobbyView(query.get('view'), query.get('task'))} lobby="fixture" /></main>
+}
+
+createRoot(document.getElementById('root')!).render(<AppToastProvider><View /></AppToastProvider>)

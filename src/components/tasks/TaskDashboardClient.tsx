@@ -46,6 +46,8 @@ import TaskDetailSheet from './TaskDetailSheet'
 import TaskIssuerAnalyticsPanel from './TaskIssuerAnalyticsPanel'
 import ActionCaseWorkspace from './ActionCaseWorkspace'
 import SupplierInvoiceWorkspace from './SupplierInvoiceWorkspace'
+import { GizmoLobbyOverview, GizmoLobbyShell, type LobbyTaskFilter } from './GizmoLobby'
+import { gizmoLobbyUrl, parseGizmoLobbyView, type LobbyView } from '@/lib/tasks/lobbyNavigation'
 import type { ActionCaseWorkspace as ActionCaseWorkspaceData } from '@/lib/action-cases/contracts'
 import UppdragScope from './UppdragScope'
 import { TaskRiskDot, TaskStatusBadge, taskStatusLabel } from './TaskStatusBadge'
@@ -54,7 +56,7 @@ import { compareTaskList as compareTasks, EMPTY_TASK_FACETS, readTaskFacets, tas
   type TaskFacetKey, type TaskListFacets, type TaskSortField as SortField, type TaskSortDirection as SortDirection } from '@/lib/tasks/listView'
 
 type FilterKey = 'all' | 'active' | 'closed' | 'my_ball' | 'review' | 'overdue' | 'unread'
-type WorkspaceView = 'current' | 'action_cases' | 'supplier_invoices' | 'statistics'
+type WorkspaceView = LobbyView
 type TaskListMode = 'grouped' | 'all' | 'attention'
 const TASK_LIST_STORAGE_KEY = 'hushub:tasks:list-view:v1'
 const TASK_PAGE_SIZE_OPTIONS = [10, 25, 50] as const
@@ -80,6 +82,7 @@ type Props = {
   initialActionCases: ActionCaseWorkspaceData | null
   initialActionCasesError: string | null
   initialView?: WorkspaceView
+  lobby?: 'development' | 'fixture'
 }
 
 type TaskDrilldown = {
@@ -426,7 +429,7 @@ function TaskTableRow({
   )
 }
 
-export default function TaskDashboardClient({ initialWorkspace, initialError, initialActionCases, initialActionCasesError, initialView = 'action_cases' }: Props) {
+export default function TaskDashboardClient({ initialWorkspace, initialError, initialActionCases, initialActionCasesError, initialView = 'action_cases', lobby }: Props) {
   const router = useRouter()
   const { success: showSuccess, error: showError, warning: showWarning } = useToast()
   const deepLinkHandled = useRef(false)
@@ -436,6 +439,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
   const [workspaceError, setWorkspaceError] = useState(initialError)
   const [busy, setBusy] = useState(false)
   const [workspaceView, setWorkspaceView] = useState<WorkspaceView>(initialView)
+  const [lobbyProjects, setLobbyProjects] = useState(initialActionCases)
   const [analyticsPeriod, setAnalyticsPeriod] = useState<TaskAnalyticsPeriod>(
     initialWorkspace?.analytics.defaultPeriod ?? '90d'
   )
@@ -465,6 +469,23 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
   const [composerParentId, setComposerParentId] = useState<string | null>(null)
   const [openingQuestion, setOpeningQuestion] = useState(false)
   const [openingQuestionError, setOpeningQuestionError] = useState('')
+
+  const navigateLobbyView = useCallback((view: LobbyView) => {
+    setWorkspaceView(view)
+    if (!lobby) return
+    const url = gizmoLobbyUrl(view)
+    if (window.location.pathname + window.location.search !== url) window.history.pushState(null, '', url)
+  }, [lobby])
+
+  useEffect(() => {
+    if (!lobby) return
+    const readView = () => {
+      const query = new URLSearchParams(window.location.search)
+      setWorkspaceView(parseGizmoLobbyView(query.get('view'), query.get('task')))
+    }
+    window.addEventListener('popstate', readView)
+    return () => window.removeEventListener('popstate', readView)
+  }, [lobby])
 
   const selectedTask = workspace?.tasks.find((task) => task.id === selectedTaskId) ?? null
   function openTask(id: string) {
@@ -709,7 +730,14 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
     setSearch('')
     setFacets({ ...EMPTY_TASK_FACETS })
     setTimeBudgetMode('all')
-    setWorkspaceView('current')
+    navigateLobbyView('current')
+  }
+
+  const openLobbyTodo = (nextFilter: LobbyTaskFilter) => {
+    clearTaskFilters()
+    selectTaskFilter(nextFilter)
+    setPage(1)
+    navigateLobbyView('current')
   }
 
   useEffect(() => {
@@ -878,17 +906,21 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
   }
 
   const invoiceView = workspaceView === 'supplier_invoices'
+  const WorkspaceRoot = lobby ? 'div' : 'main'
 
-  return (
-    <Protected>
-      <UppdragScope>
-      <main className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : ''}`}>
+  const content = workspace && lobby && workspaceView === 'overview' ? <>
+    <GizmoLobbyOverview workspace={workspace} projects={lobbyProjects} projectsError={initialActionCasesError}
+      openingQuestion={busy || openingQuestion} onCreate={() => void openNewQuestion()}
+      onView={navigateLobbyView} onTodo={openLobbyTodo} />
+    {openingQuestionError && <p className="gizmo-question-error" role="alert">{openingQuestionError}</p>}
+  </> : (
+      <WorkspaceRoot className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : ''}`}>
         <div className="gizmo-index-inner">
           <div className={invoiceView ? 'gizmo-invoice-navigation' : undefined}>
             <header className="gizmo-index-header flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div className={invoiceView ? 'gizmo-invoice-title' : undefined}>
-                <p className="gizmo-eyebrow">Gizmo</p>
-                <h1>{invoiceView ? 'Leverantörsfakturor' : workspaceView === 'action_cases' ? 'Projekt' : workspaceView === 'statistics' ? 'Statistik' : 'Att göra'}</h1>
+                {!lobby && <p className="gizmo-eyebrow">Gizmo</p>}
+                <h1>{invoiceView ? 'Leverantörsfakturor' : workspaceView === 'action_cases' ? 'Projekt' : workspaceView === 'statistics' ? 'Statistik' : workspaceView === 'overview' ? 'Startsida' : 'Att göra'}</h1>
               </div>
               {workspaceView === 'current' && <button
                 type="button"
@@ -901,7 +933,7 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
             </header>
             {workspaceView === 'current' && openingQuestionError && <p className="gizmo-question-error" role="alert">{openingQuestionError}</p>}
 
-            {workspace && (
+            {workspace && !lobby && (
               <div
                 className="gizmo-index-tabs mt-6 inline-flex w-full flex-wrap gap-1 rounded-2xl border border-slate-200 bg-white p-1 shadow-sm sm:w-auto"
                 role="tablist"
@@ -978,9 +1010,10 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
                   onDrilldown={openAnalyticsDrilldown}
                 />
               ) : workspaceView === 'action_cases' ? (
-                <ActionCaseWorkspace initialWorkspace={initialActionCases} initialError={initialActionCasesError} people={workspace.people} />
+                <ActionCaseWorkspace initialWorkspace={lobby ? lobbyProjects : initialActionCases} initialError={initialActionCasesError} people={workspace.people}
+                  onWorkspaceChange={lobby ? setLobbyProjects : undefined} />
               ) : workspaceView === 'supplier_invoices' ? (
-                <SupplierInvoiceWorkspace cases={initialActionCases?.cases ?? []} canImportFortnox={workspace.currentUser.isOrgAdmin} />
+                <SupplierInvoiceWorkspace cases={(lobby ? lobbyProjects : initialActionCases)?.cases ?? []} canImportFortnox={workspace.currentUser.isOrgAdmin} />
               ) : (
                 <>
                   <section className="gizmo-task-summary" aria-label="Filtrera uppgifter">
@@ -1469,8 +1502,12 @@ export default function TaskDashboardClient({ initialWorkspace, initialError, in
             ) : null}
           </>
         ) : null}
-      </main>
-      </UppdragScope>
-    </Protected>
+      </WorkspaceRoot>
   )
+
+  return <Protected><UppdragScope>
+    {lobby ? <GizmoLobbyShell view={workspaceView} onView={navigateLobbyView} onTodo={openLobbyTodo}
+      user={workspace?.currentUser.name} unread={workspace?.summary.unreadMessages ?? 0}
+      fixture={lobby === 'fixture'}>{content}</GizmoLobbyShell> : content}
+  </UppdragScope></Protected>
 }

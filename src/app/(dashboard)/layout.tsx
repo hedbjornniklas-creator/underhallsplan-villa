@@ -18,5 +18,6 @@ export default async function DashboardLayout({ children }: { children: ReactNod
     return <DashboardAccessRecovery reason={authRecoveryReason(error)} returnTo={returnTo} productLabel="BesiktApp" />
   }
 
-  return <DashboardLayoutShell>{children}</DashboardLayoutShell>
+  const gizmoLobbyPreview = process.env.NODE_ENV === 'development' && process.env.GIZMO_LOBBY_PREVIEW === '1'
+  return <DashboardLayoutShell gizmoLobbyPreview={gizmoLobbyPreview}>{children}</DashboardLayoutShell>
 }

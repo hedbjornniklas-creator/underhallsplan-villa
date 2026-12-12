@@ -1,0 +1,156 @@
+// Runs the actual workspace components against in-browser fixtures, without Next or environment secrets.
+import assert from 'node:assert/strict'
+import { mkdir, readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { resolve } from 'node:path'
+import postcss from 'postcss'
+import tailwind from '@tailwindcss/postcss'
+import puppeteer from 'puppeteer-core'
+
+const require = createRequire(import.meta.url)
+const { webpack } = require('next/dist/compiled/webpack/webpack')
+const output = resolve('tmp/gizmo-lobby-preview')
+const testing = process.argv.includes('--test')
+const portArg = process.argv.find(arg => arg.startsWith('--port='))
+const port = portArg ? Number(portArg.split('=')[1]) : 0
+await mkdir(output, { recursive: true })
+
+const files = await new Promise((done, fail) => webpack({
+  mode: 'development', devtool: false, entry: resolve('test/fixtures/gizmo-lobby-view.tsx'),
+  output: { path: output, filename: 'view.js' },
+  plugins: [
+    new webpack.DefinePlugin({ 'process.env': JSON.stringify({ NODE_ENV: 'development' }) }),
+    new webpack.NormalModuleReplacementPlugin(/^@\/components\/Protected$/, resolve('test/fixtures/task-time-estimate-stub.tsx')),
+  ],
+  resolve: { extensions: ['.tsx', '.ts', '.js'], alias: {
+    'server-only$': false,
+    'next/navigation$': resolve('test/helpers/question-inbox-navigation.ts'),
+    'next/image$': resolve('test/helpers/fixture-next-image.tsx'),
+    '@/lib/supabaseClient$': resolve('test/helpers/project-supabase-stub.ts'),
+    '@': resolve('src'),
+  } },
+  module: { rules: [
+    { test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') },
+    { test: /\.css$/, type: 'asset/source' },
+  ] },
+}, (error, stats) => {
+  if (error || stats.hasErrors()) return fail(error ?? new Error(stats.toString('errors-only')))
+  done(Array.from(stats.compilation.modules, module => module.resource).filter(file => file?.endsWith('.css')))
+}))
+const global = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";',
+  '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui";')
+const globalCss = (await postcss([tailwind()]).process(global, { from: resolve('src/app/globals.css') })).css
+const bundleCss = await Promise.all([...new Set(files)].sort((a, b) =>
+  Number(a.endsWith('gizmo-lobby.css')) - Number(b.endsWith('gizmo-lobby.css'))
+).map(file => readFile(file, 'utf8')))
+const assets = new Map([
+  ['/view.js', ['text/javascript', await readFile(resolve(output, 'view.js'))]],
+  ['/view.css', ['text/css', [globalCss, ...bundleCss].join('\n')]],
+  ['/uppdrag/brand/manrope.ttf', ['font/ttf', await readFile('public/uppdrag/brand/manrope.ttf')]],
+  ['/uppdrag/brand/symbol.svg', ['image/svg+xml', await readFile('public/uppdrag/brand/symbol.svg')]],
+])
+const html = '<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Gizmo | Lokal testversion</title><link rel="icon" href="/uppdrag/brand/symbol.svg"><link rel="stylesheet" href="/view.css"></head><body><div id="root"></div><script src="/view.js" defer></script></body></html>'
+const server = createServer((req, res) => {
+  res.setHeader('Cache-Control', 'no-store')
+  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+  const path = new URL(req.url, 'http://127.0.0.1').pathname
+  if (req.method !== 'GET') { res.writeHead(405); return res.end() }
+  const asset = assets.get(path)
+  if (asset) { res.setHeader('Content-Type', asset[0]); return res.end(asset[1]) }
+  if (!/^\/(?:uppdrag(?:\/fragor)?(?:\/[0-9a-f-]{36})?)?$/.test(path)) { res.writeHead(404); return res.end() }
+  res.setHeader('Content-Type', 'text/html; charset=utf-8')
+  return res.end(html)
+})
+await new Promise((done, fail) => server.once('error', fail).listen(port, '127.0.0.1', done))
+const url = `http://127.0.0.1:${server.address().port}/uppdrag`
+console.log(`TEST_URL=${url}`)
+
+if (testing) {
+  let browser
+  try {
+    browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+    const page = await browser.newPage()
+    const errors = [], external = []
+    page.on('pageerror', error => errors.push(error.message))
+    page.on('request', request => { if (!request.url().startsWith(new URL(url).origin + '/') && !request.url().startsWith('data:')) external.push(request.url()) })
+    const section = async (text) => page.waitForFunction(text => document.querySelector('h1')?.textContent === text, {}, text)
+    const nav = view => `.gizmo-lobby-nav button:nth-child(${view})`
+    const overview = () => section('Välkommen, Alex')
+    const assertLayout = () => page.evaluate(() => ({
+      fits: document.documentElement.scrollWidth <= innerWidth,
+      columns: getComputedStyle(document.querySelector('.gizmo-lobby-columns')).gridTemplateColumns.split(' ').length,
+      menu: !document.querySelector('.gizmo-lobby-nav').hidden,
+    }))
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.goto(url)
+    await overview()
+    assert.deepEqual(await assertLayout(), { fits: true, columns: 2, menu: true })
+    await page.screenshot({ path: resolve(output, 'desktop.png') })
+    await page.click('.gizmo-lobby-menu-toggle')
+    assert.equal((await assertLayout()).menu, false)
+    await page.click('.gizmo-lobby-menu-toggle')
+    await page.click('.gizmo-lobby-queue header button')
+    assert.equal(await page.$eval('.gizmo-lobby-queue header button', b => b.getAttribute('aria-expanded')), 'false')
+    await page.click('.gizmo-lobby-queue header button')
+    await page.click('.gizmo-lobby-queue-row')
+    await section('Att göra')
+    assert.equal(await page.$eval('#task-list-selection', select => select.value), 'overdue')
+    await page.waitForFunction(() => document.body.textContent.includes('Bekräfta mått för nya dörrar'))
+    assert.equal(await page.evaluate(() => document.body.textContent.includes('Stäm av ritningsrevision')), false)
+    await page.goBack()
+    await overview()
+    await page.click('.gizmo-lobby-notifications')
+    await section('Att göra')
+    assert.equal(await page.$eval('#task-list-selection', select => select.value), 'unread')
+    await page.click(nav(3))
+    await section('Projekt')
+    await page.waitForFunction(() => document.body.innerText.includes('Kvarteret Verkstaden'))
+    await page.click(nav(4))
+    await section('Leverantörsfakturor')
+    await page.waitForFunction(() => document.body.innerText.includes('TEST-1042'))
+    await page.reload()
+    await section('Leverantörsfakturor')
+    await page.click(nav(5))
+    await section('Statistik')
+    await page.waitForSelector('#issuer-statistics-heading')
+    await page.click(nav(1))
+    await overview()
+    await page.click('.gizmo-lobby-project-list a')
+    await section('Ekdungen 12')
+    await page.goto(url)
+    await page.click('.gizmo-lobby-primary')
+    await page.waitForSelector('[aria-label="Stäng fråga"]', { visible: true })
+    await page.locator('::-p-aria(Rubrik)').fill('Prova en ny fråga')
+    await page.locator('textarea').fill('Det här sparas bara i den här testfliken.')
+    await page.waitForFunction(() => /question=[0-9a-f-]{36}$/.test(location.href))
+    await page.click('[aria-label="Tillbaka till Att göra"]')
+    await section('Att göra')
+    await page.select('#task-list-selection', 'active')
+    await page.waitForFunction(() => document.body.innerText.includes('Prova en ny fråga'))
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    await page.goto(url)
+    await overview()
+    assert.deepEqual(await assertLayout(), { fits: true, columns: 1, menu: false })
+    await page.screenshot({ path: resolve(output, 'mobile.png') })
+    await page.click('.gizmo-lobby-menu-toggle')
+    assert.equal((await assertLayout()).menu, true)
+    await page.keyboard.press('Escape')
+    assert.equal((await assertLayout()).menu, false)
+    await page.click('.gizmo-lobby-menu-toggle')
+    await page.click(nav(2))
+    await section('Att göra')
+    assert.equal(await page.$eval('.gizmo-lobby-menu-toggle', button => button.getAttribute('aria-expanded')), 'false')
+    await page.setViewport({ width: 320, height: 700, isMobile: true, hasTouch: true })
+    await page.goto(url)
+    await overview()
+    assert.equal((await assertLayout()).fits, true)
+    assert.deepEqual(errors, [])
+    assert.deepEqual(external, [])
+    console.log('Chrome: desktop and mobile layouts, menu, filters, navigation, project link and local question draft passed. No external requests.')
+  } finally {
+    await browser?.close()
+    server.closeAllConnections()
+    await new Promise(done => server.close(done))
+  }
+}
