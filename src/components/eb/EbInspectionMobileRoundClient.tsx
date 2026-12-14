@@ -29,6 +29,7 @@ import {
 import Protected from '@/components/Protected'
 import { useEbToast } from '@/components/eb/EbToastProvider'
 import DebouncedTextarea from '@/components/ob/DebouncedTextarea'
+import type { DebouncedTextareaSaveHandle } from '@/components/ob/DebouncedTextarea'
 import { useAutosaveQueue } from '@/hooks/useAutosaveQueue'
 import { useEbNoteImageUploadQueue } from '@/hooks/useEbNoteImageUploadQueue'
 import type { EbNoteImageUploadItem } from '@/lib/eb/noteImageUploadQueue'
@@ -514,6 +515,7 @@ export default function EbInspectionMobileRoundClient({
   const [editingNote, setEditingNote] = useState<EbNote | null>(null)
   const [form, setForm] = useState<NoteFormState>(() => createInitialForm(initialRound))
   const formRef = useRef(form)
+  const noteTextRef = useRef<DebouncedTextareaSaveHandle>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [imageDragOver, setImageDragOver] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
@@ -646,6 +648,18 @@ export default function EbInspectionMobileRoundClient({
       ),
     [round.notes]
   )
+  const detailSuggestionCandidates = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          round.notes
+            .map((note) => note.placeDetail?.trim())
+            .filter((value): value is string => Boolean(value))
+            .map((value) => [value.toLocaleLowerCase('sv-SE'), value])
+        ).values()
+      ),
+    [round.notes]
+  )
   const visibleSuggestions = useMemo(
     () => filterSuggestions(form.noteText, suggestionCandidates),
     [form.noteText, suggestionCandidates]
@@ -657,6 +671,10 @@ export default function EbInspectionMobileRoundClient({
   const visibleLocationSuggestions = useMemo(
     () => filterSuggestions(form.location, locationSuggestionCandidates),
     [form.location, locationSuggestionCandidates]
+  )
+  const visibleDetailSuggestions = useMemo(
+    () => filterSuggestions(form.placeDetail, detailSuggestionCandidates),
+    [form.placeDetail, detailSuggestionCandidates]
   )
 
   const roundPath = `/api/eb/projects/${round.project.id}/inspections/${round.inspection.inspectionId}/round`
@@ -1686,12 +1704,27 @@ export default function EbInspectionMobileRoundClient({
                       onChange={(event) => updateField('placeDetail', event.target.value)}
                       className={`${inputClassName()} mt-1`}
                     />
+                    {visibleDetailSuggestions.length > 0 ? (
+                      <span className="mt-1 block space-y-1">
+                        {visibleDetailSuggestions.map((suggestion) => (
+                          <button
+                            key={suggestion}
+                            type="button"
+                            onClick={() => updateField('placeDetail', suggestion)}
+                            className="block w-full rounded-md border border-emerald-100 bg-emerald-50 px-2 py-1.5 text-left text-xs text-emerald-950"
+                          >
+                            {suggestion}
+                          </button>
+                        ))}
+                      </span>
+                    ) : null}
                   </label>
 
                   <label className="block">
                     <span className="block text-xs font-semibold text-gray-700">Notering</span>
                     <DebouncedTextarea
                       key={activeDraftId ?? 'new-note'}
+                      saveHandleRef={noteTextRef}
                       value={form.noteText}
                       draftKey={
                         activeDraftId
@@ -1700,14 +1733,21 @@ export default function EbInspectionMobileRoundClient({
                       }
                       debounceMs={700}
                       onValueChange={(value) => {
-                        formRef.current = { ...formRef.current, noteText: value }
+                        replaceForm({ ...formRef.current, noteText: value })
                       }}
-                      onSave={async (value) => {
-                        const nextForm = { ...formRef.current, noteText: value }
-                        replaceForm(nextForm)
-                        const draftId = activeDraftIdRef.current
+                      onSave={async () => {
+                        // Blur may have queued a save before a suggestion was
+                        // selected. Always save the latest edit, never its prefix.
+                        const nextForm = { ...formRef.current }
+                        const draftId = activeDraftId
                         const disciplineId = editingNote?.disciplineId ?? activeDisciplineId
-                        if (!draftId || !disciplineId || !value.trim() || isLocked) return
+                        if (
+                          !draftId ||
+                          activeDraftIdRef.current !== draftId ||
+                          !disciplineId ||
+                          !nextForm.noteText.trim() ||
+                          isLocked
+                        ) return
                         await queueNoteSnapshot(draftId, nextForm, disciplineId)
                       }}
                       rows={5}
@@ -1722,7 +1762,7 @@ export default function EbInspectionMobileRoundClient({
                         <button
                           key={suggestion}
                           type="button"
-                          onClick={() => updateField('noteText', suggestion)}
+                          onClick={() => noteTextRef.current?.replaceValue(suggestion)}
                           className="block w-full rounded-md border border-emerald-100 bg-emerald-50 px-3 py-2 text-left text-sm text-emerald-950 transition hover:bg-emerald-100"
                         >
                           {suggestion}

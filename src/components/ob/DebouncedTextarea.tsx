@@ -17,7 +17,10 @@ type DebouncedTextareaProps = Omit<
   onSave: (value: string) => void | Promise<void>
 }
 
-export type DebouncedTextareaSaveHandle = { flush: () => Promise<void> }
+export type DebouncedTextareaSaveHandle = {
+  flush: () => Promise<void>
+  replaceValue: (value: string) => void
+}
 
 const readStoredDraft = (draftKey?: string) => {
   const storageKey = getObTextDraftStorageKey(draftKey)
@@ -241,6 +244,18 @@ export default function DebouncedTextarea({
   }
 
   useImperativeHandle(saveHandleRef, () => ({
+    replaceValue(nextValue) {
+      if (disabled || readOnly || textareaRef.current?.matches(':disabled')) return
+      // An explicit choice (such as a text suggestion) replaces the local edit,
+      // unlike a delayed server echo, which must not overwrite a dirty draft.
+      draftVersionRef.current += 1
+      draftRef.current = nextValue
+      markDirty(true)
+      setDraft(nextValue)
+      onValueChange?.(nextValue)
+      writeStoredDraft(draftKey, nextValue)
+      scheduleSave(nextValue)
+    },
     async flush() {
       clearTimer()
       // Include saves already started by blur or the debounce timer.
