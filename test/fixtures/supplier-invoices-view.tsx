@@ -10,11 +10,11 @@ import { FORTNOX_AUTOMATIC_ENDPOINT } from '@/lib/supplier-invoices/fortnoxAutom
 // Synthetic local UI fixture. Every request is intercepted in memory; no service or account is used.
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const item = (n: number, title: string, estimatedCost: number) => ({ id: id(n), title, estimatedCost, scope: 'Syntetiskt testarbete', status: 'in_progress', sortOrder: n, ownLaborReady: true, materialPriceReady: true, subcontractorPriceReady: true, wasteSolutionReady: true, requiresSubcontractor: false, customerPrice: estimatedCost * 1.2, costLines: [], updatedAt: '2026-11-01T12:00:00Z', costSuggestion: null })
-const baseCase = { customerName: 'Testkund', customerEmail: null, customerPhone: null, propertyAddress: 'Exempelvägen 1', sourceKind: 'manual', sourceReference: null, description: 'Syntetiskt projekt', status: 'in_progress', siteVisitAt: null, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z', participants: [], attachments: [] }
+const baseCase = { isBuildingProject: true, customerName: 'Testkund', customerEmail: null, customerPhone: null, propertyAddress: 'Exempelvägen 1', sourceKind: 'manual', sourceReference: null, description: 'Syntetiskt projekt', status: 'in_progress', siteVisitAt: null, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z', participants: [], attachments: [] }
 const state = new URLSearchParams(location.search).get('state')
 const cases = [
-  { ...baseCase, id: id(1), title: state === 'fortnox' ? 'Lokevägen 6' : 'Renovering · Exempelvillan', items: [item(2, 'Kök och snickerier', 10000), item(3, 'Elinstallation', 5000)] },
-  { ...baseCase, id: id(4), title: state === 'fortnox' ? 'Gåshaga brygga (test)' : 'Garage · Testprojekt', items: [item(5, 'Tak', 4000)] },
+  { ...baseCase, id: id(1), projectNumber: 1, title: state === 'fortnox' ? 'Lokevägen 6' : 'Renovering · Exempelvillan', items: [item(2, 'Kök och snickerier', 10000), item(3, 'Elinstallation', 5000)] },
+  { ...baseCase, id: id(4), projectNumber: 2, title: state === 'fortnox' ? 'Gåshaga brygga (test)' : 'Garage · Testprojekt', items: [item(5, 'Tak', 4000)] },
 ] as ActionCaseView[]
 const base = { supplierName: 'Exempelmaterial AB', supplierOrgNumber: '556123-4567', invoiceNumber: 'F-100', invoiceDate: '2026-11-01', dueDate: '2026-11-02', documentKind: 'invoice', creditReferenceInvoiceId: null, currency: 'SEK', netAmountOre: 100000, vatAmountOre: 25000, approvalStatus: 'registered', paymentStatus: 'unpaid', paidOn: null, notes: '', sourceText: '', allocations: [{ caseId: id(1), itemId: id(2), category: 'material', description: 'Skivmaterial', amountOre: 60000 }, { caseId: id(4), itemId: null, category: 'material', description: 'Virke', amountOre: 20000 }], revision: 1, source: 'manual', externalId: null, createdAt: '2026-11-01T12:00:00Z', updatedAt: '2026-11-01T12:00:00Z', attachments: [] }
 let invoices = (state === 'empty' ? [] : [

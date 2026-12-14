@@ -189,6 +189,9 @@ export type ActionCaseView = {
   quotePackages?: import('./quotePackages').QuotePackageView[]
   id: string
   title: string
+  projectNumber: number | null
+  isBuildingProject: boolean
+  canEnableBuildingProject?: boolean
   customerName: string
   customerEmail: string | null
   customerPhone: string | null
@@ -209,6 +212,7 @@ export type ActionCaseView = {
 
 export type ActionCaseWorkspace = {
   cases: ActionCaseView[]
+  nextProjectNumber?: number | null
   summary: {
     active: number
     pricingNeeded: number

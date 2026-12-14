@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client'
+import Link from 'next/link'
 import Topbar from '@/components/Topbar'
 import ActionCaseWorkspace from '@/components/tasks/ActionCaseWorkspace'
 import ProjectQuestions from '@/components/tasks/ProjectQuestions'
@@ -20,9 +21,13 @@ const inboxId = id(90)
 const person = { id: id(1), kind: 'profile' as const, name: 'Alex Lind', email: 'alex@example.invalid' }
 const colleague = { id: id(2), kind: 'contact' as const, name: 'Kim Berg', email: 'kim@example.invalid' }
 const projectNames = ['Ekdungen 12', 'Kvarteret Verkstaden', 'Björkallén 8', 'Brf Växthuset', 'Stenbacka 4', 'Bryggan 6']
-const projects: Projects = {
+const projectRegisterScenario = new URLSearchParams(location.search).get('scenario') === 'project-register'
+const projectsKey = 'gizmo-lobby-fixture-projects'
+const projects: Projects = JSON.parse(sessionStorage.getItem(projectsKey) ?? 'null') ?? {
+  nextProjectNumber: 7,
   cases: projectNames.map((title, index): ActionCaseView => ({
     id: id(10 + index), title, customerName: `Testbeställare ${index + 1}`, customerEmail: null, customerPhone: null,
+    projectNumber: index + 1, isBuildingProject: !projectRegisterScenario || index < projectNames.length - 1,
     propertyAddress: title, sourceKind: 'manual', sourceReference: null, description: null,
     status: (['in_progress', 'pricing', 'awaiting_customer', 'pricing', 'in_progress', 'approved'] as const)[index],
     siteVisitAt: null, createdAt: now, updatedAt: `2026-12-${String(12 - index).padStart(2, '0')}T09:00:00Z`,
@@ -70,7 +75,7 @@ function taskWorkspace(): TaskWorkspace {
   const scope = buildTaskAnalyticsScope({ asOf: now, deadlineRequests: [], tasks: questions.map(task => ({
     ...task, submittedForReviewAt: null, approvedAt: null,
   })) })
-  return { timeZone: 'Europe/Stockholm', currentUser: { id: person.id, name: person.name, isOrgAdmin: false },
+  return { timeZone: 'Europe/Stockholm', currentUser: { id: person.id, name: person.name, isOrgAdmin: projectRegisterScenario },
     tasks: [], projectQuestions: questions, people: [],
     summary: { totalActive: 0, userHasBall: 0, awaitingReview: 0, overdue: 0, green: 0, yellow: 0, red: 0, unreadMessages: 0 },
     analytics: { asOf: now, defaultPeriod: '90d', self: scope, issuedByMe: { ...scope, assignees: [] } },
@@ -108,6 +113,29 @@ window.fetch = async (input, options) => {
       sharedAt: null, snapshot: null, status: 'open', canManage: false, viewerId: person.id, participants: [], messages: [], deliveries: [] })
   }
   if (method === 'POST' && path === '/api/action-cases/standalone-questions') return Response.json({ caseId: inboxId })
+  if (method === 'POST' && path === '/api/action-cases' && projectRegisterScenario) {
+    const { action, payload } = JSON.parse(String(options?.body))
+    const currentNumber = projects.nextProjectNumber ?? 1
+    if (action === 'set_next_project_number') {
+      const { nextProjectNumber } = payload
+      if (!Number.isInteger(nextProjectNumber) || nextProjectNumber < currentNumber || nextProjectNumber > 2_147_483_647) {
+        return Response.json({ error: 'Ogiltigt projektnummer.' }, { status: 400 })
+      }
+      projects.nextProjectNumber = nextProjectNumber
+      sessionStorage.setItem(projectsKey, JSON.stringify(projects))
+      return Response.json({ workspace: projects })
+    }
+    if (action === 'create_case') {
+      const caseId = id(100 + projects.cases.length)
+      projects.cases.unshift({ ...projects.cases[0], id: caseId, title: payload.title,
+        projectNumber: currentNumber, isBuildingProject: payload.isBuildingProject, customerName: payload.customerName ?? '',
+        propertyAddress: payload.propertyAddress ?? '', status: 'preparing', updatedAt: new Date().toISOString() })
+      projects.nextProjectNumber = currentNumber + 1
+      projects.summary.active++
+      sessionStorage.setItem(projectsKey, JSON.stringify(projects))
+      return Response.json({ workspace: projects, caseId })
+    }
+  }
   if (method === 'POST' && path === `/api/action-cases/${inboxId}/questions`) {
     const request = JSON.parse(String(options?.body)) as { operation: string; questionId: string; body: QuestionBody }
     const existing = savedDraft()
@@ -129,7 +157,7 @@ function View() {
   }
   const project = projects.cases.find(entry => location.pathname === `/uppdrag/${entry.id}`)
   if (project) return <UppdragScope><main className="gizmo-workspace gizmo-index">
-    <div className="gizmo-index-inner"><a className="gizmo-button" href="/uppdrag?view=projects">Alla projekt</a><h1>{project.title}</h1>
+    <div className="gizmo-index-inner"><Link className="gizmo-button" href={`/uppdrag?view=projects${projectRegisterScenario ? '&scenario=project-register' : ''}`}>Alla projekt</Link><h1>{project.title}</h1>
       {question ? <ProjectQuestions caseId={project.id} projectTitle={project.title} active openRequest={{ id: question, token: 1 }}
         returnToTodo files={[]} onFiles={() => {}} onDirty={() => {}} onClosed={() => { location.href = '/uppdrag?view=current' }} />
         : <ActionCaseWorkspace initialWorkspace={projects} initialError={null} caseId={project.id} />}

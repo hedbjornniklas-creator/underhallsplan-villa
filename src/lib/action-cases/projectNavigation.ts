@@ -14,6 +14,10 @@ export function projectUrl(caseId: string, view: ProjectView = 'overview') {
   return `/uppdrag/${encodeURIComponent(caseId)}${view === 'overview' ? '' : `?view=${view}`}`
 }
 
+export function projectLabel(project: Pick<ActionCaseView, 'title' | 'projectNumber'>) {
+  return project.projectNumber == null ? project.title : `${project.projectNumber} · ${project.title}`
+}
+
 export const projectStatus: Record<ActionCaseView['status'], string> = {
   preparing: 'Samla underlag', pricing: 'Kalkyl pågår', quote_ready: 'Offert klar',
   awaiting_customer: 'Väntar på kund', approved: 'Godkänt', in_progress: 'Pågår',

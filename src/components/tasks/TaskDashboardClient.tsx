@@ -974,7 +974,7 @@ export default function TaskDashboardClient({
                 />
               ) : workspaceView === 'action_cases' ? (
                 <ActionCaseWorkspace initialWorkspace={projects} initialError={initialActionCasesError} people={workspace.people}
-                  onWorkspaceChange={setProjects} />
+                  canManageProjectNumber={workspace.currentUser.isOrgAdmin} onWorkspaceChange={setProjects} />
               ) : workspaceView === 'supplier_invoices' ? (
                 <SupplierInvoiceWorkspace cases={projects?.cases ?? []} canImportFortnox={workspace.currentUser.isOrgAdmin} />
               ) : (

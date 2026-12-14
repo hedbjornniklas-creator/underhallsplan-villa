@@ -5,7 +5,7 @@ import UppdragScope from '@/components/tasks/UppdragScope'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { emptyCustomerOffer, type CustomerOfferWorkspace } from '@/lib/action-cases/customerOffers'
 
-const project = { id: '00000000-0000-4000-8000-000000000001', title: 'Fiktivt navigeringstest', status: 'pricing', items: [], attachments: [] } as unknown as ActionCaseView
+const project = { id: '00000000-0000-4000-8000-000000000001', title: 'Fiktivt navigeringstest', projectNumber: 1, isBuildingProject: true, status: 'pricing', items: [], attachments: [] } as unknown as ActionCaseView
 const offer = { draft: emptyCustomerOffer(), revision: 0, offers: [] } as CustomerOfferWorkspace
 const counts = { questions: 0, schedule: 0 }
 let failNext = false

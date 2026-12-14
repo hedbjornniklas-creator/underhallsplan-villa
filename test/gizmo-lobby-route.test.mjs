@@ -56,7 +56,7 @@ test('the real route opens the new homepage and keeps authenticated account cont
   assert.deepEqual(calls, [
     ['access', { productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: 'approved-org' }],
     ['tasks', { orgId: 'approved-org', userId: 'approved-user', isOrgAdmin: false }],
-    ['projects', { orgId: 'approved-org', userId: 'approved-user' }],
+    ['projects', { orgId: 'approved-org', userId: 'approved-user', isOrgAdmin: false }],
   ])
 })
 

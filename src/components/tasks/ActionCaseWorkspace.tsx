@@ -4,7 +4,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import PendingLink from '@/components/ui/PendingLink'
 import {
   ArrowRight,
-  Check,
   ChevronRight,
   ClipboardList,
   Link2,
@@ -45,6 +44,7 @@ type Props = {
   initialError: string | null
   people?: TaskPerson[]
   caseId?: string
+  canManageProjectNumber?: boolean
   section?: 'work' | 'files' | 'hidden'
   onWorkspaceChange?: (workspace: Workspace) => void
   onBusyChange?: (busy: boolean) => void
@@ -77,11 +77,67 @@ function completion(item: ActionCaseItemView) {
   return actionCaseItemCompletion(item)
 }
 
-function CreateCaseSheet({ busy, onClose, onCreate }: { busy: boolean; onClose: () => void; onCreate: (payload: Record<string, unknown>) => Promise<void> }) {
+const MAX_PROJECT_NUMBER = 2_147_483_647
+
+function NextProjectNumber({ nextNumber, busy, onSave }: {
+  nextNumber: number
+  busy: boolean
+  onSave: (nextProjectNumber: number) => Promise<boolean>
+}) {
+  const [draft, setDraft] = useState<string | null>(null)
+  const editorId = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const openButtonRef = useRef<HTMLButtonElement>(null)
+  const open = draft !== null
+  const number = Number(draft)
+  const valid = draft !== null && /^\d+$/.test(draft) && number >= Math.max(1, nextNumber) && number <= MAX_PROJECT_NUMBER
+  useEffect(() => { if (open) inputRef.current?.focus() }, [open])
+
+  function close() {
+    setDraft(null)
+    openButtonRef.current?.focus()
+  }
+
+  return <section className="mt-4" aria-label="Projektnummerserie">
+    <button ref={openButtonRef} type="button" className="gizmo-text-button" disabled={busy} aria-expanded={open} aria-controls={open ? editorId : undefined}
+      onClick={() => open ? close() : setDraft(String(nextNumber))}>
+      Nästa projektnummer <span className="tabular-nums">{nextNumber}</span>
+      <ChevronRight className={open ? 'rotate-90' : undefined} size={16} aria-hidden="true" />
+    </button>
+    {open && <form id={editorId} className="mt-2 max-w-xl rounded-lg border border-slate-200 bg-white p-3" onSubmit={async (event) => {
+      event.preventDefault()
+      if (!busy && valid && await onSave(number)) close()
+    }}>
+      <p id={`${editorId}-hint`} className="text-sm text-slate-600">Ange {nextNumber} eller högre. Numret gäller nästa projekt som skapas.</p>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor={`${editorId}-number`}>Nästa projektnummer</label>
+        <input ref={inputRef} id={`${editorId}-number`} type="text" inputMode="numeric" value={draft} disabled={busy} required
+          aria-describedby={`${editorId}-hint${draft && !valid ? ` ${editorId}-error` : ''}`} aria-invalid={Boolean(draft) && !valid}
+          className="w-36 rounded-md border border-slate-300 px-2.5 py-2 tabular-nums" onChange={(event) => setDraft(event.target.value)} />
+        <button type="submit" disabled={busy || !valid} className="gizmo-button gizmo-primary">{busy ? 'Sparar…' : 'Spara'}</button>
+        <button type="button" disabled={busy} className="gizmo-button" onClick={close}>Avbryt</button>
+      </div>
+      {draft && !valid && <p id={`${editorId}-error`} className="mt-2 text-sm text-red-700">Ange ett heltal mellan {nextNumber} och {MAX_PROJECT_NUMBER}.</p>}
+    </form>}
+  </section>
+}
+
+type CreateCasePayload = Record<string, unknown> & { isBuildingProject: boolean; requestId: string }
+
+function CreateCaseSheet({ busy, initialBuildingProject, onClose, onCreate }: {
+  busy: boolean
+  initialBuildingProject: boolean
+  onClose: () => void
+  onCreate: (payload: CreateCasePayload) => Promise<void>
+}) {
   const [form, setForm] = useState({ title: '', customerName: '', customerEmail: '', customerPhone: '', propertyAddress: '', sourceReference: '', description: '', siteVisitAt: '' })
   const [items, setItems] = useState([''])
+  const [isBuildingProject, setIsBuildingProject] = useState(initialBuildingProject)
   const dialog = useRef<HTMLDivElement>(null)
-  const dirty = Object.values(form).some((value) => value.trim()) || items.some((item) => item.trim())
+  const createRequestId = useRef<string | null>(null)
+  const dirty = isBuildingProject !== initialBuildingProject || Object.values(form).some((value) => value.trim()) || items.some((item) => item.trim())
+  const buildingFieldsComplete = form.customerName.trim() && form.propertyAddress.trim() && items.some((item) => item.trim())
+  const canCreate = form.title.trim() && (!isBuildingProject || buildingFieldsComplete)
   useProjectSaveProtection({ label: 'Nytt projekt', pending: dirty, detail: 'Projektformuläret är påbörjat men inte sparat.' })
   const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }))
   useEffect(() => {
@@ -95,6 +151,15 @@ function CreateCaseSheet({ busy, onClose, onCreate }: { busy: boolean; onClose: 
     if (busy || (dirty && !window.confirm('Stäng utan att spara projektet?'))) return
     onClose()
   }
+  const submit = () => {
+    if (busy || !canCreate) return
+    const requestId = createRequestId.current ??= crypto.randomUUID()
+    if (!isBuildingProject) {
+      void onCreate({ title: form.title, isBuildingProject, requestId })
+      return
+    }
+    void onCreate({ ...form, isBuildingProject, requestId, siteVisitAt: form.siteVisitAt ? new Date(form.siteVisitAt).toISOString() : null, items })
+  }
   return (
     <div ref={dialog} tabIndex={-1} className="fixed inset-0 z-50 flex items-end bg-slate-950/45 backdrop-blur-[2px] outline-none sm:items-center sm:justify-center sm:p-6" role="dialog" aria-modal="true" aria-labelledby="new-action-case-title" onKeyDown={(event) => {
       if (event.key === 'Escape') { event.preventDefault(); close() }
@@ -104,16 +169,23 @@ function CreateCaseSheet({ busy, onClose, onCreate }: { busy: boolean; onClose: 
       if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog.current)) { event.preventDefault(); last?.focus() }
       else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
     }}>
-      <div className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
+      <form noValidate onSubmit={(event) => { event.preventDefault(); submit() }} className="flex max-h-[94dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:rounded-2xl">
         <header className="flex items-start justify-between border-b border-slate-200 px-5 py-4 sm:px-6">
           <h2 id="new-action-case-title" className="text-xl font-semibold text-slate-950">Nytt projekt</h2>
           <button type="button" disabled={busy} onClick={close} className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 disabled:opacity-40" aria-label="Stäng"><X size={20} /></button>
         </header>
         <div className="overflow-y-auto px-5 py-5 sm:px-6">
-          <section>
-            <h3 className="text-sm font-semibold text-slate-950">Projekt och objekt</h3>
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium text-slate-950">
+            <input type="checkbox" checked={isBuildingProject} disabled={busy} onChange={(event) => setIsBuildingProject(event.target.checked)} className="h-4 w-4" />
+            Byggprojekt
+          </label>
+          <label className="mt-2 block text-sm font-medium text-slate-700">Projektnamn *
+            <input required value={form.title} onChange={(event) => update('title', event.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" />
+          </label>
+          {isBuildingProject && <>
+          <section className="mt-6 border-t border-slate-200 pt-5">
+            <h3 className="text-sm font-semibold text-slate-950">Objekt</h3>
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
-              <label className="text-sm font-medium text-slate-700 sm:col-span-2">Projektnamn *<input value={form.title} onChange={(e) => update('title', e.target.value)} placeholder="Exempel: Tillbyggnad" className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" /></label>
               <label className="text-sm font-medium text-slate-700 sm:col-span-2">Objektadress *<input value={form.propertyAddress} onChange={(e) => update('propertyAddress', e.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3 outline-none focus:border-violet-500 focus:ring-4 focus:ring-violet-100" /></label>
               <label className="text-sm font-medium text-slate-700">Datum för platsbesök<input type="datetime-local" value={form.siteVisitAt} onChange={(e) => update('siteVisitAt', e.target.value)} className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3" /></label>
               <label className="text-sm font-medium text-slate-700">Referens till utlåtande<input value={form.sourceReference} onChange={(e) => update('sourceReference', e.target.value)} placeholder="Rapportnummer eller länk" className="mt-1.5 min-h-11 w-full rounded-lg border border-slate-300 px-3" /></label>
@@ -131,9 +203,10 @@ function CreateCaseSheet({ busy, onClose, onCreate }: { busy: boolean; onClose: 
             <div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-slate-950">Åtgärder *</h3><button type="button" onClick={() => setItems((current) => [...current, ''])} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Plus size={16} /> Lägg till</button></div>
             <div className="mt-3 space-y-2">{items.map((item, index) => <div key={index} className="flex items-center gap-2"><span className="w-7 text-center text-sm font-semibold text-slate-400">{index + 1}</span><input value={item} onChange={(e) => setItems((current) => current.map((value, itemIndex) => itemIndex === index ? e.target.value : value))} placeholder="Beskriv arbetet kort" className="min-h-11 flex-1 rounded-lg border border-slate-300 px-3" /><button type="button" disabled={items.length === 1} onClick={() => setItems((current) => current.filter((_, itemIndex) => itemIndex !== index))} className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-30" aria-label="Ta bort åtgärd"><Trash2 size={17} /></button></div>)}</div>
           </section>
+          </>}
         </div>
-        <footer className="flex justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6"><button type="button" disabled={busy} onClick={close} className="min-h-11 rounded-lg px-4 text-sm font-semibold text-slate-700 disabled:opacity-40">Avbryt</button><button type="button" disabled={busy || !form.title.trim() || !form.customerName.trim() || !form.propertyAddress.trim() || !items.some((item) => item.trim())} onClick={() => void onCreate({ ...form, siteVisitAt: form.siteVisitAt ? new Date(form.siteVisitAt).toISOString() : null, items })} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-slate-950 px-5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40">{busy ? <Loader2 className="animate-spin" size={17} /> : <ArrowRight size={17} />} Skapa projekt</button></footer>
-      </div>
+        <footer className="flex justify-end gap-3 border-t border-slate-200 bg-slate-50 px-5 py-4 sm:px-6"><button type="button" disabled={busy} onClick={close} className="min-h-11 rounded-lg px-4 text-sm font-semibold text-slate-700 disabled:opacity-40">Avbryt</button><button type="submit" disabled={busy || !canCreate} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-slate-950 px-5 text-sm font-semibold text-white hover:bg-slate-800 disabled:opacity-40">{busy ? <Loader2 className="animate-spin" size={17} /> : <ArrowRight size={17} />} Skapa projekt</button></footer>
+      </form>
     </div>
   )
 }
@@ -373,10 +446,10 @@ function costActionMessage(name: string, payload: Record<string, unknown>) {
   return ({ send_quote_request: 'Offertförfrågan har skickats.', generate_cost_suggestions: 'Kalkylförslaget är klart för granskning.', apply_cost_suggestions: 'Valda rader lades till i kalkylen.', delete_cost_line: 'Kalkylraden togs bort.' } as Record<string, string>)[name] ?? 'Kalkylraden sparades.'
 }
 
-export default function ActionCaseWorkspace({ initialWorkspace, initialError, people = [], caseId, section = 'work', onWorkspaceChange, onBusyChange, onDirtyChange, customerRefresh = 0, openWorkRequest }: Props) {
+export default function ActionCaseWorkspace({ initialWorkspace, initialError, people = [], caseId, canManageProjectNumber = false, section = 'work', onWorkspaceChange, onBusyChange, onDirtyChange, customerRefresh = 0, openWorkRequest }: Props) {
   const { basis, text: vatText } = useCustomerPriceDisplay()
   const toast = useToast()
-  const [createdProjectId, setCreatedProjectId] = useState<string>()
+  const [createdProject, setCreatedProject] = useState<{ id: string; isBuildingProject: boolean }>()
   const [workspace, setWorkspace] = useState(initialWorkspace)
   const [error, setError] = useState(initialError)
   const [busy, setBusy] = useState(false)
@@ -387,7 +460,11 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const [itemDirty, setItemDirty] = useState(false)
   const [initialCostLineId, setInitialCostLineId] = useState<string>()
   const [requestEditor, setRequestEditor] = useState<{ requestId: string | null; preselectedLineIds?: string[]; supplementId?: string } | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [createProject, setCreateProject] = useState<{ isBuildingProject: boolean } | null>(null)
+  useEffect(() => {
+    if (!createdProject) return
+    window.location.assign(projectUrl(createdProject.id, createdProject.isBuildingProject ? 'work' : 'overview'))
+  }, [createdProject])
   const [newItemTitle, setNewItemTitle] = useState('')
   const running = useRef(false)
   const readinessRunning = useRef(0), [readinessSaving, setReadinessSaving] = useState(false)
@@ -535,15 +612,17 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
 
   if (!workspace) return <section className="gizmo-empty" role="alert"><ClipboardList /><h2>Projekten kunde inte hämtas</h2><p>{error}</p><button className="gizmo-button" onClick={() => window.location.reload()}>Försök igen</button></section>
   if (!caseId) return <>
-    <ActionCaseProjectList cases={workspace.cases} pendingProjectId={createdProjectId} onCreate={() => setCreating(true)} />
-    {creating && <CreateCaseSheet busy={busy} onClose={() => { if (!busy) setCreating(false) }} onCreate={async (payload) => {
+    {canManageProjectNumber && workspace.nextProjectNumber != null && <NextProjectNumber nextNumber={workspace.nextProjectNumber} busy={busy}
+      onSave={async (nextProjectNumber) => Boolean(await action('set_next_project_number', { nextProjectNumber }, 'Nästa projektnummer sparades.'))} />}
+    <ActionCaseProjectList cases={workspace.cases} pendingProjectId={createdProject?.id} onCreate={(isBuildingProject) => setCreateProject({ isBuildingProject })} />
+    {createProject && <CreateCaseSheet busy={busy} initialBuildingProject={createProject.isBuildingProject} onClose={() => setCreateProject(null)} onCreate={async (payload) => {
       const result = await action('create_case', payload)
       if (result) {
-        setCreating(false)
+        setCreateProject(null)
         if (result.caseId) {
           openingCreatedProject.current = true
-          setCreatedProjectId(result.caseId)
-          window.location.assign(projectUrl(result.caseId, 'work'))
+          const created = result.workspace.cases.find(project => project.id === result.caseId)
+          setCreatedProject({ id: result.caseId, isBuildingProject: created?.isBuildingProject ?? payload.isBuildingProject })
         }
       }
     }} />}

@@ -19,6 +19,8 @@ export const customer = {
 export const actionCase: ActionCaseView = {
   id: id(1),
   title: 'Tillbyggnad vid Exempelvägen 12',
+  projectNumber: 1,
+  isBuildingProject: true,
   propertyAddress: 'Exempelvägen 12, Exempelstad',
   customerName: customer.name,
   customerEmail: customer.email,

@@ -27,14 +27,15 @@ export default async function ProjectPage({ params, searchParams }: {
   })
   await requireModuleAccess({ productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: org.orgId })
   const ctx = { orgId: org.orgId, userId: org.userId }
-  const workspaceRead = getActionCaseWorkspace(ctx, caseId).then(workspace => {
-    if (!workspace.cases.some(item => item.id === caseId)) notFound()
-    return workspace
+  const workspaceRead = getActionCaseWorkspace({ ...ctx, isOrgAdmin: org.role === 'admin' }, caseId).then(workspace => {
+    const project = workspace.cases.find(item => item.id === caseId)
+    if (!project) notFound()
+    return { workspace, project }
   })
   const db = createSupabaseAdminClient()
-  const [workspace, offerResult, peopleResult, organization, profile, company, projectOptions] = await Promise.all([
+  const [{ workspace, project }, offerResult, peopleResult, organization, profile, company, projectOptions] = await Promise.all([
     workspaceRead,
-    workspaceRead.then(() => getCustomerOfferWorkspace(ctx, caseId)).then((data) => ({ data, error: null })).catch(() => ({
+    workspaceRead.then(({ project }) => project.isBuildingProject === false ? null : getCustomerOfferWorkspace(ctx, caseId)).then((data) => ({ data, error: null })).catch(() => ({
       data: null, error: 'Offertuppgifterna kunde inte hämtas. Försök igen. Kalkyl och filer är fortfarande tillgängliga.',
     })),
     getTaskPeople({ ...ctx, isOrgAdmin: org.role === 'admin' }).then((people) => ({ people, unavailable: false }))
@@ -45,11 +46,12 @@ export default async function ProjectPage({ params, searchParams }: {
     getProjectSwitchOptions(ctx).then(projects => ({ projects, error: null }))
       .catch(() => ({ projects: [], error: 'Projektlistan kunde inte hämtas.' })),
   ])
-  const fileLibraryPilot = org.role === 'admin' && workspace.cases.some(item => item.id === caseId && item.fileLibraryPilot === true)
+  const fileLibraryPilot = org.role === 'admin' && project.fileLibraryPilot === true
   return <UppdragScope><div className="gizmo-workspace">
     {peopleResult.unavailable && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Kontaktlistan kunde inte hämtas. Mottagare kan fortfarande anges manuellt.</p>}
-    {company.unavailable && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Entreprenörens företagsuppgifter kunde inte hämtas. De kan fyllas i under Avtal.</p>}
-    <ActionCaseProject key={caseId} caseId={caseId} initialWorkspace={workspace} initialOffer={offerResult.data} initialOfferError={offerResult.error} projectOptions={projectOptions.projects} projectOptionsError={projectOptions.error}
+    {company.unavailable && project.isBuildingProject !== false && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Entreprenörens företagsuppgifter kunde inte hämtas. De kan fyllas i under Avtal.</p>}
+    <ActionCaseProject key={`${caseId}:${project.isBuildingProject}`} caseId={caseId} initialWorkspace={workspace} initialOffer={offerResult.data} initialOfferError={offerResult.error} projectOptions={projectOptions.projects} projectOptionsError={projectOptions.error}
+      canEnableBuildingProject={project.canEnableBuildingProject}
       initialView={parseProjectView((await searchParams).view, fileLibraryPilot)} fileLibraryPilot={fileLibraryPilot} people={peopleResult.people} issuerName={company.data?.name ?? organization.data?.name ?? ''} replyEmail={profile.data?.email ?? ''}
       contractorSource={{ companyName: company.data?.name ?? organization.data?.name ?? '',
         organizationNumber: company.data?.organizationNumber ?? '', street: company.data?.address ?? '',

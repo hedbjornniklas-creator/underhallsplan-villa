@@ -1,6 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import PendingLink from '@/components/ui/PendingLink'
 import { ArrowLeft, ArrowRight, CalendarClock, Eye, FileText, FilePenLine, FolderOpen, LayoutDashboard, ListChecks, Loader2, MapPin, Menu, MessageSquare, NotebookPen, Pencil, Save, Settings2, WalletCards, Wrench, X } from 'lucide-react'
@@ -8,7 +9,7 @@ import { useToast } from '@/components/ui/AppToastProvider'
 import type { ActionCaseWorkspace, ActionCaseAttachmentView, ActionCaseStatus } from '@/lib/action-cases/contracts'
 import type { TaskPerson } from '@/lib/tasks/contracts'
 import type { CustomerOfferWorkspace } from '@/lib/action-cases/customerOffers'
-import { parseProjectView, projectFilePilotView, projectUrl, type ProjectView } from '@/lib/action-cases/projectNavigation'
+import { parseProjectView, projectFilePilotView, projectStatus as statusLabels, projectUrl, type ProjectView } from '@/lib/action-cases/projectNavigation'
 import ActionCaseWorkspaceTools from './ActionCaseWorkspace'
 import CustomerOfferEditor, { type CustomerEditorView } from './CustomerOfferEditor'
 import ProjectScheduleEditor from './ProjectScheduleEditor'
@@ -17,6 +18,7 @@ import type { ContractContractor } from '@/lib/action-cases/customerContractPart
 import { activeSigningVersion } from '@/lib/action-cases/contractSigning'
 import ProjectQuestions, { type QuestionOpenRequest } from './ProjectQuestions'
 import ProjectOverview from './ProjectOverview'
+import ProjectCostOverview from './ProjectCostOverview'
 import ProjectManagerField from './ProjectManagerField'
 import ProjectCustomerSharing from './ProjectCustomerSharing'
 import ProjectDiary from './ProjectDiary'
@@ -42,19 +44,84 @@ const sections = [
   { key: 'properties', label: 'Projektegenskaper', icon: Settings2 },
 ] as const
 const filePilotTab = { key: projectFilePilotView, label: 'Projektfiler (pilot)', icon: FolderOpen } as const
+const simpleProjectViews = new Set<ProjectView>(['overview', 'payments', 'files', 'properties', projectFilePilotView])
 const ProjectFileLibrary = dynamic(() => import('./ProjectFileLibrary'))
 const offerViews: Partial<Record<ProjectView, CustomerEditorView>> = { offer: 'edit', contract: 'contract', choices: 'planning', payments: 'payments', review: 'document', offerReview: 'offerDocument' }
 const projectViews: Record<CustomerEditorView, ProjectView> = { edit: 'offer', contract: 'contract', planning: 'choices', payments: 'payments', customer: 'customer', document: 'review', offerDocument: 'offerReview' }
 const nameIconButton = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#D5DCDD] bg-white disabled:opacity-50'
 const projectMenuPreference = 'gizmo-project-menu-collapsed'
 
-function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
+function availableProjectView(value: string | null, fileLibraryPilot: boolean, isBuildingProject: boolean) {
+  const view = parseProjectView(value, fileLibraryPilot)
+  return isBuildingProject || simpleProjectViews.has(view) ? view : 'overview'
+}
+
+function ProjectBuildingSetup({ caseId, customerName, propertyAddress }: { caseId: string; customerName: string; propertyAddress: string }) {
+  const router = useRouter()
+  const [values, setValues] = useState({ customerName, propertyAddress, firstItemTitle: '' })
+  const [busy, setBusy] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
+  const running = useRef(false)
+  const fields = [
+    { key: 'customerName', label: 'Beställare' },
+    { key: 'propertyAddress', label: 'Fastighetsadress' },
+    { key: 'firstItemTitle', label: 'Första arbetsdelen' },
+  ] as const
+  const dirty = values.customerName !== customerName || values.propertyAddress !== propertyAddress || Boolean(values.firstItemTitle)
+  useProjectSaveProtection({ label: 'Byggprojekt', pending: !saved && (busy || dirty), detail: 'Bygguppgifterna är inte sparade.', view: 'properties' })
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (running.current || saved || fields.some(({ key }) => !values[key].trim())) return
+    running.current = true
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch('/api/action-cases', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'enable_building_project', payload: { caseId, ...values } }),
+        signal: AbortSignal.timeout(30_000),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Byggfunktionerna kunde inte aktiveras.')
+      if (result.caseId !== caseId) throw new Error('Byggfunktionerna kunde inte bekräftas. Försök igen.')
+      setSaved(true)
+      router.refresh()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Byggfunktionerna kunde inte aktiveras.')
+    } finally {
+      running.current = false
+      setBusy(false)
+    }
+  }
+
+  return <details className="gizmo-home-manager">
+    <summary>Aktivera byggfunktioner</summary>
+    <form className="max-w-xl space-y-3 pb-4" aria-busy={busy || saved} onSubmit={save}>
+      <p className="text-sm">Fyll i bygguppgifterna för att öppna kalkyl, avtal och andra byggfunktioner. Projektnummer och historik följer med.</p>
+      {fields.map(({ key, label }) => <label key={key} className="grid gap-1 text-sm font-medium">{label}
+        <input className="min-h-11 rounded-md border border-[#D5DCDD] bg-white px-3 text-base sm:text-sm" maxLength={250} required value={values[key]} disabled={busy || saved} onChange={(event) => {
+          setValues(previous => ({ ...previous, [key]: event.target.value }))
+          setError('')
+        }} />
+      </label>)}
+      {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+      <button type="submit" className="gizmo-button" disabled={busy || saved || fields.some(({ key }) => !values[key].trim())}>
+        {busy || saved ? <Loader2 className="animate-spin" size={17} /> : <Save size={17} />}{saved ? 'Öppnar byggfunktionerna…' : busy ? 'Sparar…' : 'Aktivera byggfunktioner'}
+      </button>
+    </form>
+  </details>
+}
+
+function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, canEnableBuildingProject = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
   caseId: string
   initialWorkspace: ActionCaseWorkspace
   initialOffer: CustomerOfferWorkspace | null
   initialOfferError?: string | null
   initialView?: ProjectView
   fileLibraryPilot?: boolean
+  canEnableBuildingProject?: boolean
   people?: TaskPerson[]
   issuerName: string
   replyEmail: string
@@ -65,6 +132,8 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
 }) {
   const protectNavigation = useProjectSaveNavigation()
   const [workspace, setWorkspace] = useState(initialWorkspace)
+  const storedProject = workspace.cases.find((item) => item.id === caseId)!
+  const isBuildingProject = storedProject.isBuildingProject !== false
   const [renamedTitle, setRenamedTitle] = useState<string | null>(null)
   const [projectStatus, setProjectStatus] = useState<ActionCaseStatus | null>(null)
   const [, setCompletionDirty] = useState(false)
@@ -95,13 +164,14 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const [questionOpenRequest, setQuestionOpenRequest] = useState<QuestionOpenRequest | null>(null)
   const [questionFromTodo, setQuestionFromTodo] = useState(false)
   useEffect(() => {
+    if (!isBuildingProject) return
     const query = new URLSearchParams(window.location.search)
     const id = query.get('question')
     if (query.get('view') === 'questions' && id && /^[0-9a-f-]{36}$/i.test(id)) {
       setQuestionFromTodo(query.get('from') === 'todo')
       setQuestionOpenRequest({ id, token: Date.now() })
     }
-  }, [caseId])
+  }, [caseId, isBuildingProject])
   const questionOpened = useCallback((id: string) => {
     const url = new URL(window.location.href)
     url.searchParams.set('question', id)
@@ -145,7 +215,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
     setSharedSchedule([])
     setCustomerRefresh((value) => value + 1)
   }, [])
-  const [view, setView] = useState(() => parseProjectView(initialView, fileLibraryPilot))
+  const [view, setView] = useState(() => availableProjectView(initialView, fileLibraryPilot, isBuildingProject))
   const [compactViewport, setCompactViewport] = useState(false)
   const [desktopMenuOpen, setDesktopMenuOpen] = useState(true)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -164,7 +234,6 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const header = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null)
   const previousView = useRef(view)
   const keyboardTabChange = useRef(false)
-  const storedProject = workspace.cases.find((item) => item.id === caseId)!
   // A late response from an already-running work save cannot restore the old header name.
   const project = { ...storedProject, title: renamedTitle ?? storedProject.title, status: projectStatus ?? storedProject.status }
   const renameDirty = renameOpen && nameDraft.trim() !== project.title
@@ -193,6 +262,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   }
   const navigate = useCallback((next: ProjectView, keepMenuFocus = false) => {
     if (senderPending || customerSelectionPending) return
+    next = availableProjectView(next, fileLibraryPilot, isBuildingProject)
     const change = () => {
       keyboardTabChange.current = keepMenuFocus && next !== displayedView.current
       setView(next)
@@ -201,20 +271,23 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
       if (new URLSearchParams(window.location.search).get('view') !== next) window.history.pushState(null, '', projectUrl(caseId, next))
     }
     if (protectNavigation) void protectNavigation(change); else change()
-  }, [caseId, senderPending, customerSelectionPending, protectNavigation, mobileMenuOpen])
-  locate.current = next => { setView(next); window.history.pushState(null, '', projectUrl(caseId, next)) }
+  }, [caseId, senderPending, customerSelectionPending, protectNavigation, mobileMenuOpen, fileLibraryPilot, isBuildingProject])
+  locate.current = next => {
+    const available = availableProjectView(next, fileLibraryPilot, isBuildingProject)
+    setView(available); window.history.pushState(null, '', projectUrl(caseId, available))
+  }
   const navigateOffer = useCallback((next: CustomerEditorView) => navigate(projectViews[next]), [navigate])
   useEffect(() => {
     const onBack = () => {
       if (window.location.pathname !== `/uppdrag/${caseId}`) return
-      const next = parseProjectView(new URLSearchParams(window.location.search).get('view'), fileLibraryPilot)
+      const next = availableProjectView(new URLSearchParams(window.location.search).get('view'), fileLibraryPilot, isBuildingProject)
       window.history.replaceState(window.history.state, '', projectUrl(caseId, displayedView.current))
       const change = () => { setView(next); window.history.replaceState(window.history.state, '', projectUrl(caseId, next)) }
       if (protectNavigation) void protectNavigation(change); else change()
     }
     window.addEventListener('popstate', onBack)
     return () => window.removeEventListener('popstate', onBack)
-  }, [caseId, fileLibraryPilot, protectNavigation])
+  }, [caseId, fileLibraryPilot, isBuildingProject, protectNavigation])
   useEffect(() => {
     if (previousView.current === view) return
     previousView.current = view
@@ -245,7 +318,8 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   }
   const contract = accepted ?? published ?? paper
   const currentSection = view === 'review' ? 'contract' : view === 'offerReview' ? 'offer' : view
-  const visibleSections = fileLibraryPilot ? [...sections.slice(0, -1), filePilotTab, sections[sections.length - 1]] : sections
+  const projectSections = fileLibraryPilot ? [...sections.slice(0, -1), filePilotTab, sections[sections.length - 1]] : sections
+  const visibleSections = isBuildingProject ? projectSections : projectSections.filter(section => simpleProjectViews.has(section.key))
   const menuId = `project-menu-${caseId}`
   const menuOpen = compactViewport ? mobileMenuOpen : desktopMenuOpen
   const menuLabel = menuOpen ? 'Fäll in projektmenyn' : 'Fäll ut projektmenyn'
@@ -270,8 +344,11 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
         if (protectNavigation && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) { event.preventDefault(); void protectNavigation(() => { window.location.href = '/uppdrag?view=projects' }) }
       }}>Alla projekt</PendingLink>
       <ProjectSwitcher current={project} projects={projectOptions} error={projectOptionsError} compact />
-      {project.propertyAddress && project.propertyAddress.trim() !== project.title.trim() && <p className="gizmo-address" title={project.propertyAddress}><MapPin size={16} aria-hidden="true" /><span>{project.propertyAddress}</span></p>}
-      <button type="button" className="gizmo-button gizmo-project-preview" title={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-label={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-pressed={view === 'customer'} onClick={() => navigate(view === 'customer' ? 'overview' : 'customer')}><Eye size={18} aria-hidden="true" /><span>{view === 'customer' ? 'Till intern vy' : 'Visa som beställare'}</span></button>
+      {(project.projectNumber != null || project.propertyAddress && project.propertyAddress.trim() !== project.title.trim()) && <p className="gizmo-address" title={project.propertyAddress || undefined}>
+        {project.projectNumber != null && <span className="shrink-0" aria-label={`Projektnummer ${project.projectNumber}`}>Nr {project.projectNumber}</span>}
+        {project.propertyAddress && project.propertyAddress.trim() !== project.title.trim() && <><MapPin size={16} aria-hidden="true" /><span>{project.propertyAddress}</span></>}
+      </p>}
+      {isBuildingProject && <button type="button" className="gizmo-button gizmo-project-preview" title={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-label={view === 'customer' ? 'Till intern vy' : 'Visa som beställare'} aria-pressed={view === 'customer'} onClick={() => navigate(view === 'customer' ? 'overview' : 'customer')}><Eye size={18} aria-hidden="true" /><span>{view === 'customer' ? 'Till intern vy' : 'Visa som beställare'}</span></button>}
     </header>
     <div className="gizmo-project-layout" data-desktop-menu={desktopMenuOpen ? 'open' : 'compact'} data-mobile-menu={mobileMenuOpen ? 'open' : 'closed'}>
       <nav id={menuId} className="gizmo-project-nav" role="tablist" aria-label="Projektnavigering" aria-orientation="vertical" onKeyDown={(event) => {
@@ -293,9 +370,19 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
           onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key) } }}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
-        <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
+        {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
           completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
-          questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} />
+          questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} /> : view === 'overview' && <section aria-label="Projektöversikt" className="gizmo-project-properties">
+          <div className="gizmo-section-heading"><h2>Projektöversikt</h2></div>
+          <dl className="my-4 flex flex-wrap gap-6">
+            <div><dt className="gizmo-secondary">Projekttyp</dt><dd>Enkelt projekt</dd></div>
+            {project.projectNumber != null && <div><dt className="gizmo-secondary">Projektnummer</dt><dd>{project.projectNumber}</dd></div>}
+            <div><dt className="gizmo-secondary">Status</dt><dd>{project.status === 'preparing' ? 'Ej påbörjat' : statusLabels[project.status]}</dd></div>
+            {project.customerName && <div><dt className="gizmo-secondary">Beställare</dt><dd>{project.customerName}</dd></div>}
+          </dl>
+          {project.description && <p className="my-3 whitespace-pre-wrap">{project.description}</p>}
+        </section>}
+        {!isBuildingProject && view === 'payments' && <ProjectCostOverview caseId={caseId} />}
         <div hidden={view !== 'properties' && view !== 'customer'}>
         <section className="gizmo-project-properties" hidden={view !== 'properties'}>
           <div className="gizmo-section-heading"><h2>Projektegenskaper</h2></div>
@@ -315,22 +402,25 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
             </form>}
           </div>
           <ProjectManagerField key={`manager:${caseId}`} caseId={caseId} active={view === 'properties'} disabled={questionsDirty || sharingDirty} onChanged={managerChanged} />
-          {offer ? <><ProjectCustomerPresentation key={`customer:${senderReset}`} caseId={caseId} workspace={offer} active={view === 'properties'} locked={senderLocked}
+          {!isBuildingProject && canEnableBuildingProject && <ProjectBuildingSetup caseId={caseId} customerName={project.customerName} propertyAddress={project.propertyAddress} />}
+          {isBuildingProject && (offer ? <><ProjectCustomerPresentation key={`customer:${senderReset}`} caseId={caseId} workspace={offer} active={view === 'properties'} locked={senderLocked}
             blocked={sharedSettingBlocked || senderPending || Boolean(published)} onPending={setCustomerSelectionPending} onDirty={setCustomerSelectionDirty} onApplied={applyProjectSender} onReload={reloadProjectSender} />
           <details className="gizmo-home-manager"><summary>Projektets avsändarprofil · {offer.draft.senderProfile?.name ?? issuerName}{senderLocked ? ' · Låst' : ''}</summary>
             {senderLocked ? <p className="py-3 text-sm">{offer.draft.senderProfile?.legalName ?? issuerName}{offer.draft.senderProfile && <> · {offer.draft.senderProfile.organizationNumber}</>}</p> : <CustomerContractSenderProfile project caseId={caseId} organizationId={offer.customerLink?.organizationId}
               selected={offer.draft.senderProfile ?? null} revision={offer.revision} currentCompanyName={issuerName} active={view === 'properties'}
               blockedReason={senderBlocked ? 'Vänta tills pågående ändringar är sparade innan du byter avsändarprofil.' : published ? 'Återkalla det utskickade avtalet innan du byter avsändarprofil.' : null}
               onPendingChange={setSenderPending} onApplied={applyProjectSender} onReload={reloadProjectSender} />}
-          </details></> : <p className="gizmo-secondary py-3" role="status">Beställare, moms och avsändarprofil kunde inte hämtas.</p>}
+          </details></> : <p className="gizmo-secondary py-3" role="status">Beställare, moms och avsändarprofil kunde inte hämtas.</p>)}
         </section>
-        <div className={view === 'properties' ? 'gizmo-project-properties mt-5' : undefined}>
+        {isBuildingProject && <div className={view === 'properties' ? 'gizmo-project-properties mt-5' : undefined}>
           <ProjectCustomerSharing key={caseId} caseId={caseId} active={view === 'properties' || view === 'customer'} preview={view === 'customer'} refreshKey={questionsRefresh} onDirty={setSharingDirty} onPreview={() => navigate('customer')} />
-        </div>
+        </div>}
         </div>
         {/* Keep the existing editors mounted so switching sections cannot discard drafts or uploads. */}
-        <ProjectQuestions caseId={caseId} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
-        <ProjectDiary key={caseId} caseId={caseId} active={view === 'diary'} refreshKey={questionsRefresh} onDirty={setDiaryDirty} />
+        {isBuildingProject && <>
+          <ProjectQuestions caseId={caseId} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
+          <ProjectDiary key={caseId} caseId={caseId} active={view === 'diary'} refreshKey={questionsRefresh} onDirty={setDiaryDirty} />
+        </>}
         <ActionCaseWorkspaceTools initialWorkspace={initialWorkspace} initialError={null} caseId={caseId} people={people}
           customerRefresh={customerRefresh} openWorkRequest={workOpenRequest}
           section={view === 'work' || view === 'files' ? view : 'hidden'} onWorkspaceChange={setWorkspace} onBusyChange={setWorkBusy} onDirtyChange={setWorkDirty} />
@@ -338,7 +428,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
           <div className="gizmo-section-heading"><h2>{filePilotTab.label}</h2></div>
           <ProjectFileLibrary key={caseId} caseId={caseId} onBusyChange={setPilotFilesBusy} />
         </section>}
-        <div hidden={!offerViews[view] || view === 'offer' || view === 'offerReview'}>
+        {isBuildingProject && <><div hidden={!offerViews[view] || view === 'offer' || view === 'offerReview'}>
           {initialOffer ? <CustomerOfferEditor key={`contract:${senderReset}`} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
             embedded draftTarget="contract" linkedRevision={Math.max(0, ...project.items.map(item => item.contractWork?.revision ?? 0))} offerItems={estimate?.draft.items ?? []} active={Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview'} view={view !== 'offer' && view !== 'offerReview' ? offerViews[view] ?? 'contract' : 'contract'} onViewChange={navigateOffer} onWorkspaceChange={receiveContract} onCustomerChanged={customerChanged} onDirtyChange={setOfferDirty} sharedSchedule={sharedSchedule} sourcePending={workDirty || workBusy || scheduleDirty} />
             : <section className="gizmo-empty" role="alert"><h2>{sectionLabel}</h2><p>{initialOfferError || 'Offertuppgifterna kunde inte hämtas. Kalkyl och filer är fortfarande tillgängliga.'}</p><button className="gizmo-button" onClick={() => window.location.reload()}>Försök igen</button></section>}
@@ -361,6 +451,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
             {open('choices', 'Öppna val och tillval')}
           </section>
         </section>
+        </>}
       </div>
     </div>
   </main></CustomerPriceDisplay>

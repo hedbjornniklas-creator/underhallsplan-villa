@@ -19,6 +19,7 @@ const people: TaskPerson[] = [
 ].map((p) => ({ ...p, kind: p.kind as TaskPerson['kind'], phone: null, whatsappNumber: null }))
 export const requestFixture: ActionCaseView = {
   id: id(1), title: 'Mindre arbeten efter besiktning', propertyAddress: 'Exempelgatan 12', participants: [], quoteRequests: [],
+  projectNumber: 1, isBuildingProject: true,
   attachments: [
     { id: id(31), fileName: 'entre.png', title: 'Entrén', type: 'image' },
     { id: id(32), fileName: 'fonster.png', title: 'Fönsterbleck på gårdssidan', type: 'image' },

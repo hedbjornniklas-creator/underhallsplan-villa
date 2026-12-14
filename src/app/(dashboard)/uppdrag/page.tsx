@@ -30,7 +30,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     })
     const [tasks, projects] = await Promise.all([
       getTaskWorkspace({ orgId: context.orgId, userId: context.userId, isOrgAdmin: context.role === 'admin' }),
-      getActionCaseWorkspace({ orgId: context.orgId, userId: context.userId })
+      getActionCaseWorkspace({ orgId: context.orgId, userId: context.userId, isOrgAdmin: context.role === 'admin' })
         .then(workspace => ({ workspace, error: null }))
         .catch((error: unknown) => ({ workspace: null, error: error instanceof Error && error.message === 'ACTION_CASES_SCHEMA_REQUIRED'
           ? 'Kör databasmigrationen för åtgärdsärenden för att aktivera vyn.'

@@ -24,6 +24,7 @@ const workLine: ActionCaseCostLineView = {
 }
 const project: ActionCaseView = {
   id: caseId, title: 'Fiktivt köksprojekt', customerName: 'Testbeställare', customerEmail: null, customerPhone: null,
+  projectNumber: 1, isBuildingProject: true,
   propertyAddress: 'Fiktiv adress', sourceKind: 'manual', sourceReference: null, description: null, status: 'in_progress', siteVisitAt: null,
   createdAt: attachments[0].createdAt, updatedAt: attachments[1].createdAt,
   items: [{

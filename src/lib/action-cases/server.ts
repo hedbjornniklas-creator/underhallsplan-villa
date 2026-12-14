@@ -22,7 +22,7 @@ import { calculationData, sameCalculationVersion, type CalculationEdit, type Cal
 import { offerId } from './customerOffers'
 import { sharePointPilotAvailable, sharePointProjectsAvailable } from './sharePointPilotConfig'
 
-type Context = { orgId: string; userId: string }
+type Context = { orgId: string; userId: string; isOrgAdmin?: boolean }
 
 function text(value: unknown) {
   return typeof value === 'string' ? value.trim() : ''
@@ -133,7 +133,10 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
     .eq('org_id', context.orgId)
     .order('updated_at', { ascending: false })
   if (caseId) query = query.eq('id', caseId)
-  const { data: caseRows, error: casesError } = await query
+  const [{ data: caseRows, error: casesError }, nextProjectNumber] = await Promise.all([
+    query,
+    caseId ? null : getNextProjectNumber(context),
+  ])
   const cases = (caseRows ?? []).filter(row => !row.question_workspace_owner_id)
 
   if (casesError) {
@@ -299,10 +302,14 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
     ...(projectFilesAvailable || (row.title === 'TEST - Gizmo projektfiler' && sharePointPilotAvailable(context.orgId, row.id, context.userId)) ? { fileLibraryPilot: true } : {}),
     id: row.id,
     title: row.title,
-    customerName: row.customer_name,
+    projectNumber: row.project_number ?? null,
+    isBuildingProject: row.is_building_project !== false,
+    canEnableBuildingProject: row.is_building_project === false && !['completed', 'cancelled'].includes(row.status)
+      && (context.isOrgAdmin === true || row.created_by === context.userId || row.manager_profile_id === context.userId),
+    customerName: row.customer_name ?? '',
     customerEmail: row.customer_email,
     customerPhone: row.customer_phone,
-    propertyAddress: row.property_address,
+    propertyAddress: row.property_address ?? '',
     propertyId: row.property_id ?? null,
     sourceKind: row.source_kind,
     sourceReference: row.source_reference,
@@ -327,6 +334,7 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
   const allItems = views.flatMap((item) => item.items)
   return {
     cases: views,
+    ...(context.isOrgAdmin && !caseId ? { nextProjectNumber } : {}),
     summary: {
       active: views.filter((item) => !['completed', 'cancelled'].includes(item.status)).length,
       pricingNeeded: allItems.filter((item) => ['scope_needed', 'pricing_needed'].includes(item.status)).length,
@@ -398,68 +406,85 @@ export async function applyActionCaseCostSuggestions(context: Context, payload: 
 
 export async function createActionCase(context: Context, payload: Record<string, unknown>) {
   const title = text(payload.title)
-  const customerName = text(payload.customerName)
-  const propertyAddress = text(payload.propertyAddress)
+  const isBuildingProject = payload.isBuildingProject !== false
+  const customerName = nullableText(payload.customerName)
+  const propertyAddress = nullableText(payload.propertyAddress)
+  const customerEmail = nullableText(payload.customerEmail)
+  const customerPhone = nullableText(payload.customerPhone)
   const itemTitles = Array.isArray(payload.items)
     ? payload.items.map(text).filter(Boolean).slice(0, 25)
     : []
-  if (!title || !customerName || !propertyAddress) throw new Error('ACTION_CASE_REQUIRED_FIELDS')
-  if (itemTitles.length === 0) throw new Error('ACTION_CASE_ITEM_REQUIRED')
+  if (!title) throw new Error('ACTION_CASE_PROJECT_TITLE_REQUIRED')
+  if (isBuildingProject && (!customerName || !propertyAddress)) throw new Error('ACTION_CASE_REQUIRED_FIELDS')
+  if (!customerName && (customerEmail || customerPhone)) throw new Error('ACTION_CASE_REQUIRED_FIELDS')
+  if (isBuildingProject && itemTitles.length === 0) throw new Error('ACTION_CASE_ITEM_REQUIRED')
 
-  const admin = createSupabaseAdminClient()
-  const { data: created, error } = await admin.from('action_cases').insert({
-    org_id: context.orgId,
-    title,
-    customer_name: customerName,
-    customer_email: nullableText(payload.customerEmail),
-    customer_phone: nullableText(payload.customerPhone),
-    property_address: propertyAddress,
-    source_kind: 'manual',
-    source_reference: nullableText(payload.sourceReference),
-    description: nullableText(payload.description),
-    site_visit_at: nullableText(payload.siteVisitAt),
-    created_by: context.userId,
-    updated_by: context.userId,
-  }).select('id').single()
-  if (error || !created) throw new Error('ACTION_CASE_CREATE_FAILED')
-
-  const { error: itemsError } = await admin.from('action_case_items').insert(
-    itemTitles.map((itemTitle, index) => ({
-      org_id: context.orgId,
-      action_case_id: created.id,
-      title: itemTitle,
-      sort_order: (index + 1) * 100,
-      created_by: context.userId,
-      updated_by: context.userId,
-    }))
-  )
-  if (itemsError) {
-    await admin.from('action_cases').delete().eq('id', created.id).eq('org_id', context.orgId)
-    throw new Error('ACTION_CASE_CREATE_FAILED')
-  }
-  if (nullableText(payload.customerEmail) || nullableText(payload.customerPhone)) {
-    const { error: participantError } = await admin.from('action_case_participants').insert({
-      org_id: context.orgId,
-      action_case_id: created.id,
-      role: 'customer',
-      name: customerName,
-      email: nullableText(payload.customerEmail),
-      phone: nullableText(payload.customerPhone),
-      created_by: context.userId,
-    })
-    if (participantError) {
-      await admin.from('action_cases').delete().eq('id', created.id).eq('org_id', context.orgId)
-      throw new Error('ACTION_CASE_CREATE_FAILED')
-    }
-  }
-  await admin.from('action_case_events').insert({
-    org_id: context.orgId,
-    action_case_id: created.id,
-    event_type: 'case_created',
-    message: `${itemTitles.length} åtgärder skapades.`,
-    performed_by: context.userId,
+  const { data, error } = await createSupabaseAdminClient().rpc('create_gizmo_project', {
+    p_org_id: context.orgId,
+    p_actor_id: context.userId,
+    p_project: {
+      title,
+      is_building_project: isBuildingProject,
+      customer_name: customerName,
+      customer_email: customerEmail,
+      customer_phone: customerPhone,
+      property_address: propertyAddress,
+      source_reference: nullableText(payload.sourceReference),
+      description: nullableText(payload.description),
+      site_visit_at: nullableText(payload.siteVisitAt),
+      ...(payload.requestId === undefined ? {} : { request_id: payload.requestId }),
+    },
+    p_item_titles: itemTitles,
   })
-  return created.id
+  checkProjectRegisterWrite(error, 'ACTION_CASE_CREATE_FAILED')
+  if (typeof data !== 'string') throw new Error('ACTION_CASE_CREATE_FAILED')
+  return data
+}
+
+function checkProjectRegisterWrite(error: { code?: string; message?: string } | null, fallback: string) {
+  if (!error) return
+  if (['42P01', '42703', '42883', 'PGRST202', 'PGRST205'].includes(error.code ?? '')) {
+    throw new Error('ACTION_CASE_PROJECT_SCHEMA_REQUIRED')
+  }
+  const reason = error.message?.match(/\b(?:ACTION_CASE_[A-Z_]+|ORG_ADMIN_REQUIRED|ORG_MEMBERSHIP_REQUIRED)\b/)?.[0]
+  throw new Error(reason ?? fallback)
+}
+
+export async function getNextProjectNumber(context: Context): Promise<number | null> {
+  if (!context.isOrgAdmin) return null
+  const { data, error } = await createSupabaseAdminClient().rpc('get_gizmo_next_project_number', {
+    p_org_id: context.orgId, p_actor_id: context.userId,
+  })
+  if (error) return null
+  return typeof data === 'number' ? data : null
+}
+
+export async function setNextProjectNumber(context: Context, payload: Record<string, unknown>) {
+  if (!context.isOrgAdmin) throw new Error('ORG_ADMIN_REQUIRED')
+  const nextNumber = payload.nextProjectNumber
+  if (typeof nextNumber !== 'number' || !Number.isInteger(nextNumber) || nextNumber < 1 || nextNumber > 2_147_483_647) {
+    throw new Error('ACTION_CASE_PROJECT_NEXT_NUMBER_INVALID')
+  }
+  const { error } = await createSupabaseAdminClient().rpc('set_gizmo_next_project_number', {
+    p_org_id: context.orgId, p_actor_id: context.userId, p_next_number: nextNumber,
+  })
+  checkProjectRegisterWrite(error, 'ACTION_CASE_PROJECT_NEXT_NUMBER_FAILED')
+}
+
+export async function enableBuildingProject(context: Context, payload: Record<string, unknown>) {
+  const caseId = offerId(payload.caseId)
+  const customerName = text(payload.customerName)
+  const propertyAddress = text(payload.propertyAddress)
+  const firstItemTitle = text(payload.firstItemTitle)
+  if (!customerName || !propertyAddress) throw new Error('ACTION_CASE_REQUIRED_FIELDS')
+  if (!firstItemTitle) throw new Error('ACTION_CASE_ITEM_REQUIRED')
+  const { data, error } = await createSupabaseAdminClient().rpc('convert_gizmo_project_to_building', {
+    p_org_id: context.orgId, p_actor_id: context.userId, p_case_id: caseId,
+    p_customer_name: customerName, p_property_address: propertyAddress, p_first_item_title: firstItemTitle,
+  })
+  checkProjectRegisterWrite(error, 'ACTION_CASE_PROJECT_CONVERSION_FAILED')
+  if (typeof data !== 'string') throw new Error('ACTION_CASE_PROJECT_CONVERSION_FAILED')
+  return data
 }
 
 export async function addActionCaseItem(context: Context, payload: Record<string, unknown>) {

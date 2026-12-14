@@ -10,6 +10,7 @@ import {
   createActionCaseCostLine,
   createActionCaseSignedUpload,
   deleteActionCaseAttachment,
+  enableBuildingProject,
   getActionCaseWorkspace,
   issueActionCaseParticipantLink,
   deleteActionCaseCostLine,
@@ -20,6 +21,7 @@ import {
   updateActionCaseCostLine,
   saveActionCaseCalculation,
   applyActionCaseCostSuggestions,
+  setNextProjectNumber,
 } from '@/lib/action-cases/server'
 import { generateActionCaseCosts } from '@/lib/action-cases/costingAiServer'
 import { scheduleActionCaseAiAdminAlert } from '@/lib/action-cases/costingAiAlerts'
@@ -40,13 +42,14 @@ export const maxDuration = 90
 async function context() {
   const org = await requireOrgContext()
   await requireModuleAccess({ productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: org.orgId })
-  return { orgId: org.orgId, userId: org.userId }
+  return { orgId: org.orgId, userId: org.userId, isOrgAdmin: org.role === 'admin' }
 }
 
 function errorResponse(error: unknown) {
   const code = error instanceof Error ? error.message : 'ACTION_CASE_UNKNOWN'
   if (code === 'UNAUTHORIZED') return NextResponse.json({ error: 'Inte inloggad.', code }, { status: 401 })
   if (code === 'MODULE_ACCESS_REQUIRED') return NextResponse.json({ error: 'Du saknar behörighet till Gizmo.', code }, { status: 403 })
+  if (code === 'ACTION_CASE_PROJECT_TITLE_REQUIRED') return NextResponse.json({ error: 'Ange projektets namn.', code }, { status: 400 })
   if (code === 'ACTION_CASE_REQUIRED_FIELDS') return NextResponse.json({ error: 'Fyll i titel, beställare och objektadress.', code }, { status: 400 })
   if (code === 'ACTION_CASE_ITEM_REQUIRED') return NextResponse.json({ error: 'Lägg till minst en åtgärd.', code }, { status: 400 })
   if (code === 'ACTION_CASE_PARTICIPANT_INVALID') return NextResponse.json({ error: 'Ange namn och e-post eller telefon för underentreprenören.', code }, { status: 400 })
@@ -59,6 +62,16 @@ function errorResponse(error: unknown) {
   if (code === 'ACTION_CASE_COST_LINE_INVALID') return NextResponse.json({ error: 'Kontrollera kalkylradens beskrivning, mängd, pris och påslag.', code }, { status: 400 })
   if (code === 'ACTION_CASES_SCHEMA_REQUIRED') return NextResponse.json({ error: 'Databasmigrationen för åtgärdsärenden behöver köras.', code }, { status: 503 })
   const quoteErrors: Record<string, [number, string]> = {
+    ORG_ADMIN_REQUIRED: [403, 'En organisationsadministratör behöver ändra nästa projektnummer.'],
+    ORG_MEMBERSHIP_REQUIRED: [403, 'Du behöver vara aktiv medlem i organisationen.'],
+    ACTION_CASE_PROJECT_SCHEMA_REQUIRED: [503, 'Databasmigrationen för projektregistret behöver köras.'],
+    ACTION_CASE_PROJECT_NUMBER_EXHAUSTED: [409, 'Projektnummerserien har nått sitt högsta nummer.'],
+    ACTION_CASE_PROJECT_REQUEST_INVALID: [400, 'Begäran för att skapa projektet är ogiltig. Öppna projektformuläret igen.'],
+    ACTION_CASE_PROJECT_REQUEST_CONFLICT: [409, 'Projektet kunde inte skapas med den här begäran. Öppna projektformuläret igen.'],
+    ACTION_CASE_PROJECT_NEXT_NUMBER_INVALID: [400, 'Ange ett giltigt projektnummer.'],
+    ACTION_CASE_PROJECT_NEXT_NUMBER_BELOW_CURRENT: [409, 'Nästa projektnummer är redan högre. Ladda om projektlistan och välj ett nytt nummer.'],
+    ACTION_CASE_PROJECT_CONVERSION_FORBIDDEN: [403, 'Du saknar behörighet att aktivera byggfunktionerna i projektet.'],
+    ACTION_CASE_PROJECT_CONVERSION_UNAVAILABLE: [409, 'Byggfunktionerna kan bara aktiveras i ett öppet projekt.'],
     PROJECT_PRICE_STALE: [409, 'Kundprisvillkoren eller dokumenten har ändrats. Dina ändringar är kvar; hämta aktuellt underlag innan du fortsätter.'],
     PROJECT_PRICE_READ_ONLY: [409, 'Momentets kundpris ändras i Kalkyl, inte i Offert eller Avtal.'],
     PROJECT_PRICE_HOURS: [409, 'Offerten har en separat timuppskattning med ett gemensamt timpris. Granska och ta bort den under Priset innan momentens egna prisvillkor kopplas in. Inga timmar eller belopp fördelas automatiskt.'],
@@ -172,7 +185,7 @@ export async function POST(request: Request) {
     const action = typeof body.action === 'string' ? body.action : ''
     const payload = body.payload && typeof body.payload === 'object' ? body.payload as Record<string, unknown> : {}
     const ctx = await context()
-    if (['save_calculation', 'save_item_readiness', 'save_project_customer_pricing'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Begäran måste komma från samma webbplats.' }, { status: 403 })
+    if (['save_calculation', 'save_item_readiness', 'save_project_customer_pricing', 'enable_building_project', 'set_next_project_number'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Begäran måste komma från samma webbplats.' }, { status: 403 })
     if (action === 'save_item_readiness') {
       const command = workReadinessCommand(payload)
       const links = await assertContractWorkMutation(ctx, 'update_item', command)
@@ -188,6 +201,8 @@ export async function POST(request: Request) {
     let caseId: string | undefined
     let attachmentId: string | undefined
     if (action === 'create_case') caseId = await createActionCase(ctx, payload)
+    else if (action === 'enable_building_project') caseId = await enableBuildingProject(ctx, payload)
+    else if (action === 'set_next_project_number') await setNextProjectNumber(ctx, payload)
     else if (action === 'update_contract_work_price') await writeContractWorkPrice(ctx, payload)
     else if (action === 'update_item') await updateActionCaseItem(ctx, payload)
     else if (action === 'delete_item') await deleteActionCaseItem(ctx, payload)

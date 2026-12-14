@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ChevronLeft, ChevronRight, ClipboardList, FileText, Link2, Search } from 'lucide-react'
 import ActionButton from '@/components/ui/ActionButton'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
+import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import {
   FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as endpoint,
@@ -263,7 +264,7 @@ export default function FortnoxSupplierInvoiceReview({ cases, invoices, reload, 
             <select ref={projectPicker} required disabled={busy} value={caseId} onChange={(event) => setCaseId(event.target.value)}
               className="mt-1 block min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900">
               <option value="">Välj projekt</option>
-              {activeCases.map((project) => <option key={project.id} value={project.id}>{project.title}</option>)}
+              {activeCases.map((project) => <option key={project.id} value={project.id}>{projectLabel(project)}</option>)}
             </select>
           </label>
           <ActionButton type="submit" tone="secondary" busy={busy} disabled={!caseId} busyLabel="Kopplar fakturan…"
