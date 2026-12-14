@@ -185,7 +185,7 @@ async function collectProject(
   onCandidate: (data: FortnoxInvoiceRecord, row: FortnoxInvoicePreviewRow) => Promise<keyof FortnoxAutomaticCounts>,
 ) {
   const records = await searchProject(accessToken, project.projectNumber, fromModifiedDate)
-  const matched = records.filter((row) => row.projectNumber === project.projectNumber)
+  const matched = records.filter((row) => row.booked === true && row.projectNumber === project.projectNumber)
   counts.skipped += records.length - matched.length
   if (!matched.length) return
   const classify = await readProjectFortnoxInvoiceClassifier(db, orgId, tenantId, project, matched)
@@ -202,7 +202,7 @@ async function collectProject(
     const details = await Promise.all(verify.slice(offset, offset + detailBatch).map(async ({ summary, prior }) => {
       try {
         const detail = readFortnoxInvoice(await fetchFortnoxSupplierInvoice(accessToken, summary.givenNumber))
-        if (detail.projectNumber !== project.projectNumber) return null
+        if (detail.booked !== true || detail.projectNumber !== project.projectNumber) return null
         if (!sameListedIdentity(summary, detail)) throw new Error('FORTNOX_IMPORT_SEARCH_CHANGED')
         return { detail, prior }
       } catch (error) {

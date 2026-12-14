@@ -3,14 +3,15 @@
 ## Granska Fortnox-fakturor i Gizmo, 14 december 2026
 
 **Leverantörsfakturor → Hämta från Fortnox** har två arbetssätt. Under **Äldre fakturor**
-väljer administratören period, eventuellt projekt och vilka fakturor som tas in.
-Den hämtningen gäller fakturadatum till och med 31 december 2026.
+väljer administratören en period, ett kopplat projekt och vilka bokförda
+leverantörsfakturor som tas in. Den hämtningen gäller fakturadatum till och med
+30 november 2026.
 
-Från fakturadatum 1 januari 2027 hämtar Gizmo hela Fortnox-företagets registrerade
-leverantörsfakturor, oavsett projekt, valuta, betalstatus eller bokföringsstatus.
+Från fakturadatum 1 december 2026 hämtar Gizmo alla leverantörsfakturor med
+bekräftad bokföring i Fortnox, oavsett projekt, valuta och betalstatus.
 Fakturorna hämtas sida för sida och sparas en gång per företag och Fortnox-löpnummer.
-En sen registrering med ett fakturadatum inom perioden följer med vid nästa fullständiga
-hämtning. Inkomna underlag som ännu väntar på registrering i Fortnox ingår inte.
+En faktura som bokförs senare och har fakturadatum från 1 december 2026
+följer med vid en senare hämtning.
 
 - **Att granska** visar nyinkomna fakturor. Kontrollera uppgifterna och välj **Markera
   granskad** när du är klar. Granskningen har en egen status och kan göras före
@@ -18,13 +19,13 @@ hämtning. Inkomna underlag som ännu väntar på registrering i Fortnox ingår 
 - **Visa original** hämtar filen från Fortnox när den är kopplad till fakturan. En
   organisationsadministratör aktiverar **Aktivera fakturaunderlag** i Fortnox-kortet.
   Det kräver Filkoppling och Arkivplats i utvecklarportalen och nytt Fortnox-godkännande.
-- **Hämta automatiskt till Att granska** aktiveras för den anslutna organisationen.
-  Den nattliga hämtningen börjar tidigast 1 januari 2027 svensk tid och kontrollerar
-  fakturadatum från det datumet vid varje genomgång. En avbruten körning kan fortsätta
+- **Hämta bokförda fakturor automatiskt** aktiveras för den anslutna organisationen.
+  Den nattliga hämtningen kontrollerar fakturadatum från 1 december 2026 vid
+  varje genomgång. En avbruten körning kan fortsätta
   från sparad sida. Källuppdateringar sparas utan att skriva om befintliga projektkostnader.
   Den ersätter pilotens nattliga hämtning per projekt.
 
-Installera SQL 01–04 från 14 december i nummerordning efter Fortnox-migreringarna
+Installera SQL 01–05 från 14 december i nummerordning efter Fortnox-migreringarna
 från 7 december. SQL 04 återanvänder befintligt Supabase Cron-jobb för Fortnox.
 På installationer utan jobbet används samma `configure_gizmo_fortnox_project_invoice_cron()`
 som tidigare. Kör kontrollerad hämtning före produktionsaktivering och godkänn
@@ -280,17 +281,19 @@ Följande lästes den 5 november 2026. Mönstren inspirerar utformningen; HusHub
 
 ## Manuell Fortnox-import
 
-Organisationsadministratören aktiverar scope `supplierinvoice` enligt [Fortnox driftinstruktioner](FORTNOX_CONNECTION_OPERATIONS.md) och öppnar sedan **Leverantörsfakturor → Hämta från Fortnox**. Standardperioden är de senaste 30 dagarna. Båda gränserna gäller fakturadatum och får omfatta högst 366 dagar. Ett valt projekt använder samma sparade projektnummer som i Fortnox. Projektkopplingen gäller det aktuella Fortnox-företaget och är unik per projektnummer och Gizmo-projekt.
+Organisationsadministratören aktiverar scope `supplierinvoice` enligt [Fortnox driftinstruktioner](FORTNOX_CONNECTION_OPERATIONS.md) och öppnar sedan **Leverantörsfakturor → Hämta från Fortnox → Äldre fakturor**. Välj ett kopplat projekt och ett fakturaintervall på högst 366 dagar, med slutdatum senast 30 november 2026. Projektkopplingen gäller det aktuella Fortnox-företaget och är unik per projektnummer och Gizmo-projekt.
 
-**Hämta fakturor** visar leverantörsfakturorna för urvalet. Kryssa i upp till 20 rader och välj **Spara valda**. Kolumnen **Vid sparning** visar destinationen. Importen hämtar på nytt uppgifterna från Fortnox före sparning. Det externa ID:t består av Fortnox-företagets tenant-ID och fakturans interna löpnummer (`GivenNumber`). Leverantörens fakturanummer visas separat och används som en del av dubblettkontrollen mot manuella poster. [Fortnox API](https://api.fortnox.se/apidocs)
+**Hämta fakturor** visar bokförda leverantörsfakturor för urvalet. Kryssa i upp till 20 rader och välj **Spara valda**. Importen kontrollerar bokföringen i Fortnox på nytt före sparning. Det externa ID:t består av Fortnox-företagets tenant-ID och fakturans interna löpnummer (`GivenNumber`). Leverantörens fakturanummer visas separat och används som en del av dubblettkontrollen mot manuella poster. [Fortnox API](https://api.fortnox.se/apidocs)
 
-När importen bekräftas hamnar en faktura med entydig koppling direkt i projektet. För en obetald leverantörsfaktura i SEK med kompletta fakturauppgifter tilldelas hela nettobeloppet projektet. Om fakturauppgifterna behöver kontrolleras visas fakturan i projektet utan att beloppet räknas in i kostnader eller kunddebitering. Original kan bifogas manuellt i fakturaregistret när fakturan finns där.
+Valda fakturor sparas i **Leverantörsfakturor → Att granska**. En organisationsadministratör kan markera dem som granskade och därefter välja projekt. Vid koppling av en obetald leverantörsfaktura i SEK med kompletta fakturauppgifter tilldelas hela nettobeloppet projektet. Fakturor med källdata som behöver kontrolleras kan ligga som projektmetadata utan att beloppet räknas in i kostnader eller kunddebitering.
 
-Fakturor som saknar en entydig projektkoppling hamnar i **Leverantörsfakturor → Att granska**. En organisationsadministratör kan välja projekt där. **Koppla loss** i projektets fakturavy flyttar fakturan tillbaka till granskningslistan med samma löpnummer, belopp och eventuella bilagor. En manuell projektkoppling eller losskoppling gäller vid senare hämtningar. En faktura som används i sparat fakturaunderlag måste först hanteras i faktureringen. Möjliga dubbletter kan sparas för jämförelse med fakturaregistret. Funktionen för losskoppling gäller importer med ett verifierat Fortnox-ID.
+**Koppla loss** i projektets fakturavy flyttar fakturan tillbaka till granskningslistan med samma löpnummer, belopp och eventuella bilagor. En manuell projektkoppling eller losskoppling gäller vid senare hämtningar. En faktura som används i sparat fakturaunderlag måste först hanteras i faktureringen. Möjliga dubbletter kan sparas för jämförelse med fakturaregistret. Funktionen för losskoppling gäller importer med ett verifierat Fortnox-ID.
 
 För release krävs de tidigare Fortnox-migreringarna `2026-12-07_01_fortnox_supplier_invoice_scopes.sql`, `2026-12-07_02_fortnox_supplier_invoice_import.sql` och `2026-12-07_03_gizmo_fortnox_project_links.sql` samt `2026-12-07_04_fortnox_supplier_invoice_routing.sql`. Testa först STYR och Lokevägen 6 med projektnummer `3111`. Kontrollera att tidigare importerade fakturor känns igen och att en ny faktura med okänd koppling kan flyttas från granskning till ett projekt och tillbaka.
 
-## Automatisk hämtning per projekt
+## Tidigare pilot för automatisk hämtning per projekt
+
+Företagets nattliga hämtning ovan ersatte den här pilotens automatiska hämtning.
 
 I **Leverantörsfakturor → Fortnox-projekt** sparar organisationsadministratören projektnumret, provkör hämtningen och slår på **Hämta automatiskt** för valda projekt. Alla börjar avstängda. När projektnumret ändras pausas hämtningen och administratören kan provköra den nya kopplingen före återaktivering. Stängda projekt hoppas över. Projektlistan visar nästa planerade körning, senaste lyckade körning, resultat och fel.
 

@@ -1,11 +1,11 @@
 import { isInvoiceDate, MAX_INVOICE_AMOUNT_ORE } from './domain'
-import { FORTNOX_COMPANY_IMPORT_START_DATE, MAX_FORTNOX_IMPORT_SELECTION, MAX_FORTNOX_PREVIEW_DAYS } from './fortnoxImportContracts'
+import { FORTNOX_HISTORICAL_IMPORT_END_DATE, MAX_FORTNOX_IMPORT_SELECTION, MAX_FORTNOX_PREVIEW_DAYS } from './fortnoxImportContracts'
 import type { FortnoxInvoiceSearch } from './fortnoxImportContracts'
 
 const PROJECT_NUMBER = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,49}$/
 const ORG_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
 const DAY_MS = 86_400_000
-type SearchContext = { search: FortnoxInvoiceSearch; connectionVersion: number; organizationId: string }
+type SearchContext = { search: FortnoxInvoiceSearch & { projectNumber: string }; connectionVersion: number; organizationId: string }
 export type InvoiceImportRequest = SearchContext & ({ operation: 'preview' } | {
   operation: 'import'; givenNumbers: string[]; previewToken: string
 })
@@ -47,15 +47,15 @@ export function parseInvoiceImportRequest(body: Row): InvoiceImportRequest {
       typeof organizationId !== 'string' || !ORG_ID.test(organizationId)) {
     throw new Error('FORTNOX_IMPORT_REQUEST_INVALID')
   }
-  if (!isInvoiceDate(fromDate) || !isInvoiceDate(toDate) || fromDate > toDate || toDate >= FORTNOX_COMPANY_IMPORT_START_DATE ||
+  if (!isInvoiceDate(fromDate) || !isInvoiceDate(toDate) || fromDate > toDate || toDate > FORTNOX_HISTORICAL_IMPORT_END_DATE ||
       (Date.parse(toDate) - Date.parse(fromDate)) / DAY_MS + 1 > MAX_FORTNOX_PREVIEW_DAYS) {
     throw new Error('FORTNOX_IMPORT_PERIOD_INVALID')
   }
   const projectNumber = body.projectNumber ?? ''
-  if (typeof projectNumber !== 'string' || (projectNumber.trim() && !PROJECT_NUMBER.test(projectNumber.trim()))) {
+  if (typeof projectNumber !== 'string' || !PROJECT_NUMBER.test(projectNumber.trim())) {
     throw new Error('FORTNOX_IMPORT_REQUEST_INVALID')
   }
-  const search = { fromDate, toDate, ...(projectNumber.trim() ? { projectNumber: projectNumber.trim() } : {}) }
+  const search = { fromDate, toDate, projectNumber: projectNumber.trim() }
   const context = { search, connectionVersion, organizationId: organizationId.toLowerCase() }
   if (operation === 'preview') return { operation, ...context }
   const { givenNumbers, previewToken } = body

@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic'
 const headers = { 'Cache-Control': 'private, no-store' }
 const errors: Record<string, [status: number, message: string]> = {
   FORTNOX_IMPORT_REQUEST_INVALID: [400, 'Kontrollera organisationen och perioden.'],
-  FORTNOX_COMPANY_IMPORT_PERIOD_INVALID: [400, 'Välj ett giltigt fakturaintervall från 1 januari 2027.'],
+  FORTNOX_COMPANY_IMPORT_PERIOD_INVALID: [400, 'Välj ett giltigt fakturaintervall från 1 december 2026.'],
   FORTNOX_COMPANY_CURSOR_INVALID: [409, 'Hämtningen kan inte fortsätta för vald period. Starta om hämtningen.'],
   FORTNOX_SYNC_STALE: [409, 'Inställningen har ändrats. Ladda om sidan och försök igen.'],
   FORTNOX_SYNC_INVALID: [400, 'Kontrollera inställningen för automatisk hämtning.'],

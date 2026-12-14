@@ -12,6 +12,7 @@ const companyStartDate = FORTNOX_COMPANY_IMPORT_START_DATE
 const field = 'mt-1 block min-h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900'
 const emptyCompanyImport: FortnoxCompanyImportBatch = { scanned: 0, savedForReview: 0, updated: 0, existing: 0, nextCursor: null }
 const dateTime = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Stockholm' })
+const companyStartLabel = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(companyStartDate))
 
 type CompanyConnection = Pick<FortnoxCompanySyncWorkspace, 'organizationId' | 'connectionVersion'>
 
@@ -52,7 +53,7 @@ function FortnoxCompanySchedule({ organizationId, connectionVersion }: CompanyCo
     {schedule ? <>
       <label className="inline-flex min-h-8 items-center gap-2 font-semibold text-slate-900">
         <input type="checkbox" checked={schedule.enabled} disabled={saving} onChange={(event) => void setEnabled(event.target.checked)} />
-        Hämta automatiskt till Att granska
+        Hämta bokförda fakturor automatiskt
       </label>
       <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600">
         {schedule.lastSuccessfulAt && <span>Senast klar {dateTime.format(new Date(schedule.lastSuccessfulAt))}</span>}
@@ -77,6 +78,7 @@ export default function FortnoxCompanyImport({ workspace, onQueued }: {
   const [pausing, setPausing] = useState(false)
   const [error, setError] = useState('')
   const activeRun = useRef<{ controller: AbortController; stop: boolean } | null>(null)
+  const skipped = progress ? progress.scanned - progress.savedForReview - progress.updated - progress.existing : 0
 
   useEffect(() => () => activeRun.current?.controller.abort(), [])
 
@@ -127,8 +129,8 @@ export default function FortnoxCompanyImport({ workspace, onQueued }: {
     }
   }
 
-  return <section aria-label="Hämta alla leverantörsfakturor från 2027" className="space-y-2">
-    <p className="text-sm text-slate-700">Alla leverantörsfakturor från 1 januari 2027 hämtas till Att granska, även fakturor utan projektnummer.</p>
+  return <section aria-label="Hämta bokförda leverantörsfakturor" className="space-y-2">
+    <p className="text-sm text-slate-700">Bokförda leverantörsfakturor med fakturadatum från {companyStartLabel} hämtas till Att granska, även fakturor utan projektnummer.</p>
     {today >= companyStartDate && <form onSubmit={importCompany} className="flex flex-wrap items-end gap-2.5">
       <label className="text-xs font-semibold text-slate-700">Fakturadatum till
         <input type="date" required min={companyStartDate} max={today} value={toDate} disabled={busy} className={field}
@@ -136,7 +138,7 @@ export default function FortnoxCompanyImport({ workspace, onQueued }: {
       </label>
       <ActionButton type="submit" tone="blue" busy={busy} disabled={toDate < companyStartDate || toDate > today}
         busyLabel="Hämtar fakturor…" icon={<Download size={15} aria-hidden />} className="min-h-9 rounded-md px-3 text-sm font-semibold">
-        {progress?.nextCursor ? 'Fortsätt hämta' : 'Hämta alla till Att granska'}
+        {progress?.nextCursor ? 'Fortsätt hämta' : 'Hämta bokförda till Att granska'}
       </ActionButton>
       {busy && <button type="button" disabled={pausing} className="min-h-9 px-2 text-sm font-semibold text-slate-700 disabled:opacity-50" onClick={() => {
         if (activeRun.current) activeRun.current.stop = true
@@ -150,6 +152,7 @@ export default function FortnoxCompanyImport({ workspace, onQueued }: {
     {progress && <p role="status" className="text-sm text-slate-700">
       {!busy && !error && (progress.nextCursor ? 'Hämtningen är pausad. ' : 'Hämtningen är klar. ')}
       {progress.scanned} kontrollerade · {progress.savedForReview} nya till Att granska · {progress.updated} uppdaterade · {progress.existing} fanns redan
+      {skipped > 0 && ` · ${skipped} utan bekräftad bokföring eller giltigt datum`}
     </p>}
     {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
     <FortnoxCompanySchedule {...workspace} />

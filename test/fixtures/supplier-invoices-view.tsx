@@ -35,7 +35,7 @@ const fixture = { requests: [] as string[], saves: [] as unknown[], attempts: []
 const fortnoxWorkspace = { organizationId: id(50), companyName: 'Testföretaget AB', connectionVersion: 1,
   links: [{ caseId: cases[0].id, title: cases[0].title, projectNumber: '3111', isClosed: false }] }
 let inbox: FortnoxSupplierInvoiceInboxEntry[] = []
-let companySettings = { organizationId: id(50), connectionVersion: 1, enabled: false, revision: 0, lastSuccessfulAt: null, lastRunAt: null, lastError: null, nextRunAt: '2027-01-03T02:00:00Z' }
+let companySettings = { organizationId: id(50), connectionVersion: 1, enabled: false, revision: 0, lastSuccessfulAt: null, lastRunAt: null, lastError: null, nextRunAt: '2026-12-15T02:00:00Z' }
 Object.assign(window, { __invoiceTest: fixture })
 window.fetch = async (input, init) => {
   const path = new URL(String(input), location.href).pathname, method = init?.method ?? 'GET'
@@ -79,8 +79,8 @@ window.fetch = async (input, init) => {
     if (!exists) inbox = [...inbox, { id: id(Number(givenNumber)), givenNumber, projectCaseId: null, invoiceId: null, status: 'review', revision: 1,
       reason: null, supplierName: secondPage ? 'Projektlös Test AB' : 'Kontrollerad Test AB', invoiceNumber: `TEST-${givenNumber}`, invoiceDate: body.fromDate,
       projectNumber: secondPage ? null : '3111', amountOre: 125000, currency: 'SEK', updatedAt: new Date().toISOString(), companyIntake: true,
-      dueDate: '2027-01-31', vatAmountOre: 25000, balanceOre: secondPage ? 125000 : 0, booked: !secondPage, cancelled: false, credit: false }]
-    return Response.json({ scanned: 1, savedForReview: Number(!exists), existing: Number(exists), updated: 0, nextCursor: secondPage ? null : 'test-page-2' })
+      dueDate: '2026-12-31', vatAmountOre: 25000, balanceOre: secondPage ? 125000 : 0, booked: true, cancelled: false, credit: false }]
+    return Response.json({ scanned: secondPage ? 1 : 2, savedForReview: Number(!exists), existing: Number(exists), updated: 0, nextCursor: secondPage ? null : 'test-page-2' })
   }
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/inbox') {
     if (method === 'PATCH' || method === 'POST') {
@@ -112,22 +112,21 @@ window.fetch = async (input, init) => {
       projectNumber: body.projectNumber, currency: 'SEK', totalAmountOre: 125000, projectName: cases[0].title,
       invoiceId: null, status: 'new', reason: null, canSave: true, disposition: 'review' }
     const pending = { ...row, givenNumber: '1561', status: 'review', reason: 'Kreditfakturan behöver granskas separat.' }
-    const unlinked = { ...row, givenNumber: '1562', status: 'review', supplierName: 'Exempel okänd uppdragsgivare AB',
-      projectNumber: '9939', projectName: null, disposition: 'review', reason: 'Fortnox-projektnumret saknar koppling.' }
+    const another = { ...row, givenNumber: '1562', supplierName: 'Exempelmaterial två AB' }
     const duplicate = { ...row, givenNumber: '1563', status: 'review', disposition: 'review', reason: 'Möjlig dubblett.' }
     const changed = { ...row, givenNumber: '1564', status: 'review', canSave: false, disposition: undefined, reason: 'Fakturan har ändrats.' }
     if (body.operation === 'preview') return Response.json({
-      projectNumber: body.projectNumber, rows: body.projectNumber ? [row, pending] : [row, pending, unlinked, duplicate, changed],
+      projectNumber: body.projectNumber, rows: [row, pending, another, duplicate, changed],
       truncated: false, previewToken: 'test-preview-token',
     })
     const imported = { ...base, id: id(90), invoiceNumber: row.invoiceNumber, supplierName: row.supplierName, source: 'fortnox' as const, externalId: '51:1560' }
     if (!invoices.some((invoice) => invoice.id === imported.id)) invoices = [...invoices, imported] as SupplierInvoice[]
-    const selected = [row, pending, unlinked].filter((candidate) => body.givenNumbers.includes(candidate.givenNumber))
+    const selected = [row, pending, another].filter((candidate) => body.givenNumbers.includes(candidate.givenNumber))
     inbox = [...inbox, ...selected.map((candidate): FortnoxSupplierInvoiceInboxEntry => ({
       id: id(Number(candidate.givenNumber)), givenNumber: candidate.givenNumber, projectCaseId: null, invoiceId: null,
       status: 'review', revision: 1, reason: candidate.reason, supplierName: candidate.supplierName,
       invoiceNumber: candidate.invoiceNumber, invoiceDate: candidate.invoiceDate, amountOre: candidate.totalAmountOre,
-      currency: candidate.currency, projectNumber: candidate.projectNumber ?? null, updatedAt: new Date().toISOString(), companyIntake: true,
+      currency: candidate.currency, projectNumber: candidate.projectNumber ?? null, updatedAt: new Date().toISOString(), companyIntake: true, booked: true,
     }))]
     return Response.json({ imported: 0, organizationId: fortnoxWorkspace.organizationId, placedInProject: 0, savedForReview: selected.length, existing: 0, review: selected.length,
       rows: selected.map((candidate) => ({ ...candidate, canSave: false })) })

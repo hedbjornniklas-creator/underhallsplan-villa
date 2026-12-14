@@ -192,8 +192,8 @@ export async function testSupplierInvoices(base, output) {
     await page.evaluate(() => {
       const RealDate = window.Date
       window.Date = class extends RealDate {
-        constructor(...args) { super(...(args.length ? args : ['2027-01-03T11:00:00Z'])) }
-        static now() { return RealDate.parse('2027-01-03T11:00:00Z') }
+        constructor(...args) { super(...(args.length ? args : ['2026-12-14T11:00:00Z'])) }
+        static now() { return RealDate.parse('2026-12-14T11:00:00Z') }
       }
     })
     await click('Hämta från Fortnox')
@@ -203,18 +203,19 @@ export async function testSupplierInvoices(base, output) {
     await page.click(companyToggle)
     await page.waitForFunction((selector) => document.querySelector(selector)?.checked, {}, companyToggle)
     assert.equal(await page.evaluate(() => window.__invoiceTest.companySchedule[0].expectedRevision), 0)
-    await click('Hämta alla till Att granska')
-    await page.waitForFunction(() => document.getElementById('fortnox-import')?.textContent.includes('2 kontrollerade · 2 nya till Att granska'))
+    await click('Hämta bokförda till Att granska')
+    await page.waitForFunction(() => document.getElementById('fortnox-import')?.textContent.includes('3 kontrollerade · 2 nya till Att granska'))
+    assert.match(await page.$eval('#fortnox-import', (node) => node.textContent), /1 utan bekräftad bokföring/)
     const companyCalls = await page.evaluate(() => window.__invoiceTest.company)
     assert.deepEqual(companyCalls, [
-      { organizationId: '00000000-0000-4000-8000-000000000050', connectionVersion: 1, fromDate: '2027-01-01', toDate: '2027-01-03' },
-      { organizationId: '00000000-0000-4000-8000-000000000050', connectionVersion: 1, fromDate: '2027-01-01', toDate: '2027-01-03', cursor: 'test-page-2' },
+      { organizationId: '00000000-0000-4000-8000-000000000050', connectionVersion: 1, fromDate: '2026-12-01', toDate: '2026-12-14' },
+      { organizationId: '00000000-0000-4000-8000-000000000050', connectionVersion: 1, fromDate: '2026-12-01', toDate: '2026-12-14', cursor: 'test-page-2' },
     ])
     const review = '[aria-label="Fortnox-fakturor att granska"]'
     await page.waitForSelector('[aria-label="Markera granskad faktura 1701"]', { visible: true })
     assert.equal(await page.$('[aria-label="Välj projekt för faktura 1701"]'), null, 'Company invoice must be reviewed before choosing a project')
     assert.match(await page.$eval(review, (node) => node.textContent), /Projektlös Test AB/)
-    await page.select(`${review} select`, 'unbooked')
+    await page.select(`${review} select`, 'unpaid')
     assert.equal(await page.$('[aria-label="Markera granskad faktura 1701"]'), null)
     assert.ok(await page.$('[aria-label="Markera granskad faktura 1702"]'))
     await page.select(`${review} select`, 'all')
@@ -238,15 +239,15 @@ export async function testSupplierInvoices(base, output) {
     await click('Äldre fakturor', '#fortnox-import summary')
     await page.waitForSelector('#fortnox-import select', { visible: true })
     assert.match(await fieldValue('Fakturadatum från'), /^\d{4}-\d{2}-\d{2}$/)
+    assert.equal(await page.$eval('#fortnox-import details input[type=date]:nth-of-type(1)', (node) => node.value), '2026-11-01')
+    assert.equal(await page.$eval('#fortnox-import details label:nth-child(2) input', (node) => node.max), '2026-11-30')
+    assert.ok(await page.$eval('#fortnox-import details button[type=submit]', (node) => node.disabled), 'Historical import requires selecting a project')
     await page.select('#fortnox-import select', '00000000-0000-4000-8000-000000000001')
     await click('Hämta fakturor')
     await page.waitForSelector('[aria-label="Fakturor från Fortnox"]')
     assert.match(await page.$eval('#fortnox-import table', (node) => node.textContent), /Kreditfakturan behöver granskas separat/)
-    assert.equal((await page.$$('#fortnox-import table input[type=checkbox]')).length, 2)
-    await noOverflow('Fortnox preview on mobile')
-    await page.select('#fortnox-import select', '')
-    await click('Hämta fakturor')
     await page.waitForSelector('#fortnox-import input[aria-label^="Välj faktura 1562"]')
+    await noOverflow('Fortnox preview on mobile')
     const checkboxes = await page.$$('#fortnox-import table input[type=checkbox]')
     assert.equal(checkboxes.length, 4, 'A changed source record cannot be saved from this preview')
     assert.match(await page.$eval('#fortnox-import input[aria-label^="Välj faktura 1563"]', (node) => node.closest('tr').textContent), /Till Att granska/)
@@ -257,10 +258,12 @@ export async function testSupplierInvoices(base, output) {
     assert.equal(calls[0].projectNumber, '3111')
     assert.equal(calls[0].connectionVersion, 1)
     assert.equal(calls[0].organizationId, '00000000-0000-4000-8000-000000000050')
-    assert.deepEqual(calls[2].givenNumbers, ['1560', '1561', '1562'])
-    assert.equal(calls[2].previewToken, 'test-preview-token')
+    assert.equal(calls[0].toDate, '2026-11-30')
+    assert.equal(calls[1].projectNumber, '3111')
+    assert.deepEqual(calls[1].givenNumbers, ['1560', '1561', '1562'])
+    assert.equal(calls[1].previewToken, 'test-preview-token')
     await page.waitForSelector('[aria-label="Markera granskad faktura 1562"]', { visible: true })
-    assert.match(await page.$eval(review, (node) => node.textContent), /9939/)
+    assert.match(await page.$eval(review, (node) => node.textContent), /3111/)
     assert.match(await page.$eval(review, (node) => node.textContent), /1561/)
     await page.click('[aria-label="Markera granskad faktura 1562"]')
     await page.waitForSelector('[aria-label="Markera granskad faktura 1562"]', { hidden: true })

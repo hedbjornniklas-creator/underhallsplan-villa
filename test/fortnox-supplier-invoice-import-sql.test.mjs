@@ -15,6 +15,7 @@ const syncMigration = sql('2026-12-07_05_gizmo_fortnox_supplier_invoice_sync')
 const companyQueueMigration = sql('2026-12-14_01_fortnox_supplier_invoice_company_queue')
 const companyReviewMigration = sql('2026-12-14_02_fortnox_supplier_invoice_review')
 const companySyncMigration = sql('2026-12-14_04_fortnox_supplier_invoice_company_sync')
+const bookedCutoverMigration = sql('2026-12-14_05_fortnox_booked_invoice_cutover')
 
 before(async () => {
   await db.exec(`
@@ -747,4 +748,67 @@ test('company sync opts in, guards date and connection, and resumes annual windo
   assert.equal(current.last_completed_at.toISOString(), '2028-01-08T02:55:00.000Z')
   assert.equal(current.lease_id, null)
   assert.equal(current.last_error, null)
+})
+
+test('December cutover accepts only booked invoices and historical rows on mapped projects', async () => {
+  const migration = bookedCutoverMigration.replaceAll('clock_timestamp()', 'public.company_sync_fixture_clock()')
+  const previousLedger = await ledger()
+  await db.exec(migration)
+  await db.exec(migration)
+  await db.query('update fortnox_connections set connection_version=3 where org_id=$1', [org])
+  const row = (givenNumber, invoiceDate, projectNumber = null, booked = true) => ({
+    givenNumber,
+    snapshot: { ...snapshot(draft({ invoiceDate }), projectNumber), booked },
+  })
+
+  await assert.rejects(queue([row('3900', '2026-11-30')]), /INVOICE_INVALID/)
+  await assert.rejects(queue([row('3901', '2026-11-30')], { allowBeforeCutoff: true }), /INVOICE_INVALID/)
+  await assert.rejects(queue([row('3902', '2026-12-01', '3111')], { allowBeforeCutoff: true }), /INVOICE_INVALID/)
+  await assert.rejects(queue([row('3903', '2026-11-30', '3112')], { allowBeforeCutoff: true }), /INVOICE_INVALID/)
+  await assert.rejects(queue([row('3904', '2026-11-30', '3111', false)], { allowBeforeCutoff: true }), /INVOICE_INVALID/)
+  const [historic] = await queue([row('3905', '2026-11-30', '3111')], { allowBeforeCutoff: true })
+  assert.deepEqual([historic.outcome, historic.entry.status, historic.entry.project_case_id], ['queued', 'review', null])
+
+  const payload = [
+    row('3906', '2026-12-01'),
+    row('3907', '2026-12-02', null, false),
+    row('3908', '2026-12-03', null, null),
+    row('3909', ''),
+    row('3910', '2026-12-04', null, 'true'),
+  ]
+  const [december, ...unexpected] = await queue(payload)
+  assert.deepEqual(unexpected, [])
+  assert.deepEqual([december.givenNumber, december.outcome, december.entry.snapshot.booked], ['3906', 'queued', true])
+  assert.equal((await queue(payload))[0].outcome, 'unchanged')
+  assert.deepEqual((await db.query("select given_number from fortnox_supplier_invoice_inbox where given_number in ('3907','3908','3909','3910')")).rows, [])
+  const { rows } = await db.query(`select has_function_privilege('service_role',
+    'public.route_fortnox_supplier_invoice(uuid,uuid,text,bigint,text,text,jsonb,text,uuid,jsonb)', 'EXECUTE') as legacy_allowed`)
+  assert.equal(rows[0].legacy_allowed, false)
+  assert.deepEqual(await ledger(), previousLedger)
+})
+
+test('December nightly reconciliation counts withheld rows and resumes at the next calendar year', async () => {
+  await db.exec("set fixture.fortnox_now='2026-12-14T12:00:00Z'")
+  const { rows: [current] } = await db.query('select revision from gizmo_fortnox_company_invoice_sync where org_id=$1', [org])
+  const disabled = await companyOptIn(current.revision, false)
+  const enabled = await companyOptIn(disabled.revision, true)
+  assert.equal(new Date(enabled.next_run_at).toISOString(), '2026-12-15T02:00:00.000Z')
+  assert.deepEqual(await claimCompany(), [])
+  await db.exec("set fixture.fortnox_now='2027-01-03T02:01:00Z'")
+  const [first] = await claimCompany()
+  assert.deepEqual([first.sweep_from_date.toISOString().slice(0,10), first.sweep_to_date.toISOString().slice(0,10)],
+    ['2026-12-01', '2026-12-31'])
+  const unbooked = companyRow('3911', '2026-12-02')
+  const result = await companyPage(first, 1, [unbooked], true, 2, 2)
+  assert.deepEqual([result.page, result.reset, result.results], [2, false, []])
+  assert.ok(await finishCompany(first))
+  const [resumed] = await claimCompany()
+  assert.deepEqual([resumed.page, resumed.total_resources], [2, 2])
+  const booked = companyRow('3912', '2026-12-03')
+  booked.snapshot.booked = true
+  const next = await companyPage(resumed, 2, [booked], false, 2, 2)
+  assert.deepEqual([next.sweepFromDate, next.sweepToDate, next.page, next.completed, next.results[0].outcome],
+    ['2027-01-01', '2027-01-03', 1, false, 'queued'])
+  const finished = await companyPage(resumed, 1, [], false, 0, 0)
+  assert.equal(finished.completed, true)
 })

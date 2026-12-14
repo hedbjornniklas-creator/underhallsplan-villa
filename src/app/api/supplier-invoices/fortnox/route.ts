@@ -9,9 +9,10 @@ export const maxDuration = 120
 const headers = { 'Cache-Control': 'private, no-store' }
 const errors: Record<string, [status: number, message: string]> = {
   FORTNOX_IMPORT_REQUEST_INVALID: [400, 'Kontrollera projektnumret och fakturorna du valt.'],
-  FORTNOX_IMPORT_PERIOD_INVALID: [400, 'För äldre fakturor väljer du högst 366 dagar och senast 31 december 2026.'],
+  FORTNOX_PROJECT_UNAVAILABLE: [409, 'Välj ett aktivt projekt med ett sparat Fortnox-projektnummer.'],
+  FORTNOX_IMPORT_PERIOD_INVALID: [400, 'För äldre fakturor väljer du högst 366 dagar och senast 30 november 2026.'],
   FORTNOX_IMPORT_SEARCH_CHANGED: [409, 'Fortnox-listan ändrades under hämtningen. Försök igen.'],
-  FORTNOX_IMPORT_SEARCH_TRUNCATED: [409, 'Sökningen gav fler än 500 fakturor. Välj en kortare period eller ett projektnummer.'],
+  FORTNOX_IMPORT_SEARCH_TRUNCATED: [409, 'Sökningen gav fler än 500 fakturor. Välj en kortare period för projektet.'],
   FORTNOX_IMPORT_PREVIEW_STALE: [409, 'Förhandsgranskningen har ändrats eller gått ut. Hämta på nytt.'],
   FORTNOX_IMPORT_CONNECTION_STALE: [409, 'Fortnox-anslutningen har ändrats. Ladda om sidan och hämta på nytt.'],
   FORTNOX_IMPORT_LEDGER_TOO_LARGE: [503, 'Gizmos fakturaregister är för stort för den här importen.'],

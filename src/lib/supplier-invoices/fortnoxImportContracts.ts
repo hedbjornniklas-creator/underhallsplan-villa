@@ -1,6 +1,7 @@
 export const MAX_FORTNOX_IMPORT_SELECTION = 20
 export const MAX_FORTNOX_PREVIEW_DAYS = 366
-export const FORTNOX_COMPANY_IMPORT_START_DATE = '2027-01-01'
+export const FORTNOX_COMPANY_IMPORT_START_DATE = '2026-12-01'
+export const FORTNOX_HISTORICAL_IMPORT_END_DATE = '2026-11-30'
 export const FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT = '/api/supplier-invoices/fortnox/inbox'
 
 export type FortnoxCompanyImportBatch = {

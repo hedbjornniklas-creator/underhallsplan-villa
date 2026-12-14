@@ -273,9 +273,15 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
   if (access.profileId !== ctx.userId) throw new Error('INVOICE_FORBIDDEN')
   if (access.connectionVersion !== request.connectionVersion) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
   const db = createSupabaseAdminClient()
-  const [{ records, truncated }, linkedProjects, ledger] = await Promise.all([
-    readInvoiceSearch(access.accessToken, search), readGizmoFortnoxProjectLinks(db, ctx.orgId, access.tenantId), ledgerRows(db, ctx.orgId),
+  const linkedProjects = await readGizmoFortnoxProjectLinks(db, ctx.orgId, access.tenantId)
+  if (!linkedProjects.some((link) => link.projectNumber === search.projectNumber && !link.isClosed)) {
+    throw new Error('FORTNOX_PROJECT_UNAVAILABLE')
+  }
+  const [{ records: listed, truncated }, ledger] = await Promise.all([
+    readInvoiceSearch(access.accessToken, search), ledgerRows(db, ctx.orgId),
   ])
+  const records = listed.filter((invoice) => invoice.booked === true && invoice.projectNumber === search.projectNumber &&
+    isInvoiceDate(invoice.invoiceDate) && invoice.invoiceDate >= search.fromDate && invoice.invoiceDate <= search.toDate)
   const saved = await inboxRows(db, ctx.orgId, access.tenantId, records)
   const classifyInvoice = buildClassifier(search, access.tenantId, linkedProjects, ledger, saved)
   let candidates = records.map(classifyInvoice)
@@ -289,7 +295,7 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
       candidates = candidates.map((candidate) => {
         if (!details.has(candidate.data.givenNumber)) return candidate
         const detail = details.get(candidate.data.givenNumber)
-        if (!detail || !sameListedIdentity(candidate.data, detail)) {
+        if (detail?.booked !== true || !sameListedIdentity(candidate.data, detail)) {
           return { ...candidate, row: markReview(candidate.row, IMPORT_REVIEW.changedDuringImport) }
         }
         const enriched = classifyInvoice(detail)
@@ -336,7 +342,7 @@ export async function runFortnoxSupplierInvoiceImport(ctx: Context, payload: Rec
   for (const { row, data } of selected as Candidate[]) {
     if (!row.canSave) continue
     const detail = details.get(data.givenNumber)
-    if (detail && sameListedIdentity(data, detail)) ready.push(detail)
+    if (detail?.booked === true && sameListedIdentity(data, detail)) ready.push(detail)
   }
   const savedByGivenNumber = new Map<string, { entry: FortnoxInboxRow; outcome: string }>()
   if (ready.length) {

@@ -30,7 +30,7 @@ function parseRequest(body: Record<string, unknown>) {
 function cursorCodec(scope: readonly (string | number)[]) {
   const { clientSecret } = getFortnoxConfiguration()
   const sign = (encoded: string) => createHmac('sha256', clientSecret)
-    .update(JSON.stringify(['gizmo-fortnox-company-v1', scope, encoded])).digest('base64url')
+    .update(JSON.stringify(['gizmo-fortnox-company-booked-v2', scope, encoded])).digest('base64url')
   return {
     read(cursor: string): Position {
       const [encoded, signature] = cursor.split('.')
@@ -83,16 +83,17 @@ export async function importFortnoxCompanyInvoiceBatch(ctx: Context, body: Recor
   }
 
   const result: FortnoxCompanyImportBatch = { scanned: invoices.length, savedForReview: 0, updated: 0, existing: 0, nextCursor: null }
-  if (invoices.length) {
+  const bookedInvoices = invoices.filter((invoice) => invoice.booked === true && isInvoiceDate(invoice.invoiceDate))
+  if (bookedInvoices.length) {
     const db = createSupabaseAdminClient()
     const { data, error } = await db.rpc('queue_fortnox_supplier_invoices', {
       p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: access.tenantId, p_connection_version: access.connectionVersion,
-      p_invoices: companyInvoiceSnapshots(invoices),
+      p_invoices: companyInvoiceSnapshots(bookedInvoices),
     })
     if (error) throw new Error(fortnoxInboxDbError(error))
-    if (!Array.isArray(data) || data.length !== invoices.length) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')
+    if (!Array.isArray(data) || data.length !== bookedInvoices.length) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')
     for (const [index, item] of data.entries()) {
-      if (item?.givenNumber !== invoices[index].givenNumber) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')
+      if (item?.givenNumber !== bookedInvoices[index].givenNumber) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')
       switch (item.outcome) {
         case 'queued': result.savedForReview++; break
         case 'updated': result.updated++; break

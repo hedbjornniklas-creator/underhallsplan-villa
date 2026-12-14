@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Download, Save } from 'lucide-react'
 import ActionButton from '@/components/ui/ActionButton'
-import { MAX_FORTNOX_IMPORT_SELECTION, MAX_FORTNOX_PREVIEW_DAYS } from '@/lib/supplier-invoices/fortnoxImportContracts'
+import { FORTNOX_HISTORICAL_IMPORT_END_DATE, MAX_FORTNOX_IMPORT_SELECTION, MAX_FORTNOX_PREVIEW_DAYS } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import type {
   FortnoxInvoiceImportResult, FortnoxInvoicePreview, FortnoxInvoicePreviewRow, FortnoxInvoiceSearch,
 } from '@/lib/supplier-invoices/fortnoxImportContracts'
@@ -12,7 +12,8 @@ import { invoiceToday } from './SupplierInvoiceEditor'
 import { fortnoxInvoiceRequest, type FortnoxProjectWorkspace } from './FortnoxSupplierInvoiceProjects'
 
 const endpoint = '/api/supplier-invoices/fortnox'
-const historicalEndDate = '2026-12-31'
+const historicalEndDate = FORTNOX_HISTORICAL_IMPORT_END_DATE
+const historicalEndLabel = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(historicalEndDate))
 const field = 'mt-1 block min-h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900'
 const batchSize = MAX_FORTNOX_IMPORT_SELECTION
 const destinations = { project: 'Till projekt', project_pending: 'Till projekt · fakturauppgifter behöver kontrolleras', review: 'Till Att granska' }
@@ -66,13 +67,10 @@ export default function FortnoxSupplierInvoiceImport({ onQueued }: { onQueued: (
 
   async function loadPreview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || !workspace?.connectionVersion || !fromDate || !toDate || fromDate > toDate || toDate > historicalEndDate || (caseFilter && !projectNumber)) return
+    if (busy || !workspace?.connectionVersion || !projectNumber || !fromDate || !toDate || fromDate > toDate || toDate > historicalEndDate) return
     clearPreview()
     setBusy('preview')
-    const criteria = {
-      fromDate, toDate, organizationId: workspace.organizationId, connectionVersion: workspace.connectionVersion,
-      ...(projectNumber ? { projectNumber } : {}),
-    }
+    const criteria = { fromDate, toDate, projectNumber, organizationId: workspace.organizationId, connectionVersion: workspace.connectionVersion }
     try {
       const result = await fortnoxInvoiceRequest<FortnoxInvoicePreview>(endpoint, 'POST', { operation: 'preview', ...criteria })
       setPreview({ ...result, criteria })
@@ -129,25 +127,27 @@ export default function FortnoxSupplierInvoiceImport({ onQueued }: { onQueued: (
                   onChange={(event) => { setToDate(event.target.value); clearPreview() }} />
               </label>
               <label className="min-w-44 flex-1 text-xs font-semibold text-slate-700">Projekt
-                <select value={caseFilter} disabled={Boolean(busy)} className={field}
+                <select required value={caseFilter} disabled={Boolean(busy)} className={field}
                   onChange={(event) => { setCaseFilter(event.target.value); clearPreview() }}>
-                  <option value="">Alla fakturor i perioden</option>
+                  <option value="">Välj projekt</option>
                   {activeLinks.map((link) => <option key={link.caseId} value={link.caseId}>{link.projectNumber} · {link.title}</option>)}
                 </select>
               </label>
-              <ActionButton type="submit" tone="secondary" busy={busy === 'preview'} disabled={Boolean(busy)}
+              <ActionButton type="submit" tone="secondary" busy={busy === 'preview'} disabled={Boolean(busy) || !projectNumber}
                 busyLabel="Hämtar fakturor…" icon={<Download size={15} />} className="min-h-9 rounded-md px-3 text-sm font-semibold">
                 Hämta fakturor
               </ActionButton>
             </form>
-            {!preview && <p className="text-xs text-slate-600">Hämta en lista för en period på upp till {MAX_FORTNOX_PREVIEW_DAYS} dagar. Välj sedan vilka fakturor som ska sparas till Att granska.</p>}
+            {!preview && <p className="text-xs text-slate-600">{activeLinks.length
+              ? `Välj projekt och en period på upp till ${MAX_FORTNOX_PREVIEW_DAYS} dagar, senast ${historicalEndLabel}. Välj vilka bokförda fakturor som ska sparas till Att granska.`
+              : 'Koppla ett projektnummer under Fortnox-projekt för att hämta äldre fakturor.'}</p>}
             {error && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{error}</p>}
             {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{notice}</p>}
             {preview && <section aria-label="Hämtade fakturor" className="space-y-2">
               {preview.previewToken && <p role="status" className="text-xs text-slate-600">
                 {preview.rows.length} hittade · {eligible.length} till Att granska · {preview.rows.filter((row) => row.status === 'existing').length} finns redan
               </p>}
-              {preview.truncated && <p role="status" className="text-sm text-amber-900">Fler fakturor finns. Välj en kortare period eller ett projekt för att importera.</p>}
+              {preview.truncated && <p role="status" className="text-sm text-amber-900">Fler fakturor finns. Välj en kortare period för projektet.</p>}
               {!preview.truncated && preview.previewToken && (eligible.length > 0 ? <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
                 <ActionButton type="button" tone="slate" busy={busy === 'import'} disabled={Boolean(busy) || !selected.length}
                   busyLabel="Sparar fakturor…" icon={<Save size={15} />} onClick={() => void importSelected()} className="min-h-9 rounded-md px-3 text-sm font-semibold">
@@ -159,7 +159,7 @@ export default function FortnoxSupplierInvoiceImport({ onQueued }: { onQueued: (
                 </button>
                 <p className="text-xs text-slate-600">Välj upp till {batchSize} fakturor. Kolumnen Vid sparning visar var de hamnar.</p>
               </div> : preview.rows.length > 0 && <p className="text-sm text-slate-600">Ingen av fakturorna i urvalet kan sparas på nytt.</p>)}
-              {!preview.rows.length ? <p className="text-sm text-slate-600">Fortnox returnerade inga fakturor för urvalet.</p> :
+              {!preview.rows.length ? <p className="text-sm text-slate-600">Inga bokförda fakturor hittades för urvalet.</p> :
                 <div className="max-h-96 overflow-auto rounded-lg border border-slate-200 bg-white" tabIndex={0} role="region" aria-label="Fakturor från Fortnox">
                   <table className="w-full min-w-[670px] text-left text-sm">
                     <thead className="sticky top-0 bg-slate-100 text-xs font-semibold text-slate-600">
