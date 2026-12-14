@@ -395,9 +395,18 @@ test('supplier invoice consent is a separate action and a reconnect keeps an exi
   const after = await componentHarness({ statusPayload: payload([organization({
     connection: { ...connection, grantedScopes: [...connection.grantedScopes, 'supplierinvoice'] },
   })]) }).settle()
-  assert.equal(findElements(after, (node) => node.type === 'form').length, 1)
+  assert.equal(findElements(after, (node) => node.type === 'form').length, 2)
   assert.equal(findElement(after, (node) => node.type === 'input' && node.props.name === 'supplierInvoices').props.value, '1')
   assert.match(textContent(after), /Leverantörsfakturor/)
+  const fileOptIn = findElement(after, (node) => node.type === 'form' && node.props['aria-label'] === 'Behörighet för fakturaunderlag')
+  assert.equal(findElement(fileOptIn, (node) => node.type === 'input' && node.props.name === 'supplierInvoiceOriginals').props.value, '1')
+
+  const withOriginals = await componentHarness({ statusPayload: payload([organization({
+    connection: { ...connection, grantedScopes: [...connection.grantedScopes, 'supplierinvoice', 'connectfile', 'archive'] },
+  })]) }).settle()
+  const reconnect = findElement(withOriginals, (node) => node.type === 'form' && node.props['aria-label'] === 'Anslutning till Fortnox')
+  assert.equal(findElements(withOriginals, (node) => node.type === 'form').length, 1)
+  assert.equal(findElement(reconnect, (node) => node.type === 'input' && node.props.name === 'supplierInvoiceOriginals').props.value, '1')
 })
 
 test('a valid callback orgId overrides the default, stays active after callback cleanup and shows exact connected text', async () => {

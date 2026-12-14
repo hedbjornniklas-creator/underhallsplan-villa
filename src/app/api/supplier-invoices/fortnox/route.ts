@@ -9,7 +9,7 @@ export const maxDuration = 120
 const headers = { 'Cache-Control': 'private, no-store' }
 const errors: Record<string, [status: number, message: string]> = {
   FORTNOX_IMPORT_REQUEST_INVALID: [400, 'Kontrollera projektnumret och fakturorna du valt.'],
-  FORTNOX_IMPORT_PERIOD_INVALID: [400, 'Välj ett giltigt fakturaintervall på högst 366 dagar.'],
+  FORTNOX_IMPORT_PERIOD_INVALID: [400, 'För äldre fakturor väljer du högst 366 dagar och senast 31 december 2026.'],
   FORTNOX_IMPORT_SEARCH_CHANGED: [409, 'Fortnox-listan ändrades under hämtningen. Försök igen.'],
   FORTNOX_IMPORT_SEARCH_TRUNCATED: [409, 'Sökningen gav fler än 500 fakturor. Välj en kortare period eller ett projektnummer.'],
   FORTNOX_IMPORT_PREVIEW_STALE: [409, 'Förhandsgranskningen har ändrats eller gått ut. Hämta på nytt.'],

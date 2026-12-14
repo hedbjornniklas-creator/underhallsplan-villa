@@ -44,6 +44,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const [loading, setLoading] = useState(initialInvoices === undefined)
   const [error, setError] = useState<string | null>(null)
   const [reload, setReload] = useState(0)
+  const [reviewOpenRequest, setReviewOpenRequest] = useState(0)
   const [search, setSearch] = useState('')
   const [projectFilter, setProjectFilter] = useState(caseId ?? '')
   const [filter, setFilter] = useState<Filter>('all')
@@ -115,9 +116,12 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
 
     {!caseId && canImportFortnox && <>
       {fortnoxPanel && <div className="mt-2">
-        {fortnoxPanel === 'fetch' ? <FortnoxSupplierInvoiceImport onImported={refresh} /> : <FortnoxSupplierInvoiceProjects cases={availableCases} />}
+        {fortnoxPanel === 'fetch' ? <FortnoxSupplierInvoiceImport onQueued={() => {
+          refresh()
+          setReviewOpenRequest((value) => value + 1)
+        }} /> : <FortnoxSupplierInvoiceProjects cases={availableCases} />}
       </div>}
-      <FortnoxSupplierInvoiceReview cases={availableCases} invoices={invoices} reload={reload} onChanged={refresh}
+      <FortnoxSupplierInvoiceReview cases={availableCases} invoices={invoices} reload={reload} openRequest={reviewOpenRequest} onChanged={refresh}
         onOpenInvoice={(invoice) => setEditor({ invoice, key: crypto.randomUUID() })} />
     </>}
     {error ? <div role="alert" className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm leading-6 text-rose-900"><div className="flex items-start gap-2"><AlertCircle size={18} className="mt-1 shrink-0" /><p>{error}</p></div><ActionButton type="button" tone="secondary" busy={loading} busyLabel="Läser fakturor…" icon={<RefreshCw size={16} />} onClick={refresh} className="mt-3 min-h-11 rounded-lg px-4 text-sm font-semibold">Försök igen</ActionButton></div> : loading ? <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-slate-500" role="status"><Loader2 size={19} className="animate-spin" /> Läser leverantörsfakturor…</div> : <>

@@ -39,6 +39,43 @@ const configuration: ProviderModule.FortnoxConfiguration = {
   redirectUri: fortnoxDomain.FORTNOX_PRODUCTION_REDIRECT_URI,
 }
 
+test('supplier invoice file listing returns only exact invoice connections and ignores provider URLs', async () => {
+  const calls: CapturedRequest[] = []
+  const fetchResponse = capturingFetch({
+    SupplierInvoiceFileConnections: [
+      { FileId: 'original-1', Name: 'folder/faktura.pdf', SupplierInvoiceNumber: 42, '@url': 'https://example.test/other' },
+      { FileId: 'original-2', Name: 'separat.pdf', SupplierInvoiceNumber: '24' },
+    ],
+  }, calls)
+  assert.deepEqual(await provider.listFortnoxSupplierInvoiceFiles('read-token', '42', fetchResponse), [
+    { id: 'original-1', name: 'faktura.pdf' },
+  ])
+  assert.equal(calls[0].url, 'https://api.fortnox.se/3/supplierinvoicefileconnections?supplierinvoicenumber=42')
+  assert.equal(calls[0].init.redirect, 'error')
+})
+
+test('originals use the fixed archive host, identify safe inline types from bytes and enforce limits', async () => {
+  const pdf = '%PDF-1.6 test'
+  const file = await provider.fetchFortnoxSupplierInvoiceOriginal('read-token', 'safe-id', async (input, init) => {
+    assert.equal(String(input), 'https://api.fortnox.se/3/archive/safe-id')
+    assert.equal(init?.redirect, 'error')
+    return new Response(pdf, { headers: { 'Content-Type': 'application/octet-stream' } })
+  })
+  assert.equal(file.contentType, 'application/pdf')
+  assert.equal(new TextDecoder().decode(file.bytes), pdf)
+
+  const unsafe = await provider.fetchFortnoxSupplierInvoiceOriginal('read-token', 'safe-id', async () =>
+    new Response('<svg></svg>', { headers: { 'Content-Type': 'image/svg+xml' } }))
+  assert.equal(unsafe.contentType, 'application/octet-stream')
+
+  await assert.rejects(provider.fetchFortnoxSupplierInvoiceOriginal('read-token', '../anything', async () => {
+    assert.fail('invalid IDs must not reach Fortnox')
+  }), /FORTNOX_SUPPLIER_INVOICE_ORIGINAL_NOT_FOUND/)
+  await assert.rejects(provider.fetchFortnoxSupplierInvoiceOriginal('read-token', 'safe-id', async () =>
+    new Response(pdf, { headers: { 'Content-Length': String(21 * 1024 * 1024) } })),
+  /FORTNOX_SUPPLIER_INVOICE_ORIGINAL_TOO_LARGE/)
+})
+
 type CapturedRequest = {
   url: string
   init: RequestInit

@@ -1,5 +1,5 @@
 import { isInvoiceDate, MAX_INVOICE_AMOUNT_ORE } from './domain'
-import { MAX_FORTNOX_IMPORT_SELECTION, MAX_FORTNOX_PREVIEW_DAYS } from './fortnoxImportContracts'
+import { FORTNOX_COMPANY_IMPORT_START_DATE, MAX_FORTNOX_IMPORT_SELECTION, MAX_FORTNOX_PREVIEW_DAYS } from './fortnoxImportContracts'
 import type { FortnoxInvoiceSearch } from './fortnoxImportContracts'
 
 const PROJECT_NUMBER = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,49}$/
@@ -47,7 +47,7 @@ export function parseInvoiceImportRequest(body: Row): InvoiceImportRequest {
       typeof organizationId !== 'string' || !ORG_ID.test(organizationId)) {
     throw new Error('FORTNOX_IMPORT_REQUEST_INVALID')
   }
-  if (!isInvoiceDate(fromDate) || !isInvoiceDate(toDate) || fromDate > toDate ||
+  if (!isInvoiceDate(fromDate) || !isInvoiceDate(toDate) || fromDate > toDate || toDate >= FORTNOX_COMPANY_IMPORT_START_DATE ||
       (Date.parse(toDate) - Date.parse(fromDate)) / DAY_MS + 1 > MAX_FORTNOX_PREVIEW_DAYS) {
     throw new Error('FORTNOX_IMPORT_PERIOD_INVALID')
   }
@@ -103,14 +103,17 @@ export function readFortnoxInvoice(row: Row) {
     invoiceNumber: field(row.InvoiceNumber),
     supplierName: field(row.SupplierName),
     supplierNumber: field(row.SupplierNumber),
+    ocr: field(row.OCR),
     invoiceDate: field(row.InvoiceDate),
     dueDate: field(row.DueDate),
     currency: field(row.Currency).toUpperCase(),
     totalAmountOre: amountOre(row.Total),
     vatAmountOre: amountOre(row.VAT),
     balanceOre: amountOre(row.Balance),
+    booked: typeof row.Booked === 'boolean' ? row.Booked : null,
     cancelled: typeof row.Cancelled === 'boolean' ? row.Cancelled : null,
     credit: typeof row.Credit === 'boolean' ? row.Credit : null,
+    paymentPending: typeof row.PaymentPending === 'boolean' ? row.PaymentPending : null,
     hasCreditReference: row.CreditReference != null && !/^0*$/.test(String(row.CreditReference).trim()),
   }
 }

@@ -21,7 +21,6 @@ export type FortnoxProjectWorkspace = {
 const projectsEndpoint = '/api/supplier-invoices/fortnox/projects'
 const field = 'mt-1 block min-h-9 w-full rounded-md border border-slate-300 bg-white px-2.5 text-sm text-slate-900'
 const projectNumberPattern = String.raw`[A-Za-z0-9][A-Za-z0-9._\/\-]{0,49}`
-const dateTime = new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Stockholm' })
 
 export async function fortnoxInvoiceRequest<T>(url: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch(url, {
@@ -75,7 +74,7 @@ export default function FortnoxSupplierInvoiceProjects({ cases }: { cases: reado
     finally { setBusy('') }
   }
 
-  async function runProjectAction(project: FortnoxAutomaticProject, action: 'toggle' | 'test') {
+  async function previewProjectInvoices(project: FortnoxAutomaticProject) {
     if (!workspace?.connectionVersion || busy) return
     setBusy(project.caseId)
     setError('')
@@ -86,14 +85,7 @@ export default function FortnoxSupplierInvoiceProjects({ cases }: { cases: reado
       caseId: project.caseId, projectNumber: project.projectNumber,
     }
     try {
-      if (action === 'test') {
-        setPreview(await fortnoxInvoiceRequest<FortnoxAutomaticPreview>(FORTNOX_AUTOMATIC_ENDPOINT, 'POST', scope))
-      } else {
-        setWorkspace(await fortnoxInvoiceRequest<FortnoxAutomaticWorkspace>(FORTNOX_AUTOMATIC_ENDPOINT, 'PATCH', {
-          ...scope, expectedRevision: project.revision, enabled: !project.enabled,
-        }))
-        setNotice(`${project.title}: automatisk hämtning ${project.enabled ? 'av' : 'på'}.`)
-      }
+      setPreview(await fortnoxInvoiceRequest<FortnoxAutomaticPreview>(FORTNOX_AUTOMATIC_ENDPOINT, 'POST', scope))
     } catch (failure) { setError((failure as Error).message) }
     finally { setBusy('') }
   }
@@ -107,8 +99,8 @@ export default function FortnoxSupplierInvoiceProjects({ cases }: { cases: reado
   ].sort((a, b) => a.title.localeCompare(b.title, 'sv-SE'))
   const previewProject = linked.find((project) => project.projectNumber === preview?.projectNumber)
 
-  return <section id="fortnox-projects" aria-label="Projektkopplingar och automatisk hämtning" className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
-    {workspace?.connectionVersion ? <p className="text-sm text-slate-600">Aktivera hämtning för de projekt som ska ingå i nattkörningen. Provkörning visar vad Fortnox hittar för ett projekt.</p> : null}
+  return <section id="fortnox-projects" aria-label="Projektkopplingar i Fortnox" className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3">
+    {workspace?.connectionVersion ? <p className="text-sm text-slate-600">Koppla projektnummer och provkör vid behov en hämtning för ett projekt.</p> : null}
     {busy === 'load' && <p role="status" className="text-sm text-slate-600">Läser projektinställningar…</p>}
     {error && <div role="alert" className="rounded-md bg-rose-50 p-2 text-sm text-rose-900">{error}{!workspace &&
       <button type="button" className="ml-2 underline" disabled={Boolean(busy)} onClick={() => { setBusy('load'); setError(''); setReload((value) => value + 1) }}>Försök igen</button>}
@@ -116,15 +108,13 @@ export default function FortnoxSupplierInvoiceProjects({ cases }: { cases: reado
     {notice && <p role="status" className="text-sm text-emerald-800">{notice}</p>}
     {workspace && !workspace.connectionVersion && <p className="text-sm text-amber-900">Verifiera Fortnox under Organisation → Integrationer för att hantera projektkopplingar.</p>}
     {workspace?.connectionVersion && (rows.length ? <div className="relative w-full min-w-0 overflow-auto rounded-md border border-slate-200 bg-white" role="region" aria-label="Fortnox-projekt" tabIndex={0}>
-      <table className="w-full min-w-[690px] text-left text-sm">
+      <table className="w-full min-w-[500px] text-left text-sm">
         <thead className="bg-slate-50 text-xs font-semibold text-slate-600">
-          <tr>{['Projekt', 'Fortnox-projektnr', 'Hämta automatiskt', 'Senaste körning', 'Åtgärder'].map((column) =>
+          <tr>{['Projekt', 'Fortnox-projektnr', 'Åtgärder'].map((column) =>
             <th key={column} scope="col" className="px-3 py-1.5">{column}</th>)}</tr>
         </thead>
         <tbody className="divide-y divide-slate-100">{rows.map((row) => {
           const project = row.project
-          const rowBusy = busy === row.caseId
-          const lastCounts = project?.lastCounts
           return <tr key={row.caseId}>
             <th scope="row" className="px-3 py-1.5 font-medium text-slate-900">{row.title}
               {row.isClosed && <span className="ml-2 text-xs font-normal text-slate-500">Stängt</span>}
@@ -134,22 +124,9 @@ export default function FortnoxSupplierInvoiceProjects({ cases }: { cases: reado
                 setEditing(row.caseId); setProjectNumber(project?.projectNumber ?? ''); setNotice(''); setError('')
               }}>{project?.projectNumber ?? 'Koppla projektnummer'}</button>
             </td>
-            <td className="px-3 py-1.5 text-slate-700">
-              {project ? <label className="inline-flex min-h-8 items-center gap-2 whitespace-nowrap">
-                <input type="checkbox" checked={project.enabled} disabled={Boolean(busy) || (row.isClosed && !project.enabled)}
-                  aria-label={`Hämta automatiskt för ${row.title}`} onChange={() => void runProjectAction(project, 'toggle')} />
-                {rowBusy ? 'Arbetar…' : project.enabled ? row.isClosed ? 'Pausad' : 'På' : 'Av'}
-              </label> : <span className="text-xs text-slate-500">Kräver projektnummer</span>}
-            </td>
-            <td className="px-3 py-1.5 text-xs text-slate-600">
-              {project?.lastSuccessfulAt ? dateTime.format(new Date(project.lastSuccessfulAt)) : '–'}
-              {lastCounts && <span className="block">{lastCounts.matched} till projekt · {lastCounts.pending} väntar · {lastCounts.review} behöver kontrolleras</span>}
-              {project?.lastError && <span className="block text-rose-800">{project.lastError}</span>}
-              {project?.nextRunAt && project.enabled && !row.isClosed && <span className="block">Nästa {dateTime.format(new Date(project.nextRunAt))}</span>}
-            </td>
             <td className="px-3 py-1.5">{project && <button type="button" disabled={Boolean(busy) || row.isClosed}
               className="min-h-8 whitespace-nowrap font-semibold text-violet-800 underline disabled:opacity-50"
-              onClick={() => void runProjectAction(project, 'test')} aria-label={`Provkör hämtning för ${row.title}`}>Provkör</button>}</td>
+              onClick={() => void previewProjectInvoices(project)} aria-label={`Provkör hämtning för ${row.title}`}>Provkör</button>}</td>
           </tr>
         })}</tbody>
       </table>

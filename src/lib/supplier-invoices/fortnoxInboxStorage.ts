@@ -14,12 +14,15 @@ export type FortnoxInboxRow = {
   reason: string | null
   manually_routed: boolean
   updated_at: string
-  snapshot: ReturnType<typeof fortnoxInboxSnapshot>
+  reviewed_at?: string | null
+  company_intake?: boolean
+  snapshot: ReturnType<typeof fortnoxInboxSnapshot> & Partial<ReturnType<typeof fortnoxCompanyInboxSnapshot>>
 }
 
-export const fortnoxInboxColumns = 'id,tenant_id,given_number,status,project_case_id,supplier_invoice_id,revision,reason,manually_routed,updated_at,snapshot'
+export const fortnoxInboxColumns = 'id,tenant_id,given_number,status,project_case_id,supplier_invoice_id,revision,reason,manually_routed,updated_at,snapshot,reviewed_at,company_intake'
 
 const storedReasons: Record<string, string> = {
+  manual_review: 'Ny faktura från Fortnox.',
   source_changed: IMPORT_REVIEW.sourceChanged,
   project_mapping_changed: IMPORT_REVIEW.projectChanged,
   possible_duplicate: IMPORT_REVIEW.possibleDuplicate,
@@ -37,7 +40,10 @@ export function fortnoxInboxEntry(row: FortnoxInboxRow): FortnoxSupplierInvoiceI
     invoiceId: row.supplier_invoice_id, revision: row.revision, reason: reason && (storedReasons[reason] ?? reason),
     supplierName: snapshot.supplierName, invoiceNumber: snapshot.invoiceNumber, invoiceDate: snapshot.invoiceDate,
     projectNumber: snapshot.projectNumber, amountOre: snapshot.totalAmountOre, currency: snapshot.currency,
-    updatedAt: row.updated_at,
+    updatedAt: row.updated_at, reviewedAt: row.reviewed_at ?? null, companyIntake: row.company_intake ?? false,
+    dueDate: snapshot.dueDate || null, supplierNumber: snapshot.supplierNumber || null, ocr: snapshot.ocr || null,
+    balanceOre: snapshot.balanceOre ?? null, vatAmountOre: snapshot.vatAmountOre ?? null,
+    booked: snapshot.booked ?? null, cancelled: snapshot.cancelled ?? null, credit: snapshot.credit ?? null, paymentPending: snapshot.paymentPending ?? null,
   }
 }
 
@@ -52,6 +58,21 @@ export function fortnoxInboxSnapshot(data: FortnoxInvoiceRecord) {
   }
 }
 
+export function fortnoxCompanyInboxSnapshot(data: FortnoxInvoiceRecord) {
+  return {
+    ...fortnoxInboxSnapshot(data),
+    dueDate: isInvoiceDate(data.dueDate) ? data.dueDate : '',
+    supplierNumber: data.supplierNumber.slice(0, 100),
+    ocr: data.ocr.slice(0, 100),
+    vatAmountOre: data.vatAmountOre,
+    balanceOre: data.balanceOre,
+    booked: data.booked,
+    cancelled: data.cancelled,
+    credit: data.credit,
+    paymentPending: data.paymentPending,
+  }
+}
+
 export function fortnoxInboxStoredReason(reason: string | null) {
   const known = Object.entries(storedReasons).find(([, label]) => label === reason)
   return known?.[0] ?? reason
@@ -62,7 +83,9 @@ export function fortnoxInboxDbError(error: { code?: string; message?: string }) 
   const codes = [
     'ORG_ADMIN_REQUIRED', 'INVOICE_FORBIDDEN', 'FORTNOX_IMPORT_CONNECTION_STALE', 'INVOICE_INVALID',
     'INVOICE_ALLOCATION_INVALID', 'INVOICE_SOURCE_IN_USE', 'FORTNOX_INBOX_STALE', 'FORTNOX_INBOX_NOT_FOUND',
+    'FORTNOX_INBOX_REVIEW_REQUIRED',
     'FORTNOX_PROJECT_UNAVAILABLE', 'FORTNOX_INBOX_SOURCE_MISMATCH', 'FORTNOX_INBOX_POSSIBLE_DUPLICATE',
+    'FORTNOX_SYNC_INVALID', 'FORTNOX_SYNC_STALE',
   ]
   return error.message && codes.includes(error.message) ? error.message : 'FORTNOX_IMPORT_WRITE_FAILED'
 }

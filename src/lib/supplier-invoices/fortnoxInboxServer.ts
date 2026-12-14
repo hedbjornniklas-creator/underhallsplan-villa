@@ -76,6 +76,9 @@ export async function moveFortnoxSupplierInvoice(ctx: Context, input: Record<str
   if (!lookup.data) throw new Error('FORTNOX_INBOX_NOT_FOUND')
   const saved = lookup.data as FortnoxInboxRow
   if (saved.revision !== expectedRevision) throw new Error('FORTNOX_INBOX_STALE')
+  if (caseId !== null && caseId !== saved.project_case_id && saved.company_intake && !saved.reviewed_at) {
+    throw new Error('FORTNOX_INBOX_REVIEW_REQUIRED')
+  }
   let body: SupplierInvoiceDraft | null = null
   let reason: string | null = null
   if (caseId !== null && caseId !== saved.project_case_id && !saved.supplier_invoice_id) {
@@ -110,4 +113,25 @@ export async function moveFortnoxSupplierInvoice(ctx: Context, input: Record<str
   if (!result.data?.id) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')
   const entry = fortnoxInboxEntry(result.data as FortnoxInboxRow)
   return { entry }
+}
+
+export async function reviewFortnoxSupplierInvoice(ctx: Context, input: Record<string, unknown>) {
+  if (!ctx.isAdmin) throw new Error('ORG_ADMIN_REQUIRED')
+  const { organizationId, id, expectedRevision, reviewed } = input
+  if (organizationId !== ctx.orgId) throw new Error('ORG_SELECTION_INVALID')
+  if (Object.keys(input).some((key) => !['organizationId', 'id', 'expectedRevision', 'reviewed'].includes(key)) ||
+      typeof id !== 'string' || !administrationUuid(id) ||
+      typeof expectedRevision !== 'number' || !Number.isInteger(expectedRevision) || expectedRevision < 1 || expectedRevision > 2147483647 ||
+      typeof reviewed !== 'boolean') throw new Error('INVOICE_INVALID')
+
+  const db = createSupabaseAdminClient()
+  const connection = await currentConnection(db, ctx.orgId)
+  if (!connection) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+  const { data, error } = await db.rpc('review_fortnox_supplier_invoice', {
+    p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: connection.tenantId, p_connection_version: connection.connectionVersion,
+    p_inbox_id: id, p_expected_revision: expectedRevision, p_reviewed: reviewed,
+  })
+  if (error) throw new Error(fortnoxInboxDbError(error))
+  if (!data?.id) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')
+  return { entry: fortnoxInboxEntry(data as FortnoxInboxRow) }
 }

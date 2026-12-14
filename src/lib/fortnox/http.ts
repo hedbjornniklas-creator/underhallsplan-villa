@@ -121,6 +121,22 @@ const FAILURE_DEFINITIONS: Readonly<Record<string, Omit<FortnoxFailure, 'code'>>
       message: 'Fortnox-behörighet eller nödvändig licens saknas.',
       status: 403,
     },
+    FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONSENT_REQUIRED: {
+      message: 'Aktivera fakturaunderlag i organisationens Fortnox-inställningar för att öppna originalet.',
+      status: 403,
+    },
+    FORTNOX_SUPPLIER_INVOICE_ORIGINAL_NOT_FOUND: {
+      message: 'Det kopplade fakturaunderlaget finns inte längre i Fortnox.',
+      status: 404,
+    },
+    FORTNOX_SUPPLIER_INVOICE_ORIGINAL_TOO_LARGE: {
+      message: 'Underlaget är större än 20 MB och behöver öppnas i Fortnox.',
+      status: 413,
+    },
+    FORTNOX_SUPPLIER_INVOICE_ORIGINAL_UNREADABLE: {
+      message: 'Fakturaunderlaget kunde inte läsas från Fortnox.',
+      status: 502,
+    },
     FORTNOX_REQUIRED_SCOPE_MISSING: {
       message: 'Fortnox gav inte den behörighet som anslutningen behöver. Godkänn anslutningen på nytt.',
       status: 409,

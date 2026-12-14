@@ -1,6 +1,26 @@
 export const MAX_FORTNOX_IMPORT_SELECTION = 20
 export const MAX_FORTNOX_PREVIEW_DAYS = 366
+export const FORTNOX_COMPANY_IMPORT_START_DATE = '2027-01-01'
 export const FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT = '/api/supplier-invoices/fortnox/inbox'
+
+export type FortnoxCompanyImportBatch = {
+  scanned: number
+  savedForReview: number
+  updated: number
+  existing: number
+  nextCursor: string | null
+}
+
+export type FortnoxCompanySyncWorkspace = {
+  organizationId: string
+  connectionVersion: number
+  enabled: boolean
+  revision: number
+  lastSuccessfulAt: string | null
+  lastRunAt: string | null
+  lastError: string | null
+  nextRunAt: string | null
+}
 
 export type FortnoxInvoiceDisposition = 'project' | 'project_pending' | 'review'
 
@@ -58,6 +78,17 @@ export type FortnoxSupplierInvoiceInboxEntry = {
   amountOre: number | null
   currency: string
   updatedAt: string
+  reviewedAt?: string | null
+  companyIntake?: boolean
+  dueDate?: string | null
+  supplierNumber?: string | null
+  ocr?: string | null
+  balanceOre?: number | null
+  vatAmountOre?: number | null
+  booked?: boolean | null
+  cancelled?: boolean | null
+  credit?: boolean | null
+  paymentPending?: boolean | null
   canMove?: boolean
 }
 

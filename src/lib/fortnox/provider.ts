@@ -29,6 +29,8 @@ const CUSTOMER_SEARCH_MAX_PAGES = 20
 const SUPPLIER_INVOICE_PAGE_SIZE = 100
 const SUPPLIER_INVOICE_LIST_MAX_BYTES = 4 * 1024 * 1024
 const SUPPLIER_INVOICE_DETAIL_MAX_BYTES = 2 * 1024 * 1024
+const SUPPLIER_INVOICE_FILE_CONNECTIONS_MAX_BYTES = 256 * 1024
+const SUPPLIER_INVOICE_ORIGINAL_MAX_BYTES = 20 * 1024 * 1024
 
 export type FortnoxConfiguration = {
   clientId: string
@@ -346,11 +348,15 @@ export async function fetchFortnoxCompanyInformation(
   return company
 }
 
-async function boundedJson(response: Response, maxBytes: number): Promise<unknown | undefined> {
+async function boundedBytes(response: Response, maxBytes: number, onTooLarge?: () => never): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const declaredLength = response.headers.get('content-length')
   if (declaredLength !== null) {
     const length = Number(declaredLength)
-    if (!Number.isSafeInteger(length) || length < 0 || length > maxBytes) return undefined
+    if (!Number.isSafeInteger(length) || length < 0) return undefined
+    if (length > maxBytes) {
+      await response.body?.cancel()
+      return onTooLarge?.()
+    }
   }
   if (!response.body) return undefined
 
@@ -359,28 +365,37 @@ async function boundedJson(response: Response, maxBytes: number): Promise<unknow
   let byteLength = 0
 
   try {
-    while (true) {
+    while (byteLength <= maxBytes) {
       const chunk = await reader.read()
       if (chunk.done) break
       byteLength += chunk.value.byteLength
-      if (byteLength > maxBytes) {
-        await reader.cancel()
-        return undefined
-      }
       chunks.push(chunk.value)
     }
-
-    const bytes = new Uint8Array(byteLength)
-    let offset = 0
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown
   } catch {
     return undefined
   } finally {
     reader.releaseLock()
+  }
+  if (byteLength > maxBytes) {
+    await response.body.cancel()
+    return onTooLarge?.()
+  }
+  const bytes = new Uint8Array(byteLength)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return bytes
+}
+
+async function boundedJson(response: Response, maxBytes: number): Promise<unknown | undefined> {
+  const bytes = await boundedBytes(response, maxBytes)
+  if (!bytes) return undefined
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown
+  } catch {
+    return undefined
   }
 }
 
@@ -454,19 +469,18 @@ function normalizeSupplierInvoiceGivenNumber(value: unknown) {
   return /^[1-9][0-9]{0,9}$/u.test(text) && Number(text) <= 2147483647 ? text : null
 }
 
-async function fetchSupplierInvoiceJson(
+async function fetchSupplierInvoiceResponse(
   url: URL,
   accessToken: string,
-  maxBytes: number,
   fetchImplementation: FetchImplementation,
-  allowNotFound = false
+  accept = 'application/json'
 ) {
   assertSafeBearerToken(accessToken)
   let response: Response
   try {
     response = await fetchImplementation(url, {
       method: 'GET',
-      headers: { Accept: 'application/json', Authorization: `Bearer ${accessToken}` },
+      headers: { Accept: accept, Authorization: `Bearer ${accessToken}` },
       redirect: 'error',
       cache: 'no-store',
       signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
@@ -474,6 +488,17 @@ async function fetchSupplierInvoiceJson(
   } catch {
     throw new Error('FORTNOX_TEMPORARILY_UNAVAILABLE')
   }
+  return response
+}
+
+async function fetchSupplierInvoiceJson(
+  url: URL,
+  accessToken: string,
+  maxBytes: number,
+  fetchImplementation: FetchImplementation,
+  allowNotFound = false
+) {
+  const response = await fetchSupplierInvoiceResponse(url, accessToken, fetchImplementation)
   if (allowNotFound && response.status === 404) throw new Error('FORTNOX_SUPPLIER_INVOICE_NOT_FOUND')
   if (!response.ok) throw providerReadFailure(response)
 
@@ -566,6 +591,63 @@ export async function fetchFortnoxSupplierInvoice(
     throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
   }
   return invoice
+}
+
+function validFortnoxInvoiceFileId(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9_-]{1,128}$/iu.test(value)
+}
+
+export async function listFortnoxSupplierInvoiceFiles(
+  accessToken: string,
+  givenNumber: string,
+  fetchImplementation: FetchImplementation = fetch
+) {
+  const invoiceId = normalizeSupplierInvoiceGivenNumber(givenNumber)
+  if (invoiceId === null) throw new Error('FORTNOX_REQUEST_INVALID')
+  const url = new URL(`${FORTNOX_API_BASE_URL}/supplierinvoicefileconnections`)
+  url.searchParams.set('supplierinvoicenumber', invoiceId)
+  const payload = await fetchSupplierInvoiceJson(url, accessToken, SUPPLIER_INVOICE_FILE_CONNECTIONS_MAX_BYTES, fetchImplementation)
+  const rows = payload.SupplierInvoiceFileConnections
+  if (!Array.isArray(rows)) throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+
+  const files = new Map<string, { id: string; name: string }>()
+  for (const row of rows) {
+    if (!isRecord(row) || !validFortnoxInvoiceFileId(row.FileId)) throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+    if (normalizeSupplierInvoiceGivenNumber(row.SupplierInvoiceNumber) !== invoiceId) continue
+    const name = typeof row.Name === 'string' ? row.Name.split(/[\\/]/u).at(-1)?.replace(/[\u0000-\u001f\u007f\ud800-\udfff]/gu, '').trim() : undefined
+    files.set(row.FileId, { id: row.FileId, name: name ? Array.from(name).slice(0, 180).join('') : 'Fakturaunderlag' })
+  }
+  return [...files.values()]
+}
+
+function originalContentType(bytes: Uint8Array) {
+  const matches = (signature: number[], offset = 0) => signature.every((byte, index) => bytes[offset + index] === byte)
+  if (matches([0x25, 0x50, 0x44, 0x46, 0x2d])) return 'application/pdf'
+  if (matches([0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (matches([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png'
+  if (matches([0x52, 0x49, 0x46, 0x46]) && matches([0x57, 0x45, 0x42, 0x50], 8)) return 'image/webp'
+  return 'application/octet-stream'
+}
+
+export async function fetchFortnoxSupplierInvoiceOriginal(
+  accessToken: string,
+  fileId: string,
+  fetchImplementation: FetchImplementation = fetch
+) {
+  if (!validFortnoxInvoiceFileId(fileId)) throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_NOT_FOUND')
+  const url = new URL(`${FORTNOX_API_BASE_URL}/archive/${fileId}`)
+  const response = await fetchSupplierInvoiceResponse(url, accessToken, fetchImplementation, '*/*')
+  if (response.status === 404) throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_NOT_FOUND')
+  if (!response.ok) throw providerReadFailure(response)
+  if (response.headers.get('content-type')?.toLowerCase().includes('application/json')) {
+    await response.body?.cancel()
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+  const bytes = await boundedBytes(response, SUPPLIER_INVOICE_ORIGINAL_MAX_BYTES, () => {
+    throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_TOO_LARGE')
+  })
+  if (!bytes?.length) throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_UNREADABLE')
+  return { bytes, contentType: originalContentType(bytes) }
 }
 
 export async function fetchFortnoxCustomer(

@@ -1,5 +1,35 @@
 # Leverantörsfakturor i Uppgifter
 
+## Granska Fortnox-fakturor i Gizmo, 14 december 2026
+
+**Leverantörsfakturor → Hämta från Fortnox** har två arbetssätt. Under **Äldre fakturor**
+väljer administratören period, eventuellt projekt och vilka fakturor som tas in.
+Den hämtningen gäller fakturadatum till och med 31 december 2026.
+
+Från fakturadatum 1 januari 2027 hämtar Gizmo hela Fortnox-företagets registrerade
+leverantörsfakturor, oavsett projekt, valuta, betalstatus eller bokföringsstatus.
+Fakturorna hämtas sida för sida och sparas en gång per företag och Fortnox-löpnummer.
+En sen registrering med ett fakturadatum inom perioden följer med vid nästa fullständiga
+hämtning. Inkomna underlag som ännu väntar på registrering i Fortnox ingår inte.
+
+- **Att granska** visar nyinkomna fakturor. Kontrollera uppgifterna och välj **Markera
+  granskad** när du är klar. Granskningen har en egen status och kan göras före
+  projektfördelning. Fortnox projektnummer är en upplysning.
+- **Visa original** hämtar filen från Fortnox när den är kopplad till fakturan. En
+  organisationsadministratör aktiverar **Aktivera fakturaunderlag** i Fortnox-kortet.
+  Det kräver Filkoppling och Arkivplats i utvecklarportalen och nytt Fortnox-godkännande.
+- **Hämta automatiskt till Att granska** aktiveras för den anslutna organisationen.
+  Den nattliga hämtningen börjar tidigast 1 januari 2027 svensk tid och kontrollerar
+  fakturadatum från det datumet vid varje genomgång. En avbruten körning kan fortsätta
+  från sparad sida. Källuppdateringar sparas utan att skriva om befintliga projektkostnader.
+  Den ersätter pilotens nattliga hämtning per projekt.
+
+Installera SQL 01–04 från 14 december i nummerordning efter Fortnox-migreringarna
+från 7 december. SQL 04 återanvänder befintligt Supabase Cron-jobb för Fortnox.
+På installationer utan jobbet används samma `configure_gizmo_fortnox_project_invoice_cron()`
+som tidigare. Kör kontrollerad hämtning före produktionsaktivering och godkänn
+filbehörigheterna först när visning av original ska användas.
+
 Första versionen, 5 november 2026. Manuell registrering och uppföljning av leverantörskostnader i Uppgifter (`/uppdrag`). Registrering, granskning och manuellt noterad betalning är separata uppgifter. Funktionen bokför eller betalar inte fakturor och ansluter inte till Fortnox.
 
 ## Projektflöde, etapp 1 den 7 november 2026

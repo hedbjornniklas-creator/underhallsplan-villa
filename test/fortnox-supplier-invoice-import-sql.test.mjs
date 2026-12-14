@@ -12,6 +12,9 @@ const sql = name => readFileSync(new URL(`../docs/db/${name}.sql`, import.meta.u
 const migration = sql('2026-12-07_02_fortnox_supplier_invoice_import')
 const routingMigration = sql('2026-12-07_04_fortnox_supplier_invoice_routing')
 const syncMigration = sql('2026-12-07_05_gizmo_fortnox_supplier_invoice_sync')
+const companyQueueMigration = sql('2026-12-14_01_fortnox_supplier_invoice_company_queue')
+const companyReviewMigration = sql('2026-12-14_02_fortnox_supplier_invoice_review')
+const companySyncMigration = sql('2026-12-14_04_fortnox_supplier_invoice_company_sync')
 
 before(async () => {
   await db.exec(`
@@ -533,4 +536,215 @@ test('connection changes, lost membership, closed projects and expired leases ca
   assert.equal(await finishSync(beforeRevocation), false)
   await dueSync(foreignProject, otherOrg)
   assert.deepEqual(await claimSync(), [])
+})
+
+async function queue(entries, options = {}) {
+  const { rows } = await db.query('select queue_fortnox_supplier_invoices($1,$2,$3,$4,$5,$6) result',
+    [options.org ?? org, options.user ?? admin, options.tenant ?? '45001', options.version ?? 3,
+      JSON.stringify(entries), options.allowBeforeCutoff ?? false])
+  return rows[0].result
+}
+
+test('company intake is repeatable and accepts unallocated, paid, foreign and cancelled invoices without ledger writes', async () => {
+  const previousLedger = await ledger()
+  await db.exec(companyQueueMigration)
+  await db.exec(companyQueueMigration)
+
+  const ordinary = draft({ invoiceDate: '2027-01-01', dueDate: '2027-01-31' })
+  const payload = [
+    { givenNumber: '3001', snapshot: { ...snapshot(ordinary, null), dueDate: ordinary.dueDate, balanceOre: 0,
+      booked: true, paymentPending: false, extraField: 'do not persist' } },
+    { givenNumber: '3002', snapshot: { ...snapshot(draft({ invoiceDate: '2027-01-02', currency: 'EUR' })),
+      credit: true, cancelled: true, totalAmountOre: -10_000 } },
+    { givenNumber: '3003', snapshot: { supplierName: 'Okänt datum' } },
+  ]
+  const result = await queue(payload)
+  assert.deepEqual(result.map(({ givenNumber, outcome, entry }) => [
+    givenNumber, outcome, entry.status, entry.project_case_id, entry.supplier_invoice_id, entry.reason,
+  ]), payload.map(({ givenNumber }) => [givenNumber, 'queued', 'review', null, null, 'manual_review']))
+  assert.equal(result[0].entry.snapshot.extraField, undefined)
+  assert.equal(result[0].entry.snapshot.balanceOre, 0)
+  assert.equal(result[0].entry.snapshot.booked, true)
+  assert.equal(result[1].entry.snapshot.totalAmountOre, -10_000)
+  assert.equal(result[1].entry.snapshot.credit, true)
+  assert.equal(result[1].entry.snapshot.cancelled, true)
+  assert.deepEqual(await queue(payload), result.map(row => ({ ...row, outcome: 'unchanged' })))
+
+  const [changed] = await queue([{ ...payload[0], snapshot: { ...snapshot(ordinary), totalAmountOre: 128_000 } }])
+  assert.equal(changed.outcome, 'updated')
+  assert.equal(changed.entry.id, result[0].entry.id)
+  assert.equal(changed.entry.revision, result[0].entry.revision + 1)
+  assert.equal(changed.entry.snapshot.totalAmountOre, 128_000)
+  assert.equal(changed.entry.snapshot.balanceOre, 0)
+  assert.equal(changed.entry.snapshot.booked, true)
+  assert.deepEqual(await ledger(), previousLedger)
+})
+
+test('company intake guards cutoff, stale authority and duplicate batches atomically', async () => {
+  const valid = { givenNumber: '3004', snapshot: snapshot(draft({ invoiceDate: '2027-01-04' })) }
+  const historical = { givenNumber: '3005', snapshot: snapshot(draft({ invoiceDate: '2026-12-31' })) }
+  await assert.rejects(queue([valid, historical]), /INVOICE_INVALID/)
+  await assert.rejects(queue([valid, valid]), /INVOICE_INVALID/)
+  await assert.rejects(queue([{ ...valid, snapshot: { ...valid.snapshot, invoiceDate: '2027-02-31' } }]), /INVOICE_INVALID/)
+  await assert.rejects(queue([valid], { user: member }), /ORG_ADMIN_REQUIRED/)
+  await assert.rejects(queue([valid], { tenant: '45002' }), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  await assert.rejects(queue([valid], { version: 2 }), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  assert.deepEqual((await db.query("select id from fortnox_supplier_invoice_inbox where given_number in ('3004','3005')")).rows, [])
+  const [savedHistorical] = await queue([historical], { allowBeforeCutoff: true })
+  assert.equal(savedHistorical.entry.status, 'review')
+  await db.exec("set request.jwt.claim.role='authenticated'")
+  try { await assert.rejects(queue([valid]), /INVOICE_FORBIDDEN/) }
+  finally { await db.exec("set request.jwt.claim.role='service_role'") }
+  const signature = 'queue_fortnox_supplier_invoices(uuid,uuid,text,bigint,jsonb,boolean)'
+  const { rows } = await db.query("select has_function_privilege('authenticated',$1,'EXECUTE') as allowed", [signature])
+  assert.equal(rows[0].allowed, false)
+})
+
+test('company intake preserves a deliberate placement and protects queued invoices from historical project routing', async () => {
+  const body = draft({ invoiceDate: '2027-01-05', dueDate: '2027-02-05' })
+  const source = snapshot(body)
+  const previousLedger = await ledger()
+  const guard = await route('3006', body)
+  assert.equal(guard.outcome, 'needs_review')
+  assert.equal(guard.supplier_invoice_id, null)
+  assert.equal(guard.project_case_id, null)
+  assert.deepEqual(await ledger(), previousLedger)
+  const placed = await move(guard, project, { body })
+  const [unmodified] = await queue([{ givenNumber: '3006', snapshot: source }])
+  assert.equal(unmodified.outcome, 'existing')
+  assert.deepEqual(unmodified.entry, placed)
+
+  const allocatedLedger = await ledger()
+  const [changed] = await queue([{ givenNumber: '3006', snapshot: { ...source, totalAmountOre: 126_000 } }])
+  assert.equal(changed.outcome, 'updated')
+  assert.equal(changed.entry.status, 'project')
+  assert.equal(changed.entry.project_case_id, project)
+  assert.equal(changed.entry.supplier_invoice_id, placed.supplier_invoice_id)
+  assert.equal(changed.entry.reason, 'source_changed')
+  assert.deepEqual(await ledger(), allocatedLedger)
+
+  const historical = draft({ invoiceDate: '2026-12-31', dueDate: '2027-01-31' })
+  await queue([{ givenNumber: '3007', snapshot: snapshot(historical) }], { allowBeforeCutoff: true })
+  assert.equal((await route('3007', historical)).outcome, 'needs_review')
+  assert.deepEqual(await ledger(), allocatedLedger)
+})
+
+test('the legacy project sync queues dated 2027 invoices and cannot post them to project costs', async () => {
+  await db.query('select save_gizmo_fortnox_project_link($1,$2,$3,$4,$5,$6)', [org, admin, project, '3111', '3115', 3])
+  const current = (await db.query(syncSettings, [org, project])).rows[0]
+  await setSync(true, current.revision)
+  await dueSync()
+  const [claim] = await claimSync()
+  const previousLedger = await ledger()
+  const invoice = draft({ invoiceDate: '2027-01-07', dueDate: '2027-02-07' })
+  const entry = await routeSync(claim, '3008', invoice)
+  assert.deepEqual([entry.outcome, entry.status, entry.project_case_id, entry.supplier_invoice_id],
+    ['needs_review', 'review', null, null])
+  assert.deepEqual(await ledger(), previousLedger)
+  assert.equal(await finishSync(claim, { review: 1 }), true)
+})
+
+test('company intake review is independent of project placement and reopens on changed invoice totals', async () => {
+  await db.exec(companyReviewMigration)
+  await db.exec(companyReviewMigration)
+  const body = draft({ invoiceDate: '2027-01-08', dueDate: '2027-02-08' })
+  const source = snapshot(body)
+  const [{ entry }] = await queue([{ givenNumber: '3009', snapshot: source }])
+  const review = (revision, reviewed = true) => db.query(
+    'select review_fortnox_supplier_invoice($1,$2,$3,$4,$5,$6,$7) result',
+    [org, admin, '45001', 3, entry.id, revision, reviewed]).then(({ rows }) => rows[0].result)
+  await assert.rejects(move(entry, project, { body }), /FORTNOX_INBOX_REVIEW_REQUIRED/)
+  const reviewed = await review(entry.revision)
+  assert.ok(reviewed.reviewed_at)
+  assert.equal(reviewed.reviewed_by, admin)
+  assert.equal(reviewed.status, 'review')
+  assert.equal(reviewed.project_case_id, null)
+  await assert.rejects(review(entry.revision), /FORTNOX_INBOX_STALE/)
+  const [{ entry: paid }] = await queue([{ givenNumber: '3009', snapshot: { ...source, booked: true, balanceOre: 0 } }])
+  assert.equal(paid.reviewed_at, reviewed.reviewed_at)
+  const [{ entry: changed }] = await queue([{ givenNumber: '3009', snapshot: { ...source, totalAmountOre: 33_000 } }])
+  assert.equal(changed.reviewed_at, null)
+  assert.equal(changed.reviewed_by, null)
+})
+
+const companyOptIn = (expected, enabled) => db.query(
+  'select set_gizmo_fortnox_company_invoice_sync($1,$2,$3,$4,$5,$6) result',
+  [org, admin, '45001', 3, expected, enabled]).then(({ rows }) => rows[0].result)
+const claimCompany = () => db.query('select * from claim_gizmo_fortnox_company_invoice_sync()').then(({ rows }) => rows)
+const companyPage = (claim, page, entries, more, totalPages, totalResources) => db.query(
+  'select queue_gizmo_fortnox_company_invoice_sync_page($1,$2,$3,$4,$5,$6) result',
+  [claim.lease_id, page, JSON.stringify(entries), more, totalPages, totalResources]).then(({ rows }) => rows[0].result)
+const finishCompany = (claim, error = null) => db.query('select finish_gizmo_fortnox_company_invoice_sync($1,$2) result', [
+  claim.lease_id, error,
+]).then(({ rows }) => rows[0].result)
+const companyRow = (givenNumber, invoiceDate) => ({
+  givenNumber, snapshot: snapshot(draft({ invoiceDate }), null),
+})
+
+test('company sync opts in, guards date and connection, and resumes annual windows after a controlled yield', async () => {
+  // Exercise the runtime clock without waiting until 2027 or skipping the cutoff.
+  await db.exec(`create function public.company_sync_fixture_clock() returns timestamptz language sql as
+    $$ select current_setting('fixture.fortnox_now')::timestamptz $$;`)
+  const timeControlled = companySyncMigration.replaceAll('clock_timestamp()', 'public.company_sync_fixture_clock()')
+  await db.exec(timeControlled)
+  await db.exec(timeControlled)
+  await db.exec("set fixture.fortnox_now='2026-12-30T12:00:00Z'")
+  await dueSync()
+  assert.deepEqual(await claimSync(), [])
+  const { rows: legacyAccess } = await db.query(
+    "select has_function_privilege('service_role','route_gizmo_fortnox_project_invoice_sync(uuid,text,jsonb,text,jsonb)','EXECUTE') allowed")
+  assert.equal(legacyAccess[0].allowed, false)
+  assert.deepEqual(await claimCompany(), [])
+  const enabled = await companyOptIn(0, true)
+  assert.equal(enabled.enabled, true)
+  assert.equal(new Date(enabled.next_run_at).toISOString(), '2027-01-01T02:00:00.000Z')
+  assert.deepEqual(await claimCompany(), [])
+  await assert.rejects(companyOptIn(0, true), /FORTNOX_SYNC_STALE/)
+  await db.exec("set fixture.fortnox_now='2028-01-08T02:01:00Z'")
+  const [first] = await claimCompany()
+  assert.ok(first.lease_id)
+  assert.equal(first.actor_id, admin)
+  assert.equal(first.connection_version, 3)
+  assert.deepEqual(await claimCompany(), [])
+  assert.deepEqual([first.sweep_from_date.toISOString().slice(0,10), first.sweep_to_date.toISOString().slice(0,10), first.page],
+    ['2027-01-01','2027-12-31',1])
+  await assert.rejects(companyPage(first, 1, [companyRow('3111', '2028-01-08')], true, 2, 2), /FORTNOX_SYNC_INVALID/)
+  const initialRow = companyRow('3111', '2027-03-05')
+  const initial = await companyPage(first, 1, [initialRow], true, 2, 2)
+  assert.deepEqual([initial.completed,initial.reset,initial.page,initial.results[0].outcome], [false,false,2,'queued'])
+  assert.ok(await finishCompany(first))
+  const [resumed] = await claimCompany()
+  assert.equal(resumed.page, 2)
+  assert.equal(resumed.total_pages, 2)
+  assert.equal(resumed.total_resources, 2)
+  const moved = await companyPage(resumed, 2, [initialRow], false, 2, 2)
+  assert.deepEqual([moved.reset,moved.completed,moved.page], [true,false,1])
+  assert.deepEqual(await claimCompany(), [])
+  await db.exec("set fixture.fortnox_now='2028-01-08T02:12:00Z'")
+  const [retry] = await claimCompany()
+  assert.equal(retry.page, 1)
+  assert.equal((await companyPage(retry, 1, [initialRow], true, 2, 2)).results[0].outcome, 'unchanged')
+  assert.ok(await finishCompany(retry, 'FORTNOX_SYNC_PAGE_CHANGED'))
+  await db.exec("set fixture.fortnox_now='2028-01-08T02:23:00Z'")
+  const [reset] = await claimCompany()
+  assert.equal(reset.page, 1)
+  assert.equal(reset.total_pages, null)
+  assert.equal((await companyPage(reset, 1, [initialRow], true, 2, 2)).results[0].outcome, 'unchanged')
+  const next = await companyPage(reset, 2, [companyRow('3112', '2027-02-08')], false, 2, 2)
+  assert.deepEqual([next.sweepFromDate,next.sweepToDate,next.page,next.completed], ['2028-01-01','2028-01-08',1,false])
+  await db.query('update fortnox_connections set connection_version=4 where org_id=$1', [org])
+  await assert.rejects(companyPage(reset, 1, [], false, 0, 0), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  assert.ok(await finishCompany(reset, 'FORTNOX_IMPORT_CONNECTION_STALE'))
+  await db.exec("set fixture.fortnox_now='2028-01-08T02:55:00Z'")
+  const [newConnection] = await claimCompany()
+  assert.equal(newConnection.page, 1)
+  assert.equal(newConnection.connection_version, 4)
+  assert.equal(newConnection.total_pages, null)
+  assert.equal((await companyPage(newConnection, 1, [initialRow], false, 1, 1)).completed, false)
+  const completed = await companyPage(newConnection, 1, [], false, 0, 0)
+  assert.deepEqual([completed.completed,completed.page], [true,null])
+  const [current] = (await db.query('select * from gizmo_fortnox_company_invoice_sync where org_id=$1', [org])).rows
+  assert.equal(current.last_completed_at.toISOString(), '2028-01-08T02:55:00.000Z')
+  assert.equal(current.lease_id, null)
+  assert.equal(current.last_error, null)
 })

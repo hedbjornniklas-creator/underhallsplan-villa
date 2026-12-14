@@ -42,6 +42,7 @@ export function supplierInvoiceError(error: unknown) {
     FORTNOX_PROJECT_NUMBER_IN_USE: [409, 'Fortnox projektnummer är redan kopplat till ett annat Gizmo-projekt.'],
     FORTNOX_IMPORT_CONNECTION_STALE: [409, 'Fortnox-anslutningen har ändrats. Hämta uppgifterna på nytt.'],
     FORTNOX_INBOX_STALE: [409, 'Fakturans projektkoppling har ändrats. Uppdatera listan innan du försöker igen.'],
+    FORTNOX_INBOX_REVIEW_REQUIRED: [409, 'Markera fakturan som granskad innan du kopplar den till ett projekt.'],
     FORTNOX_INBOX_NOT_FOUND: [404, 'Fortnox-fakturan kunde inte hittas. Uppdatera listan.'],
     FORTNOX_INBOX_SOURCE_MISMATCH: [409, 'Fakturan har ändrats i Fortnox. Förhandsgranska den igen.'],
     FORTNOX_INBOX_POSSIBLE_DUPLICATE: [409, 'Fakturan kan redan finnas i Gizmo. Jämför posterna innan du kopplar den.'],

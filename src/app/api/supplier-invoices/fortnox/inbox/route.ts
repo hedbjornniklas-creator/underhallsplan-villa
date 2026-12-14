@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { fortnoxFailure } from '@/lib/fortnox/http'
-import { getFortnoxSupplierInvoiceInbox, moveFortnoxSupplierInvoice } from '@/lib/supplier-invoices/fortnoxInboxServer'
+import { getFortnoxSupplierInvoiceInbox, moveFortnoxSupplierInvoice, reviewFortnoxSupplierInvoice } from '@/lib/supplier-invoices/fortnoxInboxServer'
 import { supplierInvoiceInboxContext, supplierInvoiceError, supplierInvoiceRequestBody } from '@/lib/supplier-invoices/http'
 
 export const dynamic = 'force-dynamic'
@@ -31,6 +31,15 @@ export async function PATCH(request: Request) {
       const failure = fortnoxFailure(error)
       return NextResponse.json({ code: failure.code, error: failure.message }, { status: failure.status, headers })
     }
+    return supplierInvoiceError(error)
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await supplierInvoiceRequestBody(request)
+    return NextResponse.json(await reviewFortnoxSupplierInvoice(await supplierInvoiceInboxContext(), body), { headers })
+  } catch (error) {
     return supplierInvoiceError(error)
   }
 }

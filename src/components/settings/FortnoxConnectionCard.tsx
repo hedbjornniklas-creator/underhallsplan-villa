@@ -261,6 +261,8 @@ function scopeLabel(scope: string) {
   if (scope === 'customer') return 'Kundregister'
   if (scope === 'invoice') return 'Fakturor'
   if (scope === 'supplierinvoice') return 'Leverantörsfakturor'
+  if (scope === 'connectfile') return 'Filkoppling'
+  if (scope === 'archive') return 'Arkivplats'
   return scope
 }
 
@@ -566,6 +568,7 @@ export default function FortnoxConnectionCard({
 
   const connection = selectedOrganization?.connection ?? null
   const supplierInvoiceScopeGranted = connection?.grantedScopes.includes('supplierinvoice')
+  const supplierInvoiceOriginalsGranted = connection?.grantedScopes.includes('connectfile') && connection.grantedScopes.includes('archive')
   const canSubmitConnection = Boolean(
       settings?.configured &&
       selectedOrganization?.canManage &&
@@ -837,6 +840,7 @@ export default function FortnoxConnectionCard({
                 >
                   <input type="hidden" name="orgId" value={selectedOrganization.id} />
                   {supplierInvoiceScopeGranted && <input type="hidden" name="supplierInvoices" value="1" />}
+                  {supplierInvoiceOriginalsGranted && <input type="hidden" name="supplierInvoiceOriginals" value="1" />}
                   <button
                     type="submit"
                     disabled={!canSubmitConnection}
@@ -866,6 +870,24 @@ export default function FortnoxConnectionCard({
                       className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       Aktivera leverantörsfakturor
+                    </button>
+                  </form>
+                )}
+                {supplierInvoiceScopeGranted && !supplierInvoiceOriginalsGranted && (
+                  <form
+                    aria-label="Behörighet för fakturaunderlag"
+                    method="post"
+                    action="/api/integrations/fortnox/connect"
+                    onSubmit={() => setLeaving(true)}
+                  >
+                    <input type="hidden" name="orgId" value={selectedOrganization.id} />
+                    <input type="hidden" name="supplierInvoiceOriginals" value="1" />
+                    <button
+                      type="submit"
+                      disabled={!canSubmitConnection}
+                      className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Aktivera fakturaunderlag
                     </button>
                   </form>
                 )}

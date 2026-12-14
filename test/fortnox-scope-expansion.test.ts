@@ -16,6 +16,10 @@ const supplierInvoiceScopeMigration = readFileSync(
   new URL('../docs/db/2026-12-07_01_fortnox_supplier_invoice_scopes.sql', import.meta.url),
   'utf8'
 )
+const supplierInvoiceOriginalScopeMigration = readFileSync(
+  new URL('../docs/db/2026-12-14_03_fortnox_supplier_invoice_originals.sql', import.meta.url),
+  'utf8'
+)
 
 async function database() {
   const db = new PGlite()
@@ -236,10 +240,22 @@ test('supplier invoice consent adds one optional exact grant without any connect
     assert.deepEqual((await db.query('select * from fortnox_oauth_states')).rows, beforeState.rows)
     await db.query('update fortnox_connections set granted_scopes=$1::text[]', [extended])
     await db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [extended])
+    const beforeOriginalConnection = await db.query('select * from fortnox_connections')
+    const beforeOriginalState = await db.query('select * from fortnox_oauth_states')
+    await db.exec(supplierInvoiceOriginalScopeMigration)
+    await db.exec(supplierInvoiceOriginalScopeMigration)
+    assert.deepEqual((await db.query('select * from fortnox_connections')).rows, beforeOriginalConnection.rows)
+    assert.deepEqual((await db.query('select * from fortnox_oauth_states')).rows, beforeOriginalState.rows)
+    const withOriginals = [...extended, 'connectfile', 'archive']
+    await db.query('update fortnox_connections set granted_scopes=$1::text[]', [withOriginals])
+    await db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [withOriginals])
     for (const invalid of [
       ['companyinformation', 'supplierinvoice'],
       [...original, 'order'],
       [...extended, 'supplierinvoice'],
+      [...extended, 'connectfile'],
+      [...extended, 'archive'],
+      [...withOriginals, 'order'],
       [...extended, null],
     ]) {
       await assert.rejects(db.query('update fortnox_connections set granted_scopes=$1::text[]', [invalid]), /fortnox_connections_scopes_check/)
