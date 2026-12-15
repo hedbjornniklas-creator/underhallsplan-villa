@@ -2,12 +2,35 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
-import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace, standaloneQuestionUrl, questionAppearsInTodo } from '../src/lib/action-cases/questionActivity.ts'
+import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace, standaloneQuestionDraftUrl, standaloneQuestionUrl, questionAppearsInTodo } from '../src/lib/action-cases/questionActivity.ts'
+import * as questions from '../src/lib/action-cases/projectQuestions.ts'
 import * as navigation from '../src/lib/action-cases/projectNavigation.ts'
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ctx = { orgId: id(1), userId: id(2) }, caseId = id(3), questionId = id(4), recipient = id(5), taskId = id(6)
 const stamp = '2026-11-30T08:00:00Z'
+
+test('only the current standalone workspace drafts and an explicitly eligible legacy draft can be offered for recovery', () => {
+  const compiled = ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/standaloneQuestionDrafts.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const module = { exports: {} }
+  new Function('require', 'module', 'exports', compiled)(() => questions, module, module.exports)
+  const draft = n => JSON.stringify({ value: { questionId: id(n), body: { title: `Exempel ${n}`, description: '' } }, pending: null, revision: 0 })
+  const owner = `gizmo-question:${ctx.userId}:${caseId}:`, legacy = `gizmo-question:undefined:${caseId}:`
+  const entries = {
+    [`${owner}${id(51)}:details`]: draft(51),
+    [`${owner}${id(52)}:details`]: draft(53),
+    [`gizmo-question:${recipient}:${caseId}:${id(53)}:details`]: draft(53),
+    [`${legacy}new:identity`]: id(54),
+    [`${legacy}${id(54)}:details`]: draft(54),
+    [`${legacy}${id(55)}:details`]: draft(55),
+  }
+  const storage = { length: Object.keys(entries).length, key: i => Object.keys(entries)[i], getItem: key => entries[key] ?? null }
+  const read = includeLegacy => module.exports.readStandaloneQuestionDrafts(storage, ctx.userId, caseId, includeLegacy)
+  assert.deepEqual(read(false).map(draft => draft.id), [id(51)])
+  assert.deepEqual(read(true).map(draft => draft.id), [id(51), id(54)])
+  assert.match(standaloneQuestionDraftUrl(caseId, id(51)), new RegExp(`question=new&draft=${id(51)}$`))
+})
 function fixture() {
   const rows = {
     action_case_question_participants: [

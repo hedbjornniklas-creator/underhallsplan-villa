@@ -92,6 +92,7 @@ function View() {
   const todo = new URLSearchParams(location.search).get('from') === 'todo'
   if (!inProject) return <TaskDashboardClient initialWorkspace={currentInbox(saved)} initialError={null} initialActionCases={null} initialActionCasesError={null} initialView="current" />
   if (location.pathname.startsWith('/uppdrag/fragor/')) return <StandaloneQuestion caseId={personalWorkspace} questionId={openRequest?.id === 'new' ? null : openRequest?.id || null}
+    draftId={new URLSearchParams(location.search).get('draft') ?? undefined}
     returnProject={new URLSearchParams(location.search).get('fromProject') === saved?.entry.projectLink?.projectId ? saved?.entry.projectLink?.projectId : undefined} />
   return <UppdragScope><main style={{ padding: 24 }}><h1>Fiktivt testprojekt</h1><ProjectQuestions caseId={caseId} active openRequest={openRequest} projectTitle="Fiktivt testprojekt" returnToTodo={todo} onClosed={() => { if (todo) location.href = '/'; else setOpenRequest(null) }} files={[projectFile]} onFiles={() => {}} onDirty={() => {}} /></main></UppdragScope>
 }

@@ -92,5 +92,6 @@ export function useQuestionAutosave<T>({ save, valid, onSaved, staleMessage, upg
   async function retry() { failed.current = false; publish(''); return flush() }
   function acknowledge(revision: number) { if (entry.current && !entry.current.pending && !running.current && revision > entry.current.revision) { entry.current.revision = revision; publish() } }
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; if (timer.current) clearTimeout(timer.current) } }, [])
-  return { ...state, change, seed, flush, retry, acknowledge, isLocal: () => localRef.current, isBusy: () => running.current, value: () => entry.current?.value ?? null, revision: () => entry.current?.revision ?? 0 }
+  const discard = (value: T, revision: number) => seed(key.current, value, revision, true)
+  return { ...state, change, seed, discard, flush, retry, acknowledge, isLocal: () => localRef.current, isBusy: () => running.current, value: () => entry.current?.value ?? null, revision: () => entry.current?.revision ?? 0 }
 }

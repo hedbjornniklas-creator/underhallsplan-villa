@@ -44,6 +44,13 @@ if (process.argv.includes('--test')) {
     browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
     const page = await browser.newPage(), errors = []
     page.on('pageerror', error => errors.push(error.message))
+    const title = () => page.$eval('.gizmo-question-panel label input', input => input.value)
+    const draftId = () => page.evaluate(() => new URLSearchParams(location.search).get('draft'))
+    const editorOpen = () => page.waitForSelector('[aria-label="Stäng fråga"]', { visible: true })
+    const backToInbox = async () => {
+      await page.click('[aria-label="Tillbaka till Att göra"]')
+      await page.waitForFunction(() => location.search === '?view=current')
+    }
     for (const width of [1280, 390]) {
       await page.goto(`http://127.0.0.1:${server.address().port}/`)
       await page.evaluate(() => localStorage.clear())
@@ -51,7 +58,31 @@ if (process.argv.includes('--test')) {
       await page.setViewport({ width, height: 900 })
       const create = width < 640 ? '.gizmo-task-create-mobile' : '.gizmo-index-header button'
       await page.locator(create).click()
-      await page.waitForSelector('[aria-label="Stäng fråga"]')
+      await editorOpen()
+      await page.locator('::-p-aria(Rubrik)').fill('Ett ofullständigt första utkast')
+      const firstDraft = await draftId()
+      assert.match(firstDraft ?? '', /^[0-9a-f-]{36}$/)
+      await backToInbox()
+      await page.locator(create).click()
+      await editorOpen()
+      const secondDraft = await draftId()
+      assert.notEqual(secondDraft, firstDraft)
+      assert.equal(await title(), '', 'Ny fråga öppnar en tom fråga, även om ett lokalt utkast finns')
+      await page.locator('::-p-aria(Rubrik)').fill('Oberoende andra utkastet')
+      await page.reload()
+      await editorOpen()
+      assert.equal(await title(), 'Oberoende andra utkastet')
+      await backToInbox()
+      await page.locator(create).click()
+      await editorOpen()
+      await page.locator('::-p-text(Tidigare lokala utkast)').click()
+      await page.locator('::-p-aria(Öppna: Ett ofullständigt första utkast)').click()
+      assert.equal(await draftId(), firstDraft)
+      assert.equal(await title(), 'Ett ofullständigt första utkast')
+      await backToInbox()
+      await page.locator(create).click()
+      await editorOpen()
+      assert.equal(await title(), '')
       await page.locator('::-p-aria(Rubrik)').fill('Fristående fiktiv fråga')
       await page.locator('textarea').fill('Ingen projektkoppling och inget utskick')
       await page.waitForFunction(() => /question=[0-9a-f-]{36}$/.test(location.href))
@@ -101,6 +132,6 @@ if (process.argv.includes('--test')) {
       await page.waitForSelector(projectRow)
     }
     assert.deepEqual(errors, [])
-    console.log('Fristående fråga: skapa, spara, koppla till projekt, öppna samma fråga från båda listorna och kontrollera historiken på dator och mobil.')
+    console.log('Fristående frågor: nya utkast är oberoende, lokala utkast kan återupptas, och sparade frågor kan kopplas och återöppnas utan utskick.')
   } finally { await browser?.close(); server.closeAllConnections(); await new Promise(done => server.close(done)) }
 }

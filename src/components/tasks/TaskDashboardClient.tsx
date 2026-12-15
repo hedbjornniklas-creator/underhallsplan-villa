@@ -2,7 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import { questionInboxWorkspace, questionInboxUrl, questionSharingLabel, questionReplyLabel, standaloneQuestionUrl } from '@/lib/action-cases/questionActivity'
+import { questionInboxWorkspace, questionInboxUrl, questionSharingLabel, questionReplyLabel, standaloneQuestionDraftUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
 import {
   AlertTriangle,
@@ -909,7 +909,7 @@ export default function TaskDashboardClient({
       const response = await fetch('/api/action-cases/standalone-questions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       const data = await response.json()
       if (!response.ok || !data.caseId) throw new Error(data.error || 'Frågan kunde inte öppnas.')
-      router.push(standaloneQuestionUrl(data.caseId, null))
+      router.push(standaloneQuestionDraftUrl(data.caseId, crypto.randomUUID()))
     } catch (error) {
       setOpeningQuestionError(error instanceof Error ? error.message : 'Frågan kunde inte öppnas.')
     } finally { setOpeningQuestion(false) }

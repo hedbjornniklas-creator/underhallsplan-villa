@@ -27,6 +27,9 @@ export function questionReplyLabel(activity: QuestionActivity) {
 export function standaloneQuestionUrl(caseId: string, questionId: string | null, fromProject?: string) {
   return `/uppdrag/fragor/${encodeURIComponent(caseId)}?question=${encodeURIComponent(questionId ?? 'new')}${fromProject ? `&fromProject=${encodeURIComponent(fromProject)}` : ''}`
 }
+export function standaloneQuestionDraftUrl(caseId: string, draftId: string) {
+  return `${standaloneQuestionUrl(caseId, null)}&draft=${encodeURIComponent(draftId)}`
+}
 export function questionInboxUrl(caseId: string, questionId: string, standalone = false) {
   if (standalone) return standaloneQuestionUrl(caseId, questionId)
   return `/uppdrag/${encodeURIComponent(caseId)}?view=questions&question=${encodeURIComponent(questionId)}&from=todo`

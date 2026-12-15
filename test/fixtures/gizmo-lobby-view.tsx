@@ -153,7 +153,7 @@ function View() {
   const query = new URLSearchParams(location.search)
   const question = query.get('question')
   if (location.pathname.startsWith('/uppdrag/fragor/')) {
-    return <StandaloneQuestion caseId={inboxId} questionId={question === 'new' ? null : question} />
+    return <StandaloneQuestion caseId={inboxId} questionId={question === 'new' ? null : question} draftId={query.get('draft') ?? undefined} />
   }
   const project = projects.cases.find(entry => location.pathname === `/uppdrag/${entry.id}`)
   if (project) return <UppdragScope><main className="gizmo-workspace gizmo-index">

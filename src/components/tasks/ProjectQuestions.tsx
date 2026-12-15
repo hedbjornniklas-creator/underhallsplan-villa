@@ -17,25 +17,32 @@ import QuestionProjectField from './QuestionProjectField'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { runQuestionUploadBatch, type QuestionUploadEntry } from '@/lib/action-cases/questionUploadBatch'
+import { readStandaloneQuestionDrafts, type StandaloneLocalDraft } from '@/lib/action-cases/standaloneQuestionDrafts'
 import type { ContractSigningVersion } from '@/lib/action-cases/customerOffers'
 
 const labels: Record<string, string> = { create: 'Fråga registrerad', update: 'Fråga / tilldelning ändrad', answer: 'Svar registrerat', note: 'Intern anteckning', close: 'Fråga avslutad', reopen: 'Fråga återöppnad', send: 'Skickad som uppgift' }
 const taskLabels: Record<string, string> = { draft: 'Utkast', assigned: 'Tilldelad', in_progress: 'Pågår', waiting: 'Väntar', ready_for_review: 'Svar inväntar granskning', returned: 'Återlämnad', approved: 'Hantering klar', cancelled: 'Avbruten' }
 const button = 'gizmo-button', field = 'gizmo-question-field'
 const stamp = (value: string) => formatTaskDateTime(value, 'Europe/Stockholm', 'compact')
-export type QuestionOpenRequest = { id: string | null; token: number }
+export type QuestionOpenRequest = { id: string | null; token: number; draftId?: string }
+type StandaloneDraftContext = { id?: string; userId: string; drafts: StandaloneLocalDraft[] }
+function localStandaloneDrafts(userId: string, caseId: string, includeLegacy = false) {
+  try { return readStandaloneQuestionDrafts(window.localStorage, userId, caseId, includeLegacy) }
+  catch { return [] }
+}
 
 export default function ProjectQuestions({ caseId, active, refreshKey = 0, openRequest, files, onDirty, onWorkspaceChanged, projectClosed = false, contractVersions = [], onOpenContract, projectTitle, standalone = false, returnToTodo = false, onOpened, onNewDraft, onClosed }: {
   caseId: string; active: boolean; refreshKey?: number; openRequest?: QuestionOpenRequest | null; files: ActionCaseAttachmentView[]; onFiles: (files: ActionCaseAttachmentView[]) => void; onDirty: (dirty: boolean) => void
   projectClosed?: boolean
   onWorkspaceChanged?: () => void
   contractVersions?: ContractSigningVersion[]; onOpenContract?: () => void
-  projectTitle?: string; standalone?: boolean; returnToTodo?: boolean; onOpened?: (id: string) => void; onNewDraft?: () => void; onClosed?: () => void
+  projectTitle?: string; standalone?: boolean; returnToTodo?: boolean; onOpened?: (id: string) => void; onNewDraft?: (id: string) => void; onClosed?: () => void
 }) {
   const [data, setData] = useState<QuestionWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [refreshError, setRefreshError] = useState('')
   const [selected, setSelected] = useState<string | null>(null), [search, setSearch] = useState(''), [filter, setFilter] = useState('active')
   const [draft, setDraft] = useState<QuestionBody>(emptyQuestion), [fileIds, setFileIds] = useState<string[]>([])
+  const [standaloneDrafts, setStandaloneDrafts] = useState<StandaloneLocalDraft[]>([])
   const [mode, setMode] = useState('details'), [message, setMessage] = useState(''), [reportedBy, setReportedBy] = useState('')
   const [due, setDue] = useState(''), [followup, setFollowup] = useState(''), [confirmed, setConfirmed] = useState(false)
   const [dueTime, setDueTime] = useState('16:00'), [followupTime, setFollowupTime] = useState('09:00')
@@ -140,7 +147,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   }, [busy, selected, active])
   useEffect(() => { if (selected && active && !question && !busy) titleInput.current?.focus() }, [selected, active, question, busy])
   function reset(next: QuestionBody) { compositionEdited.current = false; setUploadEntries([]); setDraft(next); setFileIds([]); setMessage(''); setReportedBy(''); setDue(''); setFollowup(''); setDueTime('16:00'); setFollowupTime('09:00'); setConfirmed(false); setReplacement(''); setAssignmentConfirmed(false); setMode('details'); setDialogueDirty(false); pending.current = null }
-  const draftKey = (id: string, section: string) => `gizmo-question:${data?.userId}:${caseId}:${id}:${section}`
+  const draftKey = (id: string, section: string, userId = data?.userId) => `gizmo-question:${userId}:${caseId}:${id}:${section}`
   function rememberMode() {
     if (!selected || ['details', 'history', 'dialogue', 'participants'].includes(mode)) return true
     if (!compositionEdited.current && !pending.current) return true
@@ -170,18 +177,25 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     } catch { setLocalError('Det lokala utkastet kunde inte läsas.') }
   }
   useEffect(() => { rememberMode() }, [selected, mode, message, reportedBy, due, followup, dueTime, followupTime, replacement, fileIds]) // eslint-disable-line react-hooks/exhaustive-deps
-  function open(q?: ProjectQuestion) {
+  function open(q?: ProjectQuestion, draftContext?: StandaloneDraftContext) {
     if (!q && projectClosed) { setError('Projektet är avslutat. Återöppna projektet innan du skapar en fråga.'); return }
     if (autosave.busy) return
     focusBefore.current = document.activeElement as HTMLElement
-    let id = q?.id || crypto.randomUUID()
-    if (!q) try { const previous = localStorage.getItem(draftKey('new', 'identity')); if (previous && /^[0-9a-f-]{36}$/i.test(previous)) id = previous; localStorage.setItem(draftKey('new', 'identity'), id) } catch { /* The autosave hook reports storage failures for the draft. */ }
+    let id = q?.id || draftContext?.id || crypto.randomUUID()
+    if (!q && !standalone) try { const previous = localStorage.getItem(draftKey('new', 'identity')); if (previous && /^[0-9a-f-]{36}$/i.test(previous)) id = previous; localStorage.setItem(draftKey('new', 'identity'), id) } catch { /* The autosave hook reports storage failures for the draft. */ }
     const body = q ? structuredClone(q.body) : emptyQuestion()
     reset(body); setSelected(id); setNotice(''); setError('')
     if (q) onOpened?.(q.id)
-    else onNewDraft?.()
+    else {
+      if (standalone) {
+        const userId = draftContext?.userId ?? data?.userId
+        setStandaloneDrafts(draftContext?.drafts ?? (userId ? localStandaloneDrafts(userId, caseId) : []))
+      }
+      onNewDraft?.(id)
+    }
     const attached = questionAttachmentIds(q); setFileIds(attached)
-    const restored = autosave.seed(draftKey(id, 'details'), { questionId: id, body, fileIds: attached, attachmentSelection: 1 }, q?.revision || 0)
+    const restored = autosave.seed(draftContext?.drafts.find(item => item.id === id)?.key ?? draftKey(id, 'details', draftContext?.userId),
+      { questionId: id, body, fileIds: attached, attachmentSelection: 1 }, q?.revision || 0)
     if (restored) { setDraft(restored.body); setFileIds(restored.fileIds) }
   }
   const openContext = useRef({ open, dirty, busy })
@@ -199,14 +213,18 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       if (!next || controller.signal.aborted) return
       handledOpen.current = openRequest.token
       if (openContext.current.dirty || openContext.current.busy) return
-      const requested = next.questions.find(q => q.id === openRequest.id)
+      const startingStandalone = standalone && openRequest.id === null
+      const draftId = startingStandalone ? openRequest.draftId : undefined
+      const requested = next.questions.find(q => q.id === (openRequest.id ?? draftId))
       const linked = next.linkedQuestions?.find(q => q.id === openRequest.id)
       if (linked) { window.location.replace(standaloneQuestionUrl(linked.caseId, linked.id, caseId)); return }
       if (openRequest.id && !requested) { setError('Frågan är inte längre tillgänglig för dig.'); return }
-      openContext.current.open(requested)
+      openContext.current.open(requested, startingStandalone
+        ? { id: draftId, userId: next.userId, drafts: localStandaloneDrafts(next.userId, caseId, true) }
+        : undefined)
     })
     return () => controller.abort()
-  }, [active, caseId, openRequest, refresh])
+  }, [active, caseId, openRequest, refresh, standalone])
   async function close() { if (running.current || busy || !rememberMode()) return; if (failedUploads.length && !window.confirm('Några filer har inte laddats upp. Stäng ändå? Dessa filer behöver väljas igen.')) return; if (dialogueFlush.current && !await dialogueFlush.current()) return; await autosave.flush(); if (!autosave.isLocal()) return; setUploadEntries([]); setSelected(null); setError(''); onClosed?.(); void refresh() }
   function patch(value: Partial<QuestionBody>) { const next = { ...draft, ...value }; setDraft(next); if (selected) autosave.change({ questionId: selected, body: next, fileIds, attachmentSelection: 1 }) }
   function changeFiles(next: string[]) { setFileIds(next); if (selected) autosave.change({ questionId: selected, body: draft, fileIds: next, attachmentSelection: 1 }) }
@@ -367,6 +385,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   const newFileIds = fileIds.filter(id => !sharedFileIds.has(id))
   const taskReply = awaitingDispatch ? undefined : (question?.tasks.find(t => t.active && t.replyTarget) || question?.tasks.filter(t => t.replyTarget).at(-1))?.replyTarget || undefined
   const detailsDisabled = busy || autosave.busy || !draft.title.trim() || !draft.description.trim()
+  const recoverableDrafts = standalone && !question && mode === 'details' ? standaloneDrafts.filter(item => item.id !== selected) : []
   const sendRequirements = questionSendRequirements({ assignee: draft.assignee, dueAt: awaitingDispatch ? activeTask!.dueAt : taskDateTimeInputToIso(due, dueTime, 'Europe/Stockholm'), followupAt: awaitingDispatch ? null : taskDateTimeInputToIso(followup, followupTime, 'Europe/Stockholm'), hasFollowup: !awaitingDispatch && Boolean(followup), confirmed })
   const projectLink = question?.projectLink
   const history = [...question?.events || [], ...question?.dialogueHistory || [],
@@ -417,7 +436,16 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         </section>}
         {error && <p role="alert" className="gizmo-question-error">{error}</p>}
         {refreshError && <p role="alert" className="gizmo-question-error">{refreshError}</p>}
-        {autosave.error && <div role="alert" className="gizmo-question-error"><p>{autosave.error}</p><button type="button" className={button} disabled={autosave.busy} onClick={() => void autosave.retry()}><RefreshCw size={16} />Försök spara igen</button><button type="button" className={button} disabled={autosave.busy} onClick={() => { if (!selected || !window.confirm('Ersätt det lokala frågeutkastet med den sparade frågan?')) return; const body = question?.body || emptyQuestion(), attached = questionAttachmentIds(question); autosave.seed(draftKey(selected, 'details'), { questionId: selected, body, fileIds: attached, attachmentSelection: 1 }, question?.revision || 0, true); setDraft(body); setFileIds(attached) }}>Hämta sparad fråga</button></div>}
+        {autosave.error && <div role="alert" className="gizmo-question-error"><p>{autosave.error}</p><button type="button" className={button} disabled={autosave.busy} onClick={() => void autosave.retry()}><RefreshCw size={16} />Försök spara igen</button><button type="button" className={button} disabled={autosave.busy} onClick={() => { if (!selected || !window.confirm('Ersätt det lokala frågeutkastet med den sparade frågan?')) return; const body = question?.body || emptyQuestion(), attached = questionAttachmentIds(question); autosave.discard({ questionId: selected, body, fileIds: attached, attachmentSelection: 1 }, question?.revision || 0); setDraft(body); setFileIds(attached) }}>Hämta sparad fråga</button></div>}
+        {recoverableDrafts.length > 0 && <details className="gizmo-question-previous-files">
+          <summary>Tidigare lokala utkast ({recoverableDrafts.length})</summary>
+          <ul>{recoverableDrafts.map(item => <li key={item.id}>
+            <button type="button" className={button} disabled={busy || dirty || autosave.busy}
+              onClick={() => { if (data) open(data.questions.find(q => q.id === item.id), { id: item.id, userId: data.userId, drafts: standaloneDrafts }) }}>
+              Öppna: {item.title || 'Utkast utan rubrik'}
+            </button>
+          </li>)}</ul>
+        </details>}
         {localError && <p role="alert" className="gizmo-question-error">{localError}</p>}
         {notice && <p role="status">{notice}</p>}
         <fieldset className="gizmo-question-form" disabled={busy || Boolean(pending.current)}>
