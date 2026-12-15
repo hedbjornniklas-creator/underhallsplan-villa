@@ -231,17 +231,55 @@ export function withEbReportLockTimestamp(snapshot: unknown, lockedAt: string) {
   } satisfies EbReportSnapshotPayloadV1
 }
 
-export function withEbReportDeliveryTimestamp(snapshot: unknown, sentAt: string) {
-  if (!isEbReportSnapshotPayloadV1(snapshot)) return snapshot
+/** Date a new report once, before its frozen PDF and public version are published. */
+export function withEbReportIssueDate(snapshot: unknown, issuedAt: string) {
+  if (!isEbReportSnapshotPayloadV1(snapshot) || !Number.isFinite(Date.parse(issuedAt))) return snapshot
 
-  const reportDistributionDate = stockholmDate(sentAt)
+  const reportDistributionDate = stockholmDate(issuedAt)
+  const signature = snapshot.report.branding.signature
+  const location = signature?.locationAndDate.match(/^(.*?),\s*den\s+/i)?.[1]?.trim()
+  const longDate = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Stockholm', day: 'numeric', month: 'long', year: 'numeric',
+  }).format(new Date(issuedAt))
   const inspection = {
     ...snapshot.report.inspection,
     reportDistributionDate,
+  }
+
+  return {
+    ...snapshot,
+    report: {
+      ...snapshot.report,
+      inspection,
+      branding: signature ? {
+        ...snapshot.report.branding,
+        signature: {
+          ...signature,
+          locationAndDate: location ? `${location}, den ${longDate}` : `Den ${longDate}`,
+        },
+      } : snapshot.report.branding,
+      project: {
+        ...snapshot.report.project,
+        inspections: snapshot.report.project.inspections.map((item) =>
+          item.inspectionId === inspection.inspectionId ? inspection : item
+        ),
+      },
+    },
+    meta: {
+      ...snapshot.meta,
+      reportDate: reportDistributionDate,
+    },
+  } satisfies EbReportSnapshotPayloadV1
+}
+
+/** Sending a frozen report again must not re-date the signed document. */
+export function withEbReportDeliveryTimestamp(snapshot: unknown, sentAt: string) {
+  if (!isEbReportSnapshotPayloadV1(snapshot) || !Number.isFinite(Date.parse(sentAt))) return snapshot
+  const inspection = {
+    ...snapshot.report.inspection,
     reportDeliveryStatus: 'sent' as const,
     reportLastSentAt: sentAt,
   }
-
   return {
     ...snapshot,
     report: {
@@ -253,10 +291,6 @@ export function withEbReportDeliveryTimestamp(snapshot: unknown, sentAt: string)
           item.inspectionId === inspection.inspectionId ? inspection : item
         ),
       },
-    },
-    meta: {
-      ...snapshot.meta,
-      reportDate: reportDistributionDate,
     },
   } satisfies EbReportSnapshotPayloadV1
 }

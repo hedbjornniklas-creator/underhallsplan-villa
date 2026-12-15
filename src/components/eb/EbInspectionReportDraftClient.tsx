@@ -97,10 +97,6 @@ type ReportDraftResponse = {
   error?: string
 }
 
-function todayInputValue() {
-  return new Date().toISOString().slice(0, 10)
-}
-
 function buildStructuredReportForm(
   inspection: EbInspectionReport['inspection']
 ): StructuredReportFormState {
@@ -128,7 +124,7 @@ function buildStructuredReportForm(
     afterInspectionDueDate: inspection.afterInspectionDueDate ?? '',
     afterInspectionNoticeInReport: inspection.afterInspectionNoticeInReport,
     inspectionCostDistribution: inspection.inspectionCostDistribution ?? '',
-    reportDistributionDate: inspection.reportDistributionDate ?? todayInputValue(),
+    reportDistributionDate: inspection.reportDistributionDate ?? '',
     previousInspections: inspection.previousInspections,
   }
 }
@@ -687,13 +683,11 @@ export default function EbInspectionReportDraftClient({ initialReport }: Props) 
               </>
             ) : null}
             {fieldLabel(
-              'Distributionsdatum',
-              <input
-                type="date"
-                value={structuredForm.reportDistributionDate}
-                onChange={(event) => updateStructuredField('reportDistributionDate', event.target.value)}
-                className={fieldClassName()}
-              />
+              'Utlåtandedatum',
+              <>
+                <input type="date" value={structuredForm.reportDistributionDate} readOnly className={fieldClassName()} />
+                <span className="mt-1 block text-xs text-gray-500">Sätts vid fastställandet. Ett nytt utskick ändrar inte datumet.</span>
+              </>
             )}
             <div className="md:col-span-2 xl:col-span-4">
               {fieldLabel(

@@ -45,7 +45,10 @@ function reportFixture(): EbInspectionReport {
     reportDraft: { sections: [{ key: 'scope', text: 'FROZEN REPORT TEXT' }], sourceSnapshot: null },
     notes: [{ id: 'note', noteText: 'FROZEN NOTE' }], images: [{ id: 'image', filePath: 'frozen.jpg' }],
     inspectionDocuments: [], checkpoints: [], markers: [], disciplines: [], statuses: [],
-    suggestions: [], branding: {},
+    suggestions: [], branding: { signature: {
+      locationAndDate: 'Teststad, den 1 september 2026', inspectorName: 'Test Inspector',
+      avatarUrl: null, signatureUrl: null, credentialLines: [],
+    } },
   } as unknown as EbInspectionReport
 }
 
@@ -84,11 +87,14 @@ test('missing/invalid timestamps and unknown snapshot schemas cannot invent publ
 
 test('recording subsequent delivery metadata retains the confirmed publication timestamp', () => {
   const payload = snapshots.createEbReportSnapshotPayloadV1(reportFixture())
-  const published = snapshots.withEbReportLockTimestamp(payload, lockedAt)
+  const published = snapshots.withEbReportIssueDate(snapshots.withEbReportLockTimestamp(payload, lockedAt), lockedAt)
   const delivered = snapshotReport(snapshots.withEbReportDeliveryTimestamp(published, '2026-09-08T22:30:00.000Z'))
   assert.equal(delivered.report.inspection.reportLockedAt, lockedAt)
   assert.equal(delivered.report.project.inspections[0].reportLockedAt, lockedAt)
-  assert.equal(delivered.report.inspection.reportDistributionDate, '2026-09-09')
+  assert.equal(delivered.report.inspection.reportDistributionDate, '2026-09-08')
+  assert.equal(delivered.meta.reportDate, '2026-09-08')
+  assert.equal(delivered.report.branding.signature?.locationAndDate, 'Teststad, den 8 september 2026')
+  assert.equal(delivered.report.inspection.reportLastSentAt, '2026-09-08T22:30:00.000Z')
   assert.equal(delivered.report.notes[0].noteText, 'FROZEN NOTE')
 })
 
@@ -117,6 +123,7 @@ type FixtureOptions = {
   concurrentCustomer?: string
   customerError?: string
   initializeError?: string
+  issueDateError?: boolean
   projectEmail?: string | null
   primaryRecipient?: string | null
   participantEmails?: string[]
@@ -156,6 +163,7 @@ function routeFixture(options: FixtureOptions = {}) {
   const events: string[] = []
   const scheduled: Array<() => Promise<void>> = []
   const insertedSnapshots: unknown[] = []
+  const issueDateWrites: Array<{ date: unknown; succeeded: boolean }> = []
   let reportReads = 0
   const expectedPublishedLockedAt = options.frozenLockedAt || (
     options.frozen && (options.unlockAfterSnapshot || options.unlockHistoryError ||
@@ -218,6 +226,17 @@ function routeFixture(options: FixtureOptions = {}) {
               events.push('publish')
               const payload = snapshotReport(patch.snapshot_payload)
               assert.equal(payload.report.inspection.reportLockedAt, expectedPublishedLockedAt)
+              if (options.frozen) {
+                assert.equal(payload.meta.reportDate, frozenOriginal.meta.reportDate,
+                  'A resend cannot change the original report date')
+                assert.deepEqual(payload.report.branding, frozenOriginal.report.branding,
+                  'A resend cannot silently rewrite the signed report content')
+              } else {
+                assert.equal(payload.meta.reportDate, '2026-09-08', 'The confirmed lock day dates a new publication')
+                assert.equal(payload.report.inspection.reportDistributionDate, '2026-09-08')
+                assert.equal(payload.report.branding.signature?.locationAndDate, 'Teststad, den 8 september 2026',
+                  'The signature is correct before the PDF-eligible link is published')
+              }
               if (options.publicationError) return { data: null, error: { message: 'PUBLICATION_FAILED' } }
               if (options.missingPublicationRow) return { data: null, error: null }
             } else if ('revoked_at' in patch) {
@@ -243,6 +262,8 @@ function routeFixture(options: FixtureOptions = {}) {
         }
         if (table === 'eb_inspection_details') {
           assert.equal(operation, 'update')
+          issueDateWrites.push({ date: patch.report_distribution_date, succeeded: !options.issueDateError })
+          if (options.issueDateError) return { data: null, error: { message: 'ISSUE_DATE_STORAGE_FAILED' } }
           live.inspection.reportDistributionDate = patch.report_distribution_date as string
           return { data: null, error: null }
         }
@@ -344,6 +365,11 @@ function routeFixture(options: FixtureOptions = {}) {
         const active = links.find(row => row.id === 'new-link' && row.revoked_at === null)
         assert.ok(active, 'No delivery is allowed before publication metadata is saved')
         assert.equal(snapshotReport(active.snapshot_payload).report.inspection.reportLockedAt, expectedPublishedLockedAt)
+        if ('issueDateError' in options) {
+          assert.equal(live.inspection.reportDistributionDate, snapshotReport(active.snapshot_payload).meta.reportDate,
+            'Retry must recover the known frozen issue date before sending any mail')
+          assert.equal(live.inspection.reportDistributionDate, '2026-09-08')
+        }
         if (options.sendError) throw new Error('SEND_FAILED')
         return { provider: 'mock', providerMessageId: 'mock-message' }
       } },
@@ -352,7 +378,7 @@ function routeFixture(options: FixtureOptions = {}) {
     }
   )
   return {
-    links, previousLink, frozenOriginal, events, insertedSnapshots, scheduled, live, sentMessages, outbound,
+    links, previousLink, frozenOriginal, events, insertedSnapshots, issueDateWrites, scheduled, live, sentMessages, outbound,
     reportReads: () => reportReads,
     customer: () => ({ ...deliveryCustomer }),
     get: () => route.GET(new Request('https://example.test/api/delivery'), {
@@ -698,4 +724,38 @@ test('customer storage failure after a first successful publication keeps the fr
   assert.equal((await f.post('send_and_lock')).status, 200)
   assert.equal(f.reportReads(), readsBeforeRetry)
   assert.equal(f.sentMessages.length, 1)
+})
+
+test('issue-date storage failure preserves the published revision and a frozen resend recovers metadata before mail', async () => {
+  for (const action of ['lock_only', 'send_and_lock'] as const) {
+    const options: FixtureOptions = { issueDateError: true }
+    const f = routeFixture(options)
+    const response = await f.post(action)
+    assert.equal(response.status, 500, action)
+    assert.equal((await response.json()).error, 'ISSUE_DATE_STORAGE_FAILED')
+    assert.equal(f.sentMessages.length, 0, 'No mail is sent before the issue date is saved')
+    assert.equal(f.outbound.length, 0)
+    assert.equal(f.live.inspection.reportDistributionDate, null)
+    assert.equal(f.live.inspection.reportLockedAt, lockedAt)
+    assert.equal(f.created().revoked_at, null, 'The successful publication remains available for recovery')
+    assert.equal(f.previousLink.revoked_at, null)
+    assert.equal(f.scheduled.length, 1, 'The correctly dated active revision remains eligible for PDF generation')
+    const retained = snapshotReport(f.created().snapshot_payload)
+    const beforeRetry = structuredClone(retained)
+    assert.equal(retained.meta.reportDate, '2026-09-08')
+    assert.equal(retained.report.branding.signature?.locationAndDate, 'Teststad, den 8 september 2026')
+    assert.deepEqual(f.issueDateWrites, [{ date: '2026-09-08', succeeded: false }])
+
+    options.issueDateError = false
+    const readsBeforeRetry = f.reportReads()
+    assert.equal((await f.post('resend')).status, 200)
+    assert.equal(f.reportReads(), readsBeforeRetry, 'Retry must use the retained frozen report, not current live content')
+    assert.equal(f.sentMessages.length, 1)
+    assert.equal(f.live.inspection.reportDistributionDate, '2026-09-08')
+    assert.ok(f.issueDateWrites.some(write => write.date === '2026-09-08' && write.succeeded))
+    assert.deepEqual(retained, beforeRetry, 'Recovering metadata cannot rewrite the already frozen report')
+    assert.equal(snapshotReport(f.created().snapshot_payload).meta.reportDate, '2026-09-08')
+    assert.equal(snapshotReport(f.created().snapshot_payload).report.branding.signature?.locationAndDate,
+      'Teststad, den 8 september 2026')
+  }
 })

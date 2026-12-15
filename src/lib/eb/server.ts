@@ -1598,20 +1598,40 @@ function resolvePreviousInspectionsForProject(
   if (isEbSection59Inspection(inspection.variant)) {
     return rows.length > 0 ? rows : ebSection59PreviousInspectionDefaults()
   }
-  if (rows.some(hasPreviousInspectionValue)) return rows
+  // Upgrade only the old generated label. A manually named history row must
+  // remain verbatim, including an edited row that retains its generated key.
+  const resolvedRows = rows.map((row) => {
+    if (row.label !== 'Förbesiktning') return row
+    const source = inspections.find((item) =>
+      item.inspectionId !== inspection.inspectionId &&
+      item.variant === 'FB' &&
+      row.key === `auto_pre_inspection_${item.inspectionId}`
+    )
+    return source ? { ...row, label: `${source.variantLabel} ${source.sequenceNo}` } : row
+  })
+  if (resolvedRows.some(hasPreviousInspectionValue)) return resolvedRows
+  const inspectionDate = inspection.date
+  if (!inspectionDate) return resolvedRows
 
   const preInspection = inspections
-    .filter((item) => item.inspectionId !== inspection.inspectionId && item.variant === 'FB')
-    .sort((left, right) => String(left.date ?? '').localeCompare(String(right.date ?? '')))
+    .filter((item) =>
+      item.inspectionId !== inspection.inspectionId &&
+      item.variant === 'FB' &&
+      item.date && item.date <= inspectionDate &&
+      (inspection.variant !== 'FB' || item.sequenceNo < inspection.sequenceNo)
+    )
+    .sort((left, right) =>
+      String(left.date).localeCompare(String(right.date)) || left.sequenceNo - right.sequenceNo
+    )
     .at(-1)
 
-  if (!preInspection?.date) return rows
+  if (!preInspection?.date) return resolvedRows
 
   return [
-    ...rows,
+    ...resolvedRows,
     {
       key: `auto_pre_inspection_${preInspection.inspectionId}`,
-      label: 'Förbesiktning',
+      label: `${preInspection.variantLabel} ${preInspection.sequenceNo}`,
       status: 'performed',
       date: preInspection.date,
     },
@@ -6961,7 +6981,7 @@ function buildEbReportDraft(input: {
       status: reportRecipientRows.length > 0 ? 'complete' : 'draft',
       isRelevant: true,
       text: reportList([
-        optionalReportLine('Distributionsdatum', round.inspection.reportDistributionDate),
+        optionalReportLine('Utlåtandedatum', round.inspection.reportDistributionDate),
         reportRecipientRows.length > 0
           ? reportRecipientRows.join('\n\n')
           : ebStandardText('EB_REPORT_DISTRIBUTION_LIST_MISSING'),

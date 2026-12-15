@@ -967,7 +967,7 @@ function buildInspectionDetailsForm(inspection: EbInspectionSummary): Inspection
     afterInspectionDueDate: inspection.afterInspectionDueDate ?? '',
     afterInspectionNoticeInReport: inspection.afterInspectionNoticeInReport,
     inspectionCostDistribution: inspection.inspectionCostDistribution ?? '',
-    reportDistributionDate: inspection.reportDistributionDate ?? new Date().toISOString().slice(0, 10),
+    reportDistributionDate: inspection.reportDistributionDate ?? '',
     previousInspections: inspection.previousInspections,
     defectNumberingExplanation:
       inspection.defectNumberingExplanation ?? DEFAULT_EB_DEFECT_NUMBERING_EXPLANATION,
@@ -1635,13 +1635,11 @@ function InspectionDetailsDialog({
                     </>
                   ) : null}
                   {fieldLabel(
-                    'Distributionsdatum',
-                    <input
-                      type="date"
-                      value={form.reportDistributionDate}
-                      onChange={(event) => updateField('reportDistributionDate', event.target.value)}
-                      className={inputClassName()}
-                    />
+                    'Utlåtandedatum',
+                    <>
+                      <input type="date" value={form.reportDistributionDate} readOnly className={inputClassName()} />
+                      <span className="mt-1 block text-xs text-gray-500">Sätts vid fastställandet. Ett nytt utskick ändrar inte datumet.</span>
+                    </>
                   )}
                   <div className="sm:col-span-2">
                     {fieldLabel(

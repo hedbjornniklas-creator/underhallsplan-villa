@@ -12,6 +12,7 @@ import {
   createEbReportSnapshotPayloadV1,
   isEbReportSnapshotPayloadV1,
   withEbReportDeliveryTimestamp,
+  withEbReportIssueDate,
   withEbReportLockTimestamp,
   type EbReportDeliveryDocument,
   type EbReportSnapshotPayloadV1,
@@ -919,6 +920,7 @@ export async function POST(
           userId: org.userId,
         })
         snapshotPayload = withEbReportLockTimestamp(snapshotPayload, reportLockedAt)
+        snapshotPayload = withEbReportIssueDate(snapshotPayload, reportLockedAt)
       }
       await publishReportLink(admin, {
         orgId: org.orgId,
@@ -926,6 +928,20 @@ export async function POST(
         snapshotPayload,
       })
       publicationPersisted = true
+      const issueDate = isEbReportSnapshotPayloadV1(snapshotPayload) ? snapshotPayload.meta.reportDate : null
+      if (
+        typeof issueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(issueDate) &&
+        issueDate !== inspection.reportDistributionDate
+      ) {
+        // Match live metadata to the frozen issue date. A retry can repair a
+        // failed metadata write without redating or rebuilding the report.
+        const { error: issueDateError } = await admin.from('eb_inspection_details')
+          .update({ report_distribution_date: issueDate })
+          .eq('org_id', org.orgId)
+          .eq('eb_project_id', projectId)
+          .eq('inspection_id', inspectionId)
+        if (issueDateError) throw new Error(issueDateError.message ?? 'Kunde inte spara utlåtandets datum.')
+      }
       if (action !== 'lock_only') {
         // The first delivery registers the named customer independently of the
         // frozen report. The RPC never transfers an existing contact or order.
