@@ -675,7 +675,7 @@ export async function getTaskPeople(input: InternalTaskContext): Promise<TaskPer
 }
 
 export async function getTaskWorkspace(input: InternalTaskContext): Promise<TaskWorkspace> {
-  const [rows, questionInbox] = await Promise.all([loadRows(input.orgId), loadQuestionInbox(input)])
+  const [rows, questionInbox] = await Promise.all([loadRows(input.orgId), loadQuestionInbox(input, undefined, true)])
   const analyticsAsOf = new Date().toISOString()
   const visibleIds = actorCanSeeTaskTree(rows.tasks, input.userId, input.isOrgAdmin)
   const contractTasks = rows.tasks.length ? await createSupabaseAdminClient().from('action_case_contract_upload_tasks')

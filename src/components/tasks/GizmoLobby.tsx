@@ -75,7 +75,7 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
         <button type="button" className="gizmo-lobby-notifications" title="Olästa meddelanden"
           aria-label={`Olästa meddelanden: ${unread}`} onClick={() => onTodo('unread')} disabled={!user}>
           <Bell size={20} aria-hidden />
-          {unread > 0 && <span className="gizmo-lobby-notification-dot" aria-hidden />}
+          {unread > 0 && <span className="gizmo-lobby-nav-count" aria-hidden>{unread}</span>}
         </button>
         {user && <span className="gizmo-lobby-user" title={user}><span className="gizmo-lobby-avatar" aria-hidden>{initials}</span><span>{user}</span></span>}
         {accountControls}
@@ -86,7 +86,8 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
         {views.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={id === view ? 'page' : undefined}
           className="gizmo-lobby-nav-link" onClick={() => navigate(id, true)}>
           <Icon size={18} strokeWidth={1.8} aria-hidden /><span>{label}</span>
-          {id === 'current' && unread > 0 && <span className="gizmo-lobby-nav-count" aria-label={`${unread} olästa meddelanden`}>{unread}</span>}
+          {id === 'current' && unread > 0 && <span className="gizmo-lobby-nav-count" aria-label={`${unread} olästa meddelanden`}
+            title="Visa olästa meddelanden" onClick={event => { event.stopPropagation(); onTodo('unread') }}>{unread}</span>}
         </button>)}
       </nav>
       <div className="gizmo-lobby-main">

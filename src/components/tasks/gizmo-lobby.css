@@ -65,7 +65,7 @@
 .gizmo-lobby-module-item:hover, .gizmo-lobby-module-item[aria-current="page"] { color: var(--lobby-blue); background: var(--lobby-blue-light); }
 .gizmo-lobby-notifications { position: relative; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 5px; flex: none; }
 .gizmo-lobby-notifications:hover:not(:disabled) { background: var(--uppdrag-row-hover); }
-.gizmo-lobby-notification-dot { position: absolute; width: 8px; height: 8px; right: 7px; top: 6px; background: var(--uppdrag-info); border-radius: 50%; }
+.gizmo-lobby-notifications .gizmo-lobby-nav-count { position: absolute; right: -5px; top: -4px; box-shadow: 0 0 0 2px white; }
 .gizmo-lobby-user { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; font-weight: 650; }
 .gizmo-lobby-user > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 200px; }
 .gizmo-lobby-avatar { display: grid; place-items: center; width: 32px; height: 32px; flex: none; background: var(--uppdrag-nav-active); border: 1px solid var(--uppdrag-line); border-radius: 50%; color: var(--uppdrag-nav-active-ink); font-size: 12px; }
@@ -79,7 +79,7 @@
 .gizmo-lobby-nav .gizmo-lobby-nav-link:focus-visible { outline-offset: -2px; }
 .gizmo-lobby-nav-link:nth-child(3),
 .gizmo-lobby-nav-link:last-child { margin-block-start: 14px; }
-.gizmo-lobby-nav-count { margin-inline-start: auto; min-width: 20px; padding-inline: 5px; text-align: center; border-radius: 10px; background: var(--uppdrag-info-bg); color: var(--uppdrag-info); font-size: 11px; line-height: 19px; font-weight: 800; }
+.gizmo-lobby-nav-count { margin-inline-start: auto; min-width: 20px; padding-inline: 5px; text-align: center; border-radius: 10px; background: #bd2439; color: white; font-size: 12px; line-height: 20px; font-weight: 800; }
 .gizmo-lobby-main { min-width: 0; }
 .gizmo-lobby-subbar {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;

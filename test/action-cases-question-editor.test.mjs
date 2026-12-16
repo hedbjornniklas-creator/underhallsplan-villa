@@ -55,6 +55,8 @@ function harness({ onWorkspaceChanged, directFiles = false } = {}) {
     '@/lib/tasks/dateTime': { taskDateTimeInputToIso, taskIsoToDateTimeInput, formatTaskDateTime: value => value },
     '@/lib/action-cases/projectQuestions': questionModel,
     '@/lib/action-cases/questionActivity': questionActivity,
+    '@/lib/tasks/quickActions': { incomingReplyIds: () => [], readDialogue: async () => {} },
+    '@/lib/action-cases/standaloneQuestionDrafts': { readStandaloneQuestionDrafts: () => [] },
     './QuestionDialogue': { default: () => null },
     './QuestionAttachments': { default: () => null },
     './QuestionReminderSchedule': { default: () => null },

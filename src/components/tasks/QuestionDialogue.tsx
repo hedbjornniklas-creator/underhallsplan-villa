@@ -31,10 +31,10 @@ export default function QuestionDialogue({ endpoint, fileBase, initial, mode = '
   storageKey?: string; onFlush?: (flush: (() => Promise<boolean>) | null) => void;
   internalEvents?: Array<{ id: string; actorName: string; text: string; createdAt: string; label: string; files: Array<{ id: string; name: string; href: string; image?: boolean }> }>;
   noteRevision?: number; onNote?: (attempt: { requestId: string; revision: number; text: string; fileIds: string[] }) => Promise<void>;
-  onBusy?: (busy: boolean) => void; onDirty?: (dirty: boolean) => void; onChanged?: () => void; onRefresh?: () => Promise<void>; onStatus?: (status: string) => void; onRead?: () => void
+  onBusy?: (busy: boolean) => void; onDirty?: (dirty: boolean) => void; onChanged?: () => void; onRefresh?: () => Promise<void>; onStatus?: (status: string) => void; onRead?: (data: Dialogue) => void
 }) {
   const [data, setData] = useState<Dialogue | null>(initial || null), [error, setError] = useState(''), [notice, setNotice] = useState('')
-  useEffect(() => { if (data && mode === 'dialogue' && !publicView) onRead?.() }, [data, mode, publicView, onRead])
+  useEffect(() => { if (data && mode === 'dialogue' && !publicView) onRead?.(data) }, [data, mode, publicView, onRead])
   const [text, setText] = useState(''), [selected, setSelected] = useState<string[]>([]), [fileIds, setFileIds] = useState<string[]>([])
   const [extraFiles, setExtraFiles] = useState<ActionCaseAttachmentView[]>([])
   const [openedFile, setOpenedFile] = useState<PreviewFile | null>(null)

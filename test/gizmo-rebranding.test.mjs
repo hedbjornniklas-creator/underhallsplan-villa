@@ -56,7 +56,8 @@ test('new emails use Gizmo without changing task-specific content or personal li
 test('module references change, but generic assignment and legal headings remain', () => {
   assert.doesNotMatch(read('src/components/tasks/QuestionDialogue.tsx'), /via Uppdrag|Uppdrags utskickskö/)
   assert.match(read('src/components/tasks/QuestionDialogue.tsx'), /via Gizmo/)
-  assert.match(read('src/components/tasks/ProjectQuestions.tsx'), /href=\{`\/uppdrag\?task=\$\{task.id\}`\}/)
+  assert.match(read('src/components/tasks/ProjectQuestions.tsx'), /returnToTodo \? 'Tillbaka till Att göra'/)
+  assert.match(read('src/components/tasks/ActionCaseProject.tsx'), /questionFromTodo\) \{ window.location.href = '\/uppdrag\?view=current'/)
   assert.match(read('src/components/tasks/TaskDetailSheet.tsx'), /Uppdragsansvarig/)
   assert.match(read('src/lib/action-cases/contractSigningPdf.ts'), /'Uppdraget'/)
 })

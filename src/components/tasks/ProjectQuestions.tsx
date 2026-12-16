@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { incomingReplyIds, readDialogue } from '@/lib/tasks/quickActions'
 import { ArrowLeft, CalendarClock, ClipboardList, ExternalLink, History, Loader2, MessageSquare, Plus, RefreshCw, Save, Search, Send, Users, X } from 'lucide-react'
 import { questionSharingLabel, questionReplyLabel, standaloneQuestionUrl } from '@/lib/action-cases/questionActivity'
 import type { ProjectSwitchOption } from '@/lib/action-cases/projectSwitcher'
@@ -66,7 +67,16 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   const readSequence = useRef(0), canBackgroundRefresh = useRef(false)
   const readReplies = useRef(new Set<string>())
   const question = data?.questions.find(q => q.id === selected)
-  const acknowledgeTaskReplies = useCallback(() => {
+  const acknowledgeTaskReplies = useCallback((dialogue: import('@/lib/action-cases/questionDialogue').QuestionDialogue) => {
+    if (!question || dialogue.questionId !== question.id) return
+    const ids = incomingReplyIds(dialogue).filter(id => !readReplies.current.has(id))
+    if (ids.length) {
+      ids.forEach(id => readReplies.current.add(id))
+      void readDialogue(caseId, question.id, ids).catch(() => {
+        ids.forEach(id => readReplies.current.delete(id))
+        setRefreshError('Läskvittensen kunde inte sparas. Hämta kommunikationen igen för att försöka på nytt.')
+      })
+    }
     for (const task of question?.tasks || []) {
       if (!task.readThroughEventId) continue
       const key = `${task.id}:${task.readThroughEventId}`
@@ -76,7 +86,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         .then(r => { if (!r.ok) throw new Error('READ_FAILED') })
         .catch(() => { readReplies.current.delete(key); setRefreshError('Läskvittensen kunde inte sparas. Hämta kommunikationen igen för att försöka på nytt.') })
     }
-  }, [question])
+  }, [caseId, question])
   const openSaved = useRef<string | null>(null)
   openSaved.current = question?.id || null
   const autosave = useQuestionAutosave<{ questionId: string; body: QuestionBody; fileIds: string[]; attachmentSelection?: 1 }>({

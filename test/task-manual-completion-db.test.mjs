@@ -28,6 +28,8 @@ before(async () => {
   await db.query("insert into profiles values($1,'Issuer','issuer@example.test'),($2,'Recipient','recipient@example.test'),($3,'Other admin','admin@example.test')", [issuer, assignee, otherAdmin])
   await db.query("insert into org_members values($1,$2,true,'member'),($1,$3,true,'member'),($1,$4,true,'admin')", [org, issuer, assignee, otherAdmin])
   await db.exec(migration)
+  await db.exec(table(foundation, 'task_followup_rules'))
+  await db.exec('alter table task_followup_rules add column initial_dispatch_pending boolean not null default false')
 })
 after(() => db.close())
 
@@ -157,11 +159,60 @@ test('database gaps honour legacy any/text rules and transcribed completion audi
   await f.complete()
 })
 
+test('quick inbox: atomic multi-select, version, audience, private notes and linked question', async () => {
+  await db.exec(`create table action_cases(id uuid primary key, org_id uuid);
+    create table action_case_questions(id uuid primary key, revision int, closed boolean);
+    create table action_case_question_messages(id uuid primary key);
+    create table action_case_question_events(org_id uuid,action_case_id uuid,question_id uuid,task_id uuid);
+    create function project_question_internal_participant(uuid,uuid,uuid,uuid) returns boolean language sql as $$select true$$;
+    create function mutate_project_question(uuid,uuid,uuid,jsonb) returns uuid language plpgsql as $$
+    begin
+      update action_case_questions set closed=true where id=($4->>'questionId')::uuid and revision=($4->>'revision')::int and $4->>'operation'='close';
+      if not found then raise exception 'STALE'; end if;
+      return ($4->>'questionId')::uuid;
+    end $$;`)
+  await db.exec(sql('2026-12-16_01_gizmo_quick_inbox'))
+  const complete = async (rows, confirm = false, actor = issuer) => (await db.query('select complete_gizmo_inbox($1,$2,$3,$4) n',
+    [org, actor, JSON.stringify(rows), confirm])).rows[0].n
+  const a = await fixture(), b = await fixture(), missing = await fixture({ evidence: true })
+  const pick = async f => ({ id:f.id, taskVersion:(await f.state()).version })
+  const one = await pick(a), two = await pick(b)
+  await assert.rejects(complete([one]), /INBOX_STALE/)
+  await assert.rejects(complete([one],true,otherAdmin), /INBOX_STALE/)
+  await assert.rejects(complete([one,await pick(missing)],true), /GAPS_CHANGED/)
+  await assert.rejects(complete([one,{ ...two, taskVersion:99 }],true), /INBOX_STALE/)
+  assert.equal((await a.state()).status, 'assigned')
+  assert.equal((await a.events()).length, 0)
+  assert.equal(await complete([one,two],true), 2)
+  assert.equal((await a.state()).status,'approved')
+  assert.equal((await b.state()).status,'approved')
+  const c = await fixture(), row = await pick(c), request = randomUUID()
+  await db.query("insert into task_inbox_notes values($1,$2,$3,$4,'PRIVATE')",[randomUUID(),org,c.id,issuer])
+  assert.equal((await c.events()).length, 0)
+  const reply = async to => db.query("select reply_gizmo_task($1,$2,$3,$4,$5,$6,'fiktivt svar')",[org,issuer,c.id,row.taskVersion,to,request])
+  await assert.rejects(reply(otherAdmin),/INBOX_STALE/)
+  await reply(assignee); await reply(assignee)
+  assert.equal((await c.events()).length, 1)
+  assert.equal((await c.events())[0].message, 'fiktivt svar')
+  const q = randomUUID(), p = randomUUID()
+  await db.query('insert into action_cases values($1,$2)',[p,org])
+  await db.query('insert into action_case_questions values($1,1,false)',[q])
+  await db.query('insert into action_case_question_events values($1,$2,$3,$4)',[org,p,q,c.id])
+  await assert.rejects(complete([row],true), /INBOX_DENIED/)
+  const question = { id:q, caseId:p, taskId:c.id, taskVersion:row.taskVersion, revision:1 }
+  await assert.rejects(complete([{...question,revision:2}],true), /STALE/)
+  assert.equal((await c.state()).status, 'assigned')
+  assert.equal(await complete([question],true),1)
+  assert.equal((await c.state()).status, 'approved')
+  assert.equal((await db.query('select closed from action_case_questions where id=$1',[q])).rows[0].closed,true)
+  for (const role of ['anon','authenticated']) for (const table of ['task_inbox_notes','question_inbox_reads']) {
+    assert.equal((await db.query("select has_table_privilege($1,$2,'select, insert') ok",[role,table])).rows[0].ok,false)
+  }
+})
+
 test('the real recurrence trigger and finalizer queue one external next occurrence atomically, including lost-response retry', async () => {
   const recurrence = sql('2026-08-27_06_task_recurrence')
   await db.exec('alter table operational_tasks add column due_timezone text default \'Europe/Stockholm\'')
-  await db.exec(table(foundation, 'task_followup_rules'))
-  await db.exec('alter table task_followup_rules add column initial_dispatch_pending boolean not null default false')
   await db.exec('create table task_messages(id uuid primary key); create table task_message_deliveries(id uuid primary key)')
   await db.exec(table(foundation, 'task_automation_jobs'))
   await db.exec('create unique index fixture_job_key on task_automation_jobs(org_id,idempotency_key)')

@@ -63,8 +63,19 @@ function fixture() {
   const compiled = ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/questionInboxServer.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const module = { exports: {} }
   new Function('require', 'module', 'exports', compiled)(name => name === 'server-only' ? {} : { createSupabaseAdminClient: () => db }, module, module.exports)
-  return { rows, calls, load: ids => module.exports.loadQuestionInbox(ctx, ids), forProject: project => module.exports.loadProjectLinkedQuestions(ctx, project) }
+  return { rows, calls, load: (ids, reads) => module.exports.loadQuestionInbox(ctx, ids, reads), forProject: project => module.exports.loadProjectLinkedQuestions(ctx, project) }
 }
+
+test('shared replies count for the signed-in reader, never their own replies, notes or another person’s receipts', async () => {
+  const f = fixture()
+  f.rows.action_case_question_messages = [10,11,11,11].map((author,i) => ({ id:id(20+i),question_id:questionId,
+    participant_id:id(author), operation:i===3?'share':'reply', actor_name:'Test', created_at:stamp }))
+  f.rows.question_inbox_reads = [{ question_id:questionId,profile_id:id(90),message_id:id(21) },
+    { question_id:questionId,profile_id:ctx.userId,message_id:id(22) }]
+  const [entry] = await f.load(undefined,true)
+  assert.deepEqual(entry.unreadReplyIds,[id(21)])
+  assert.equal(projectQuestionTask(entry, [], 'Test').unreadMessageCount,1)
+})
 
 test('an assigned but unsent question appears without creating an operational task or claiming receipt', async () => {
   const f = fixture(), before = structuredClone(f.rows), entries = await f.load()

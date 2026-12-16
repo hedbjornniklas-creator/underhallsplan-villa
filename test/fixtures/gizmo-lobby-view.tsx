@@ -22,6 +22,10 @@ const person = { id: id(1), kind: 'profile' as const, name: 'Alex Lind', email: 
 const colleague = { id: id(2), kind: 'contact' as const, name: 'Kim Berg', email: 'kim@example.invalid' }
 const projectNames = ['Ekdungen 12', 'Kvarteret Verkstaden', 'Björkallén 8', 'Brf Växthuset', 'Stenbacka 4', 'Bryggan 6']
 const projectRegisterScenario = new URLSearchParams(location.search).get('scenario') === 'project-register'
+const quickScenario = new URLSearchParams(location.search).get('scenario') === 'quick'
+const finished = new Set<string>()
+const mutations: Record<string, unknown>[] = []
+if (quickScenario) Object.assign(window, { quickMutations: mutations })
 const projectsKey = 'gizmo-lobby-fixture-projects'
 const projects: Projects = JSON.parse(sessionStorage.getItem(projectsKey) ?? 'null') ?? {
   nextProjectNumber: 7,
@@ -50,6 +54,7 @@ function makeQuestion(number: number, title: string, project: ActionCaseView | n
   }
   const task: TaskView = { ...projectQuestionTask(entry, [], person.name),
     risk: kind === 'overdue' ? 'red' : 'green', unreadMessageCount: kind === 'unread' || kind === 'review' ? 1 : 0 }
+  if (quickScenario && kind === 'unread') entry.unreadReplyIds = [id(910)]
   const question: ProjectQuestion = { id: questionId, number, revision: 1, body, activity: entry.activity,
     createdAt: now, updatedAt: now, attachmentIds: [], participants: [], tasks: [], events: [] }
   return { task, question, caseId: entry.caseId }
@@ -76,7 +81,12 @@ function taskWorkspace(): TaskWorkspace {
     ...task, submittedForReviewAt: null, approvedAt: null,
   })) })
   return { timeZone: 'Europe/Stockholm', currentUser: { id: person.id, name: person.name, isOrgAdmin: projectRegisterScenario },
-    tasks: [], projectQuestions: questions, people: [],
+    tasks: quickScenario ? [1,2,3].map((n): TaskView => ({
+      ...questions[0], projectQuestion: undefined, detailsManaged: false, canCompleteManually: true,
+      id: id(900+n), rootTaskId:id(900+n), title: n===3 ? 'Stäm av med Kim' : 'Mejl ' + n,
+      contextLabel:'Ekdungen 12', status:'assigned', risk:'green', assignee:{ ...questions[0].assignee, ...(n===3 ? colleague : person) },
+      latestMessage:{ id:id(920+n), actorName:'Kim', message:'Längre text '.repeat(500),createdAt:now,authorSide:'other' },
+    })).filter(t => !finished.has(t.id)) : [], projectQuestions: questions.filter(t => !finished.has(t.id)), people: [],
     summary: { totalActive: 0, userHasBall: 0, awaitingReview: 0, overdue: 0, green: 0, yellow: 0, red: 0, unreadMessages: 0 },
     analytics: { asOf: now, defaultPeriod: '90d', self: scope, issuedByMe: { ...scope, assignees: [] } },
     limits: { maxDepth: 2, maxOpenChildren: 5, maxActiveDescendants: 15 },
@@ -96,6 +106,25 @@ window.fetch = async (input, options) => {
   const url = new URL(String(input), location.origin)
   const method = options?.method ?? 'GET'
   const path = url.pathname
+  if (quickScenario && path === '/api/tasks/quick') {
+    if (method === 'GET') return Response.json({ notes: [], ...(url.searchParams.has('caseId') ? {
+      dialogue: { questionId:url.searchParams.get('id'), version:1, sharedAt:now, viewerId:person.id,
+        participants:[{...colleague,shared:true}],messages:[{ id:id(910),participantId:colleague.id,operation:'reply',actorName:'Kim',
+          text:'Kan jag börja på fredag?',createdAt:now,files:[] }] },
+    } : {}) })
+    const body = JSON.parse(String(options?.body))
+    mutations.push(body)
+    if (body.action === 'complete') {
+      for (const item of body.items) finished.add(item.id)
+      return Response.json({ completed: body.items.length })
+    }
+    return Response.json({ saved: body.requestId })
+  }
+  if (quickScenario && method === 'POST' && path.includes('/questions')) {
+    const body = JSON.parse(String(options?.body))
+    mutations.push(body)
+    return Response.json({ messageId:body.requestId, questionId:body.questionId || path.split('/').at(-2) })
+  }
   if (url.origin !== location.origin) return Response.json({ error: 'Endast lokala testuppgifter.' }, { status: 403 })
   if (method === 'GET') {
     if (path === '/api/tasks') return Response.json({ workspace: taskWorkspace() })
@@ -165,7 +194,7 @@ function View() {
   </main></UppdragScope>
   return <main><TaskDashboardClient initialWorkspace={taskWorkspace()} initialError={null} initialActionCases={projects}
     initialActionCasesError={null} initialView={parseGizmoLobbyView(query.get('view'), query.get('task'))}
-    initialTaskId={query.get('task') ?? undefined} preview
+    initialTaskId={query.get('task') ?? undefined} preview={!quickScenario}
     accountControls={query.get('account') === 'test' ? <Topbar layout="gizmo-actions" /> : undefined} /></main>
 }
 

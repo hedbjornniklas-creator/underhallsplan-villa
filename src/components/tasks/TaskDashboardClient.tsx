@@ -2,8 +2,12 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import { questionInboxWorkspace, questionInboxUrl, questionSharingLabel, questionReplyLabel, standaloneQuestionDraftUrl } from '@/lib/action-cases/questionActivity'
+import { questionInboxWorkspace, questionInboxUrl, questionReplyLabel, standaloneQuestionDraftUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
+import { applyInboxRead, completionChoice, quickRecipient } from '@/lib/tasks/quickActions'
+import TaskQuickConversation from './TaskQuickConversation'
+import { useQuickCompletion } from './useQuickCompletion'
+import './task-quick.css'
 import {
   AlertTriangle,
   ArrowDown,
@@ -13,16 +17,16 @@ import {
   CheckCircle2,
   ChevronRight,
   ChevronsUpDown,
-  CircleDot,
-  Clock3,
+  Circle,
+  CircleEllipsis,
   ListFilter,
-  MessageCircle,
+  MessageSquarePlus,
   Plus,
   Repeat2,
   RefreshCw,
   RotateCcw,
   Search,
-  UserRoundCheck,
+  Reply,
   X,
 } from 'lucide-react'
 import Protected from '@/components/Protected'
@@ -47,7 +51,7 @@ import { GizmoLobbyOverview, GizmoLobbyShell, type LobbyTaskFilter } from './Giz
 import { gizmoLobbyUrl, parseGizmoLobbyView, type LobbyView } from '@/lib/tasks/lobbyNavigation'
 import type { ActionCaseWorkspace as ActionCaseWorkspaceData } from '@/lib/action-cases/contracts'
 import UppdragScope from './UppdragScope'
-import { TaskRiskDot, TaskStatusBadge, taskStatusLabel } from './TaskStatusBadge'
+import { taskStatusLabel } from './TaskStatusBadge'
 import { parseTaskEstimate, taskEstimateLabel, taskHasMyBall, taskIsTimeCandidate, TASK_ESTIMATE_PRESETS } from '@/lib/tasks/timeEstimate'
 import { compareTaskList as compareTasks, EMPTY_TASK_FACETS, readTaskFacets, taskFacetOptions, taskMatchesFacets, TASK_SORT_FIELDS,
   type TaskFacetKey, type TaskListFacets, type TaskSortField as SortField, type TaskSortDirection as SortDirection } from '@/lib/tasks/listView'
@@ -89,14 +93,6 @@ type TaskDrilldown = {
   taskIds: string[]
 }
 
-type TaskGroupStats = {
-  total: number
-  completed: number
-  unread: number
-  overdue: number
-  awaitingDecision: number
-}
-
 function taskMatchesFilter(task: TaskView, filter: FilterKey, userId: string) {
   if (filter === 'active') return !['approved', 'cancelled'].includes(task.status)
   if (filter === 'closed') return ['approved', 'cancelled'].includes(task.status)
@@ -133,26 +129,17 @@ function ballText(task: TaskView) {
 
 function taskMatchesSearch(task: TaskView, term: string) {
   if (!term) return true
-  return [task.title, task.description, task.contextLabel, task.assignee.name, task.issuerName]
+  return [task.title, task.description, task.contextLabel, task.assignee.name, task.issuerName, task.latestMessage?.message, task.projectQuestion?.body.source]
     .filter(Boolean)
     .some((value) => String(value).toLocaleLowerCase('sv-SE').includes(term))
 }
 
 function latestMessageLabel(task: TaskView) {
-  if (task.projectQuestion) {
-    const activity = task.projectQuestion.activity
-    return activity.latestReply ? `${questionReplyLabel(activity)} · ${formatTaskDateTime(activity.latestReply.createdAt, 'Europe/Stockholm', 'compact')}` : 'Visa kommunikation'
+  const reply = task.projectQuestion?.activity.latestReply
+  if (reply && (!task.latestMessage || reply.createdAt > task.latestMessage.createdAt)) {
+    return questionReplyLabel(task.projectQuestion!.activity) + ' · ' + formatTaskDateTime(reply.createdAt, 'Europe/Stockholm', 'compact')
   }
-  if (!task.latestMessage) return 'Inga meddelanden'
-  return `${task.latestMessage.actorName}: ${task.latestMessage.message}`
-}
-
-function recurrenceShortLabel(task: TaskView) {
-  if (task.recurrenceInterval === 'weekly') return 'Varje vecka'
-  if (task.recurrenceInterval === 'monthly') return 'Varje månad'
-  if (task.recurrenceInterval === 'quarterly') return 'Varje kvartal'
-  if (task.recurrenceInterval === 'yearly') return 'Varje år'
-  return null
+  return task.latestMessage ? task.latestMessage.actorName + ': ' + task.latestMessage.message : '–'
 }
 
 function SortButton({
@@ -183,249 +170,50 @@ function SortButton({
   )
 }
 
-function SummaryCard({
-  label,
-  value,
-  icon,
-  tone,
-  onClick,
-  active,
-}: {
-  label: string
-  value: number
-  icon: React.ReactNode
-  tone: string
-  onClick: () => void
-  active: boolean
+function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, toggle, selected, selecting, opened, busy, onSelect, onOpen, onQuick }: {
+  task: TaskView; raw: TaskWorkspace; child: boolean; contextOnly: boolean; childCount: number
+  expanded: boolean; toggle: () => void; selected: boolean; selecting: boolean; opened: boolean
+  busy: boolean; onSelect: () => void; onOpen: () => void; onQuick: () => void
 }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className="gizmo-task-stat min-w-0 text-left"
-    >
-      <span className={`inline-flex shrink-0 items-center justify-center ${tone}`}>{icon}</span>
-      <span className="text-xl font-semibold">{value}</span>
-      <span className="text-xs font-medium text-[#596368] sm:text-sm">{label}</span>
+  const { reason } = completionChoice(task, raw)
+  const closed = ['approved','cancelled'].includes(task.status)
+  const title = contextOnly ? 'Huvuduppgift utanför urvalet' : reason || 'Klarmarkera ' + task.title
+  const canReply = quickRecipient(task, raw) || task.projectQuestion?.activity.shared
+  const quickLabel = closed ? 'Visa kommunikation' : canReply ? 'Snabbsvar' : 'Intern kommentar'
+  const due = task.dueAt ? formatTaskDateTime(task.dueAt, task.dueTimeZone, 'compact') : ''
+  const status = task.projectQuestion ? questionStatuses[task.projectQuestion.body.status] : taskStatusLabel(task.status)
+  const preview = latestMessageLabel(task)
+  return <div className="gq-row" data-open={opened || selected} data-child={child} data-unread={task.unreadMessageCount > 0}>
+    <div className="gq-check" title={title}>
+      {selecting ? <input type="checkbox" checked={selected} disabled={busy || !!reason || contextOnly}
+        onChange={onSelect} aria-label={'Välj ' + task.title}/> :
+        <button type="button" className="gq-icon" disabled={busy || closed || contextOnly} title={title} aria-label={title}
+          onClick={reason ? onOpen : onSelect}>
+          {closed ? <CheckCircle2 size={19}/> : reason ? <CircleEllipsis size={19}/> : <Circle size={19}/>}
+        </button>}
+    </div>
+    <div className="gq-title">
+      {childCount > 0 && <button className="gq-icon" onClick={toggle} aria-expanded={expanded}
+        title={'Underuppgifter (' + childCount + ')'} aria-label={'Underuppgifter (' + childCount + ')'}>
+        {expanded ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}<span className="sr-only">{expanded ? 'Dölj' : 'Visa ' + childCount + ' matchande'}</span></button>}
+      <button className="gq-cut" title={task.title + ' · ' + status} onClick={onQuick} aria-expanded={opened}>{task.title}</button>
+      {task.estimatedMinutes != null && <span className="gq-sub">{taskEstimateLabel(task.estimatedMinutes)}</span>}
+      {task.recurrenceInterval && <Repeat2 size={14} aria-label="Återkommande"/>}
+    </div>
+    <button className="gq-cut gq-project" title={task.contextLabel || ''} onClick={onOpen}>{task.contextLabel || '–'}</button>
+    <span className="gq-cut gq-person" title={task.assignee.name + ' · Bollen hos ' + ballText(task)}>{task.assignee.name}</span>
+    <span className="gq-cut gq-date" data-late={task.risk === 'red' && !closed} title={due && due + ' · ' + taskTimeZoneLabel(task.dueTimeZone)}>{task.dueAt ? new Intl.DateTimeFormat('sv-SE', { timeZone: normalizeTaskTimeZone(task.dueTimeZone), day:'numeric', month:'short', year:'2-digit' }).format(new Date(task.dueAt)) : '–'}</span>
+    <button className="gq-message" title={preview} onClick={onQuick} aria-expanded={opened}>
+      {task.unreadMessageCount > 0 && <span className="gq-badge" aria-label={task.unreadMessageCount + ' olästa meddelanden'}>{task.unreadMessageCount}</span>}
+      <span className="gq-cut">{preview}</span>
     </button>
-  )
-}
-
-function TaskCard({
-  task,
-  parentTitle,
-  groupStats,
-  onClick,
-}: {
-  task: TaskView
-  parentTitle: string | null
-  groupStats?: TaskGroupStats | null
-  onClick: () => void
-}) {
-  const holder = ballText(task)
-  const effectiveTimeZone = normalizeTaskTimeZone(task.dueTimeZone)
-  return (
-    <button
-      type="button"
-      aria-label={`Öppna uppdraget ${task.title}`}
-      onClick={onClick}
-      className={`group w-full rounded-2xl border p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:shadow-md ${
-        task.unreadMessageCount > 0
-          ? 'border-blue-300 bg-blue-50/80 ring-1 ring-blue-100'
-          : task.depth > 0
-            ? 'border-slate-200 border-l-4 border-l-slate-300 bg-white'
-            : 'border-slate-200 bg-white'
-      }`}
-    >
-      {parentTitle ? (
-        <p className="mb-2 truncate text-xs font-medium text-slate-400">
-          {'↳ '.repeat(Math.min(task.depth, 2))}{parentTitle}
-        </p>
-      ) : null}
-      <div className="flex items-start gap-3">
-        <div className="pt-1.5"><TaskRiskDot risk={task.risk} /></div>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            {task.projectQuestion ? <span className="text-xs font-semibold text-[#3D6763]">{questionStatuses[task.projectQuestion.body.status]}</span> : <TaskStatusBadge status={task.status} />}
-            {recurrenceShortLabel(task) ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800">
-                <Repeat2 size={12} /> {recurrenceShortLabel(task)}
-              </span>
-            ) : null}
-            {task.unreadMessageCount > 0 ? (
-              <span className="inline-flex items-center gap-1 rounded-full bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white">
-                <MessageCircle size={12} /> {task.unreadMessageCount} nya
-              </span>
-            ) : null}
-            {task.contextLabel ? <span className="truncate text-xs font-medium text-slate-500">{task.contextLabel}</span> : null}
-          </div>
-          <h2 className={`mt-2 text-base leading-snug text-slate-950 ${task.unreadMessageCount > 0 ? 'font-bold' : 'font-semibold'}`}>{task.title}</h2>
-          {task.projectQuestion && <p className="mt-1 text-xs text-[#596368]">{questionSharingLabel(task.projectQuestion.activity)} · {questionReplyLabel(task.projectQuestion.activity)}</p>}
-          <p className="mt-1 text-xs font-medium text-[#596368]">Tidsåtgång: {taskEstimateLabel(task.estimatedMinutes)}</p>
-          {task.description ? <p className="mt-1 line-clamp-2 text-sm leading-6 text-slate-600">{task.description}</p> : null}
-          <div className="mt-3 grid gap-2 text-xs text-slate-500 sm:grid-cols-2">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <UserRoundCheck size={14} className="shrink-0" />
-              <span className="truncate">Bollen hos: <strong className="font-semibold text-slate-700">{holder}</strong></span>
-            </span>
-            <span className="flex items-center gap-1.5">
-              <Clock3 size={14} className="shrink-0" />
-              {task.dueAt ? `Klart ${formatTaskDateTime(task.dueAt, effectiveTimeZone, 'compact')}` : 'Utan datum'}
-            </span>
-          </div>
-          {task.dueAt ? <p className="mt-1 text-xs text-slate-400">{taskTimeZoneLabel(effectiveTimeZone)}</p> : null}
-          {task.latestMessage ? (
-            <p className="mt-3 line-clamp-2 rounded-xl border border-blue-100 bg-white/80 px-3 py-2 text-xs leading-5 text-slate-600">
-              <span className="font-semibold text-slate-800">{task.latestMessage.actorName}:</span>{' '}
-              {task.latestMessage.message}
-            </p>
-          ) : null}
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {groupStats && groupStats.total > 0 ? (
-              <>
-                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-                  {groupStats.completed}/{groupStats.total} underuppgifter klara
-                </span>
-                {groupStats.overdue > 0 ? (
-                  <span className="rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700">
-                    {groupStats.overdue} {groupStats.overdue === 1 ? 'försenad' : 'försenade'}
-                  </span>
-                ) : null}
-                {groupStats.unread > 0 ? (
-                  <span className="rounded-full bg-blue-100 px-2.5 py-1 text-xs font-semibold text-blue-700">
-                    {groupStats.unread} olästa i underuppdrag
-                  </span>
-                ) : null}
-                {groupStats.awaitingDecision > 0 ? (
-                  <span className="rounded-full bg-violet-100 px-2.5 py-1 text-xs font-semibold text-violet-700">
-                    {groupStats.awaitingDecision} väntar på ditt beslut
-                  </span>
-                ) : null}
-              </>
-            ) : task.childCount > 0 ? (
-              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-                {task.openChildCount}/{task.childCount} underuppgifter öppna
-              </span>
-            ) : null}
-            {task.requirements.length > 0 ? (
-              <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
-                {task.requirements.filter((item) => ['verified', 'not_required', 'waived'].includes(item.status)).length}/{task.requirements.length} kontroller
-              </span>
-            ) : null}
-          </div>
-        </div>
-        <ChevronRight className="mt-1 shrink-0 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-500" size={20} />
-      </div>
-    </button>
-  )
-}
-
-function TaskTableRow({
-  task,
-  parentTitle,
-  groupStats,
-  expanded,
-  matchingChildCount,
-  onToggle,
-  onClick,
-}: {
-  task: TaskView
-  parentTitle: string | null
-  groupStats?: TaskGroupStats | null
-  expanded?: boolean
-  matchingChildCount?: number
-  onToggle?: () => void
-  onClick: () => void
-}) {
-  return (
-    <tr
-      role="button"
-      tabIndex={0}
-      onClick={onClick}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          onClick()
-        }
-      }}
-      aria-label={`Öppna uppdraget ${task.title}${task.unreadMessageCount > 0 ? `, ${task.unreadMessageCount} olästa meddelanden` : ''}`}
-      className={`cursor-pointer border-b border-slate-100 outline-none transition last:border-b-0 hover:bg-slate-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-400 ${
-        task.unreadMessageCount > 0
-          ? 'bg-blue-50/70 hover:bg-blue-50'
-          : parentTitle
-            ? 'bg-slate-50/60'
-            : 'bg-white'
-      }`}
-    >
-      <td className="px-3 py-3 align-middle"><TaskRiskDot risk={task.risk} /></td>
-      <td className="px-3 py-3 align-middle">
-        <div className={parentTitle ? 'pl-5' : ''}>
-          <p className={`truncate text-slate-950 ${task.unreadMessageCount > 0 ? 'font-bold' : 'font-semibold'}`}>{task.title}</p>
-          <p className="mt-0.5 truncate text-xs text-slate-500">
-            {recurrenceShortLabel(task) ? `${recurrenceShortLabel(task)} · ` : ''}
-            {parentTitle ? `↳ ${parentTitle}` : task.contextLabel || 'Inget projekt angivet'}
-          </p>
-          {groupStats && groupStats.total > 0 ? (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">
-                {groupStats.completed}/{groupStats.total} klara
-              </span>
-              {groupStats.overdue > 0 ? (
-                <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-semibold text-rose-700">
-                  {groupStats.overdue} försenade
-                </span>
-              ) : null}
-              {groupStats.unread > 0 ? (
-                <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
-                  {groupStats.unread} olästa
-                </span>
-              ) : null}
-              {groupStats.awaitingDecision > 0 ? (
-                <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[11px] font-semibold text-violet-700">
-                  {groupStats.awaitingDecision} beslut
-                </span>
-              ) : null}
-              {onToggle ? (
-                <button
-                  type="button"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    onToggle()
-                  }}
-                  className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-950"
-                  aria-expanded={expanded}
-                >
-                  {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  {expanded ? 'Dölj' : 'Visa'} {matchingChildCount !== undefined ? `${matchingChildCount} matchande` : ''} underuppdrag
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      </td>
-      <td className="px-3 py-3 align-middle">{task.projectQuestion ? <div className="text-xs"><strong className="text-[#3D6763]">{questionStatuses[task.projectQuestion.body.status]}</strong><p>{questionSharingLabel(task.projectQuestion.activity)}</p><p className="mt-1">{questionReplyLabel(task.projectQuestion.activity)}</p></div> : <TaskStatusBadge status={task.status} />}</td>
-      <td className="whitespace-nowrap px-3 py-3 align-middle text-sm" title="Uppskattad tidsåtgång">{taskEstimateLabel(task.estimatedMinutes)}</td>
-      <td className="px-3 py-3 align-middle">
-        <p className="truncate font-medium text-slate-800">{task.assignee.name}</p>
-        <p className="mt-0.5 truncate text-xs text-slate-500">Bollen hos {ballText(task)}</p>
-      </td>
-      <td className="px-3 py-3 align-middle font-medium">
-        <span className="block whitespace-nowrap">{formatTaskDateTime(task.dueAt, task.dueTimeZone, 'compact')}</span>
-        {task.dueAt ? <span className="mt-0.5 block text-[11px] font-normal text-slate-400">{taskTimeZoneLabel(task.dueTimeZone)}</span> : null}
-      </td>
-      <td className="px-3 py-3 align-middle">
-        <div className="flex min-w-0 items-center gap-2">
-          {task.unreadMessageCount > 0 ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-600 px-2 py-1 text-[11px] font-semibold text-white">
-              <MessageCircle size={11} /> {task.unreadMessageCount}
-            </span>
-          ) : <MessageCircle size={15} className="shrink-0 text-slate-300" />}
-          <p className="truncate text-xs text-slate-600" title={latestMessageLabel(task)}>{latestMessageLabel(task)}</p>
-        </div>
-      </td>
-    </tr>
-  )
+    <div className="gq-actions">
+      <button className="gq-icon" title={quickLabel} aria-label={quickLabel + ': ' + task.title} onClick={onQuick} aria-expanded={opened}>
+        {canReply || closed ? <Reply size={17}/> : <MessageSquarePlus size={17}/>}
+      </button>
+      <button className="gq-icon" title="Öppna hela ärendet" aria-label={'Öppna uppdraget ' + task.title} onClick={onOpen}><ChevronRight size={17}/></button>
+    </div>
+  </div>
 }
 
 export default function TaskDashboardClient({
@@ -451,6 +239,7 @@ export default function TaskDashboardClient({
   const [search, setSearch] = useState('')
   const [facets, setFacets] = useState<TaskListFacets>({ ...EMPTY_TASK_FACETS })
   const [listMode, setListMode] = useState<TaskListMode>('grouped')
+  const [quickId, setQuickId] = useState<string | null>(null)
   const [timeBudgetMode, setTimeBudgetMode] = useState('all'), [customTimeBudget, setCustomTimeBudget] = useState('')
   const timeBudgetActive = workspace?.timeEstimatesAvailable === true && timeBudgetMode !== 'all'
   const effectiveListMode = timeBudgetActive ? 'all' : listMode
@@ -499,11 +288,11 @@ export default function TaskDashboardClient({
   }, [])
 
   const selectedTask = workspace?.tasks.find((task) => task.id === selectedTaskId) ?? null
-  function openTask(id: string) {
+  const openTask = useCallback((id: string) => {
     const question = workspace?.tasks.find(t => t.id === id || t.projectQuestion?.taskIds.includes(id))?.projectQuestion
     if (question) { router.push(questionInboxUrl(question.caseId, question.id, question.standalone)); return }
     setSelectedTaskId(id)
-  }
+  }, [router, workspace])
   const composerParent = workspace?.tasks.find((task) => task.id === composerParentId) ?? null
   const facetOptions = useMemo(() => taskFacetOptions(workspace?.tasks ?? []), [workspace])
   const activeFacetKeys = (Object.keys(facets) as TaskFacetKey[]).filter(key => facets[key])
@@ -525,7 +314,7 @@ export default function TaskDashboardClient({
       setWorkspaceView('current')
       openTask(linkedTaskId)
     }
-  }, [workspace, linkedTaskId])
+  }, [workspace, linkedTaskId, openTask])
 
   const drilldownTaskIds = useMemo(
     () => taskDrilldown ? new Set(taskDrilldown.taskIds) : null,
@@ -561,7 +350,7 @@ export default function TaskDashboardClient({
         if (parsed.listMode === 'grouped' || parsed.listMode === 'all' || parsed.listMode === 'attention') {
           setListMode(parsed.listMode)
         }
-        setFacets(readTaskFacets(parsed.facets, initialWorkspace ? taskFacetOptions(initialWorkspace.tasks) : undefined))
+        setFacets(readTaskFacets(parsed.facets))
       }
     } catch {
       // A corrupt local preference must never block the task list.
@@ -583,6 +372,7 @@ export default function TaskDashboardClient({
   useEffect(() => {
     setPage(1)
     setCollapsedFilteredGroupIds(new Set())
+    setQuickId(null)
   }, [drilldownTaskIds, facets, filter, listMode, pageSize, search, sortDirection, sortField, timeBudgetMode, customTimeBudget])
 
   const taskHierarchy = useMemo(() => {
@@ -607,19 +397,7 @@ export default function TaskDashboardClient({
     }
 
     const roots = tasks.filter((task) => rootIdByTask.get(task.id) === task.id)
-    const groupStatsByRoot = new Map<string, TaskGroupStats>()
-    for (const root of roots) {
-      const descendants = descendantsByRoot.get(root.id) ?? []
-      groupStatsByRoot.set(root.id, {
-        total: descendants.length,
-        completed: descendants.filter((task) => ['approved', 'cancelled'].includes(task.status)).length,
-        unread: descendants.reduce((total, task) => total + task.unreadMessageCount, 0),
-        overdue: descendants.filter((task) => taskMatchesFilter(task, 'overdue', workspace?.currentUser.id ?? '')).length,
-        awaitingDecision: descendants.filter((task) => taskMatchesFilter(task, 'review', workspace?.currentUser.id ?? '')).length,
-      })
-    }
-
-    return { byId, roots, rootIdByTask, descendantsByRoot, groupStatsByRoot }
+    return { byId, roots, rootIdByTask, descendantsByRoot }
   }, [workspace])
 
   const matchesTaskSelection = useCallback((task: TaskView, nextFilter: FilterKey = filter) => {
@@ -633,7 +411,8 @@ export default function TaskDashboardClient({
   }, [drilldownTaskIds, facets, filter, search, effectiveListMode, timeBudgetActive, workspace])
 
   const matchingTaskIds = useMemo(() => new Set((workspace?.tasks ?? [])
-    .filter(task => matchesTaskSelection(task)).map(task => task.id)), [matchesTaskSelection, workspace])
+    .filter(task => matchesTaskSelection(task) || (filter === 'unread' && quickId === task.id))
+    .map(task => task.id)), [matchesTaskSelection, workspace, filter, quickId])
 
   const matchingTasks = useMemo(() => {
     if (!workspace) return []
@@ -715,8 +494,8 @@ export default function TaskDashboardClient({
   }
 
   const clearTaskFilters = () => {
-    setFacets({ ...EMPTY_TASK_FACETS }); setSearch(''); setFilter('active')
-    setTimeBudgetMode('all'); setCustomTimeBudget(''); setTaskDrilldown(null)
+    setFacets({ ...EMPTY_TASK_FACETS }); setSearch(''); selectTaskFilter('active')
+    setTimeBudgetMode('all'); setCustomTimeBudget('')
   }
   const hasTaskFilters = Boolean(activeFacetKeys.length || search || filter !== 'active' || timeBudgetActive || taskDrilldown)
 
@@ -915,6 +694,59 @@ export default function TaskDashboardClient({
     } finally { setOpeningQuestion(false) }
   }
 
+  const quick = useQuickCompletion(rawWorkspace, refresh, showError)
+  const [quickBusy, setQuickBusy] = useState(false)
+  const [drafts] = useState(() => new Map<string, { text: string; requestId: string }>())
+  const pendingIds = new Set(quick.pending.map(p => p.item.id))
+  const quickLocked = busy || quickBusy || quick.saving || !!quick.confirmation.length
+  const pageRows = pagedTasks.flatMap(({task}) => {
+    const children = groupedList ? sortedGroupChildren(task.id).filter(child => matchingTaskIds.has(child.id)) : []
+    const expanded = taskGroupExpanded(task.id, children.length)
+    return [{ task, child: false, childCount: children.length, expanded },
+      ...(expanded ? children.map(task => ({ task, child: true, childCount: 0, expanded: false })) : [])]
+  }).filter(({task}) => !pendingIds.has(task.id))
+  const selectable = rawWorkspace ? pageRows.map(r => r.task).filter(t =>
+    matchingTaskIds.has(t.id) && !completionChoice(t, rawWorkspace).reason) : []
+  const selected = selectable.filter(t => quick.selection?.has(t.id))
+  const allSelected = selected.length === selectable.length && selectable.length > 0
+
+  useEffect(() => {
+    function protect(e: BeforeUnloadEvent) {
+      if (drafts.size || quick.pending.length || quickBusy) { e.preventDefault(); e.returnValue = '' }
+    }
+    window.addEventListener('beforeunload', protect)
+    return () => window.removeEventListener('beforeunload', protect)
+  }, [drafts, quick.pending, quickBusy])
+
+  // Refresh counters when returning to Gizmo. Never replace an open editor or a pending mutation.
+  useEffect(() => {
+    if (busy || quickBusy || quickId || selectedTaskId || composerOpen || quick.selection || quick.confirmation.length ||
+        quick.pending.length || !workspace || preview || !['current','overview','action_cases','supplier_invoices'].includes(workspaceView)) return
+    const controller = new AbortController()
+    let last = Date.now(), running = false
+    async function check() {
+      if (document.visibilityState !== 'visible' || running || Date.now() - last < 15000) return
+      running = true; last = Date.now()
+      try {
+        const response = await fetch('/api/tasks', { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) return
+        const data = await response.json()
+        if (!controller.signal.aborted && data.workspace?.currentUser.id === workspace?.currentUser.id) setWorkspace(data.workspace)
+      } catch { /* Leave the last successful list visible. */ }
+      finally { running = false }
+    }
+    const timer = window.setInterval(check, 90000)
+    window.addEventListener('focus', check)
+    return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener('focus', check) }
+  }, [workspaceView, workspace, quickBusy, quickId, selectedTaskId, composerOpen, busy, quick.selection, quick.confirmation, quick.pending, preview])
+
+  function showFullTask(id: string) {
+    if (quickBusy || quick.saving || quick.confirmation.length) return
+    if (quick.pending.length) { showWarning('Vänta tills klarmarkeringen sparats eller välj Ångra.'); return }
+    if (drafts.size && !window.confirm('Du har osparad text i snabbsvar. Öppna hela ärendet ändå?')) return
+    setQuickId(null); openTask(id)
+  }
+
   const invoiceView = workspaceView === 'supplier_invoices'
 
   const content = workspace && workspaceView === 'overview' ? (
@@ -922,7 +754,7 @@ export default function TaskDashboardClient({
       openingQuestion={busy || openingQuestion} onCreate={() => void openNewQuestion()}
       onView={navigateLobbyView} onTodo={openLobbyTodo} />
   ) : (
-      <div className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : ''}`}>
+      <div className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : workspaceView === 'current' ? ' gq-index' : ''}`}>
         <div className="gizmo-index-inner">
           <div className={invoiceView ? 'gizmo-invoice-navigation' : undefined}>
             <header className="gizmo-index-header flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
@@ -932,7 +764,7 @@ export default function TaskDashboardClient({
               {workspaceView === 'current' && <button
                 type="button"
                 onClick={() => void openNewQuestion()}
-                disabled={!workspace || busy || openingQuestion}
+                disabled={!workspace || quickLocked || !!quick.pending.length || openingQuestion}
                 className="gizmo-lobby-primary gizmo-lobby-task-create"
               >
                 <Plus size={18} /> Ny fråga
@@ -979,16 +811,15 @@ export default function TaskDashboardClient({
                 <SupplierInvoiceWorkspace cases={projects?.cases ?? []} canImportFortnox={workspace.currentUser.isOrgAdmin} />
               ) : (
                 <>
-                  <section className="gizmo-task-summary" aria-label="Filtrera uppgifter">
-                    <SummaryCard label="Din åtgärd" value={workspace.summary.userHasBall} icon={<UserRoundCheck size={18} />} tone="text-[#206961]" onClick={() => selectTaskFilter('my_ball')} active={filter === 'my_ball'} />
-                    <SummaryCard label="Att kontrollera" value={workspace.summary.awaitingReview} icon={<CheckCircle2 size={18} />} tone="text-[#206961]" onClick={() => selectTaskFilter('review')} active={filter === 'review'} />
-                    <SummaryCard label="Nya meddelanden" value={workspace.summary.unreadMessages} icon={<MessageCircle size={18} />} tone="text-[#206961]" onClick={() => selectTaskFilter('unread')} active={filter === 'unread'} />
-                    <SummaryCard label="Försenade" value={workspace.summary.overdue} icon={<AlertTriangle size={18} />} tone="text-[#A52E42]" onClick={() => selectTaskFilter('overdue')} active={filter === 'overdue'} />
-                    <SummaryCard label="Aktiva totalt" value={workspace.summary.totalActive} icon={<CircleDot size={18} />} tone="text-[#596368]" onClick={() => selectTaskFilter('active')} active={filter === 'active'} />
-                  </section>
-
-                  <section ref={taskListRef} className="mt-4 scroll-mt-24">
-                <div className="gizmo-task-toolbar">
+                  <section ref={taskListRef} className="gq-list scroll-mt-24">
+                  <div className="gq-tabs" aria-label="Filtrera uppgifter">
+                    {(['active','unread','closed','all'] as const).map(key =>
+                      <button key={key} aria-pressed={filter === key} onClick={() => selectTaskFilter(key)}>
+                        {{active:'Aktiva', unread:'Olästa', closed:'Avslutade', all:'Alla'}[key]}
+                        <span className={key === 'unread' && filterCounts[key] ? 'gq-badge' : ''}>{filterCounts[key]}</span>
+                      </button>)}
+                  </div>
+                  <div className="gizmo-task-toolbar">
                   <label className="relative block min-w-0 flex-1">
                     <Search className="pointer-events-none absolute left-3.5 top-3 text-slate-400" size={18} />
                     <input
@@ -999,16 +830,33 @@ export default function TaskDashboardClient({
                       className="min-h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 text-sm outline-none focus:border-amber-400 focus:ring-4 focus:ring-amber-100"
                     />
                   </label>
-                  <label className="sr-only" htmlFor="task-list-selection">Uppgiftsurval</label>
-                  <select id="task-list-selection" value={filter} onChange={event => selectTaskFilter(event.target.value as FilterKey)} className="min-h-11 rounded-md border border-[#D5DCDD] bg-white px-3 text-sm">
-                    {([['active', 'Aktiva'], ['closed', 'Avslutade'], ['all', 'Alla'], ['my_ball', 'Din åtgärd'], ['review', 'Att kontrollera'], ['unread', 'Olästa'], ['overdue', 'Försenade']] as Array<[FilterKey, string]>).map(([key, label]) => <option key={key} value={key}>{label} ({filterCounts[key]})</option>)}
+                  <select className="gq-filter" aria-label="Filtrera projekt / sammanhang" value={facets.context} onChange={event => changeFacet('context', event.target.value)}>
+                    <option value="">Alla projekt</option>
+                    {facetOptions.context.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
                   </select>
                   <label className="sr-only" htmlFor="task-list-sort">Sortering</label>
                   <select id="task-list-sort" value={`${sortField}:${sortDirection}`} onChange={event => {
                     const [field, direction] = event.target.value.split(':')
                     setSortField(field as SortField); setSortDirection(direction as SortDirection)
-                  }} className="gizmo-task-sort min-h-11 rounded-md border border-[#D5DCDD] bg-white px-3 text-sm">
+                  }} className="gq-sort min-h-11 rounded-md border border-[#D5DCDD] bg-white px-3 text-sm">
                     {TASK_SORT_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                  <button className="gq-secondary" aria-pressed={!!quick.selection} disabled={quickLocked || preview}
+                    onClick={() => { setQuickId(null); quick.setSelection(quick.selection ? null : new Set()) }}>
+                    <CheckCircle2 size={16}/>Välj flera
+                  </button>
+                <details className="gizmo-task-options" onKeyDown={event => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault(); event.currentTarget.open = false
+                    event.currentTarget.querySelector('summary')?.focus()
+                  }
+                }}>
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md border border-[#D5DCDD] px-3 text-sm font-semibold [&::-webkit-details-marker]:hidden"><ListFilter size={17} aria-hidden="true" /> Fler filter{activeFacetKeys.length > 0 && <span className="gizmo-task-filter-count">{activeFacetKeys.length}</span>}</summary>
+                  <div className="gizmo-task-options-panel">
+                    <div className="gq-flex mb-3">
+                  <label className="sr-only" htmlFor="task-list-selection">Uppgiftsurval</label>
+                  <select id="task-list-selection" value={filter} onChange={event => selectTaskFilter(event.target.value as FilterKey)} className="min-h-11 rounded-md border border-[#D5DCDD] bg-white px-3 text-sm">
+                    {([['active', 'Aktiva'], ['closed', 'Avslutade'], ['all', 'Alla'], ['my_ball', 'Din åtgärd'], ['review', 'Att kontrollera'], ['unread', 'Olästa'], ['overdue', 'Försenade']] as Array<[FilterKey, string]>).map(([key, label]) => <option key={key} value={key}>{label} ({filterCounts[key]})</option>)}
                   </select>
                 {workspace.timeEstimatesAvailable && <div className="flex flex-wrap items-center gap-2">
                   <label className="text-sm font-medium text-slate-700">Jag har
@@ -1024,16 +872,9 @@ export default function TaskDashboardClient({
                   {timeBudgetActive && <span className="text-sm text-[#596368]">Bollen hos mig</span>}
                   {invalidTimeBudget && <p role="alert" className="w-full text-sm text-[#A52E42]">Ange 1–10080 hela minuter.</p>}
                 </div>}
-                <details className="gizmo-task-options" onKeyDown={event => {
-                  if (event.key === 'Escape') {
-                    event.preventDefault(); event.currentTarget.open = false
-                    event.currentTarget.querySelector('summary')?.focus()
-                  }
-                }}>
-                  <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md border border-[#D5DCDD] px-3 text-sm font-semibold [&::-webkit-details-marker]:hidden"><ListFilter size={17} aria-hidden="true" /> Fler filter{activeFacetKeys.length > 0 && <span className="gizmo-task-filter-count">{activeFacetKeys.length}</span>}</summary>
-                  <div className="gizmo-task-options-panel">
+                    </div>
                     <div className="gizmo-task-facets">
-                      {(Object.keys(TASK_FACET_LABELS) as TaskFacetKey[]).map(key => <label key={key} className="gizmo-task-facet">
+                      {(Object.keys(TASK_FACET_LABELS) as TaskFacetKey[]).filter(key => key !== 'context').map(key => <label key={key} className="gizmo-task-facet">
                         <span>{TASK_FACET_LABELS[key]}</span>
                         <select aria-label={`Filtrera ${TASK_FACET_LABELS[key].toLocaleLowerCase('sv-SE')}`} value={facets[key]} onChange={event => changeFacet(key, event.target.value)}>
                           <option value="">Alla</option>
@@ -1076,6 +917,22 @@ export default function TaskDashboardClient({
                   </div>
                 </details>
                 </div>
+                {quick.selection && !quick.confirmation.length && <div className="gq-flex gq-bulk">
+                  <label><input type="checkbox" checked={allSelected} disabled={!selectable.length || quickLocked}
+                    onChange={() => quick.setSelection(new Set(allSelected ? [] : selectable.map(t => t.id)))}/>Välj alla på sidan ({selectable.length})</label>
+                  <button className="gq-primary" disabled={quickLocked || !selected.length || selected.length > 100} onClick={() => quick.complete(selected)}>
+                    <CheckCircle2 size={16}/>Klarmarkera ({selected.length})</button>
+                  <button className="gq-link" onClick={() => quick.setSelection(null)}>Avbryt</button>
+                </div>}
+                {quick.confirmation.length > 0 && <div className="gq-flex gq-bulk" role="alert">
+                  <span>{quick.confirmation.length} {quick.confirmation.length === 1 ? 'uppgift' : 'uppgifter'} avslutas. Avisering kan skickas till {Array.from(new Set(quick.confirmation.map(p => p.notify).filter(Boolean))).join(', ')}.</span>
+                  <button className="gq-primary" disabled={busy || quick.saving} onClick={quick.confirm}>Bekräfta Klar</button>
+                  <button className="gq-link" onClick={quick.cancel}>Avbryt</button>
+                </div>}
+                {quick.pending.length > 0 && <div className="gq-flex gq-bulk" role="status">
+                  {quick.saving ? 'Sparar…' : <>{quick.pending.length} markerade som klara
+                  <button className="gq-link" onClick={quick.undo}><RotateCcw size={15}/>Ångra</button></>}
+                </div>}
                 <div className="gizmo-task-filter-result">
                   <p className="text-xs font-medium text-[#596368]" role="status">{visibleTasks.length} {groupedList ? 'huvuduppdrag' : 'uppgifter'} visas · {effectiveListMode === 'grouped' ? 'Grupperad vy' : effectiveListMode === 'attention' ? 'Kräver uppmärksamhet' : 'Alla uppgifter'}{groupedList && narrowGroupResults ? ` · ${matchingTaskIds.size} matchande uppgifter` : ''}</p>
                   {hasTaskFilters && <button type="button" className="gizmo-task-reset" onClick={clearTaskFilters}><RotateCcw size={15} aria-hidden="true" />Rensa filter</button>}
@@ -1106,97 +963,33 @@ export default function TaskDashboardClient({
 
                 {visibleTasks.length > 0 ? (
                   <>
-                    <div className="mt-3 space-y-3 md:hidden">
-                      {pagedTasks.map(({ task, parentTitle }) => {
-                        const groupStats = groupedList
-                          ? taskHierarchy.groupStatsByRoot.get(task.id) ?? null
-                          : null
-                        const children = groupedList ? sortedGroupChildren(task.id) : []
-                        const expanded = taskGroupExpanded(task.id, children.length)
-                        return (
-                          <Fragment key={task.id}>
-                            <TaskCard
-                              task={task}
-                              parentTitle={parentTitle}
-                              groupStats={groupStats}
-                              onClick={() => openTask(task.id)}
-                            />
-                            {children.length > 0 ? (
-                              <button
-                                type="button"
-                                onClick={() => toggleTaskGroup(task.id)}
-                                aria-expanded={expanded}
-                                className="-mt-1 ml-4 inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 shadow-sm"
-                              >
-                                {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                                {expanded ? 'Dölj' : 'Visa'} {children.length} {narrowGroupResults ? 'matchande ' : ''}underuppgifter
-                              </button>
-                            ) : null}
-                            {expanded ? (
-                              <div className="ml-4 space-y-2 border-l-2 border-slate-200 pl-3">
-                                {children.map((child) => (
-                                  <TaskCard
-                                    key={child.id}
-                                    task={child}
-                                    parentTitle={child.parentTaskId ? taskHierarchy.byId.get(child.parentTaskId)?.title ?? task.title : task.title}
-                                    onClick={() => openTask(child.id)}
-                                  />
-                                ))}
-                              </div>
-                            ) : null}
-                          </Fragment>
-                        )
-                      })}
-                    </div>
-
-                    <div className="mt-3 hidden overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm md:block">
-                      <div className="overflow-x-auto">
-                        <table className="min-w-full table-fixed text-left text-sm text-slate-800">
-                          <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide">
-                            <tr>
-                              <th className="w-10 px-3 py-3"><span className="sr-only">Risk</span></th>
-                              <th className="w-[26%] px-3 py-3"><SortButton field="title" label="Uppdrag" activeField={sortField} direction={sortDirection} onChange={changeSort} /></th>
-                              <th className="w-[12%] px-3 py-3"><SortButton field="status" label="Status" activeField={sortField} direction={sortDirection} onChange={changeSort} /></th>
-                              <th className="w-[10%] px-3 py-3" title="Uppskattad tidsåtgång"><SortButton field="estimate" label="Tid" activeField={sortField} direction={sortDirection} onChange={changeSort} /></th>
-                              <th className="w-[18%] px-3 py-3"><SortButton field="assignee" label="Mottagare / boll" activeField={sortField} direction={sortDirection} onChange={changeSort} /></th>
-                              <th className="w-[12%] px-3 py-3"><SortButton field="due" label="Slutdatum" activeField={sortField} direction={sortDirection} onChange={changeSort} /></th>
-                              <th className="w-[22%] px-3 py-3"><SortButton field="updated" label="Senaste meddelande" activeField={sortField} direction={sortDirection} onChange={changeSort} /></th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {pagedTasks.map(({ task, parentTitle }) => {
-                              const groupStats = groupedList
-                                ? taskHierarchy.groupStatsByRoot.get(task.id) ?? null
-                                : null
-                              const children = groupedList ? sortedGroupChildren(task.id) : []
-                              const expanded = taskGroupExpanded(task.id, children.length)
-                              return (
-                                <Fragment key={task.id}>
-                                  <TaskTableRow
-                                    task={task}
-                                    parentTitle={parentTitle}
-                                    groupStats={groupStats}
-                                    expanded={expanded}
-                                    matchingChildCount={narrowGroupResults ? children.length : undefined}
-                                    onToggle={children.length > 0 ? () => toggleTaskGroup(task.id) : undefined}
-                                    onClick={() => openTask(task.id)}
-                                  />
-                                  {expanded
-                                    ? children.map((child) => (
-                                        <TaskTableRow
-                                          key={child.id}
-                                          task={child}
-                                          parentTitle={child.parentTaskId ? taskHierarchy.byId.get(child.parentTaskId)?.title ?? task.title : task.title}
-                                          onClick={() => openTask(child.id)}
-                                        />
-                                      ))
-                                    : null}
-                                </Fragment>
-                              )
-                            })}
-                          </tbody>
-                        </table>
+                    <div className="gq-table">
+                      <div className="gq-head">
+                        <span>Klar</span>
+                        <SortButton field="title" label="Uppgift" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
+                        <SortButton field="context" label="Projekt" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
+                        <SortButton field="assignee" label="Ansvarig" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
+                        <SortButton field="due" label="Slutdag" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
+                        <span>Senaste meddelande</span>
                       </div>
+                      {rawWorkspace && pageRows.map(({ task, child, childCount, expanded }) => <Fragment key={task.id}>
+                        <TaskQuickRow task={task} raw={rawWorkspace} child={child} childCount={childCount} expanded={expanded}
+                          toggle={() => toggleTaskGroup(task.id)} selected={!!quick.selection?.has(task.id)}
+                          contextOnly={!matchingTaskIds.has(task.id)} selecting={!!quick.selection} opened={quickId === task.id}
+                          busy={quickLocked || !!preview} onOpen={() => showFullTask(task.id)}
+                          onQuick={() => { if (!quickLocked && !preview) setQuickId(quickId === task.id ? null : task.id) }}
+                          onSelect={() => {
+                            if (!quick.selection) { setQuickId(null); quick.complete([task]); return }
+                            const ids = new Set(quick.selection)
+                            if (ids.has(task.id)) ids.delete(task.id)
+                            else ids.add(task.id)
+                            quick.setSelection(ids)
+                          }}/>
+                        {quickId === task.id && <TaskQuickConversation task={task} raw={rawWorkspace} drafts={drafts}
+                          onBusy={setQuickBusy} onClose={() => setQuickId(null)} onOpen={() => showFullTask(task.id)}
+                          onRead={(ids, cursors) => setWorkspace(previous => previous && applyInboxRead(previous, task.id, ids, cursors))}
+                          onSaved={notice => { showSuccess(notice); setQuickId(null); void refresh() }}/>}
+                      </Fragment>)}
                     </div>
 
                     {totalPages > 1 ? (

@@ -15,6 +15,8 @@ export type QuestionInboxEntry = {
   id: string; caseId: string; projectTitle: string; managerId: string; number: number
   body: QuestionBody; revision: number; createdAt: string | null; updatedAt: string
   taskIds: string[]; activity: QuestionActivity; standalone?: boolean; projectLink?: QuestionProjectLink
+  activeTaskId?: string | null
+  unreadReplyIds?: string[]
 }
 export function questionSharingLabel(activity: QuestionActivity) {
   if (activity.awaitingDispatch) return 'Ny ansvarig · ej skickad'
@@ -59,7 +61,7 @@ export function projectQuestionTask(entry: QuestionInboxEntry, tasks: TaskView[]
     assignee: { id: assignee?.id || 'missing', kind: assignee?.kind === 'profile' ? 'profile' : 'contact',
       name: assignee?.name || 'Ej tilldelad', email: assignee?.email || null, companyName: null, phone: null, whatsappNumber: null, isActive: true },
     reviewRound: 0, version: entry.revision, childCount: 0, openChildCount: 0, requirements: [], events: [],
-    deadlineRequests: [], attachments: [], aiSuggestions: [], unreadMessageCount: linked.reduce((n, t) => n + t.unreadMessageCount, 0),
+    deadlineRequests: [], attachments: [], aiSuggestions: [], unreadMessageCount: linked.reduce((n, t) => n + t.unreadMessageCount, entry.unreadReplyIds?.length ?? 0),
     latestMessage: current?.latestMessage || null, latestIncomingMessageEventId: null, notificationDeliveries: [], notificationDeliveryProblemCount: 0,
     createdAt: entry.createdAt || '', updatedAt: entry.updatedAt,
   }
