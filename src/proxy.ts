@@ -79,6 +79,7 @@ export const config = {
     '/tu/:path*',
     '/fuktsakerhet/:path*',
     '/uppdrag/:path*',
+    '/gizmo-mobil/projekt',
     '/properties/:path*',
     '/inspections/:path*',
     '/utlatande/:propertyId/:inspectionId',

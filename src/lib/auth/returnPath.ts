@@ -20,6 +20,7 @@ function validPathSyntax(pathname: string) {
 export function isProtectedAppPath(pathname: string): boolean {
   if (typeof pathname !== 'string' || !validPathSyntax(pathname)) return false
   if (pathname === '/app' || pathname === '/dashboard-v1' || pathname === '/mina-uppdrag') return true
+  if (pathname === '/gizmo-mobil/projekt') return true
   if (RECIPIENT_TASK.test(pathname) || RENO_REVIEW.test(pathname) || OB_REPORT.test(pathname)) return true
   if (pathname === '/renoapp/app' || pathname.startsWith('/renoapp/app/')) return true
   if (pathname.startsWith('/settings/organisation/skapa/')) return false

@@ -1,0 +1,187 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import { ChevronLeft, ChevronRight, NotebookText, Plus, ReceiptText } from 'lucide-react'
+import {
+  dayEntries, localDay, tasks, time, timerCovers,
+  type Command, type Ledger, type Work,
+} from '@/lib/gizmo-mobile/time'
+import { transact } from '@/lib/gizmo-mobile/storage'
+import TimeEditor, { WorkFields, type Project } from './TimeEditor'
+import { ClockPanel, DatePicker, DayReport, dateTitle } from './Day'
+import './mobile.css'
+
+type Props = {
+  scope: string
+  initials: string
+  company: string
+  demo: boolean
+  projects: Project[]
+}
+type View = 'day' | 'work' | 'add' | 'edit' | 'review' | 'info'
+const headings = {
+  day: 'Min dag', work: 'Välj arbete', add: 'Lägg till tid', edit: 'Ändra tid',
+  review: 'Granska dagen', info: 'Gizmo Mobil',
+}
+const storageError = 'Det gick inte att nå lokal lagring. Kontrollera webbläsarens inställningar och ladda om sidan.'
+
+export default function TimeApp({ scope, demo, projects, company, initials }: Props) {
+  const [ledger, setLedger] = useState<Ledger | null>(null)
+  const [now, setNow] = useState(0)
+  const [date, setDate] = useState<string | null>(null)
+  const [work, setWork] = useState<Work>({ projectId: projects[0].id, task: tasks[0] })
+  const [selection, setSelection] = useState(work)
+  const [view, setView] = useState<View>('day')
+  const [editing, setEditing] = useState<string>()
+  const [returnView, setReturnView] = useState<View>('day')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const channel = useRef<BroadcastChannel | null>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  useEffect(() => {
+    let alive = true
+    const refresh = async () => {
+      if (document.hidden) return
+      try {
+        const fresh = await transact(scope, demo)
+        if (!alive) return
+        setNow(Date.now())
+        setLedger(current => !current || current.revision < fresh.revision ? fresh : current)
+      } catch {
+        if (alive) setError(storageError)
+      }
+    }
+    void refresh()
+    const tick = window.setInterval(() => setNow(Date.now()), 10000)
+    if ('BroadcastChannel' in window) {
+      channel.current = new BroadcastChannel('gizmo-mobile-time:' + scope)
+      channel.current.onmessage = refresh
+    }
+    document.addEventListener('visibilitychange', refresh)
+    window.addEventListener('pageshow', refresh)
+    return () => {
+      alive = false
+      channel.current?.close()
+      window.clearInterval(tick)
+      document.removeEventListener('visibilitychange', refresh)
+      window.removeEventListener('pageshow', refresh)
+    }
+  }, [scope, demo])
+
+  const pending = ledger?.timer?.stoppedAt !== undefined ? ledger.timer : null
+  const stopped = !!pending
+  const today = localDay(now)
+  const day = pending?.day ?? date ?? today
+  useEffect(() => {
+    window.scrollTo(0, 0)
+    heading.current?.focus({ preventScroll: true })
+  }, [view, stopped, day])
+
+  if (!ledger) return <main className="gm"><p role="status">{error || 'Öppnar Min dag…'}</p></main>
+  const { timer } = ledger
+  const entries = dayEntries(ledger, day)
+  const active = timerCovers(timer, day)
+  const submitted = ledger.submitted.includes(day)
+  const clockVisible = !submitted && (timer ? day === timer.day : day === today)
+  const selected = timer ?? work
+  const projectName = (id: string) => projects.find(p => p.id === id)?.title ?? 'Inaktivt projekt'
+  const edit = entries.find(e => e.id === editing)
+  const projectIds = projects.map(p => p.id)
+  const revision = ledger.revision
+  const screen = stopped ? 'stop' : view
+
+  function go(target: View, selectedDay = day) {
+    setError('')
+    setDate(target === 'day' && selectedDay === today ? null : selectedDay)
+    setView(target)
+  }
+
+  async function run(command: Command) {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const updated = await transact(scope, demo, { command, revision, projectIds })
+      setLedger(updated)
+      setNow(Date.now())
+      channel.current?.postMessage(updated.revision)
+      if (command.kind === 'save') {
+        setWork({ projectId: command.period.projectId, task: command.period.task })
+      }
+      if (command.kind === 'submit') go('review')
+      else if (command.kind === 'save' && command.editId && updated.entries.some(e => e.day === day)) go(returnView)
+      else go('day', day)
+    } catch (reason) {
+      setError(reason instanceof Error && !(reason instanceof DOMException) ? reason.message : storageError)
+      window.scrollTo(0, 0)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const report = <DayReport entries={entries} review={view === 'review'} submitted={submitted} projectName={projectName}
+    edit={id => { setEditing(id); setReturnView(view); go('edit') }} />
+
+  return <main className="gm">
+    <fieldset disabled={busy}>
+      <header>
+        {screen !== 'day' && screen !== 'stop' && <button className="gm-back" aria-label="Tillbaka" type="button"
+          onClick={() => go(view === 'edit' ? returnView : 'day')}><ChevronLeft size={28} /></button>}
+        <strong>Gizmo</strong>
+        <button className="gm-profile" type="button" disabled={screen !== 'day'} onClick={() => go('info')}
+          aria-label="Om testläget och lokal lagring">
+          {demo ? 'Lokal demo' : 'Lokalt test'}<span>{initials}</span>
+        </button>
+      </header>
+      <h1 tabIndex={-1} ref={heading}>{stopped ? 'Granska tid' : headings[view]}</h1>
+      {error && <p className="gm-error" role="alert">{error}</p>}
+      {screen === 'day' ? <>
+        <DatePicker day={day} today={today} ledger={ledger} pick={value => go('day', value)} />
+        {!clockVisible && (day !== today || timer) && <button type="button" className="gm-link"
+          onClick={() => go('day', timer?.day ?? today)}>
+          {timer ? 'Till klockan · Pågår sedan ' + time(timer.start) : 'Till idag'}
+        </button>}
+        {clockVisible && <ClockPanel project={projectName(selected.projectId)} task={selected.task} timer={timer} now={now}
+          start={() => run({ kind: 'start', work })} stop={() => run({ kind: 'stop' })}
+          choose={() => { setSelection(work); go('work') }} />}
+        {!clockVisible && entries.length > 0 && report}
+        {!submitted && <button type="button" className={clockVisible ? 'gm-secondary' : 'gm-primary'}
+          onClick={() => go('add')}><Plus size={21} strokeWidth={3} />Lägg till tid</button>}
+        {clockVisible && entries.length > 0 && report}
+        {entries.length > 0 && <button type="button" className="gm-secondary" onClick={() => go('review')}>
+          Granska dagen <ChevronRight size={20} /></button>}
+        <div className="gm-shortcuts">
+          <div><ReceiptText />Fota kvitto <span>Kommer senare</span></div>
+          <div><NotebookText />Dagbok <span>Kommer senare</span></div>
+        </div>
+        {ledger.example && ledger.example !== day && <button type="button" className="gm-example"
+          onClick={() => go('day', ledger.example)}>Visa exempeldag <ChevronRight size={18} /></button>}
+      </> : screen === 'info' ? <div className="gm-info">
+        <h2>{company}</h2>
+        <p>{demo ? 'Fiktiva projekt för att prova tidrapportering.' : 'Projekt från ditt företag i Gizmo.'}</p>
+        <p>Tider och testattest sparas bara i den här webbläsaren. Rensar du webbplatsdata försvinner de. Ingenting skickas till någon annan.</p>
+        <p>Klockan mäter projekttid. Den registrerar aldrig närvaro i personalliggare eller dagbok.</p>
+        <button type="button" className="gm-primary" onClick={() => go('day')}>Till Min dag</button>
+      </div> : <>
+        <p className="gm-date">{dateTitle(day, today)}</p>
+        {screen === 'work' ? <div className="gm-editor">
+          <WorkFields projects={projects} work={selection} onChange={setSelection} />
+          <button type="button" className="gm-primary" onClick={() => { setWork(selection); go('day') }}>Välj arbete</button>
+        </div> : screen === 'review' ? <>
+          {report}
+          <div className="gm-actions">
+            {active ? <p className="gm-notice">Stoppa klockan och spara tiden före attest.</p>
+              : <p className="gm-hint">Testläge · Ingen rapport skickas till någon annan.</p>}
+            {submitted
+              ? <button className="gm-secondary" type="button" onClick={() => run({ kind: 'reopen', day })}>Öppna som utkast</button>
+              : <button className="gm-primary" type="button" disabled={active || !entries.length}
+                onClick={() => run({ kind: 'submit', day })}>Skicka för attest</button>}
+          </div>
+        </> : screen === 'edit' && !edit ? <p className="gm-error">Tiden har tagits bort i ett annat fönster.</p> :
+          <TimeEditor key={screen + day + (stopped ? revision : '')} ledger={ledger} now={now} projects={projects}
+            day={day} work={selected} edit={screen === 'edit' ? edit : undefined} fromTimer={stopped} run={run} />}
+      </>}
+    </fieldset>
+  </main>
+}

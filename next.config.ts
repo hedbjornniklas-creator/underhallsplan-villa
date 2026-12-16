@@ -1,6 +1,9 @@
 import type { NextConfig } from 'next'
 
 const nextConfig: NextConfig = {
+  ...(process.env.NODE_ENV === 'development' && process.env.GIZMO_MOBILE_DEMO === '1'
+    ? { devIndicators: false as const }
+    : {}),
   async headers() {
     const privateBearerHeaders = [
       { key: 'Cache-Control', value: 'private, no-store, max-age=0' },
