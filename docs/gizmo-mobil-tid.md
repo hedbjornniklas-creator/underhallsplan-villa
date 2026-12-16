@@ -15,17 +15,36 @@ Den lokala demoingången kräver både utvecklingsläge och flaggan ovan. Inga
 Supabase-uppgifter behövs. Använd fiktiva uppgifter. Tiderna finns kvar i samma
 webbläsarprofil på samma adress.
 
-1. Välj projekt och arbetsmoment över klockan, tryck på **Starta** och ladda om.
+1. Tryck på projektet över klockan. Listan visas direkt. Välj en rad för att
+   återgå till Min dag. Välj arbetsmoment separat på raden under projektet.
+   Tryck på **Starta** och därefter **Bekräfta start** ovanför knappen.
+   Ladda om för att se att klockan fortsätter.
 2. Välj **Lägg till tid** medan klockan går. Förslaget slutar när klockan startade.
    Flytta fram sluttiden en minut för att prova spärren mot överlapp. Välj sedan
    startögonblicket som sluttid och spara.
-3. Tryck på **Stoppa**. Granska tider och rast före sparning. Om start och stopp
+3. Tryck på **Stoppa**. Klockan fortsätter tills du väljer **Bekräfta stopp**.
+   Granska tider och rast före sparning. Om start och stopp
    ligger i samma klockminut går det att fortsätta klockan, justera eller slänga passet.
 4. Via **Visa exempeldag** finns två pass på dagen före första besöket. Villa Eken
    07.00–12.00 med 30 minuters rast ger 4 h 30 min. Brf Linden 12.00–15.30
    ger 3 h 30 min. Tryck på **Granska dagen** för att se 8 h totalt.
 5. Ändra en rad eller välj **Skicka för attest**. Teststatusen låser dagen lokalt.
    **Öppna som utkast** låser upp den igen. Ingen mottagare kontaktas.
+
+## Bekräftelse och förval
+
+Dubbeltryck på samma huvudknapp startar eller stoppar aldrig passet. Välj
+**Avbryt** eller tryck Escape för att stänga frågan. Den stängs även när du
+byter dag, vy, projekt eller arbetsmoment eller lämnar fliken.
+
+Senaste projekt och arbetsmoment du själv valt på Min dag visas nästa gång
+du öppnar appen, även nästa dag. Ingen klocka startar automatiskt. Vid första
+besöket eller om det sparade valet inte finns i den behöriga listan visas
+första tillgängliga projektet och Montering. Tidigare testdata saknar sparat
+förval tills du gör ett val i den här versionen. Ett pågående pass behåller
+sitt projekt. Efterregistreringar och ändringar av tidsrader påverkar inte
+förvalet. Förvalet sparas per användare och företag i samma lokala lagring
+som tiderna. Demon är separat.
 
 ## Gränser i den här versionen
 
@@ -64,7 +83,7 @@ utskick, exporter, lönekopplingar, bokföringsposter eller personalliggare.
 
 Kör i projektroten. UI-testet kräver demon på 3274 och en installerad Chrome
 eller Edge. Sätt vid behov `CHROME_PATH` till webbläsarens körbara fil.
-`GIZMO_SCREENSHOTS` kan ange en målmapp för fem mobilbilder från testet.
+`GIZMO_SCREENSHOTS` kan ange en målmapp för nio mobilbilder från testet.
 
 ```powershell
 node --experimental-strip-types --test test/gizmo-mobile-time.test.mjs test/gizmo-mobile-access.test.mjs test/auth-return-path.test.ts

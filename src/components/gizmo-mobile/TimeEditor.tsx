@@ -7,7 +7,7 @@ import {
 
 export type Project = { id: string; title: string }
 
-export function WorkFields({ projects, work, onChange }: {
+function WorkFields({ projects, work, onChange }: {
   projects: Project[]
   work: Work
   onChange: (work: Work) => void

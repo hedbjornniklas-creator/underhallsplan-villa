@@ -119,15 +119,27 @@
   width: 100%;
   border: 1px solid #a2afb4;
   border-radius: 10px;
-  padding: 9px 16px;
-  min-height: 72px;
-  margin-top: 18px;
+  margin-top: 12px;
+}
+.gm-work button, .gm-choices button {
+  width: 100%;
+  padding: 6px 16px;
+  font-size: 21px;
   text-align: left;
   justify-content: space-between;
   line-height: 1.25;
 }
-.gm-work span { font-size: 19px; font-weight: 500; color: var(--muted); }
-.gm-work strong { display: block; font-size: 22px; color: var(--ink); font-weight: 800; }
+.gm-work button:first-child { border-radius: 10px 10px 0 0; }
+.gm-work button + button {
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 10px 10px;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.gm-choices { margin-top: 17px; border-top: 1px solid var(--line); }
+.gm-choices button { min-height: 58px; border-bottom: 1px solid var(--line); font-size: 19px; }
+.gm-choices button[aria-pressed=true] { color: var(--link); background: #e2eeeb; }
 .gm-live, .gm-source {
   display: flex;
   align-items: center;
@@ -139,13 +151,32 @@
   font-weight: 700;
 }
 .gm-live i { width: 13px; height: 13px; border-radius: 50%; background: currentColor; }
-.gm-clock {
-  margin: 0 4px 19px;
+.gm-dial {
+  display: flex;
+  flex-direction: column;
   font-size: clamp(42px, 14.8vw, 68px);
+  /* Keep the same touch targets below the clock in either confirmation state. */
+  min-height: calc(1.13em + 40px);
+}
+.gm-dial .gm-live { min-height: 30px; margin-top: 0; }
+.gm-clock {
+  margin: 0 4px;
   font-variant-numeric: tabular-nums;
   font-weight: 800;
   line-height: 1.13;
 }
+.gm-dial:has(.gm-confirm) .gm-clock { font-size: .64em; margin: auto 4px; }
+.gm-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 6px;
+  font-size: 16px;
+}
+.gm-confirm button { border-radius: 8px; padding: 0 12px; color: var(--link); }
+.gm-confirm button:first-child { background: var(--link); color: white; padding: 0 18px; }
+.gm-confirm button:first-child:hover { background: #194f49; }
 .gm .gm-primary, .gm .gm-secondary {
   width: 100%;
   border-radius: 10px;
@@ -157,7 +188,7 @@
 .gm .gm-secondary { margin-top: 13px; border: 1px solid #99a6ad; min-height: 50px; }
 .gm .gm-primary:disabled { background: #727d80; }
 .gm .gm-primary:enabled:hover { background: #101518; }
-.gm :is(.gm-secondary,.gm-work,.gm-entry):enabled:hover { background: #f1f6f5; }
+.gm :is(.gm-secondary,.gm-work button,.gm-choices button,.gm-entry):enabled:hover { background: #f1f6f5; }
 .gm-shortcuts { border: 1px solid #c9d3d7; border-radius: 10px; margin-top: 18px; }
 .gm-shortcuts div {
   display: flex;
@@ -256,5 +287,5 @@
   .gm-entry span span { text-wrap: balance; }
   .gm-group h2 { font-size: 18px; }
   .gm-entry b { font-size: 16px; }
-  .gm-clock { font-size: 14.2vw; }
+  .gm-dial { font-size: 14.2vw; }
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   addDays, change, dayEntries, demoProjects, duration, initialLedger, localDay,
-  minutes, summarize, time, timerCovers,
+  minutes, preferredWork, summarize, tasks, time, timerCovers,
 } from '../src/lib/gizmo-mobile/time.ts'
 
 // Local wall-clock times, independent of the test machine's UTC offset.
@@ -16,6 +16,49 @@ const submit = { kind: 'submit', day }
 const save = (fields = {}) => ({ kind: 'save', period: { ...period, ...fields } })
 const empty = () => initialLedger(false, at('08:15'))
 const apply = (ledger, command, now = at('16:00')) => change(ledger, command, ids, now)
+
+test('choosing a project and task survives the next day without starting a timer', () => {
+  const choice = { projectId: 'linden', task: 'Snickeri' }
+  const selected = apply(empty(), { kind: 'choose', work: choice })
+  const tomorrow = addDays(day, 1)
+  const reopened = JSON.parse(JSON.stringify(selected))
+  assert.deepEqual(reopened.preferred, choice)
+  assert.deepEqual(preferredWork(reopened, ids), choice)
+  assert.equal(reopened.timer, null)
+  assert.deepEqual(dayEntries(reopened, tomorrow), [])
+  const running = apply(reopened, { kind: 'start', work: preferredWork(reopened, ids) }, at('07:00', tomorrow))
+  assert.equal(running.timer.day, tomorrow)
+  assert.equal(running.timer.projectId, choice.projectId)
+  assert.equal(running.timer.task, choice.task)
+  assert.throws(() => apply(running, { kind: 'choose', work }, at('07:01', tomorrow)))
+})
+
+test('missing or unavailable preferences fall back to the first authorized project and task', () => {
+  const available = ['linden', 'eken']
+  const fallback = { projectId: available[0], task: tasks[0] }
+  assert.deepEqual(preferredWork(empty(), available), fallback)
+  const choice = { projectId: 'eken', task: 'Rivning' }
+  const selected = apply(empty(), { kind: 'choose', work: choice })
+  assert.deepEqual(preferredWork(selected, ['linden']), fallback)
+  assert.deepEqual(preferredWork(selected, available), choice)
+  for (const invalid of [{ ...choice, projectId: 'external' }, { ...choice, task: 'unknown' }]) {
+    assert.throws(() => apply(selected, { kind: 'choose', work: invalid }))
+    assert.deepEqual(preferredWork({ ...selected, preferred: invalid }, available), fallback)
+  }
+})
+
+test('starting, backfilling, stopping, saving and editing never overwrite the explicit choice', () => {
+  const choice = { projectId: 'linden', task: 'Snickeri' }
+  const selected = apply(empty(), { kind: 'choose', work: choice })
+  const active = apply(selected, start, at('08:15'))
+  const added = apply(active, save({ projectId: ids[2], task: 'Rivning' }), at('09:00'))
+  const stopped = apply(added, { kind: 'stop' }, at('12:00'))
+  const saved = apply(stopped, { ...save({ start: 495, end: 720 }), fromTimer: true })
+  const edited = apply(saved, { ...save({ task: 'Målning' }), editId: added.entries[0].id })
+  for (const ledger of [active, added, stopped, saved, edited]) {
+    assert.deepEqual(preferredWork(ledger, ids), choice)
+  }
+})
 
 test('only the demo starts with a previous day of 4 h 30 min + 3 h 30 min', () => {
   assert.deepEqual(empty().entries, [])

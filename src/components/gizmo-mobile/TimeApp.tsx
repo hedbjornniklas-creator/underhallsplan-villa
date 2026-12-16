@@ -1,13 +1,13 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, NotebookText, Plus, ReceiptText } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, NotebookText, Plus, ReceiptText } from 'lucide-react'
 import {
-  dayEntries, localDay, tasks, time, timerCovers,
-  type Command, type Ledger, type Work,
+  dayEntries, localDay, preferredWork, tasks, time, timerCovers,
+  type Command, type Ledger,
 } from '@/lib/gizmo-mobile/time'
 import { transact } from '@/lib/gizmo-mobile/storage'
-import TimeEditor, { WorkFields, type Project } from './TimeEditor'
+import TimeEditor, { type Project } from './TimeEditor'
 import { ClockPanel, DatePicker, DayReport, dateTitle } from './Day'
 import './mobile.css'
 
@@ -18,9 +18,9 @@ type Props = {
   demo: boolean
   projects: Project[]
 }
-type View = 'day' | 'work' | 'add' | 'edit' | 'review' | 'info'
+type View = 'day' | 'project' | 'task' | 'add' | 'edit' | 'review' | 'info'
 const headings = {
-  day: 'Min dag', work: 'Välj arbete', add: 'Lägg till tid', edit: 'Ändra tid',
+  day: 'Min dag', project: 'Välj projekt', task: 'Välj arbetsmoment', add: 'Lägg till tid', edit: 'Ändra tid',
   review: 'Granska dagen', info: 'Gizmo Mobil',
 }
 const storageError = 'Det gick inte att nå lokal lagring. Kontrollera webbläsarens inställningar och ladda om sidan.'
@@ -29,8 +29,6 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
   const [ledger, setLedger] = useState<Ledger | null>(null)
   const [now, setNow] = useState(0)
   const [date, setDate] = useState<string | null>(null)
-  const [work, setWork] = useState<Work>({ projectId: projects[0].id, task: tasks[0] })
-  const [selection, setSelection] = useState(work)
   const [view, setView] = useState<View>('day')
   const [editing, setEditing] = useState<string>()
   const [returnView, setReturnView] = useState<View>('day')
@@ -84,10 +82,11 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
   const active = timerCovers(timer, day)
   const submitted = ledger.submitted.includes(day)
   const clockVisible = !submitted && (timer ? day === timer.day : day === today)
+  const projectIds = projects.map(p => p.id)
+  const work = preferredWork(ledger, projectIds)
   const selected = timer ?? work
   const projectName = (id: string) => projects.find(p => p.id === id)?.title ?? 'Inaktivt projekt'
   const edit = entries.find(e => e.id === editing)
-  const projectIds = projects.map(p => p.id)
   const revision = ledger.revision
   const screen = stopped ? 'stop' : view
 
@@ -106,9 +105,6 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
       setLedger(updated)
       setNow(Date.now())
       channel.current?.postMessage(updated.revision)
-      if (command.kind === 'save') {
-        setWork({ projectId: command.period.projectId, task: command.period.task })
-      }
       if (command.kind === 'submit') go('review')
       else if (command.kind === 'save' && command.editId && updated.entries.some(e => e.day === day)) go(returnView)
       else go('day', day)
@@ -140,11 +136,12 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
         <DatePicker day={day} today={today} ledger={ledger} pick={value => go('day', value)} />
         {!clockVisible && (day !== today || timer) && <button type="button" className="gm-link"
           onClick={() => go('day', timer?.day ?? today)}>
-          {timer ? 'Till klockan · Pågår sedan ' + time(timer.start) : 'Till idag'}
+          {timer ? 'Till klockan · ' + projectName(timer.projectId) + ' sedan ' + time(timer.start) : 'Till idag'}
         </button>}
-        {clockVisible && <ClockPanel project={projectName(selected.projectId)} task={selected.task} timer={timer} now={now}
+        {clockVisible && <ClockPanel key={[day, today, selected.projectId, selected.task, revision].join(':')}
+          project={projectName(selected.projectId)} task={selected.task} timer={timer} now={now}
           start={() => run({ kind: 'start', work })} stop={() => run({ kind: 'stop' })}
-          choose={() => { setSelection(work); go('work') }} />}
+          choose={go} />}
         {!clockVisible && entries.length > 0 && report}
         {!submitted && <button type="button" className={clockVisible ? 'gm-secondary' : 'gm-primary'}
           onClick={() => go('add')}><Plus size={21} strokeWidth={3} />Lägg till tid</button>}
@@ -165,9 +162,15 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
         <button type="button" className="gm-primary" onClick={() => go('day')}>Till Min dag</button>
       </div> : <>
         <p className="gm-date">{dateTitle(day, today)}</p>
-        {screen === 'work' ? <div className="gm-editor">
-          <WorkFields projects={projects} work={selection} onChange={setSelection} />
-          <button type="button" className="gm-primary" onClick={() => { setWork(selection); go('day') }}>Välj arbete</button>
+        {screen === 'project' || screen === 'task' ? <div className="gm-choices">
+          {(screen === 'project' ? projects : tasks.map(task => ({ id: task, title: task }))).map(({ id, title }) => {
+            const current = id === (screen === 'project' ? work.projectId : work.task)
+            const next = screen === 'project' ? { ...work, projectId: id } : { ...work, task: id }
+            return <button key={id} type="button" aria-pressed={current}
+              onClick={() => run({ kind: 'choose', work: next })}>
+              {title}{current && <Check size={23} />}
+            </button>
+          })}
         </div> : screen === 'review' ? <>
           {report}
           <div className="gm-actions">

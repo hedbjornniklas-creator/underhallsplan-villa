@@ -9,16 +9,22 @@ export type Ledger = {
   timer: Timer | null
   entries: Entry[]
   submitted: string[]
+  preferred?: Work
   example?: string
 }
 export type Command =
-  | { kind: 'start'; work: Work }
+  | { kind: 'start' | 'choose'; work: Work }
   | { kind: 'stop' | 'resume' | 'discard' }
   | { kind: 'save'; period: Period; editId?: string; fromTimer?: boolean }
   | { kind: 'remove'; id: string }
   | { kind: 'submit' | 'reopen'; day: string }
 
 export const tasks = ['Montering', 'Rivning', 'Snickeri', 'Målning', 'Förberedelser', 'Städning', 'Övrigt']
+export function preferredWork(ledger: Ledger, projectIds: string[]): Work {
+  const saved = ledger.preferred
+  if (saved && projectIds.includes(saved.projectId) && tasks.includes(saved.task)) return saved
+  return { projectId: projectIds[0], task: tasks[0] }
+}
 export const demoProjects = [
   { id: 'eken', title: 'Villa Eken' },
   { id: 'linden', title: 'Brf Linden' },
@@ -105,11 +111,16 @@ export function change(ledger: Ledger, command: Command, projectIds: string[], n
   const locked = (day: string) => submitted.includes(day)
   const stale = 'Tiden har ändrats. Öppna dagen igen.'
   switch (command.kind) {
+    case 'choose':
     case 'start': {
       if (timer) throw new Error('En klocka är redan startad.')
-      if (locked(today)) throw new Error('Dagen är redan skickad för attest.')
       const { projectId, task } = command.work
       if (!projectIds.includes(projectId) || !tasks.includes(task)) throw new Error('Välj projekt och arbetsmoment.')
+      if (command.kind === 'choose') {
+        next.preferred = { projectId, task }
+        break
+      }
+      if (locked(today)) throw new Error('Dagen är redan skickad för attest.')
       if (entries.some(e => e.day === today && e.end > minute(now))) throw new Error('Klockan överlappar en registrerad tid.')
       next.timer = { projectId, task, day: today, start: minute(now), startedAt: now }
       break

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { CalendarDays, ChevronDown, ChevronRight, CircleCheck, Play, Square } from 'lucide-react'
 import {
-  addDays, duration, minutes, pad, summarize, time,
+  addDays, duration, localDay, minutes, pad, summarize, time,
   type Entry, type Ledger, type Timer,
 } from '@/lib/gizmo-mobile/time'
 
@@ -72,15 +72,47 @@ export function ClockPanel({ project, task, timer, now, start, stop, choose }: {
   timer: Timer | null
   start: () => void
   stop: () => void
-  choose: () => void
+  choose: (view: 'project' | 'task') => void
 }) {
+  const [confirming, setConfirming] = useState(false)
+  useEffect(() => {
+    if (!confirming) return
+    const dismiss = () => setConfirming(false)
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') dismiss() }
+    document.addEventListener('visibilitychange', dismiss)
+    document.addEventListener('keydown', escape)
+    return () => {
+      document.removeEventListener('visibilitychange', dismiss)
+      document.removeEventListener('keydown', escape)
+    }
+  }, [confirming])
+
+  function confirm() {
+    setConfirming(false)
+    if (localDay(now) !== localDay(Date.now())) return
+    if (timer) stop()
+    else start()
+  }
+
   return <section aria-label="Tidtagning" className="gm-clock-panel">
-    <button className="gm-work" disabled={!!timer} onClick={choose} type="button">
-      <span><strong>{project}</strong>{task}</span>{!timer && <ChevronDown />}
-    </button>
-    <div className="gm-live" role="status">{timer && <><i />Pågår sedan {time(timer.start)}</>}</div>
-    <Clock timer={timer} now={now} />
-    <button type="button" className="gm-primary gm-toggle" onClick={timer ? stop : start}>
+    <div className="gm-work">
+      <button type="button" disabled={!!timer} aria-label={'Projekt, ' + project} onClick={() => choose('project')}>
+        {project}{!timer && <ChevronDown />}
+      </button>
+      <button type="button" disabled={!!timer} aria-label={'Arbetsmoment, ' + task} onClick={() => choose('task')}>
+        {task}{!timer && <ChevronDown size={21} />}
+      </button>
+    </div>
+    <div className="gm-dial">
+      {!confirming && <div className="gm-live" role="status">{timer && <><i />Pågår sedan {time(timer.start)}</>}</div>}
+      <Clock timer={timer} now={now} />
+      {confirming && <div className="gm-confirm" role="group" aria-label={project}>
+        <button type="button" onClick={confirm}>{timer ? 'Bekräfta stopp' : 'Bekräfta start'}</button>
+        <button type="button" onClick={() => setConfirming(false)}>Avbryt</button>
+      </div>}
+    </div>
+    <button type="button" className="gm-primary gm-toggle" aria-expanded={confirming}
+      onClick={() => setConfirming(true)}>
       {timer ? <><Square fill="currentColor" size={22} /> Stoppa</> : <><Play fill="currentColor" size={23} /> Starta</>}
     </button>
   </section>
