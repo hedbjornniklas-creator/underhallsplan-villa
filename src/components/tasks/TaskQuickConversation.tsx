@@ -13,11 +13,13 @@ type Audience = 'note' | 'direct' | 'shared'
 type Props = {
   task: TaskView; raw: TaskWorkspace; onOpen: () => void; onClose: () => void
   onRead: (ids: string[], cursors: Map<string, string>) => void
-  onSaved: (text: string) => void; onBusy: (busy: boolean) => void
+  onSave: (key: string, save: () => Promise<string>) => void
+  failedKey?: string
+  onDiscard: (key: string) => void
   drafts: Map<string, { text: string; requestId: string }>
 }
 
-export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRead, onSaved, onBusy, drafts }: Props) {
+export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRead, onSave, failedKey, onDiscard, drafts }: Props) {
   const q = task.projectQuestion
   const member = Boolean(q || task.issuerId === raw.currentUser.id || (task.assignee.kind === 'profile' && task.assignee.id === raw.currentUser.id))
   // Opening the panel takes a snapshot: a read receipt must not switch to a different message mid-reply.
@@ -27,7 +29,6 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
   const [detail, setDetail] = useState<QuickConversation | undefined>(() => !q && member ? {} : undefined)
   const [expand, setExpand] = useState(false)
   const [error, setError] = useState('')
-  const [sending, setSending] = useState(false)
   const [choice, setChoice] = useState<Audience>()
   const [retry, setRetry] = useState(0)
   const [, rerender] = useState(0)
@@ -38,9 +39,12 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
   const history = useMemo(() => detail ? conversationLines(initial.task, initial.sources, raw.currentUser.name, detail) : [],
     [initial, raw.currentUser.name, detail])
   const sharedPreview = dialogue?.messages.some(m => m.id === history.at(-1)?.id)
-  const audience = choice || (shared && sharedPreview ? 'shared' : direct ? 'direct' : shared ? 'shared' : 'note')
-  const key = [task.id, audience, audience === 'direct' ? direct?.taskId + ':' + direct?.recipient.id :
-    audience === 'shared' ? recipients.map(p => p.id).sort().join(',') : ''].join(':')
+  const keyFor = (target: Audience) => [task.id, target, target === 'direct' ? direct?.taskId + ':' + direct?.recipient.id :
+    target === 'shared' ? recipients.map(p => p.id).sort().join(',') : ''].join(':')
+  // An unsuccessful reply may only be restored for the exact same audience.
+  const retryAudience = failedKey && (['note', 'direct', 'shared'] as const).find(target => keyFor(target) === failedKey)
+  const audience = choice || retryAudience || (shared && sharedPreview ? 'shared' : direct ? 'direct' : shared ? 'shared' : 'note')
+  const key = keyFor(audience)
   const draft = drafts.get(key)
   const closed = ['approved','cancelled'].includes(task.status) || dialogue?.status === 'closed'
   const path = '/api/tasks/quick?id=' + task.id + (q ? '&caseId=' + q.caseId : '')
@@ -73,12 +77,11 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
     ]).then(() => onRead(replies, cursors)).catch(() => setError('Läsmarkeringen kunde inte sparas. Öppna dialogen igen.'))
   }, [detail, history, task, q, initial, onRead])
 
-  async function save() {
-    if (sending || closed || !draft?.text.trim() || !detail) return
+  function save() {
+    if (closed || !draft?.text.trim() || !detail) return
     const { requestId } = draft
     const text = draft.text.trim()
-    setSending(true); onBusy(true); setError('')
-    try {
+    onSave(key, async () => {
       if (q) {
         const base = '/api/action-cases/' + q.caseId + '/questions'
         if (audience === 'note') {
@@ -98,22 +101,21 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
           message: text, requestId, version: task.version, ...(audience === 'direct' ? { recipientId: direct?.recipient.id } : {}) })
         if (result.saved !== requestId) throw new Error('Kunde inte bekräfta sparningen.')
       }
-      drafts.delete(key)
-      onSaved(audience === 'note' ? 'Sparat internt' : 'Svar sparat')
-    } catch (e) { setError(e instanceof Error ? e.message : 'Kunde inte spara. Texten är kvar.') }
-    finally { setSending(false); onBusy(false) }
+      if (drafts.get(key)?.requestId === requestId) drafts.delete(key)
+      return audience === 'note' ? 'Sparat internt' : 'Svar sparat'
+    })
   }
 
   return <section className="gq-panel" aria-label={'Kommunikation: ' + task.title}>
     <div className="gq-flex">
       <strong>{task.title}</strong>
-      {detail && !detail.full && <button className="gq-link" disabled={sending || loadingHistory}
+      {detail && !detail.full && <button className="gq-link" disabled={loadingHistory}
         onClick={() => { setChoice(audience); setError(''); setExpand(true); setRetry(n => n + 1) }}>
         {loadingHistory ? 'Hämtar historik…' : 'Visa historik'}
         {!loadingHistory && task.unreadMessageCount > 0 && ' (' + task.unreadMessageCount + ' olästa)'}
       </button>}
-      <button className="gq-link" disabled={sending} onClick={onOpen}>Öppna {q ? 'fråga' : 'uppgift'} <ArrowUpRight size={16}/></button>
-      <button className="gq-icon" disabled={sending} title="Stäng snabbsvar" aria-label="Stäng snabbsvar" onClick={onClose}><X size={17}/></button>
+      <button className="gq-link" onClick={onOpen}>Öppna {q ? 'fråga' : 'uppgift'} <ArrowUpRight size={16}/></button>
+      <button className="gq-icon" title="Stäng snabbsvar" aria-label="Stäng snabbsvar" onClick={onClose}><X size={17}/></button>
     </div>
     <p className="gq-meta">{[task.contextLabel, task.assignee.name, q ? questionStatuses[q.body.status] : taskStatusLabel(task.status),
       q && questionSharingLabel(q.activity), q && questionReplyLabel(q.activity),
@@ -129,22 +131,22 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
     </div>}
     {detail && !closed && <>
       <div className="gq-flex gq-audience">
-        {direct && <button disabled={sending} aria-pressed={audience === 'direct'} onClick={() => setChoice('direct')}><MessageSquare size={15}/>Svar till {direct.name}</button>}
-        {shared && <button disabled={sending} aria-pressed={audience === 'shared'} onClick={() => setChoice('shared')}>Svar till deltagare ({recipients.length})</button>}
-        <button disabled={sending} aria-pressed={audience === 'note'} onClick={() => setChoice('note')}><LockKeyhole size={15}/>Intern kommentar</button>
+        {direct && <button aria-pressed={audience === 'direct'} onClick={() => setChoice('direct')}><MessageSquare size={15}/>Svar till {direct.name}</button>}
+        {shared && <button aria-pressed={audience === 'shared'} onClick={() => setChoice('shared')}>Svar till deltagare ({recipients.length})</button>}
+        <button aria-pressed={audience === 'note'} onClick={() => setChoice('note')}><LockKeyhole size={15}/>Intern kommentar</button>
       </div>
       <div className="gq-compose">
-        <textarea disabled={sending} rows={2} maxLength={4000} value={draft?.text || ''}
+        <textarea rows={2} maxLength={4000} value={draft?.text || ''}
           aria-label={audience === 'note' ? 'Intern kommentar' : 'Snabbsvar'}
           placeholder={audience === 'note' ? 'Skriv en intern kommentar…' : 'Skriv ett svar…'}
           onChange={event => {
             if (event.target.value) drafts.set(key, { text: event.target.value, requestId: crypto.randomUUID() })
-            else drafts.delete(key)
+            else { drafts.delete(key); if (key === failedKey) onDiscard(key) }
             rerender(n => n + 1)
           }}/>
-        <button className="gq-primary" disabled={sending || loadingHistory || !draft?.text.trim()} onClick={save}>
+        <button className="gq-primary" disabled={loadingHistory || !draft?.text.trim()} onClick={save}>
           {audience === 'note' ? <LockKeyhole size={16}/> : <Send size={16}/>}
-          {sending ? 'Sparar…' : audience === 'note' ? 'Spara internt' : 'Skicka svar'}
+          {audience === 'note' ? 'Spara internt' : 'Skicka svar'}
         </button>
       </div>
       <p className="gq-meta">{audience === 'note' ? q ? 'Bara internt i frågan. Ingen avisering.' : 'Bara synlig för dig. Ingen avisering.'

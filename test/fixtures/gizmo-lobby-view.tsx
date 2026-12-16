@@ -27,8 +27,12 @@ const finished = new Set<string>()
 const mutations: Record<string, unknown>[] = []
 const quickFetches: string[] = []
 let heldCompletion: Promise<boolean> | undefined
+let heldReply: Promise<boolean> | undefined
+const many = quickScenario && new URLSearchParams(location.search).has('many')
+const deadlines = new Map<string, string>()
 if (quickScenario) Object.assign(window, { quickMutations: mutations, quickFetches,
   holdCompletion: () => { heldCompletion = new Promise<boolean>(resolve => Object.assign(window, { releaseCompletion: resolve })) },
+  holdReply: () => { heldReply = new Promise<boolean>(resolve => Object.assign(window, { releaseReply: resolve })) },
 })
 const projectsKey = 'gizmo-lobby-fixture-projects'
 const projects: Projects = JSON.parse(sessionStorage.getItem(projectsKey) ?? 'null') ?? {
@@ -76,6 +80,11 @@ const savedDraft = () => JSON.parse(sessionStorage.getItem(draftKey) ?? 'null') 
 function taskWorkspace(): TaskWorkspace {
   const draft = savedDraft()
   const questions = sample.map(({ task }) => task)
+  if (many) {
+    const q = questions[0].projectQuestion!
+    const dueAt = deadlines.get(id(904)) ?? questions[0].dueAt
+    questions[0] = { ...questions[0], dueAt, projectQuestion: { ...q, activeTaskId: id(904), taskIds: [id(904)], activity: { ...q.activity, dueAt } } }
+  }
   if (draft) questions.push(projectQuestionTask({
     id: draft.id, caseId: inboxId, number: draft.number, projectTitle: '', managerId: person.id, body: draft.body,
     revision: draft.revision, createdAt: now, updatedAt: now, taskIds: [], standalone: true,
@@ -85,8 +94,10 @@ function taskWorkspace(): TaskWorkspace {
     ...task, submittedForReviewAt: null, approvedAt: null,
   })) })
   return { timeZone: 'Europe/Stockholm', currentUser: { id: person.id, name: person.name, isOrgAdmin: projectRegisterScenario },
-    tasks: quickScenario ? [1,2,3].map((n): TaskView => ({
+    tasks: quickScenario ? Array.from({ length: many ? 112 : 3 }, (_, i) => i + 1).map((n): TaskView => ({
       ...questions[0], projectQuestion: undefined, detailsManaged: false, canCompleteManually: true,
+      canEditDueDate: n !== 3, canEditDetails: true, createdAt: n === 2 ? '2026-03-04T08:30:00Z' : now,
+      dueAt: deadlines.get(id(900+n)) ?? '2026-12-10T15:00:00Z',
       id: id(900+n), rootTaskId:id(900+n), title: n===3 ? 'Stäm av med Kim' : 'Mejl ' + n,
       contextLabel:'Ekdungen 12', status:'assigned', risk:'green', assignee:{ ...questions[0].assignee, ...(n===3 ? colleague : person) },
       latestMessage:{ id:id(920+n), actorName:'Kim', message:'Längre text '.repeat(500),createdAt:now,authorSide:'other' },
@@ -122,6 +133,11 @@ window.fetch = async (input, options) => {
     }
     const body = JSON.parse(String(options?.body))
     mutations.push(body)
+    if (body.action === 'reply' || body.action === 'note') {
+      const wait = heldReply
+      heldReply = undefined
+      if (wait && !await wait) return Response.json({ error: 'Testfel för snabbsvar.' }, { status: 409 })
+    }
     if (body.action === 'complete') {
       const wait = heldCompletion
       heldCompletion = undefined
@@ -131,9 +147,16 @@ window.fetch = async (input, options) => {
     }
     return Response.json({ saved: body.requestId })
   }
+  if (quickScenario && method === 'POST' && path === '/api/tasks') {
+    const body = JSON.parse(String(options?.body))
+    mutations.push(body)
+    deadlines.set(body.payload.taskId, body.payload.dueAt)
+    return Response.json({ workspace: taskWorkspace() })
+  }
   if (quickScenario && method === 'POST' && path.includes('/questions')) {
     const body = JSON.parse(String(options?.body))
     mutations.push(body)
+    if (body.operation === 'reschedule') deadlines.set(body.taskId, body.dueAt)
     return Response.json({ messageId:body.requestId, questionId:body.questionId || path.split('/').at(-2) })
   }
   if (url.origin !== location.origin) return Response.json({ error: 'Endast lokala testuppgifter.' }, { status: 403 })

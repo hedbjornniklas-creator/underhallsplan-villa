@@ -46,7 +46,7 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
     const caseIds = [...new Set(questions.map(q => String(q.action_case_id)))]
     if (!caseIds.length) continue
     const [projects, participants, events, messages, conversations, receipts] = await Promise.all([
-      pages((a, b) => db.from('action_cases').select('id,title,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).in('id', caseIds).order('id').range(a, b)),
+      pages((a, b) => db.from('action_cases').select('id,title,status,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).in('id', caseIds).order('id').range(a, b)),
       pages((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,active,shared').eq('org_id', ctx.orgId).in('question_id', batch).order('id').range(a, b)),
       // Deliberately no note text, internal files, or message bodies in this overview.
       pages((a, b) => db.from('action_case_question_events').select('id,question_id,operation,actor_name,reported_by,task_id,created_at').eq('org_id', ctx.orgId).in('question_id', batch).order('created_at').order('id').range(a, b)),
@@ -116,7 +116,8 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
         ...(projectLink ? { projectLink } : {}),
         number: question.number, body, revision: question.revision, createdAt: history.find(e => e.operation === 'create')?.created_at || null,
         updatedAt: question.updated_at, taskIds: linkedIds,
-        ...(includeReads ? { unreadReplyIds, activeTaskId: current && !current.archived_at && !['approved','cancelled'].includes(current.status) ? current.id : null } : {}),
+        ...(includeReads ? { unreadReplyIds, projectClosed: project.status === 'completed',
+          activeTaskId: current && !current.archived_at && !['approved','cancelled'].includes(current.status) ? current.id : null } : {}),
         activity: { shared: Boolean(conversations.find(c => c.question_id === question.id)?.shared_at || history.some(e => e.operation === 'send')),
           responsibleShared, awaitingDispatch: pending, dueAt: current?.due_at || null,
           latestReply: latest ? { actorName: latest.actorName, createdAt: latest.createdAt, source: latest.source } : null } })

@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import * as manual from '../src/lib/tasks/manualCompletion.ts'
+import * as dateTime from '../src/lib/tasks/dateTime.ts'
 import { questionUuid } from '../src/lib/action-cases/projectQuestions.ts'
 
 function load(file, deps) {
@@ -19,6 +20,44 @@ const issuer = randomUUID(), contact = randomUUID(), id = randomUUID(), orgId = 
 const task = { id, status:'assigned', version:7, issuerId:issuer, assignee:{ id:contact,kind:'contact',name:'Kim',email:'kim@example.test' },
   canCompleteManually:true, deadlineRequests:[], requirements:[], evidenceRequirements:[], evidenceRequirement:'optional' }
 const raw = { currentUser:{ id:issuer },tasks:[task],people:[] }
+test('quick deadline uses existing rights, an active assignment and no unresolved date request', () => {
+  const { quickDueTarget } = load('lib/tasks/quickDueDate.ts', { './dateTime':dateTime, './quickActions':{} })
+  const editable = { ...task, canEditDetails:true }
+  assert.equal(quickDueTarget(editable,raw),editable)
+  for (const change of [{ detailsManaged:true }, { status:'approved' }, { recurrenceInterval:'weekly' },
+    { deadlineRequests:[{status:'pending'}] }, { canEditDetails:false }]) {
+    assert.equal(quickDueTarget({...editable,...change},raw),null)
+  }
+  const question = { activeTaskId:id, body:{status:'open'}, managerId:issuer }
+  const target = change => quickDueTarget({ ...task, id:'question', projectQuestion:{...question,...change} },raw)
+  assert.equal(target({}),task)
+  for (const change of [{managerId:contact},{activeTaskId:null},{body:{status:'closed'}},{projectClosed:true}]) {
+    assert.equal(target(change),null)
+  }
+})
+test('quick deadline keeps the earlier follow-up and never replaces other rows or newer revisions',async () => {
+  const row = { ...task, canEditDetails:true, title:'Test', dueTimeZone:'Europe/Stockholm',
+    dueAt:'2026-12-10T15:00:00Z', nextFollowupAt:'2026-12-04T08:00:00Z' }
+  const calls = []
+  const postInbox = async (data,url) => {
+    calls.push({data,url})
+    return { workspace:{ ...raw, tasks:[{...row,version:8,dueAt:data.payload.dueAt}] } }
+  }
+  const { saveQuickDueDate } = load('lib/tasks/quickDueDate.ts', { './dateTime':dateTime,'./quickActions':{postInbox} })
+  const apply = await saveQuickDueDate(row,raw,'2027-06-11')
+  assert.equal(calls[0].url,'/api/tasks')
+  assert.equal(calls[0].data.payload.nextFollowupAt,row.nextFollowupAt)
+  assert.equal(calls[0].data.payload.confirmRecipientChange,false)
+  assert.equal(calls[0].data.payload.assigneeRef,'contact:'+contact)
+  const other = { ...task,id:randomUUID(),status:'approved' }
+  const latest = { ...row,version:9 }
+  const changed = apply({ ...raw,tasks:[row,other] })
+  assert.equal(changed.tasks[0].dueAt,'2027-06-11T14:00:00.000Z')
+  assert.equal(changed.tasks[1],other)
+  assert.equal(apply({ ...raw,tasks:[latest] }).tasks[0],latest)
+  await assert.rejects(saveQuickDueDate({ ...row, dueAt:'2026-12-10T01:30:00Z' },raw,'2027-03-28'),/Klockslaget/)
+  assert.equal(calls.length,1)
+})
 test('only a current assignee or issuer may be the quick reply target, never a previous assignee', () => {
   const q = { ...task, id:randomUUID(), projectQuestion:{ activeTaskId:id, revision:2, caseId:randomUUID() } }
   assert.equal(quickRecipient(q,raw).recipient.id,contact)

@@ -16,6 +16,7 @@ export type QuestionInboxEntry = {
   body: QuestionBody; revision: number; createdAt: string | null; updatedAt: string
   taskIds: string[]; activity: QuestionActivity; standalone?: boolean; projectLink?: QuestionProjectLink
   activeTaskId?: string | null
+  projectClosed?: boolean
   unreadReplyIds?: string[]
 }
 export function questionSharingLabel(activity: QuestionActivity) {

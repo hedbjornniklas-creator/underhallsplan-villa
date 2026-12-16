@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { questionInboxWorkspace, questionInboxUrl, questionReplyLabel, standaloneQuestionDraftUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
 import { applyConfirmedCompletions, applyInboxRead, completionChoice, quickRecipient } from '@/lib/tasks/quickActions'
+import { quickDueTarget, saveQuickDueDate } from '@/lib/tasks/quickDueDate'
 import TaskQuickConversation from './TaskQuickConversation'
 import { useQuickCompletion } from './useQuickCompletion'
 import './task-quick.css'
@@ -12,6 +13,7 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  CalendarPlus,
   ChevronDown,
   ChevronLeft,
   CheckCircle2,
@@ -41,6 +43,7 @@ import {
   formatTaskDateTime,
   normalizeTaskTimeZone,
   taskTimeZoneLabel,
+  taskIsoToDateTimeInput,
 } from '@/lib/tasks/dateTime'
 import TaskComposerSheet from './TaskComposerSheet'
 import TaskDetailSheet from './TaskDetailSheet'
@@ -60,7 +63,8 @@ type FilterKey = 'all' | 'active' | 'closed' | 'my_ball' | 'review' | 'overdue' 
 type WorkspaceView = LobbyView
 type TaskListMode = 'grouped' | 'all' | 'attention'
 const TASK_LIST_STORAGE_KEY = 'hushub:tasks:list-view:v1'
-const TASK_PAGE_SIZE_OPTIONS = [10, 25, 50] as const
+const TASK_PAGE_SIZE_OPTIONS = [10, 25, 50, 100, 'all'] as const
+type TaskPageSize = (typeof TASK_PAGE_SIZE_OPTIONS)[number]
 const TASK_FACET_LABELS: Record<TaskFacetKey, string> = {
   assignee: 'Mottagare', issuer: 'Uppdragsansvarig', ball: 'Bollen hos', status: 'Status', context: 'Projekt / sammanhang',
 }
@@ -170,17 +174,34 @@ function SortButton({
   )
 }
 
-function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, toggle, selected, selecting, opened, busy, onSelect, onOpen, onQuick }: {
+function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, toggle, selected, selecting, opened, busy, saving, failed, onSelect, onOpen, onQuick, onDate }: {
   task: TaskView; raw: TaskWorkspace; child: boolean; contextOnly: boolean; childCount: number
   expanded: boolean; toggle: () => void; selected: boolean; selecting: boolean; opened: boolean
-  busy: boolean; onSelect: () => void; onOpen: () => void; onQuick: () => void
+  busy: boolean; saving: boolean; failed: boolean; onDate: (date: string) => void
+  onSelect: () => void; onOpen: () => void; onQuick: () => void
 }) {
   const { reason } = completionChoice(task, raw)
   const closed = ['approved','cancelled'].includes(task.status)
   const title = contextOnly ? 'Huvuduppgift utanför urvalet' : reason || 'Klarmarkera ' + task.title
   const canReply = quickRecipient(task, raw) || task.projectQuestion?.activity.shared
   const quickLabel = closed ? 'Visa kommunikation' : canReply ? 'Snabbsvar' : 'Intern kommentar'
-  const due = task.dueAt ? formatTaskDateTime(task.dueAt, task.dueTimeZone, 'compact') : ''
+  const picker = useRef<HTMLInputElement>(null)
+  const [manualDate, setManualDate] = useState(false)
+  const zone = task.projectQuestion ? 'Europe/Stockholm' : task.dueTimeZone
+  const due = useMemo(() => taskIsoToDateTimeInput(task.dueAt, zone), [task.dueAt, zone])
+  const created = useMemo(() => taskIsoToDateTimeInput(task.createdAt, raw.timeZone), [task.createdAt, raw.timeZone])
+  const editable = quickDueTarget(task, raw)
+  const zoneLabel = useMemo(() => taskTimeZoneLabel(zone), [zone])
+  const dateTitle = due ? due.date + ' kl. ' + due.time + ' · ' + zoneLabel :
+    task.projectQuestion && !editable ? 'Slutdag anges när frågan tilldelas.' : 'Utan slutdag'
+  function openCalendar() {
+    const input = picker.current
+    if (!input) return
+    try { input.showPicker() } catch {
+      setManualDate(true)
+      requestAnimationFrame(() => input.focus())
+    }
+  }
   const status = task.projectQuestion ? questionStatuses[task.projectQuestion.body.status] : taskStatusLabel(task.status)
   const preview = latestMessageLabel(task)
   return <div className="gq-row" data-open={opened || selected} data-child={child} data-unread={task.unreadMessageCount > 0}>
@@ -196,22 +217,43 @@ function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, tog
       {childCount > 0 && <button className="gq-icon" onClick={toggle} aria-expanded={expanded}
         title={'Underuppgifter (' + childCount + ')'} aria-label={'Underuppgifter (' + childCount + ')'}>
         {expanded ? <ChevronDown size={16}/> : <ChevronRight size={16}/>}<span className="sr-only">{expanded ? 'Dölj' : 'Visa ' + childCount + ' matchande'}</span></button>}
-      <button className="gq-cut" title={task.title + ' · ' + status} onClick={onQuick} aria-expanded={opened}>{task.title}</button>
+      <button className="gq-cut" title={task.title + ' · ' + status} onClick={onQuick} disabled={saving} aria-expanded={opened}>{task.title}</button>
       {task.estimatedMinutes != null && <span className="gq-sub">{taskEstimateLabel(task.estimatedMinutes)}</span>}
       {task.recurrenceInterval && <Repeat2 size={14} aria-label="Återkommande"/>}
     </div>
-    <button className="gq-cut gq-project" title={task.contextLabel || ''} onClick={onOpen}>{task.contextLabel || '–'}</button>
+    <button className="gq-cut gq-project" title={task.contextLabel || ''} disabled={saving} onClick={onOpen}>{task.contextLabel || '–'}</button>
     <span className="gq-cut gq-person" title={task.assignee.name + ' · Bollen hos ' + ballText(task)}>{task.assignee.name}</span>
-    <span className="gq-cut gq-date" data-late={task.risk === 'red' && !closed} title={due && due + ' · ' + taskTimeZoneLabel(task.dueTimeZone)}>{task.dueAt ? new Intl.DateTimeFormat('sv-SE', { timeZone: normalizeTaskTimeZone(task.dueTimeZone), day:'numeric', month:'short', year:'2-digit' }).format(new Date(task.dueAt)) : '–'}</span>
-    <button className="gq-message" title={preview} onClick={onQuick} aria-expanded={opened}>
+    <span className="gq-created" title={created ? 'Skapad ' + created.date + ' kl. ' + created.time : 'Skapandedatum saknas'}>
+      <span>Skapad </span>{created?.date ?? '–'}
+    </span>
+    <div className="gq-date" data-late={task.risk === 'red' && !closed} title={dateTitle}>
+      <span>Slutdag </span>
+      {editable ? <>
+        {!manualDate && <button type="button" disabled={busy || selecting} onClick={openCalendar}
+          aria-label={'Ändra slutdag: ' + task.title} title={'Ändra slutdag · ' + dateTitle}>
+          {due?.date ?? <CalendarPlus size={16}/>}
+        </button>}
+        <input ref={picker} type="date" required aria-label={'Ny slutdag: ' + task.title}
+          className={manualDate ? 'gq-date-manual' : 'gq-picker'} tabIndex={manualDate ? 0 : -1}
+          disabled={busy || selecting} value={due?.date ?? ''} onBlur={() => setManualDate(false)}
+          onChange={event => {
+            const date = event.currentTarget.value
+            if (date && date !== due?.date) { setManualDate(false); onDate(date) }
+          }}/>
+      </> : (due?.date ?? '–')}
+    </div>
+    <button className="gq-message" title={preview} disabled={saving} onClick={onQuick} aria-expanded={opened}>
       {task.unreadMessageCount > 0 && <span className="gq-badge" aria-label={task.unreadMessageCount + ' olästa meddelanden'}>{task.unreadMessageCount}</span>}
       <span className="gq-cut">{preview}</span>
     </button>
     <div className="gq-actions">
-      <button className="gq-icon" title={quickLabel} aria-label={quickLabel + ': ' + task.title} onClick={onQuick} aria-expanded={opened}>
-        {canReply || closed ? <Reply size={17}/> : <MessageSquarePlus size={17}/>}
-      </button>
-      <button className="gq-icon" title="Öppna hela ärendet" aria-label={'Öppna uppdraget ' + task.title} onClick={onOpen}><ChevronRight size={17}/></button>
+      {saving ? <span className="gq-icon" role="status" title="Sparar…">
+        <RefreshCw className="motion-safe:animate-spin" size={16}/><span className="sr-only">Sparar {task.title}</span>
+      </span> : <button className="gq-icon" title={failed ? 'Kunde inte spara. Visa utkast' : quickLabel}
+        aria-label={(failed ? 'Visa osparat utkast' : quickLabel) + ': ' + task.title} onClick={onQuick} aria-expanded={opened}>
+        {failed ? <AlertTriangle size={17} className="text-red-700"/> : canReply || closed ? <Reply size={17}/> : <MessageSquarePlus size={17}/>}
+      </button>}
+      <button className="gq-icon" disabled={saving} title="Öppna hela ärendet" aria-label={'Öppna uppdraget ' + task.title} onClick={onOpen}><ChevronRight size={17}/></button>
     </div>
   </div>
 }
@@ -240,6 +282,9 @@ export default function TaskDashboardClient({
   const [facets, setFacets] = useState<TaskListFacets>({ ...EMPTY_TASK_FACETS })
   const [listMode, setListMode] = useState<TaskListMode>('grouped')
   const [quickId, setQuickId] = useState<string | null>(null)
+  const savingIds = useRef(new Set<string>())
+  const [rowSaves, setRowSaves] = useState<ReadonlySet<string>>(() => new Set())
+  const [failedDrafts, setFailedDrafts] = useState(() => new Map<string, string>())
   const [timeBudgetMode, setTimeBudgetMode] = useState('all'), [customTimeBudget, setCustomTimeBudget] = useState('')
   const timeBudgetActive = workspace?.timeEstimatesAvailable === true && timeBudgetMode !== 'all'
   const effectiveListMode = timeBudgetActive ? 'all' : listMode
@@ -253,7 +298,7 @@ export default function TaskDashboardClient({
   const workspaceTimeZone = normalizeTaskTimeZone(workspace?.timeZone)
   const [sortField, setSortField] = useState<SortField>('due')
   const [sortDirection, setSortDirection] = useState<SortDirection>('asc')
-  const [pageSize, setPageSize] = useState<number>(25)
+  const [pageSize, setPageSize] = useState<TaskPageSize>(25)
   const [page, setPage] = useState(1)
   const [listPreferencesLoaded, setListPreferencesLoaded] = useState(false)
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
@@ -330,7 +375,7 @@ export default function TaskDashboardClient({
           search: string
           sortField: SortField
           sortDirection: SortDirection
-          pageSize: number
+          pageSize: TaskPageSize
           listMode: TaskListMode
           facets: TaskListFacets
         }>
@@ -344,9 +389,8 @@ export default function TaskDashboardClient({
         if (parsed.sortDirection === 'asc' || parsed.sortDirection === 'desc') {
           setSortDirection(parsed.sortDirection)
         }
-        if (TASK_PAGE_SIZE_OPTIONS.includes(parsed.pageSize as 10 | 25 | 50)) {
-          setPageSize(parsed.pageSize as number)
-        }
+        const size = TASK_PAGE_SIZE_OPTIONS.find(value => value === parsed.pageSize)
+        if (size) setPageSize(size)
         if (parsed.listMode === 'grouped' || parsed.listMode === 'all' || parsed.listMode === 'attention') {
           setListMode(parsed.listMode)
         }
@@ -411,8 +455,8 @@ export default function TaskDashboardClient({
   }, [drilldownTaskIds, facets, filter, search, effectiveListMode, timeBudgetActive, workspace])
 
   const matchingTaskIds = useMemo(() => new Set((workspace?.tasks ?? [])
-    .filter(task => matchesTaskSelection(task) || (filter === 'unread' && quickId === task.id))
-    .map(task => task.id)), [matchesTaskSelection, workspace, filter, quickId])
+    .filter(task => matchesTaskSelection(task) || (filter === 'unread' && (quickId === task.id || failedDrafts.has(task.id))))
+    .map(task => task.id)), [matchesTaskSelection, workspace, filter, quickId, failedDrafts])
 
   const matchingTasks = useMemo(() => {
     if (!workspace) return []
@@ -457,9 +501,10 @@ export default function TaskDashboardClient({
     }
   }, [effectiveListMode, matchesTaskSelection, taskHierarchy, workspace, timeBudgetActive, timeBudget])
 
-  const totalPages = Math.max(1, Math.ceil(visibleTasks.length / pageSize))
+  const limit = pageSize === 'all' ? Math.max(1, visibleTasks.length) : pageSize
+  const totalPages = Math.max(1, Math.ceil(visibleTasks.length / limit))
   const currentPage = Math.min(page, totalPages)
-  const pagedTasks = visibleTasks.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+  const pagedTasks = visibleTasks.slice((currentPage - 1) * limit, currentPage * limit)
   const groupedList = effectiveListMode !== 'all'
   const toggleTaskGroup = (taskId: string) => {
     if (narrowGroupResults) {
@@ -681,7 +726,8 @@ export default function TaskDashboardClient({
     setComposerOpen(true)
   }
   const openNewQuestion = async () => {
-    if (openingQuestion) return
+    if (openingQuestion || savingIds.current.size || completing) return
+    if (drafts.size && !window.confirm('Du har osparad text i snabbsvar. Öppna en ny fråga ändå?')) return
     setOpeningQuestion(true)
     setWorkspaceError(null)
     try {
@@ -700,11 +746,44 @@ export default function TaskDashboardClient({
     if (saved.length) setWorkspace(previous => previous && applyConfirmedCompletions(previous, saved.map(p => p.item)))
     setSyncNeeded(true)
   }, showError)
-  const [quickBusy, setQuickBusy] = useState(false)
+  const quickBusy = rowSaves.size > 0
   const [drafts] = useState(() => new Map<string, { text: string; requestId: string }>())
   const pendingIds = new Set([...quick.pending, ...quick.saving].map(p => p.item.id))
   const completing = pendingIds.size > 0
-  const quickLocked = busy || quickBusy || !!quick.confirmation.length
+  const quickLocked = busy || !!quick.confirmation.length
+
+  function clearDraftError(id: string, key: string) {
+    setFailedDrafts(previous => {
+      if (previous.get(id) !== key) return previous
+      const next = new Map(previous)
+      next.delete(id)
+      return next
+    })
+  }
+
+  async function saveRow(task: TaskView, save: () => Promise<string>, draftKey?: string) {
+    if (savingIds.current.has(task.id) || pendingIds.has(task.id)) return
+    savingIds.current.add(task.id)
+    setRowSaves(new Set(savingIds.current))
+    if (quickId === task.id) setQuickId(null)
+    try {
+      const notice = await save()
+      if (draftKey) {
+        clearDraftError(task.id, draftKey)
+        setSyncNeeded(true)
+      }
+      setSavedNotice(notice)
+    } catch (error) {
+      setSyncNeeded(true)
+      if (draftKey) setFailedDrafts(previous => new Map(previous).set(task.id, draftKey))
+      showError(task.title + ': ' + (error instanceof Error ? error.message : 'Kunde inte spara.') +
+        (draftKey ? ' Texten finns kvar i snabbsvar.' : ''))
+    } finally {
+      savingIds.current.delete(task.id)
+      setRowSaves(new Set(savingIds.current))
+    }
+  }
+
   const pageRows = pagedTasks.flatMap(({task}) => {
     const children = groupedList ? sortedGroupChildren(task.id).filter(child => matchingTaskIds.has(child.id)) : []
     const expanded = taskGroupExpanded(task.id, children.length)
@@ -712,9 +791,11 @@ export default function TaskDashboardClient({
       ...(expanded ? children.map(task => ({ task, child: true, childCount: 0, expanded: false })) : [])]
   }).filter(({task}) => !pendingIds.has(task.id))
   const selectable = rawWorkspace ? pageRows.map(r => r.task).filter(t =>
-    matchingTaskIds.has(t.id) && !completionChoice(t, rawWorkspace).reason) : []
+    matchingTaskIds.has(t.id) && !rowSaves.has(t.id) && !completionChoice(t, rawWorkspace).reason) : []
   const selected = selectable.filter(t => quick.selection?.has(t.id))
-  const allSelected = selected.length === selectable.length && selectable.length > 0
+  const maxSelection = 100 - quick.pending.length
+  const batch = selectable.slice(0, maxSelection)
+  const allSelected = batch.length > 0 && batch.every(t => quick.selection?.has(t.id))
 
   useEffect(() => {
     if (!savedNotice) return
@@ -758,14 +839,15 @@ export default function TaskDashboardClient({
   }, [workspaceView, workspace, quickBusy, quickId, selectedTaskId, composerOpen, busy, quick.selection, quick.confirmation, completing, preview, syncNeeded])
 
   function showFullTask(id: string) {
-    if (quickBusy || quick.confirmation.length) return
+    if (savingIds.current.has(id) || quick.confirmation.length) return
     const question = workspace?.tasks.find(t => t.id === id)?.projectQuestion
-    if (completing && question) {
+    if ((completing || quickBusy) && question) {
       // Keep the list and its undo timer alive when opening another question.
       window.open(questionInboxUrl(question.caseId, question.id, question.standalone), '_blank', 'noopener')
       return
     }
-    if (drafts.size && !window.confirm('Du har osparad text i snabbsvar. Öppna hela ärendet ändå?')) return
+    if ([...drafts.keys()].some(key => !savingIds.current.has(key.split(':')[0])) &&
+        !window.confirm('Du har osparad text i snabbsvar. Öppna hela ärendet ändå?')) return
     setQuickId(null); openTask(id)
   }
 
@@ -773,7 +855,7 @@ export default function TaskDashboardClient({
 
   const content = workspace && workspaceView === 'overview' ? (
     <GizmoLobbyOverview workspace={workspace} projects={projects} projectsError={initialActionCasesError} createError={openingQuestionError}
-      openingQuestion={busy || openingQuestion} onCreate={() => void openNewQuestion()}
+      openingQuestion={busy || quickBusy || completing || openingQuestion} onCreate={() => void openNewQuestion()}
       onView={navigateLobbyView} onTodo={openLobbyTodo} />
   ) : (
       <div className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : workspaceView === 'current' ? ' gq-index' : ''}`}>
@@ -786,7 +868,7 @@ export default function TaskDashboardClient({
               {workspaceView === 'current' && <button
                 type="button"
                 onClick={() => void openNewQuestion()}
-                disabled={!workspace || quickLocked || completing || openingQuestion}
+                disabled={!workspace || quickLocked || quickBusy || completing || openingQuestion}
                 className="gizmo-lobby-primary gizmo-lobby-task-create"
               >
                 <Plus size={18} /> Ny fråga
@@ -914,19 +996,6 @@ export default function TaskDashboardClient({
                   </label>
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-xs font-medium text-slate-500">
-                  <label className="inline-flex items-center gap-2">
-                    Rader per sida
-                    <select
-                      aria-label="Rader per sida"
-                      value={pageSize}
-                      onChange={(event) => setPageSize(Number(event.target.value))}
-                      className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700"
-                    >
-                      {TASK_PAGE_SIZE_OPTIONS.map((size) => <option key={size} value={size}>{size}</option>)}
-                    </select>
-                  </label>
-                </div>
                     <div className="gizmo-task-panel-actions">
                       {hasTaskFilters && <button type="button" className="gizmo-task-reset" onClick={event => {
                         clearTaskFilters(); event.currentTarget.closest('details')?.removeAttribute('open')
@@ -940,9 +1009,10 @@ export default function TaskDashboardClient({
                 </details>
                 </div>
                 {quick.selection && !quick.confirmation.length && <div className="gq-flex gq-bulk">
-                  <label><input type="checkbox" checked={allSelected} disabled={!selectable.length || quickLocked}
-                    onChange={() => quick.setSelection(new Set(allSelected ? [] : selectable.map(t => t.id)))}/>Välj alla på sidan ({selectable.length})</label>
-                  <button className="gq-primary" disabled={quickLocked || !selected.length || selected.length > 100} onClick={() => quick.complete(selected)}>
+                  <label><input type="checkbox" checked={allSelected} disabled={!batch.length || quickLocked}
+                    onChange={() => quick.setSelection(new Set(allSelected ? [] : batch.map(t => t.id)))}/>
+                    {batch.length < selectable.length ? 'Välj första ' + batch.length + ' av ' + selectable.length : 'Välj alla på sidan (' + selectable.length + ')'}</label>
+                  <button className="gq-primary" disabled={quickLocked || !selected.length || selected.length > maxSelection} onClick={() => quick.complete(selected)}>
                     <CheckCircle2 size={16}/>Klarmarkera ({selected.length})</button>
                   <button className="gq-link" onClick={() => quick.setSelection(null)}>Avbryt</button>
                 </div>}
@@ -962,6 +1032,12 @@ export default function TaskDashboardClient({
                 <div className="gizmo-task-filter-result">
                   <p className="text-xs font-medium text-[#596368]" role="status">{visibleTasks.length} {groupedList ? 'huvuduppdrag' : 'uppgifter'} visas · {effectiveListMode === 'grouped' ? 'Grupperad vy' : effectiveListMode === 'attention' ? 'Kräver uppmärksamhet' : 'Alla uppgifter'}{groupedList && narrowGroupResults ? ` · ${matchingTaskIds.size} matchande uppgifter` : ''}</p>
                   {hasTaskFilters && <button type="button" className="gizmo-task-reset" onClick={clearTaskFilters}><RotateCcw size={15} aria-hidden="true" />Rensa filter</button>}
+                  <label className="gq-page-size">Rader per sida
+                    <select aria-label="Rader per sida" value={pageSize}
+                      onChange={event => setPageSize(TASK_PAGE_SIZE_OPTIONS.find(value => String(value) === event.target.value) ?? 25)}>
+                      {TASK_PAGE_SIZE_OPTIONS.map(size => <option key={size} value={size}>{size === 'all' ? 'Alla' : size}</option>)}
+                    </select>
+                  </label>
                 </div>
                 {activeFacetKeys.length > 0 && <div className="gizmo-task-filter-chips" aria-label="Aktiva filter">
                   {activeFacetKeys.map(key => <span className="gizmo-task-filter-chip" key={key}>
@@ -995,6 +1071,7 @@ export default function TaskDashboardClient({
                         <SortButton field="title" label="Uppgift" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
                         <SortButton field="context" label="Projekt" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
                         <SortButton field="assignee" label="Ansvarig" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
+                        <SortButton field="created" label="Skapad" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
                         <SortButton field="due" label="Slutdag" activeField={sortField} direction={sortDirection} onChange={changeSort}/>
                         <span>Senaste meddelande</span>
                       </div>
@@ -1002,19 +1079,27 @@ export default function TaskDashboardClient({
                         <TaskQuickRow task={task} raw={rawWorkspace} child={child} childCount={childCount} expanded={expanded}
                           toggle={() => toggleTaskGroup(task.id)} selected={!!quick.selection?.has(task.id)}
                           contextOnly={!matchingTaskIds.has(task.id)} selecting={!!quick.selection} opened={quickId === task.id}
-                          busy={quickLocked || !!preview} onOpen={() => showFullTask(task.id)}
-                          onQuick={() => { if (!quickLocked && !preview) setQuickId(quickId === task.id ? null : task.id) }}
+                          saving={rowSaves.has(task.id)} failed={failedDrafts.has(task.id)}
+                          onDate={date => void saveRow(task, async () => {
+                            const merge = await saveQuickDueDate(task, rawWorkspace, date)
+                            setWorkspace(previous => previous && merge(previous))
+                            return 'Slutdag sparad'
+                          })}
+                          busy={quickLocked || !!preview || rowSaves.has(task.id)} onOpen={() => showFullTask(task.id)}
+                          onQuick={() => { if (!quickLocked && !preview && !savingIds.current.has(task.id)) setQuickId(quickId === task.id ? null : task.id) }}
                           onSelect={() => {
                             if (!quick.selection) { setQuickId(null); quick.complete([task]); return }
                             const ids = new Set(quick.selection)
                             if (ids.has(task.id)) ids.delete(task.id)
+                            else if (selected.length >= maxSelection) return showWarning('Du kan klarmarkera högst 100 åt gången.')
                             else ids.add(task.id)
                             quick.setSelection(ids)
                           }}/>
                         {quickId === task.id && <TaskQuickConversation task={task} raw={rawWorkspace} drafts={drafts}
-                          onBusy={setQuickBusy} onClose={() => setQuickId(null)} onOpen={() => showFullTask(task.id)}
+                          failedKey={failedDrafts.get(task.id)} onDiscard={key => clearDraftError(task.id, key)}
+                          onClose={() => setQuickId(null)} onOpen={() => showFullTask(task.id)}
                           onRead={(ids, cursors) => setWorkspace(previous => previous && applyInboxRead(previous, task.id, ids, cursors))}
-                          onSaved={notice => { setSavedNotice(notice); setQuickId(null); setSyncNeeded(true) }}/>}
+                          onSave={(key, save) => void saveRow(task, save, key)}/>}
                       </Fragment>)}
                     </div>
 
@@ -1062,7 +1147,7 @@ export default function TaskDashboardClient({
         <button
           type="button"
           onClick={() => void openNewQuestion()}
-          disabled={!workspace || busy || openingQuestion}
+          disabled={!workspace || busy || quickBusy || completing || openingQuestion}
           className={`gizmo-task-create-mobile fixed bottom-[calc(1rem+env(safe-area-inset-bottom))] right-4 z-20 min-h-14 items-center gap-2 rounded-full bg-slate-950 px-5 text-sm font-semibold text-white shadow-2xl shadow-slate-950/30 disabled:opacity-50 sm:hidden ${workspaceView === 'current' ? 'inline-flex' : 'hidden'}`}
         >
           <Plus size={20} /> Ny fråga
