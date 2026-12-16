@@ -92,6 +92,34 @@ export async function getQuestionDialogue(ctx: Context, caseId: string, question
   await requireQuestionParticipant(ctx, caseId, questionId)
   return readDialogue(ctx.orgId, caseId, questionId, ctx.userId, true)
 }
+// Quick replies need the current audience and version, not delivery logs or historical snapshots.
+export async function getQuickQuestionDialogue(ctx: Context, caseId: string, questionId: string, unreadId: string | null) {
+  await requireQuestionParticipant(ctx, caseId, questionId)
+  const db = createSupabaseAdminClient()
+  let latest = db.from('action_case_question_messages')
+    .select('id,participant_id,actor_name,message,created_at,files:action_case_question_message_files(count)')
+    .eq('question_id', questionId).eq('operation', 'reply')
+  if (unreadId) latest = latest.eq('id', unreadId)
+  const [question, conversation, members, reply] = await Promise.all([
+    db.from('action_case_questions').select('status:body->>status').eq('org_id', ctx.orgId).eq('action_case_id', caseId).eq('id', questionId).maybeSingle(),
+    db.from('action_case_question_conversations').select('version,shared_at').eq('question_id', questionId).maybeSingle(),
+    pages<Pick<Member, 'id' | 'person_kind' | 'person_id' | 'name' | 'shared'>>((a, b) => db.from('action_case_question_participants')
+      .select('id,person_kind,person_id,name,shared').eq('org_id', ctx.orgId).eq('action_case_id', caseId)
+      .eq('question_id', questionId).eq('active', true).order('joined_at').order('id').range(a, b)),
+    latest.order('created_at', { ascending: false }).order('id', { ascending: false }).limit(1).maybeSingle(),
+  ])
+  checked(question.error); checked(conversation.error); checked(reply.error)
+  const viewer = members.find(p => p.person_kind === 'profile' && p.person_id === ctx.userId)
+  if (!question.data || !conversation.data || !viewer) throw new Error('PROJECT_QUESTION_NOT_FOUND')
+  await requireQuestionParticipant(ctx, caseId, questionId)
+  const m = reply.data
+  return {
+    version: conversation.data.version, sharedAt: conversation.data.shared_at, status: question.data.status, viewerId: viewer.id,
+    participants: members.filter(p => p.shared).map(p => ({ id: p.id, name: p.name, shared: true })),
+    messages: m ? [{ id: m.id, participantId: m.participant_id, actorName: m.actor_name, operation: 'reply',
+      text: m.message, createdAt: m.created_at, fileCount: m.files?.[0]?.count ?? 0 }] : [],
+  }
+}
 export async function getPublicQuestionDialogue(token: string) {
   const member = await publicMember(token)
   const result = await readDialogue(member.org_id, member.action_case_id, member.question_id, member.id, false)

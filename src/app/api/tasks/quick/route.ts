@@ -1,7 +1,7 @@
 import { after, NextResponse } from 'next/server'
 import { customerOfferContext, customerOfferError, offerRequestBody } from '@/lib/action-cases/customerOffersHttp'
 import { questionUuid } from '@/lib/action-cases/projectQuestions'
-import { getQuestionDialogue, requireQuestionParticipant } from '@/lib/action-cases/questionDialogueServer'
+import { getQuestionDialogue, getQuickQuestionDialogue, requireQuestionParticipant } from '@/lib/action-cases/questionDialogueServer'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { markTaskConversationRead } from '@/lib/tasks/conversation'
 import { runTaskFollowupBatch } from '@/lib/tasks/automation'
@@ -27,6 +27,12 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams
     const id = params.get('id'), caseId = params.get('caseId')
     if (!questionUuid(id) || (caseId !== null && !questionUuid(caseId))) return fail('Ogiltigt val.')
+    if (caseId && params.get('view') === 'latest') {
+      const unreadId = params.get('unreadId')
+      if (unreadId !== null && !questionUuid(unreadId)) return fail('Ogiltigt meddelande.')
+      const dialogue = await getQuickQuestionDialogue(ctx, caseId, id, unreadId)
+      return NextResponse.json({ dialogue }, { headers: { 'Cache-Control': 'private, no-store' } })
+    }
     const db = createSupabaseAdminClient()
     if (caseId) {
       const dialogue = await getQuestionDialogue(ctx, caseId, id)

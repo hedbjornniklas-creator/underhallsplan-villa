@@ -1,10 +1,28 @@
 import type { TaskView, TaskWorkspace } from './contracts'
 import { canManuallyCompleteTask, manualCompletionGaps } from './manualCompletion'
-import type { QuestionDialogue } from '../action-cases/questionDialogue'
+import type { DialogueMessage, QuestionDialogue } from '../action-cases/questionDialogue'
 
 export type Completion = {
   id: string; caseId?: string; revision?: number; taskId?: string; taskVersion?: number
 }
+
+// Project questions and their linked tasks are closed together by complete_gizmo_inbox.
+// Only project that result onto the versions the server actually acknowledged.
+export function applyConfirmedCompletions(raw: TaskWorkspace, items: Completion[]): TaskWorkspace {
+  const versions = new Map(items.map(item => [item.taskId ?? item.id, item.taskVersion]))
+  const revisions = new Map(items.filter(item => item.caseId).map(item => [item.id, item.revision]))
+  const close = (t: TaskView): TaskView => ({ ...t, status: 'approved', ballHolder: 'nobody', risk: 'green', nextFollowupAt: null })
+  return {
+    ...raw,
+    tasks: raw.tasks.map(t => versions.has(t.id) && versions.get(t.id) === t.version ? close(t) : t),
+    projectQuestions: raw.projectQuestions?.map(t => {
+      const q = t.projectQuestion
+      if (!q || !revisions.has(t.id) || revisions.get(t.id) !== q.revision) return t
+      return { ...close(t), projectQuestion: { ...q, activeTaskId: null, body: { ...q.body, status: 'closed' } } }
+    }),
+  }
+}
+
 export function completionChoice(row: TaskView, raw: TaskWorkspace) {
   const q = row.projectQuestion
   const task = q ? raw.tasks.find(t => t.id === q.activeTaskId) : row
@@ -48,6 +66,56 @@ export async function postInbox(payload: Record<string, unknown>, endpoint = '/a
 
 export function incomingReplyIds(data: QuestionDialogue) {
   return data.messages.filter(m => m.operation === 'reply' && m.participantId !== data.viewerId).map(m => m.id)
+}
+
+export type QuickConversation = {
+  full?: boolean
+  dialogue?: Pick<QuestionDialogue, 'sharedAt' | 'viewerId' | 'version' | 'status'> & {
+    participants: { id: string; name: string; shared: boolean }[]
+    messages: (Pick<DialogueMessage, 'id' | 'operation' | 'actorName' | 'text' | 'createdAt' | 'participantId'> &
+      { fileCount?: number; files?: DialogueMessage['files'] })[]
+  }
+  notes?: { id: string; created_at: string; actor_name?: string; message: string }[]
+}
+
+export function conversationLines(task: TaskView, sources: TaskView[], author: string, detail: QuickConversation) {
+  const q = task.projectQuestion
+  const unreadId = q?.unreadReplyIds?.at(-1)
+  const lines = [
+    ...sources.flatMap(t => {
+      const last = t.unreadMessageCount ? t.latestIncomingMessageEventId : t.latestMessage?.id
+      const comments = detail.full ? t.events.filter(e => e.type === 'comment') : []
+      if (!detail.full && last) {
+        const event = t.events.find(e => e.id === last && e.type === 'comment')
+        if (event) comments.push(event)
+        else if (t.latestMessage?.id === last) comments.push({ ...t.latestMessage, type: 'comment', fromStatus: null, toStatus: null })
+      }
+      return comments.map(e => ({
+        id: e.id, actor: e.actorName, at: e.createdAt, text: e.message, label: q ? 'Enskilt' : '', files: e.attachmentIds?.length,
+        unread: !!t.unreadMessageCount && e.id === t.latestIncomingMessageEventId,
+      }))
+    }),
+    ...(detail.dialogue?.messages || []).filter(m => m.operation === 'reply').map(m => ({
+      id: m.id, actor: m.actorName, at: m.createdAt, text: m.text, label: 'Delat', files: m.fileCount ?? m.files?.length, unread: m.id === unreadId,
+    })),
+    ...(detail.notes || []).map(n => ({
+      id: n.id, actor: n.actor_name || author, at: n.created_at, text: n.message, label: 'Internt', files: 0, unread: false,
+    })),
+  ]
+  lines.sort((a,b) => (!detail.full && Number(a.unread) - Number(b.unread)) || a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+  return detail.full ? lines : lines.slice(-1)
+}
+
+export function visibleReceipts(task: TaskView, sources: TaskView[], detail: QuickConversation, visible: Set<string>) {
+  const replies = detail.dialogue?.messages.filter(m => m.operation === 'reply' && visible.has(m.id) &&
+    m.participantId !== detail.dialogue?.viewerId && task.projectQuestion?.unreadReplyIds?.includes(m.id)).map(m => m.id) ?? []
+  const cursors = new Map<string, string>()
+  for (const t of sources) {
+    // A task cursor also consumes earlier replies. Wait for the full thread if any are hidden.
+    const last = t.latestIncomingMessageEventId
+    if (last && visible.has(last) && t.unreadMessageCount && (detail.full || t.unreadMessageCount === 1)) cursors.set(t.id, last)
+  }
+  return { replies, cursors }
 }
 
 export async function readDialogue(caseId: string, id: string, ids: string[]) {

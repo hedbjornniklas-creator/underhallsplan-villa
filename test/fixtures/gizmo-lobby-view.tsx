@@ -25,7 +25,11 @@ const projectRegisterScenario = new URLSearchParams(location.search).get('scenar
 const quickScenario = new URLSearchParams(location.search).get('scenario') === 'quick'
 const finished = new Set<string>()
 const mutations: Record<string, unknown>[] = []
-if (quickScenario) Object.assign(window, { quickMutations: mutations })
+const quickFetches: string[] = []
+let heldCompletion: Promise<boolean> | undefined
+if (quickScenario) Object.assign(window, { quickMutations: mutations, quickFetches,
+  holdCompletion: () => { heldCompletion = new Promise<boolean>(resolve => Object.assign(window, { releaseCompletion: resolve })) },
+})
 const projectsKey = 'gizmo-lobby-fixture-projects'
 const projects: Projects = JSON.parse(sessionStorage.getItem(projectsKey) ?? 'null') ?? {
   nextProjectNumber: 7,
@@ -107,14 +111,21 @@ window.fetch = async (input, options) => {
   const method = options?.method ?? 'GET'
   const path = url.pathname
   if (quickScenario && path === '/api/tasks/quick') {
-    if (method === 'GET') return Response.json({ notes: [], ...(url.searchParams.has('caseId') ? {
+    if (method === 'GET') {
+      const latest = url.searchParams.get('view') === 'latest'
+      quickFetches.push(url.search)
+      return Response.json({ ...(latest ? {} : { notes: [{ id:id(975), created_at:now, message:'En tidigare anteckning' }] }), ...(url.searchParams.has('caseId') ? {
       dialogue: { questionId:url.searchParams.get('id'), version:1, sharedAt:now, viewerId:person.id,
         participants:[{...colleague,shared:true}],messages:[{ id:id(910),participantId:colleague.id,operation:'reply',actorName:'Kim',
           text:'Kan jag börja på fredag?',createdAt:now,files:[] }] },
-    } : {}) })
+      } : {}) })
+    }
     const body = JSON.parse(String(options?.body))
     mutations.push(body)
     if (body.action === 'complete') {
+      const wait = heldCompletion
+      heldCompletion = undefined
+      if (wait && !await wait) return Response.json({ error: 'Uppgiften har ändrats.' }, { status: 409 })
       for (const item of body.items) finished.add(item.id)
       return Response.json({ completed: body.items.length })
     }

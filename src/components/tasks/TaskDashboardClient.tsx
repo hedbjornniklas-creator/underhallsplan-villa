@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type React
 import { useRouter } from 'next/navigation'
 import { questionInboxWorkspace, questionInboxUrl, questionReplyLabel, standaloneQuestionDraftUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
-import { applyInboxRead, completionChoice, quickRecipient } from '@/lib/tasks/quickActions'
+import { applyConfirmedCompletions, applyInboxRead, completionChoice, quickRecipient } from '@/lib/tasks/quickActions'
 import TaskQuickConversation from './TaskQuickConversation'
 import { useQuickCompletion } from './useQuickCompletion'
 import './task-quick.css'
@@ -694,11 +694,17 @@ export default function TaskDashboardClient({
     } finally { setOpeningQuestion(false) }
   }
 
-  const quick = useQuickCompletion(rawWorkspace, refresh, showError)
+  const [syncNeeded, setSyncNeeded] = useState(false)
+  const [savedNotice, setSavedNotice] = useState('')
+  const quick = useQuickCompletion(rawWorkspace, saved => {
+    if (saved.length) setWorkspace(previous => previous && applyConfirmedCompletions(previous, saved.map(p => p.item)))
+    setSyncNeeded(true)
+  }, showError)
   const [quickBusy, setQuickBusy] = useState(false)
   const [drafts] = useState(() => new Map<string, { text: string; requestId: string }>())
-  const pendingIds = new Set(quick.pending.map(p => p.item.id))
-  const quickLocked = busy || quickBusy || quick.saving || !!quick.confirmation.length
+  const pendingIds = new Set([...quick.pending, ...quick.saving].map(p => p.item.id))
+  const completing = pendingIds.size > 0
+  const quickLocked = busy || quickBusy || !!quick.confirmation.length
   const pageRows = pagedTasks.flatMap(({task}) => {
     const children = groupedList ? sortedGroupChildren(task.id).filter(child => matchingTaskIds.has(child.id)) : []
     const expanded = taskGroupExpanded(task.id, children.length)
@@ -711,19 +717,25 @@ export default function TaskDashboardClient({
   const allSelected = selected.length === selectable.length && selectable.length > 0
 
   useEffect(() => {
+    if (!savedNotice) return
+    const timer = window.setTimeout(() => setSavedNotice(''), 2300)
+    return () => window.clearTimeout(timer)
+  }, [savedNotice])
+
+  useEffect(() => {
     function protect(e: BeforeUnloadEvent) {
-      if (drafts.size || quick.pending.length || quickBusy) { e.preventDefault(); e.returnValue = '' }
+      if (drafts.size || completing || quickBusy) { e.preventDefault(); e.returnValue = '' }
     }
     window.addEventListener('beforeunload', protect)
     return () => window.removeEventListener('beforeunload', protect)
-  }, [drafts, quick.pending, quickBusy])
+  }, [drafts, completing, quickBusy])
 
   // Refresh counters when returning to Gizmo. Never replace an open editor or a pending mutation.
   useEffect(() => {
     if (busy || quickBusy || quickId || selectedTaskId || composerOpen || quick.selection || quick.confirmation.length ||
-        quick.pending.length || !workspace || preview || !['current','overview','action_cases','supplier_invoices'].includes(workspaceView)) return
+        completing || !workspace || preview || !['current','overview','action_cases','supplier_invoices','statistics'].includes(workspaceView)) return
     const controller = new AbortController()
-    let last = Date.now(), running = false
+    let last = syncNeeded ? 0 : Date.now(), running = false
     async function check() {
       if (document.visibilityState !== 'visible' || running || Date.now() - last < 15000) return
       running = true; last = Date.now()
@@ -731,18 +743,28 @@ export default function TaskDashboardClient({
         const response = await fetch('/api/tasks', { cache: 'no-store', signal: controller.signal })
         if (!response.ok) return
         const data = await response.json()
-        if (!controller.signal.aborted && data.workspace?.currentUser.id === workspace?.currentUser.id) setWorkspace(data.workspace)
+        if (!controller.signal.aborted && data.workspace?.currentUser.id === workspace?.currentUser.id) {
+          setWorkspace(data.workspace)
+          setSyncNeeded(false)
+        }
       } catch { /* Leave the last successful list visible. */ }
       finally { running = false }
     }
+    // Reconcile consecutive saves once the list is idle, never while another editor is in use.
+    const idle = syncNeeded ? window.setTimeout(check, 700) : undefined
     const timer = window.setInterval(check, 90000)
     window.addEventListener('focus', check)
-    return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener('focus', check) }
-  }, [workspaceView, workspace, quickBusy, quickId, selectedTaskId, composerOpen, busy, quick.selection, quick.confirmation, quick.pending, preview])
+    return () => { controller.abort(); window.clearInterval(timer); window.clearTimeout(idle); window.removeEventListener('focus', check) }
+  }, [workspaceView, workspace, quickBusy, quickId, selectedTaskId, composerOpen, busy, quick.selection, quick.confirmation, completing, preview, syncNeeded])
 
   function showFullTask(id: string) {
-    if (quickBusy || quick.saving || quick.confirmation.length) return
-    if (quick.pending.length) { showWarning('Vänta tills klarmarkeringen sparats eller välj Ångra.'); return }
+    if (quickBusy || quick.confirmation.length) return
+    const question = workspace?.tasks.find(t => t.id === id)?.projectQuestion
+    if (completing && question) {
+      // Keep the list and its undo timer alive when opening another question.
+      window.open(questionInboxUrl(question.caseId, question.id, question.standalone), '_blank', 'noopener')
+      return
+    }
     if (drafts.size && !window.confirm('Du har osparad text i snabbsvar. Öppna hela ärendet ändå?')) return
     setQuickId(null); openTask(id)
   }
@@ -764,7 +786,7 @@ export default function TaskDashboardClient({
               {workspaceView === 'current' && <button
                 type="button"
                 onClick={() => void openNewQuestion()}
-                disabled={!workspace || quickLocked || !!quick.pending.length || openingQuestion}
+                disabled={!workspace || quickLocked || completing || openingQuestion}
                 className="gizmo-lobby-primary gizmo-lobby-task-create"
               >
                 <Plus size={18} /> Ny fråga
@@ -924,15 +946,19 @@ export default function TaskDashboardClient({
                     <CheckCircle2 size={16}/>Klarmarkera ({selected.length})</button>
                   <button className="gq-link" onClick={() => quick.setSelection(null)}>Avbryt</button>
                 </div>}
-                {quick.confirmation.length > 0 && <div className="gq-flex gq-bulk" role="alert">
-                  <span>{quick.confirmation.length} {quick.confirmation.length === 1 ? 'uppgift' : 'uppgifter'} avslutas. Avisering kan skickas till {Array.from(new Set(quick.confirmation.map(p => p.notify).filter(Boolean))).join(', ')}.</span>
-                  <button className="gq-primary" disabled={busy || quick.saving} onClick={quick.confirm}>Bekräfta Klar</button>
-                  <button className="gq-link" onClick={quick.cancel}>Avbryt</button>
-                </div>}
-                {quick.pending.length > 0 && <div className="gq-flex gq-bulk" role="status">
-                  {quick.saving ? 'Sparar…' : <>{quick.pending.length} markerade som klara
-                  <button className="gq-link" onClick={quick.undo}><RotateCcw size={15}/>Ångra</button></>}
-                </div>}
+                <div className="gq-feedback">
+                  {quick.confirmation.length > 0 && <div className="gq-flex gq-bulk" role="alert">
+                    <span>{quick.confirmation.length} {quick.confirmation.length === 1 ? 'uppgift' : 'uppgifter'} avslutas. Avisering kan skickas till {Array.from(new Set(quick.confirmation.map(p => p.notify).filter(Boolean))).join(', ')}.</span>
+                    <button className="gq-primary" disabled={busy} onClick={quick.confirm}>Bekräfta Klar</button>
+                    <button className="gq-link" onClick={quick.cancel}>Avbryt</button>
+                  </div>}
+                  {(completing || savedNotice) && <div className="gq-progress" role="status">
+                    {quick.pending.length ? <><CheckCircle2 size={15}/>{quick.pending.length} {quick.pending.length === 1 ? 'klar' : 'klara'}
+                      <button className="gq-link" onClick={quick.undo}><RotateCcw size={15}/>Ångra</button></>
+                      : quick.saving.length ? <><RefreshCw size={13} className="motion-safe:animate-spin"/>Sparar…</>
+                      : <><CheckCircle2 size={15}/>{savedNotice}</>}
+                  </div>}
+                </div>
                 <div className="gizmo-task-filter-result">
                   <p className="text-xs font-medium text-[#596368]" role="status">{visibleTasks.length} {groupedList ? 'huvuduppdrag' : 'uppgifter'} visas · {effectiveListMode === 'grouped' ? 'Grupperad vy' : effectiveListMode === 'attention' ? 'Kräver uppmärksamhet' : 'Alla uppgifter'}{groupedList && narrowGroupResults ? ` · ${matchingTaskIds.size} matchande uppgifter` : ''}</p>
                   {hasTaskFilters && <button type="button" className="gizmo-task-reset" onClick={clearTaskFilters}><RotateCcw size={15} aria-hidden="true" />Rensa filter</button>}
@@ -988,7 +1014,7 @@ export default function TaskDashboardClient({
                         {quickId === task.id && <TaskQuickConversation task={task} raw={rawWorkspace} drafts={drafts}
                           onBusy={setQuickBusy} onClose={() => setQuickId(null)} onOpen={() => showFullTask(task.id)}
                           onRead={(ids, cursors) => setWorkspace(previous => previous && applyInboxRead(previous, task.id, ids, cursors))}
-                          onSaved={notice => { showSuccess(notice); setQuickId(null); void refresh() }}/>}
+                          onSaved={notice => { setSavedNotice(notice); setQuickId(null); setSyncNeeded(true) }}/>}
                       </Fragment>)}
                     </div>
 

@@ -29,6 +29,11 @@
 .gq-bulk { background: #eaf3ff; padding: 6px 12px; margin-block: 6px; color: #173c60; overflow-wrap: anywhere; }
 .gq-bulk label { gap: 8px; }
 .gq-bulk label, .gq-bulk > span { flex: 1 1 185px; }
+.gq-feedback { position: fixed; z-index: 45; bottom: max(16px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; width: max-content; max-width: min(94vw, 600px); pointer-events: none; }
+.gq-feedback > div { background: white; border: 1px solid var(--gq-line); border-radius: 6px; box-shadow: 0 2px 12px #163c5c24; }
+.gq-feedback .gq-bulk { max-height: 45dvh; overflow-y: auto; pointer-events: auto; }
+.gq-progress { display: flex; align-items: center; padding: 1px 12px; min-height: 34px; gap: 7px; color: #214864; font-size: 13px; }
+.gq-progress .gq-link { pointer-events: auto; margin-left: 6px; }
 .gq-list input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--gq-accent); }
 .gq-table { border-block: 1px solid var(--gq-line); }
 .gq-row, .gq-head { display: grid; align-items: center; width: 100%; gap: 0 12px; grid-template-columns: 42px minmax(0, 2fr) minmax(0,1.12fr) minmax(0,1fr) 92px minmax(0,1.65fr) 78px; }

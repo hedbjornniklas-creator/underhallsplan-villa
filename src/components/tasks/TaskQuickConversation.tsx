@@ -3,14 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUpRight, LockKeyhole, MessageSquare, Send, X } from 'lucide-react'
 import type { TaskView, TaskWorkspace } from '@/lib/tasks/contracts'
-import type { QuestionDialogue } from '@/lib/action-cases/questionDialogue'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
 import { questionSharingLabel, questionReplyLabel } from '@/lib/action-cases/questionActivity'
 import { formatTaskDateTime } from '@/lib/tasks/dateTime'
-import { incomingReplyIds, postInbox, quickRecipient, readDialogue } from '@/lib/tasks/quickActions'
+import { conversationLines, postInbox, quickRecipient, readDialogue, visibleReceipts, type QuickConversation } from '@/lib/tasks/quickActions'
 import { taskStatusLabel } from './TaskStatusBadge'
 
-type Detail = { dialogue?: QuestionDialogue; notes: { id: string; created_at: string; actor_name?: string; message: string }[] }
 type Audience = 'note' | 'direct' | 'shared'
 type Props = {
   task: TaskView; raw: TaskWorkspace; onOpen: () => void; onClose: () => void
@@ -21,7 +19,13 @@ type Props = {
 
 export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRead, onSaved, onBusy, drafts }: Props) {
   const q = task.projectQuestion
-  const [detail, setDetail] = useState<Detail>()
+  const member = Boolean(q || task.issuerId === raw.currentUser.id || (task.assignee.kind === 'profile' && task.assignee.id === raw.currentUser.id))
+  // Opening the panel takes a snapshot: a read receipt must not switch to a different message mid-reply.
+  const [initial] = useState(() => ({
+    task, sources: q ? raw.tasks.filter(t => q.taskIds.includes(t.id)) : [task], unreadId: q?.unreadReplyIds?.at(-1),
+  }))
+  const [detail, setDetail] = useState<QuickConversation | undefined>(() => !q && member ? {} : undefined)
+  const [expand, setExpand] = useState(false)
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const [choice, setChoice] = useState<Audience>()
@@ -31,53 +35,43 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
   const dialogue = detail?.dialogue
   const recipients = dialogue?.sharedAt ? dialogue.participants.filter(p => p.shared && p.id !== dialogue.viewerId) : []
   const shared = recipients.length > 0
-  const audience = choice || (shared && q?.activity.latestReply?.source === 'dialogue' ? 'shared' : direct ? 'direct' : shared ? 'shared' : 'note')
+  const history = useMemo(() => detail ? conversationLines(initial.task, initial.sources, raw.currentUser.name, detail) : [],
+    [initial, raw.currentUser.name, detail])
+  const sharedPreview = dialogue?.messages.some(m => m.id === history.at(-1)?.id)
+  const audience = choice || (shared && sharedPreview ? 'shared' : direct ? 'direct' : shared ? 'shared' : 'note')
   const key = [task.id, audience, audience === 'direct' ? direct?.taskId + ':' + direct?.recipient.id :
     audience === 'shared' ? recipients.map(p => p.id).sort().join(',') : ''].join(':')
   const draft = drafts.get(key)
   const closed = ['approved','cancelled'].includes(task.status) || dialogue?.status === 'closed'
-  const sources = useMemo(() => q ? raw.tasks.filter(t => q.taskIds.includes(t.id)) : [task], [q, raw.tasks, task])
-  const member = Boolean(q || task.issuerId === raw.currentUser.id || (task.assignee.kind === 'profile' && task.assignee.id === raw.currentUser.id))
   const path = '/api/tasks/quick?id=' + task.id + (q ? '&caseId=' + q.caseId : '')
-  const acknowledged = useRef(false)
+  const acknowledged = useRef<QuickConversation | undefined>(undefined)
   const thread = useRef<HTMLDivElement>(null)
+  const loadingHistory = expand && !detail?.full && !error
 
   useEffect(() => {
-    if (!member) return
+    const question = initial.task.projectQuestion
+    if (!member || (!expand && !question)) return
     const controller = new AbortController()
-    fetch(path, { cache: 'no-store', signal: controller.signal }).then(async r => {
+    const preview = '&view=latest' + (initial.unreadId ? '&unreadId=' + initial.unreadId : '')
+    fetch(expand ? path : path + preview, { cache: 'no-store', signal: controller.signal }).then(async r => {
       const result = await r.json()
-      if (!r.ok || !result.notes) throw new Error(result.error || 'Kunde inte öppna dialogen.')
-      if (!controller.signal.aborted) setDetail(result)
+      if (!r.ok || (question && !result.dialogue) || (expand && !result.notes)) throw new Error(result.error || 'Kunde inte öppna dialogen.')
+      if (!controller.signal.aborted) setDetail({ ...result, full: expand })
     }).catch(e => { if (!controller.signal.aborted) setError(e.message) })
     return () => controller.abort()
-  }, [path, retry, member])
+  }, [path, retry, member, expand, initial])
 
   useEffect(() => {
-    if (!detail || acknowledged.current) return
-    if (thread.current) thread.current.scrollTop = thread.current.scrollHeight
-    acknowledged.current = true
-    const ids = dialogue ? incomingReplyIds(dialogue).filter(id => q?.unreadReplyIds?.includes(id)) : []
-    const cursors = new Map<string, string>()
-    for (const t of sources) if (t.unreadMessageCount && t.latestIncomingMessageEventId) cursors.set(t.id, t.latestIncomingMessageEventId)
-    if (!ids.length && !cursors.size) return
+    if (!detail || acknowledged.current === detail) return
+    if (thread.current && detail.full) thread.current.scrollTop = thread.current.scrollHeight
+    acknowledged.current = detail
+    const { replies, cursors } = visibleReceipts(task, initial.sources, detail, new Set(history.map(m => m.id)))
+    if (!replies.length && !cursors.size) return
     void Promise.all([
-      ...(q && ids.length ? [readDialogue(q.caseId, q.id, ids)] : []),
+      ...(q && replies.length ? [readDialogue(q.caseId, q.id, replies)] : []),
       ...Array.from(cursors, ([id, throughEventId]) => postInbox({ action: 'read_task', id, throughEventId })),
-    ]).then(() => onRead(ids, cursors)).catch(() => setError('Läsmarkeringen kunde inte sparas. Öppna dialogen igen.'))
-  }, [detail, dialogue, q, sources, onRead])
-
-  const history = [
-    ...sources.flatMap(t => t.events.filter(e => e.type === 'comment').map(e => ({
-      id: e.id, actor: e.actorName, at: e.createdAt, text: e.message, label: q ? 'Enskilt' : '', files: e.attachmentIds?.length,
-    }))),
-    ...(dialogue?.messages || []).filter(m => m.operation === 'reply').map(m => ({
-      id: m.id, actor: m.actorName, at: m.createdAt, text: m.text, label: 'Delat', files: m.files.length,
-    })),
-    ...(detail?.notes || []).map(n => ({
-      id: n.id, actor: n.actor_name || raw.currentUser.name, at: n.created_at, text: n.message, label: 'Internt', files: 0,
-    })),
-  ].sort((a,b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id))
+    ]).then(() => onRead(replies, cursors)).catch(() => setError('Läsmarkeringen kunde inte sparas. Öppna dialogen igen.'))
+  }, [detail, history, task, q, initial, onRead])
 
   async function save() {
     if (sending || closed || !draft?.text.trim() || !detail) return
@@ -105,7 +99,7 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
         if (result.saved !== requestId) throw new Error('Kunde inte bekräfta sparningen.')
       }
       drafts.delete(key)
-      onSaved(audience === 'note' ? 'Intern kommentar sparad. Ingen avisering skickas.' : 'Svaret har sparats i dialogen.')
+      onSaved(audience === 'note' ? 'Sparat internt' : 'Svar sparat')
     } catch (e) { setError(e instanceof Error ? e.message : 'Kunde inte spara. Texten är kvar.') }
     finally { setSending(false); onBusy(false) }
   }
@@ -113,13 +107,18 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
   return <section className="gq-panel" aria-label={'Kommunikation: ' + task.title}>
     <div className="gq-flex">
       <strong>{task.title}</strong>
+      {detail && !detail.full && <button className="gq-link" disabled={sending || loadingHistory}
+        onClick={() => { setChoice(audience); setError(''); setExpand(true); setRetry(n => n + 1) }}>
+        {loadingHistory ? 'Hämtar historik…' : 'Visa historik'}
+        {!loadingHistory && task.unreadMessageCount > 0 && ' (' + task.unreadMessageCount + ' olästa)'}
+      </button>}
       <button className="gq-link" disabled={sending} onClick={onOpen}>Öppna {q ? 'fråga' : 'uppgift'} <ArrowUpRight size={16}/></button>
       <button className="gq-icon" disabled={sending} title="Stäng snabbsvar" aria-label="Stäng snabbsvar" onClick={onClose}><X size={17}/></button>
     </div>
     <p className="gq-meta">{[task.contextLabel, task.assignee.name, q ? questionStatuses[q.body.status] : taskStatusLabel(task.status),
       q && questionSharingLabel(q.activity), q && questionReplyLabel(q.activity),
       task.dueAt && formatTaskDateTime(task.dueAt,task.dueTimeZone,'compact')].filter(Boolean).join(' · ')}</p>
-    {task.description && <p className="gq-description">{task.description}</p>}
+    {task.description && (detail?.full || (detail && !history.length)) && <p className="gq-description">{task.description}</p>}
     {!member ? <p>Öppna uppgiften för mer information.</p> : !detail && !error ? <p role="status">Hämtar dialog…</p> : null}
     {error && <p role="alert">{error} {!detail && <button className="gq-link" onClick={() => { setError(''); setRetry(retry + 1) }}>Försök igen</button>}</p>}
     {detail && history.length > 0 && <div ref={thread} className="gq-history" tabIndex={0}>
@@ -143,7 +142,7 @@ export default function TaskQuickConversation({ task, raw, onOpen, onClose, onRe
             else drafts.delete(key)
             rerender(n => n + 1)
           }}/>
-        <button className="gq-primary" disabled={sending || !draft?.text.trim()} onClick={save}>
+        <button className="gq-primary" disabled={sending || loadingHistory || !draft?.text.trim()} onClick={save}>
           {audience === 'note' ? <LockKeyhole size={16}/> : <Send size={16}/>}
           {sending ? 'Sparar…' : audience === 'note' ? 'Spara internt' : 'Skicka svar'}
         </button>

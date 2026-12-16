@@ -204,6 +204,9 @@ test('quick inbox: atomic multi-select, version, audience, private notes and lin
   assert.equal((await c.state()).status, 'assigned')
   assert.equal(await complete([question],true),1)
   assert.equal((await c.state()).status, 'approved')
+  const event = (await c.events()).find(e=>e.event_type==='status_changed')
+  assert.equal(event.metadata.comment,'Klarmarkerad i Att göra.')
+  assert.equal(event.metadata.completionMethod,'manual')
   assert.equal((await db.query('select closed from action_case_questions where id=$1',[q])).rows[0].closed,true)
   for (const role of ['anon','authenticated']) for (const table of ['task_inbox_notes','question_inbox_reads']) {
     assert.equal((await db.query("select has_table_privilege($1,$2,'select, insert') ok",[role,table])).rows[0].ok,false)
