@@ -87,7 +87,7 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
   const entries = dayEntries(ledger, day)
   const active = timerCovers(timer, day)
   const submitted = ledger.submitted.includes(day)
-  const clockVisible = !submitted && (timer ? day === timer.day : day === today)
+  const clockVisible = !submitted && (timer ? day === timer.day : day === today && projects.length > 0)
   const projectIds = projects.map(p => p.id)
   const work = preferredWork(ledger, projectIds)
   const selected = timer ?? work
@@ -100,6 +100,19 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
     setError('')
     setDate(target === 'day' && selectedDay === today ? null : selectedDay)
     setView(target)
+  }
+
+  async function signOut() {
+    setBusy(true)
+    try {
+      const { supabase } = await import('@/lib/supabaseClient')
+      const { error } = await supabase.auth.signOut({ scope: 'local' })
+      if (error) throw error
+      window.location.replace('/gizmo-mobil/logga-in')
+    } catch {
+      setError('Utloggningen kunde inte bekräftas. Kontrollera anslutningen och försök igen.')
+      setBusy(false)
+    }
   }
 
   async function run(command: Command) {
@@ -150,15 +163,16 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
           start={() => run({ kind: 'start', work })} stop={() => run({ kind: 'stop' })}
           choose={go} />}
         {!clockVisible && entries.length > 0 && report}
-        {!submitted && <button type="button" className={clockVisible ? 'gm-secondary' : 'gm-primary'}
+        {!projects.length && <p className="gm-notice">Inga aktiva projekt i {company}. Kontakta din administratör för att kunna lägga till tid.</p>}
+        {!submitted && projects.length > 0 && <button type="button" className={clockVisible ? 'gm-secondary' : 'gm-primary'}
           onClick={() => go('add')}><Plus size={21} strokeWidth={3} />Lägg till tid</button>}
         {clockVisible && entries.length > 0 && report}
         {entries.length > 0 && <button type="button" className="gm-secondary" onClick={() => go('review')}>
           Granska dagen <ChevronRight size={20} /></button>}
-        <div className="gm-shortcuts">
+        {demo && <div className="gm-shortcuts">
           <div><ReceiptText />Fota kvitto <span>Kommer senare</span></div>
           <div><NotebookText />Dagbok <span>Kommer senare</span></div>
-        </div>
+        </div>}
         {ledger.example && ledger.example !== day && <button type="button" className="gm-example"
           onClick={() => go('day', ledger.example)}>Visa exempeldag <ChevronRight size={18} /></button>}
       </> : screen === 'info' ? <div className="gm-info">
@@ -168,11 +182,12 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
           <p>Tider och testattest sparas bara i den här webbläsaren. Rensar du webbplatsdata försvinner de. Ingenting skickas till någon annan.</p>
         </> : <>
           <p>Tider och projektval sparas på ditt konto i Gizmo. Du behöver uppkoppling för att spara ändringar.</p>
-          <p>Inlämnade dagar är låsta i väntan på attest. Ingen avisering skickas.</p>
+          <p>Du kan granska och rätta dina sparade tider på Min dag. Inga tider skickas vidare.</p>
         </>}
         <p>Alla klockslag visas i svensk tid.</p>
         <p>Klockan mäter projekttid. Den registrerar aldrig närvaro i personalliggare eller dagbok.</p>
         <button type="button" className="gm-primary" onClick={() => go('day')}>Till Min dag</button>
+        {!demo && <button type="button" className="gm-secondary" onClick={signOut}>Logga ut från HusHub på enheten</button>}
       </div> : <>
         <p className="gm-date">{dateTitle(day, today)}</p>
         {screen === 'project' || screen === 'task' ? <div className="gm-choices">
@@ -187,14 +202,17 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
         </div> : screen === 'review' ? <>
           {report}
           <div className="gm-actions">
-            {active ? <p className="gm-notice">Stoppa klockan och spara tiden före attest.</p>
-              : <p className="gm-hint">{demo ? 'Testläge · Ingen rapport skickas till någon annan.'
-                : submitted ? 'Dagen är låst och väntar på granskning. Ingen avisering har skickats.'
-                : 'Dagen låses vid inlämning. Ingen avisering skickas.'}</p>}
+            {!demo && <>
+              <p className="gm-hint">{active ? 'Pågående tid räknas med när du stoppar klockan och sparar.'
+                : 'Tiden är sparad i Gizmo. Du kan gå tillbaka och rätta den senare.'}</p>
+              <button type="button" className="gm-primary" onClick={() => go('day')}>Till Min dag</button>
+            </>}
+            {demo && (active ? <p className="gm-notice">Stoppa klockan och spara tiden före attest.</p>
+              : <p className="gm-hint">Testläge · Ingen rapport skickas till någon annan.</p>)}
             {submitted && demo && <button className="gm-secondary" type="button"
               onClick={() => run({ kind: 'reopen', day })}>Öppna som utkast</button>}
-            {!submitted && <button className="gm-primary" type="button" disabled={active || !entries.length}
-              onClick={() => run({ kind: 'submit', day })}>{demo ? 'Skicka för attest' : 'Lämna in för attest'}</button>}
+            {demo && !submitted && <button className="gm-primary" type="button" disabled={active || !entries.length}
+              onClick={() => run({ kind: 'submit', day })}>Skicka för attest</button>}
           </div>
         </> : screen === 'edit' && !edit ? <p className="gm-error">Tiden har tagits bort i ett annat fönster.</p> :
           <TimeEditor key={screen + day + (stopped ? revision : '')} ledger={ledger} now={now} projects={projects}

@@ -1,9 +1,9 @@
-// Only handle failed navigations to the time page. Never cache user data or app responses.
+// Only handle failed navigations inside Gizmo Mobil. Never cache account data or responses.
 self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.mode !== 'navigate' || request.method !== 'GET') return
   const url = new URL(request.url)
-  if (url.origin !== self.location.origin || !['/gizmo-mobil/tid', '/gizmo-mobil/projekt'].includes(url.pathname)) return
+  if (url.origin !== self.location.origin || !['/gizmo-mobil/tid', '/gizmo-mobil/projekt', '/gizmo-mobil/logga-in'].includes(url.pathname)) return
 
   event.respondWith(
     fetch(request).catch(() => new Response(
@@ -18,7 +18,7 @@ self.addEventListener('fetch', (event) => {
         </style>
         <strong>Gizmo Mobil</strong>
         <h1>Ingen anslutning</h1>
-        <p>Kontrollera att du har kontakt med servern och öppna Min dag igen.</p>
+        <p>Kontrollera anslutningen och öppna Min dag igen. En redan startad klocka fortsätter gå tills du stoppar den.</p>
         <a href="">Försök igen</a>
       </html>`,
       { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } },

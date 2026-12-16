@@ -72,7 +72,9 @@ export default function TimeEditor({ projects, ledger, day, now, work, edit, fro
   const period = { ...selection, day, start, end, pause: pause === '' ? NaN : Number(pause) }
   const short = stopped && start === end
   const stale = openedAtRevision !== ledger.revision
-  const error = short
+  const error = !projects.some(p => p.id === selection.projectId)
+    ? 'Projektet är inaktivt. Välj ett aktivt projekt för att spara eller kontakta din administratör.'
+    : short
     ? 'Passet är kortare än en minut. Justera tiden eller fortsätt klockan.'
     : periodError(ledger, period, now, edit?.id, fromTimer)
   const manual = !fromTimer && (!edit || edit.source === 'manual')

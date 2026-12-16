@@ -1,0 +1,17 @@
+.gm-login header { min-height: 48px; margin-bottom: clamp(24px, 6dvh, 60px); }
+.gm-login-intro { margin: 10px 6px 30px; color: var(--muted); line-height: 1.5; }
+.gm-login [role="status"] { margin: 0 6px 20px; color: var(--link); }
+.gm-login label, .gm-login input, .gm-login button { font-family: inherit; }
+.gm-login label span { color: var(--ink); }
+.gm-login input, .gm-login button {
+  min-height: 50px;
+  width: 100%;
+  border-radius: 10px;
+  font-size: 16px;
+}
+.gm-login input { border: 1px solid #7c888d; color: var(--ink); }
+.gm-login input::placeholder { color: var(--muted); }
+.gm-login input:focus { border-color: var(--link); box-shadow: none; }
+.gm-login button[type="submit"] { background: var(--ink); color: white; border: 0; }
+.gm-login button[type="submit"]:hover { background: #101518; }
+.gm-login button[type="button"] { color: var(--link); }

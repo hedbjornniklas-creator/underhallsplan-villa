@@ -145,7 +145,7 @@ export function DayReport({ entries, review, submitted, demo, projectName, edit 
   return <section className={review ? 'gm-review' : 'gm-report'}>
     <div className="gm-total">
       <div><strong>{duration(total)}</strong>{review ? 'Total arbetstid' : 'Rapporterad tid'}</div>
-      {!submitted && <span>Utkast</span>}
+      {!submitted && <span>{demo ? 'Utkast' : 'Sparad'}</span>}
     </div>
     {submitted && <p className="gm-source"><CircleCheck size={21} />
       {demo ? 'Skickad för attest · test' : 'Inlämnad för attest'}

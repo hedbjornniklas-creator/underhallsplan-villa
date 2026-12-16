@@ -41,8 +41,8 @@ function delta(command: Command, next: Ledger) {
     case 'choose': return { preferred: next.preferred }
     case 'save': return { entry: next.entries.at(-1), timer: next.timer }
     case 'remove': return { id: command.id }
-    case 'submit': return { day: command.day }
-    case 'reopen': throw new Error('GIZMO_TIME_LOCKED')
+    case 'submit':
+    case 'reopen': throw new Error('GIZMO_TIME_INVALID')
     default: return { timer: next.timer }
   }
 }
@@ -82,9 +82,6 @@ async function handle(request: Request, write: boolean) {
     const { revision, command } = input
     if (revision !== ledger.revision) throw new Error('GIZMO_TIME_CONFLICT')
     const projectIds = (await timeProjects(orgId)).map(p => p.id)
-    if (command.kind === 'submit' && ledger.entries.some(e => e.day === command.day && !projectIds.includes(e.projectId))) {
-      throw new Error('GIZMO_TIME_PROJECT')
-    }
     let next: Ledger
     try {
       next = change(ledger, command, projectIds, receivedAt)

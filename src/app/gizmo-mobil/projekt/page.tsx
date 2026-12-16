@@ -38,8 +38,7 @@ export default async function ProjectTimePage() {
       : 'Det gick inte att läsa in dina projekt just nu.'} />
   }
 
-  if (!data.projects.length) {
-    return <ProjectStatus message={`Det finns inga aktiva projekt i ${data.company}.`} />
-  }
+  // Even when the last project has closed, the user's history and running
+  // clock must remain reachable. TimeApp prevents new work without a project.
   return <TimeApp key={data.scope} {...data} demo={false} />
 }

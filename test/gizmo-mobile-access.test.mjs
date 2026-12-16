@@ -6,7 +6,7 @@ import ts from 'typescript'
 import * as returnPath from '../src/lib/auth/returnPath.ts'
 
 const route = '/gizmo-mobil/projekt'
-const login = '/login?next=%2Fgizmo-mobil%2Fprojekt'
+const login = '/gizmo-mobil/logga-in'
 const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
 const compile = path => ts.transpileModule(read(path), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -50,6 +50,9 @@ async function render({ denied, projects = [] } = {}) {
 test('only the Gizmo Mobil project page requires login and retains its return path', async () => {
   assert.ok(read('proxy.ts').includes(`'${route}'`))
   assert.equal(returnPath.authLoginUrl(route), login)
+  assert.equal(returnPath.authLoginUrl(route + '?next=https://example.com&view=demo#test'), login)
+  assert.equal(returnPath.isProtectedAppPath(login), false)
+  assert.equal(returnPath.authLoginUrl('/uppdrag'), '/login?next=%2Fuppdrag')
   for (const path of ['/gizmo-mobil', '/gizmo-mobil/tid', '/gizmo-mobil/sw.js', route + '/other']) {
     assert.equal(returnPath.isProtectedAppPath(path), false)
   }
@@ -81,5 +84,5 @@ test('only active projects from the authorized organization reach the local test
     scope: 'org:o:user:p', company: 'Test AB', initials: 'AL', demo: false, projects: [{ id: '1', title: 'Eken' }],
   })
   const empty = await render({ projects: projects.slice(1) })
-  assert.match(empty.view.props.message, /inga aktiva projekt/)
+  assert.deepEqual(empty.view.props.projects, [])
 })

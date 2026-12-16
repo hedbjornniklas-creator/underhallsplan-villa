@@ -1,8 +1,13 @@
 # Gizmo Mobil – personlig tidrapportering
 
-Den lokala demon och den inloggade appen har samma tidflöde men skilda
-datalager. Den inloggade funktionen kräver en separat databasmigrering.
-Demolänken fungerar utan den.
+Öppna [Gizmo Mobil](https://hushub.se/gizmo-mobil/tid) i telefonens webbläsare.
+Använd ditt vanliga HusHub-konto. Välj Lägg till på hemskärmen i Safari på
+iPhone eller installera via menyn i Chrome på Android. Inloggning och Min dag
+ligger inom samma app. Utloggning finns under Mitt konto.
+
+Tid sparas på ditt konto i företagets Gizmo. Välj Granska dagen och tryck på en
+rad för att rätta den. Dagen förblir redigerbar. Inga uppgifter skickas för attest.
+Den lokala demon har ett separat datalager och en egen simulerad testattest.
 
 ## Öppna demon
 
@@ -53,8 +58,10 @@ företag på servern för inloggade användare.
 ## Inloggad tidrapportering
 
 Utan aktiv demoflagga går `/gizmo-mobil/tid` till `/gizmo-mobil/projekt`.
-Sidan kräver befintlig inloggning och minst ett aktivt projekt. Den använder
-Gizmos projektväxlare. Inga projekt eller medlemmar skapas. Arbetsmomenten
+Sidan kräver befintlig inloggning via `/gizmo-mobil/logga-in`. Ett aktivt
+projekt behövs för att spara ny tid. Användaren kan även se historik och
+stoppa en pågående klocka om det sista aktiva projektet stängts.
+Gizmos projektväxlare ger projektlistan. Inga projekt eller medlemmar skapas. Arbetsmomenten
 kommer från en fast lista som också valideras i SQL.
 
 Klienten läser och skriver via `/api/gizmo-mobil/tid`. Varje anrop kontrollerar
@@ -75,9 +82,10 @@ direktåtkomst. Funktionerna kräver den privilegierade serverrollen.
 - `gizmo_mobile_time_entries` håller arbetspassen med projekt, arbetsmoment,
   datum, minuter, rast och ursprung. Manuell tid behåller sitt ursprung vid
   ändring. SQL kontrollerar bland annat medlemskap, projekt och överlapp.
-- **Lämna in för attest** sparar en ögonblicksbild med projektnamn och serverns
-  inlämningstid i `gizmo_mobile_time_submissions`. Dagen blir låst även för API:t.
-  Det finns ännu ingen attestantvy, godkännandeåtgärd eller avisering.
+- `gizmo_mobile_time_submissions` är förberedd för framtida attest. Webbappen
+  saknar inlämningsknapp i inloggat läge och API:t avvisar både inlämning
+  och återöppning. Aktivera inte inlämning förrän behörig mottagare och
+  rättningsflöde finns.
 
 Inloggat läge använder inte IndexedDB. Om servern saknar migrationen visas
 ett meddelande om detta. Tidigare lokala testuppgifter lämnas kvar i
@@ -97,15 +105,10 @@ webbläsaren och förs aldrig över. Endast demon kan öppna en testdag igen.
   Installera via webbläsarens appmeny där det stöds. En redan öppnad vy kan
   fortsätta räkna tid utan nät. En ny öppning kräver kontakt med servern.
   Vid nätfel finns en återförsökssida. Inga inloggade sidor lagras i en appcache.
-- Fota kvitto och Dagbok visas som kommande funktioner. Varken efterregistrering
+- Enbart demon visar Fota kvitto och Dagbok som kommande funktioner. Varken efterregistrering
   eller klockan gör en närvaroincheckning. Dagbokens tid på plats är separat.
 
-## Fortsatt arbete före drift
-
-Granska migrationen och prova den i en separat testmiljö med HusHubs riktiga
-schema, roller, två användare, två företag och samtidiga databasanslutningar.
-Verifiera där även inloggning, projektbyte och återöppning på annan enhet.
-Ingen befintlig databas har migrerats i den lokala leveransen.
+## Fortsatt arbete
 
 Gizmo äger underlaget för framtida attest, löneunderlag och intern projektkostnad.
 Eventuell överföring till Fortnox Lön eller annan leverantör är ett separat steg.
@@ -124,6 +127,7 @@ node --experimental-strip-types scripts/test-gizmo-mobile-server-ui.mjs
 ```
 
 Webbläsartesterna använder separata tomma profiler med simulerade klockslag.
-Serverprovet kör TimeApp, API-rutten och migrationen i en tillfällig PGlite-databas
+Serverprovet kontrollerar granskning, rättning efter omladdning och spärrad
+inlämning. Det kör TimeApp, API-rutten och migrationen i en tillfällig PGlite-databas
 i minnet. Inloggning, projektkatalog och transporten till Supabase simuleras.
 Serverprovet behöver ingen startad webbserver och kontaktar ingen extern tjänst.

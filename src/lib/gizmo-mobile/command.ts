@@ -44,7 +44,8 @@ function work({ projectId, task }: Record<string, unknown>): Work {
 }
 
 // Only accept client input. The authenticated context and change() supply ownership,
-// project access, timestamps, entry IDs and source. Reopening is demo-only.
+// project access, timestamps, entry IDs and source. Submission and reopening
+// remain demo-only until there is an authorized recipient and correction flow.
 function parseCommand(value: unknown): Command {
   const input = record(value)
   const kind = input.kind
@@ -64,9 +65,6 @@ function parseCommand(value: unknown): Command {
     case 'remove':
       fields(input, ['kind', 'id'])
       return { kind, id: uuid(input.id) }
-    case 'submit':
-      fields(input, ['kind', 'day'])
-      return { kind, day: day(input.day) }
     case 'save': {
       fields(input, ['kind', 'period'], ['editId', 'fromTimer'])
       const p = record(input.period)

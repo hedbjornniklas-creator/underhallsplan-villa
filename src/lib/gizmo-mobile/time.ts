@@ -23,7 +23,7 @@ export const tasks = ['Montering', 'Rivning', 'Snickeri', 'Målning', 'Förbered
 export function preferredWork(ledger: Ledger, projectIds: string[]): Work {
   const saved = ledger.preferred
   if (saved && projectIds.includes(saved.projectId) && tasks.includes(saved.task)) return saved
-  return { projectId: projectIds[0], task: tasks[0] }
+  return { projectId: projectIds[0] ?? '', task: tasks[0] }
 }
 export const demoProjects = [
   { id: 'eken', title: 'Villa Eken' },

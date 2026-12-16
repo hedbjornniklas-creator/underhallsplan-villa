@@ -15,7 +15,7 @@ test('parses each supported command including an edit, a timer review and midnig
     { kind: 'start', work }, { kind: 'choose', work }, { kind: 'stop' }, { kind: 'resume' }, { kind: 'discard' },
     save, { ...save, editId: id, fromTimer: false }, { ...save, fromTimer: true },
     { ...save, period: { ...period, start: 0, end: 1440, pause: 0 } },
-    { kind: 'remove', id }, { kind: 'submit', day },
+    { kind: 'remove', id },
   ]) {
     const body = write(command)
     assert.deepEqual(parseWrite(body), body)
@@ -32,6 +32,7 @@ test('requires a revision and a recognized server command, excluding demo-only r
     reject({ revision, command: save })
   }
   reject(write({ kind: 'reopen', day }))
+  reject(write({ kind: 'submit', day }))
   reject(write({ kind: 'approve', id }))
 })
 

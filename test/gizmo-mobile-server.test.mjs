@@ -33,7 +33,7 @@ test('rejects a stale session, cross-site writes and demo-only actions, and neve
   assert.deepEqual(await read(), { timer: null, revision: 0, entries: [], submitted: [] })
 })
 
-test('client → authenticated route → PostgreSQL RPCs: one clock, 8 hours, durable locked submission', async () => {
+test('client → authenticated route → PostgreSQL RPCs: one clock, 8 hours, review and correction without submission', async () => {
   const day = '2025-01-15'
   const move = clock => { fixture.now = Date.parse(day + 'T' + clock + '+01:00') }
   const work = { projectId: fixture.projects[0].id, task: 'Montering' }
@@ -54,7 +54,7 @@ test('client → authenticated route → PostgreSQL RPCs: one clock, 8 hours, du
   const added = await write(2, { kind: 'save', period: manual })
   assert.equal(added.entries[0].source, 'manual')
   const submit = { kind: 'submit', day }
-  await assert.rejects(() => write(3, submit), /Stoppa/)
+  await assert.rejects(() => write(3, submit), /Kontrollera/)
   move('12:00:00')
   await write(3, { kind: 'stop' })
   assert.equal((await read()).timer.stoppedAt, fixture.now)
@@ -67,16 +67,15 @@ test('client → authenticated route → PostgreSQL RPCs: one clock, 8 hours, du
   const id = draft.entries[2].id
   const edit = { kind: 'save', editId: id, period: { ...afternoon, pause: 0 } }
   await assert.rejects(() => write(6, { ...edit, period: { ...afternoon, start: 719 } }), /överlappar/)
-  await write(6, edit)
-  const sent = await write(7, submit)
-  assert.deepEqual(await read(), sent)
-  assert.deepEqual(sent.submitted, [day])
-  assert.deepEqual(sent.preferred, work)
-  assert.equal(sent.timer, null)
-  assert.deepEqual(sent.entries.map(e => e.source), ['manual', 'timer', 'manual'])
-  assert.deepEqual([...summarize(sent.entries).projects.values()], [270, 210])
-  for (const attempt of [edit, { kind: 'remove', id }, { kind: 'start', work }, submit, { kind: 'reopen', day }]) {
-    await assert.rejects(() => write(8, attempt))
-  }
-  assert.deepEqual(await read(), sent)
+  const saved = await write(6, edit)
+  await assert.rejects(() => write(7, submit), /Kontrollera/)
+  assert.deepEqual(await read(), saved)
+  assert.deepEqual(saved.submitted, [])
+  assert.deepEqual(saved.preferred, work)
+  assert.equal(saved.timer, null)
+  assert.deepEqual(saved.entries.map(e => e.source), ['manual', 'timer', 'manual'])
+  assert.deepEqual([...summarize(saved.entries).projects.values()], [270, 210])
+  const corrected = await write(7, { ...edit, period: afternoon })
+  assert.equal(corrected.entries[2].pause, 10)
+  assert.deepEqual(await read(), corrected)
 })

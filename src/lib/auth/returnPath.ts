@@ -68,6 +68,7 @@ export function safeAuthReturnPath(value: unknown, fallback = '/app'): string {
 export function authLoginUrl(value: unknown): string {
   const destination = safeAuthReturnPath(value)
   const pathname = new URL(destination, INTERNAL_ORIGIN).pathname
+  if (pathname === '/gizmo-mobil/projekt') return '/gizmo-mobil/logga-in'
   const login = pathname.startsWith('/renoapp/') ? '/renoapp/login'
     : pathname === '/mina-uppdrag' || RECIPIENT_TASK.test(pathname) ? '/mina-uppdrag/logga-in'
       : '/login'
