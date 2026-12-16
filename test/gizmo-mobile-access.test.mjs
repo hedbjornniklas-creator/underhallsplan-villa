@@ -8,7 +8,7 @@ import * as returnPath from '../src/lib/auth/returnPath.ts'
 const route = '/gizmo-mobil/projekt'
 const login = '/login?next=%2Fgizmo-mobil%2Fprojekt'
 const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
-const page = ts.transpileModule(read('app/gizmo-mobil/projekt/page.tsx'), {
+const compile = path => ts.transpileModule(read(path), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
 }).outputText
 
@@ -20,6 +20,7 @@ async function render({ denied, projects = [] } = {}) {
     return result
   }
   const modules = {
+    'server-only': {},
     'react/jsx-runtime': jsxRuntime,
     'next/navigation': { redirect(url) { throw new Error(url) } },
     '@/components/gizmo-mobile/TimeApp': { default: 'TimeApp' },
@@ -34,12 +35,16 @@ async function render({ denied, projects = [] } = {}) {
     },
     '@/lib/action-cases/projectSwitcherServer': { getProjectSwitchOptions: value => check('projects', value, projects) },
   }
-  const exports = {}
-  new Function('require', 'exports', page)(name => {
-    assert.ok(Object.hasOwn(modules, name), name)
-    return modules[name]
-  }, exports)
-  return { calls, view: await exports.default() }
+  const load = path => {
+    const exports = {}
+    new Function('require', 'exports', compile(path))(name => {
+      assert.ok(Object.hasOwn(modules, name), name)
+      return modules[name]
+    }, exports)
+    return exports
+  }
+  modules['@/lib/gizmo-mobile/access'] = load('lib/gizmo-mobile/access.ts')
+  return { calls, view: await load('app/gizmo-mobil/projekt/page.tsx').default() }
 }
 
 test('only the Gizmo Mobil project page requires login and retains its return path', async () => {

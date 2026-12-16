@@ -6,7 +6,7 @@ import {
   dayEntries, localDay, preferredWork, tasks, time, timerCovers,
   type Command, type Ledger,
 } from '@/lib/gizmo-mobile/time'
-import { transact } from '@/lib/gizmo-mobile/storage'
+import { TimeRequestError, transact } from '@/lib/gizmo-mobile/storage'
 import TimeEditor, { type Project } from './TimeEditor'
 import { ClockPanel, DatePicker, DayReport, dateTitle } from './Day'
 import './mobile.css'
@@ -34,6 +34,7 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
   const [returnView, setReturnView] = useState<View>('day')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [unavailable, setUnavailable] = useState('')
   const channel = useRef<BroadcastChannel | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
 
@@ -46,8 +47,8 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
         if (!alive) return
         setNow(Date.now())
         setLedger(current => !current || current.revision < fresh.revision ? fresh : current)
-      } catch {
-        if (alive) setError(storageError)
+      } catch (reason) {
+        if (alive) setUnavailable(reason instanceof TimeRequestError ? reason.message : storageError)
       }
     }
     void refresh()
@@ -76,7 +77,12 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
     heading.current?.focus({ preventScroll: true })
   }, [view, stopped, day])
 
-  if (!ledger) return <main className="gm"><p role="status">{error || 'Öppnar Min dag…'}</p></main>
+  if (unavailable) return <main className="gm">
+    <h1>Gizmo Mobil</h1>
+    <p className="gm-notice" role="alert">{unavailable}</p>
+    <button className="gm-primary" type="button" onClick={() => window.location.reload()}>Ladda om</button>
+  </main>
+  if (!ledger) return <main className="gm"><p role="status">Öppnar Min dag…</p></main>
   const { timer } = ledger
   const entries = dayEntries(ledger, day)
   const active = timerCovers(timer, day)
@@ -102,21 +108,22 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
     setError('')
     try {
       const updated = await transact(scope, demo, { command, revision, projectIds })
-      setLedger(updated)
+      setLedger(current => current && current.revision > updated.revision ? current : updated)
       setNow(Date.now())
       channel.current?.postMessage(updated.revision)
       if (command.kind === 'submit') go('review')
       else if (command.kind === 'save' && command.editId && updated.entries.some(e => e.day === day)) go(returnView)
       else go('day', day)
     } catch (reason) {
-      setError(reason instanceof Error && !(reason instanceof DOMException) ? reason.message : storageError)
+      if (reason instanceof TimeRequestError && reason.reload) setUnavailable(reason.message)
+      else setError(reason instanceof Error && !(reason instanceof DOMException) ? reason.message : storageError)
       window.scrollTo(0, 0)
     } finally {
       setBusy(false)
     }
   }
 
-  const report = <DayReport entries={entries} review={view === 'review'} submitted={submitted} projectName={projectName}
+  const report = <DayReport entries={entries} review={view === 'review'} submitted={submitted} demo={demo} projectName={projectName}
     edit={id => { setEditing(id); setReturnView(view); go('edit') }} />
 
   return <main className="gm">
@@ -126,8 +133,8 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
           onClick={() => go(view === 'edit' ? returnView : 'day')}><ChevronLeft size={28} /></button>}
         <strong>Gizmo</strong>
         <button className="gm-profile" type="button" disabled={screen !== 'day'} onClick={() => go('info')}
-          aria-label="Om testläget och lokal lagring">
-          {demo ? 'Lokal demo' : 'Lokalt test'}<span>{initials}</span>
+          aria-label={demo ? 'Om testläget och lokal lagring' : 'Om tidrapporteringen i ' + company}>
+          {demo ? 'Lokal demo' : 'Mitt konto'}<span>{initials}</span>
         </button>
       </header>
       <h1 tabIndex={-1} ref={heading}>{stopped ? 'Granska tid' : headings[view]}</h1>
@@ -156,8 +163,14 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
           onClick={() => go('day', ledger.example)}>Visa exempeldag <ChevronRight size={18} /></button>}
       </> : screen === 'info' ? <div className="gm-info">
         <h2>{company}</h2>
-        <p>{demo ? 'Fiktiva projekt för att prova tidrapportering.' : 'Projekt från ditt företag i Gizmo.'}</p>
-        <p>Tider och testattest sparas bara i den här webbläsaren. Rensar du webbplatsdata försvinner de. Ingenting skickas till någon annan.</p>
+        {demo ? <>
+          <p>Fiktiva projekt för att prova tidrapportering.</p>
+          <p>Tider och testattest sparas bara i den här webbläsaren. Rensar du webbplatsdata försvinner de. Ingenting skickas till någon annan.</p>
+        </> : <>
+          <p>Tider och projektval sparas på ditt konto i Gizmo. Du behöver uppkoppling för att spara ändringar.</p>
+          <p>Inlämnade dagar är låsta i väntan på attest. Ingen avisering skickas.</p>
+        </>}
+        <p>Alla klockslag visas i svensk tid.</p>
         <p>Klockan mäter projekttid. Den registrerar aldrig närvaro i personalliggare eller dagbok.</p>
         <button type="button" className="gm-primary" onClick={() => go('day')}>Till Min dag</button>
       </div> : <>
@@ -175,11 +188,13 @@ export default function TimeApp({ scope, demo, projects, company, initials }: Pr
           {report}
           <div className="gm-actions">
             {active ? <p className="gm-notice">Stoppa klockan och spara tiden före attest.</p>
-              : <p className="gm-hint">Testläge · Ingen rapport skickas till någon annan.</p>}
-            {submitted
-              ? <button className="gm-secondary" type="button" onClick={() => run({ kind: 'reopen', day })}>Öppna som utkast</button>
-              : <button className="gm-primary" type="button" disabled={active || !entries.length}
-                onClick={() => run({ kind: 'submit', day })}>Skicka för attest</button>}
+              : <p className="gm-hint">{demo ? 'Testläge · Ingen rapport skickas till någon annan.'
+                : submitted ? 'Dagen är låst och väntar på granskning. Ingen avisering har skickats.'
+                : 'Dagen låses vid inlämning. Ingen avisering skickas.'}</p>}
+            {submitted && demo && <button className="gm-secondary" type="button"
+              onClick={() => run({ kind: 'reopen', day })}>Öppna som utkast</button>}
+            {!submitted && <button className="gm-primary" type="button" disabled={active || !entries.length}
+              onClick={() => run({ kind: 'submit', day })}>{demo ? 'Skicka för attest' : 'Lämna in för attest'}</button>}
           </div>
         </> : screen === 'edit' && !edit ? <p className="gm-error">Tiden har tagits bort i ett annat fönster.</p> :
           <TimeEditor key={screen + day + (stopped ? revision : '')} ledger={ledger} now={now} projects={projects}

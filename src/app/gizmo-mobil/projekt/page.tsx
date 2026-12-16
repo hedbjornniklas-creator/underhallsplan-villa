@@ -1,37 +1,16 @@
 import { redirect } from 'next/navigation'
 import TimeApp from '@/components/gizmo-mobile/TimeApp'
-import { requireModuleAccess, requireProductAccess } from '@/lib/access/server'
-import { getProjectSwitchOptions } from '@/lib/action-cases/projectSwitcherServer'
+import { requireTimeAccount, timeProjects } from '@/lib/gizmo-mobile/access'
 import { authLoginUrl } from '@/lib/auth/returnPath'
 import { authRecoveryReason } from '@/lib/auth/serverRecovery'
-import { requireOrganizationContext } from '@/lib/organizations/administration'
 
 export const dynamic = 'force-dynamic'
 
 const route = '/gizmo-mobil/projekt'
 
 async function loadProjects() {
-  // Read an existing membership only. The assignment setup flow can provision one.
-  const { profileId, organization } = await requireOrganizationContext()
-  await requireProductAccess('dashboard')
-  const { identity } = await requireModuleAccess({
-    productKey: 'dashboard',
-    moduleKey: 'tasks',
-    scopeType: 'organization',
-    scopeId: organization.id,
-  })
-  if (identity.profileId !== profileId) throw new Error('UNAUTHORIZED')
-
-  const options = await getProjectSwitchOptions({ orgId: organization.id })
-  const names = identity.fullName?.trim().split(/\s+/) ?? []
-  return {
-    scope: `org:${organization.id}:user:${profileId}`,
-    company: organization.name,
-    initials: names.filter((_, i) => i === 0 || i === names.length - 1)
-      .map(name => name.charAt(0)).join('').toLocaleUpperCase('sv-SE') || '–',
-    projects: options.filter(({ status }) => status !== 'completed' && status !== 'cancelled')
-      .map(({ id, title }) => ({ id, title })),
-  }
+  const { orgId, scope, company, initials } = await requireTimeAccount()
+  return { scope, company, initials, projects: await timeProjects(orgId) }
 }
 
 function ProjectStatus({ message }: { message: string }) {

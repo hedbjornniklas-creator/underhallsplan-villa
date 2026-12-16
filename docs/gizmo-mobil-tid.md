@@ -1,4 +1,8 @@
-# Gizmo Mobil – lokal tidrapportering
+# Gizmo Mobil – personlig tidrapportering
+
+Den lokala demon och den inloggade appen har samma tidflöde men skilda
+datalager. Den inloggade funktionen kräver en separat databasmigrering.
+Demolänken fungerar utan den.
 
 ## Öppna demon
 
@@ -43,25 +47,52 @@ besöket eller om det sparade valet inte finns i den behöriga listan visas
 första tillgängliga projektet och Montering. Tidigare testdata saknar sparat
 förval tills du gör ett val i den här versionen. Ett pågående pass behåller
 sitt projekt. Efterregistreringar och ändringar av tidsrader påverkar inte
-förvalet. Förvalet sparas per användare och företag i samma lokala lagring
-som tiderna. Demon är separat.
+förvalet. Det sparas med tiderna, lokalt för demon och per användare och
+företag på servern för inloggade användare.
+
+## Inloggad tidrapportering
+
+Utan aktiv demoflagga går `/gizmo-mobil/tid` till `/gizmo-mobil/projekt`.
+Sidan kräver befintlig inloggning och minst ett aktivt projekt. Den använder
+Gizmos projektväxlare. Inga projekt eller medlemmar skapas. Arbetsmomenten
+kommer från en fast lista som också valideras i SQL.
+
+Klienten läser och skriver via `/api/gizmo-mobil/tid`. Varje anrop kontrollerar
+aktivt medlemskap i standardföretaget, produktåtkomst och Gizmos modulbehörighet.
+Användar- och företags-ID hämtas ur serverns inloggningskontext. Sidans
+identitetsnyckel används bara för att upptäcka byte av konto i en annan flik.
+Servern läser den egna rapporten och validerar kommandot mot behöriga projekt,
+tidigare rader och klockan. Start och stopp tidsstämplas när anropet kommer
+till webbservern.
+
+[Den fristående migrationen](db/2026-12-16_01_gizmo_mobile_time.sql) skapar
+tre tabeller och två RPC-funktioner för webbservern. Klientrollerna saknar
+direktåtkomst. Funktionerna kräver den privilegierade serverrollen.
+
+- `gizmo_mobile_ledgers` håller förval, eventuell klocka inklusive granskningsläge
+  och revision per person och företag. Skrivning låser raden och kontrollerar
+  revisionen. Vid konflikt får användaren läsa om rapporten innan nästa ändring.
+- `gizmo_mobile_time_entries` håller arbetspassen med projekt, arbetsmoment,
+  datum, minuter, rast och ursprung. Manuell tid behåller sitt ursprung vid
+  ändring. SQL kontrollerar bland annat medlemskap, projekt och överlapp.
+- **Lämna in för attest** sparar en ögonblicksbild med projektnamn och serverns
+  inlämningstid i `gizmo_mobile_time_submissions`. Dagen blir låst även för API:t.
+  Det finns ännu ingen attestantvy, godkännandeåtgärd eller avisering.
+
+Inloggat läge använder inte IndexedDB. Om servern saknar migrationen visas
+ett meddelande om detta. Tidigare lokala testuppgifter lämnas kvar i
+webbläsaren och förs aldrig över. Endast demon kan öppna en testdag igen.
 
 ## Gränser i den här versionen
 
-- Utan demoflaggan går ingången till `/gizmo-mobil/projekt`. Den återanvänder HusHubs
-  inloggning, aktivt medlemskap i standardföretaget, produkt- och modulbehörighet
-  för Gizmo och den befintliga projektväxlarens läsning av aktiva projekt.
-  Arbetsmomenten är ett fast testurval. Inga projekt eller medlemmar skapas.
-- Båda lägena använder IndexedDB lokalt. Demodata har egen nyckel. Den inloggade
-  testvyn delar upp data efter företag och användare. Det är ingen skyddsgräns
-  mot andra med åtkomst till samma webbläsarprofil. Använd inga riktiga löneuppgifter.
-  Att rensa webbplatsdata tar bort tiderna. Synk mellan enheter saknas.
-- En transaktion kontrollerar version och uppdaterar en tidrapport per användare
-  och företag. En klocka åt gången gäller inom denna webbläsarprofil och adress.
-  Tidsstämplar för start och stopp överlever omladdning.
-  Klockan visar sekunder. Arbetstid beräknas i hela lokala klockminuter med
-  separat rast. Pass som korsar midnatt granskas dygn för dygn. Byte av tidszon
-  eller sommartid kräver manuell kontroll. Pass över 12 timmar kräver bekräftelse.
+- Demons fiktiva tider sparas i IndexedDB och försvinner om webbplatsdata rensas.
+  Den inloggade vyn kräver nätåtkomst för ändringar. Den läser den egna historiken
+  vid öppning och återgång till fliken. Ändringar från en annan enhet kan kräva
+  omladdning. Det finns ingen direktuppdatering mellan enheter.
+- Klockan visar sekunder. Arbetstid beräknas i hela svenska klockminuter med
+  separat rast. Pass som korsar midnatt granskas dygn för dygn. Pass över
+  omställning av sommartid kräver manuell kontroll. Pass över 12 timmar
+  kräver bekräftelse i formuläret.
 - Webbappens manifest, ikon och service worker gäller bara `/gizmo-mobil/`.
   Installera via webbläsarens appmeny där det stöds. En redan öppnad vy kan
   fortsätta räkna tid utan nät. En ny öppning kräver kontakt med servern.
@@ -71,24 +102,28 @@ som tiderna. Demon är separat.
 
 ## Fortsatt arbete före drift
 
-Gizmo ska äga historiken. En framtida serverlagrad rapport med projekt, person,
-företag, arbetsmoment, perioder, raster, registreringssätt och attesthistorik ska
-kunna användas för både löneunderlag och intern projektkostnad. Behörighet,
-versionshistorik, överlapp och en aktiv klocka behöver då upprätthållas på
-servern över alla enheter. Eventuell överföring till Fortnox Lön eller en senare
-leverantör hör hemma i ett separat steg. Den här versionen inför inga databastabeller,
-utskick, exporter, lönekopplingar, bokföringsposter eller personalliggare.
+Granska migrationen och prova den i en separat testmiljö med HusHubs riktiga
+schema, roller, två användare, två företag och samtidiga databasanslutningar.
+Verifiera där även inloggning, projektbyte och återöppning på annan enhet.
+Ingen befintlig databas har migrerats i den lokala leveransen.
+
+Gizmo äger underlaget för framtida attest, löneunderlag och intern projektkostnad.
+Eventuell överföring till Fortnox Lön eller annan leverantör är ett separat steg.
+Inga exporter, lönekopplingar, bokföringsposter eller personalliggare ingår.
 
 ## Verifiering
 
 Kör i projektroten. UI-testet kräver demon på 3274 och en installerad Chrome
 eller Edge. Sätt vid behov `CHROME_PATH` till webbläsarens körbara fil.
-`GIZMO_SCREENSHOTS` kan ange en målmapp för nio mobilbilder från testet.
+`GIZMO_SCREENSHOTS` kan ange en målmapp för nio demobilder och två bilder från serverprovet.
 
 ```powershell
-node --experimental-strip-types --test test/gizmo-mobile-time.test.mjs test/gizmo-mobile-access.test.mjs test/auth-return-path.test.ts
+node --experimental-strip-types --test test/gizmo-mobile*.mjs test/auth-return-path.test.ts
 node scripts/test-gizmo-mobile-ui.mjs
+node --experimental-strip-types scripts/test-gizmo-mobile-server-ui.mjs
 ```
 
-UI-testet använder en separat tom profil med simulerade klockslag. Behörighetstestet
-använder simulerade svar utan kontakt med Supabase.
+Webbläsartesterna använder separata tomma profiler med simulerade klockslag.
+Serverprovet kör TimeApp, API-rutten och migrationen i en tillfällig PGlite-databas
+i minnet. Inloggning, projektkatalog och transporten till Supabase simuleras.
+Serverprovet behöver ingen startad webbserver och kontaktar ingen extern tjänst.

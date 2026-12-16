@@ -2,12 +2,18 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   addDays, change, dayEntries, demoProjects, duration, initialLedger, localDay,
-  minutes, preferredWork, summarize, tasks, time, timerCovers,
+  minute, minutes, preferredWork, summarize, tasks, time, timerCovers,
 } from '../src/lib/gizmo-mobile/time.ts'
 
-// Local wall-clock times, independent of the test machine's UTC offset.
+// Swedish winter dates, independent of the machine's UTC offset.
 const day = '2026-12-16'
-const at = (clock, date = day) => new Date(date + 'T' + clock).getTime()
+const at = (clock, date = day) => new Date(date + 'T' + clock + '+01:00').getTime()
+test('calendar and minutes use Swedish time on a UTC server, winter and summer', () => {
+  for (const iso of ['2026-12-15T23:10:00Z', '2026-06-15T22:10:00Z']) {
+    assert.equal(localDay(Date.parse(iso)), iso.slice(0, 8) + '16')
+    assert.equal(minute(Date.parse(iso)), 10)
+  }
+})
 const ids = demoProjects.map(project => project.id)
 const work = { projectId: 'eken', task: 'Montering' }
 const period = { ...work, day, start: 420, end: 495, pause: 0 }

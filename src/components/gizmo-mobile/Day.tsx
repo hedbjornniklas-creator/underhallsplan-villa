@@ -118,10 +118,11 @@ export function ClockPanel({ project, task, timer, now, start, stop, choose }: {
   </section>
 }
 
-export function DayReport({ entries, review, submitted, projectName, edit }: {
+export function DayReport({ entries, review, submitted, demo, projectName, edit }: {
   entries: Entry[]
   review: boolean
   submitted: boolean
+  demo: boolean
   projectName: (id: string) => string
   edit: (id: string) => void
 }) {
@@ -146,7 +147,9 @@ export function DayReport({ entries, review, submitted, projectName, edit }: {
       <div><strong>{duration(total)}</strong>{review ? 'Total arbetstid' : 'Rapporterad tid'}</div>
       {!submitted && <span>Utkast</span>}
     </div>
-    {submitted && <p className="gm-source"><CircleCheck size={21} />Skickad för attest · test</p>}
+    {submitted && <p className="gm-source"><CircleCheck size={21} />
+      {demo ? 'Skickad för attest · test' : 'Inlämnad för attest'}
+    </p>}
     {review ? Array.from(projects, ([id, sum]) =>
       <div className="gm-group" key={id}>
         <h2>{projectName(id)} <strong>{duration(sum)}</strong></h2>

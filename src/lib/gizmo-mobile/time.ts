@@ -1,4 +1,4 @@
-// Work periods use local calendar days and half-open, whole-minute intervals.
+// The server and phone must agree on the Swedish workday, including at midnight.
 // The live clock has its own wall-clock timestamp so ticking can safely pause.
 export type Work = { projectId: string; task: string }
 export type Period = Work & { day: string; start: number; end: number; pause: number }
@@ -33,17 +33,20 @@ export const demoProjects = [
 export function pad(value: number) {
   return String(value).padStart(2, '0')
 }
+const timeZone = 'Europe/Stockholm'
+const dayFormat = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+const clockFormat = new Intl.DateTimeFormat('sv-SE', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 export function localDay(timestamp: number) {
-  const d = new Date(timestamp)
-  return [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join('-')
+  return dayFormat.format(timestamp)
 }
 export function addDays(day: string, count: number) {
-  const d = new Date(day + 'T12:00')
-  return localDay(d.setDate(d.getDate() + count))
+  const d = new Date(day + 'T12:00Z')
+  if (!Number.isFinite(d.getTime())) return ''
+  return localDay(d.setUTCDate(d.getUTCDate() + count))
 }
 export function minute(timestamp: number) {
-  const d = new Date(timestamp)
-  return d.getHours() * 60 + d.getMinutes()
+  const [hours, mins] = clockFormat.format(timestamp).split(':')
+  return Number(hours) * 60 + Number(mins)
 }
 export function time(value: number) {
   return Number.isInteger(value) ? pad(Math.floor(value / 60)) + ':' + pad(value % 60) : ''
