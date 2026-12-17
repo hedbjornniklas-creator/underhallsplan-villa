@@ -6,6 +6,7 @@ export type QuestionActivity = {
   responsibleShared: boolean
   awaitingDispatch: boolean
   dueAt: string | null
+  internalDueAt?: string
   latestReply: { actorName: string; createdAt: string; source: 'dialogue' | 'task' | 'recorded' } | null
 }
 export type QuestionProjectLink = {
@@ -47,15 +48,17 @@ export function projectQuestionTask(entry: QuestionInboxEntry, tasks: TaskView[]
   const linked = tasks.filter(t => entry.taskIds.includes(t.id))
   const current = linked.find(t => !['approved', 'cancelled'].includes(t.status)) || linked.at(-1)
   const closed = entry.body.status === 'closed'
+  const internalDueAt = entry.activity.internalDueAt
   const status = closed ? 'approved' : entry.body.status === 'answered' ? 'ready_for_review'
-    : !entry.activity.responsibleShared ? 'draft' : current?.status === 'approved' ? 'ready_for_review' : current?.status || 'assigned'
+    : !entry.activity.responsibleShared || current?.status === 'cancelled' ? 'draft' : current?.status === 'approved' ? 'ready_for_review' : current?.status || 'assigned'
   const assignee = entry.body.assignee
   return {
     id: entry.id, projectQuestion: entry, detailsManaged: true, parentTaskId: null, rootTaskId: entry.id, depth: 0,
     title: `F-${String(entry.number).padStart(3, '0')}: ${entry.body.title}`, description: entry.body.description,
-    contextLabel: entry.projectLink?.projectTitle ?? (entry.standalone ? 'Fristående fråga' : entry.projectTitle), taskKind: 'general', status, risk: closed ? 'green' : current?.risk || 'green',
+    contextLabel: entry.projectLink?.projectTitle ?? (entry.standalone ? 'Fristående fråga' : entry.projectTitle), taskKind: 'general', status,
+    risk: closed ? 'green' : internalDueAt ? (Date.parse(internalDueAt) < Date.now() ? 'red' : 'green') : current?.risk || 'green',
     ballHolder: closed ? 'nobody' : status === 'draft' || status === 'ready_for_review' ? 'issuer' : 'assignee',
-    dueAt: entry.activity.dueAt, dueTimeZone: current?.dueTimeZone || 'Europe/Stockholm', nextFollowupAt: null,
+    dueAt: internalDueAt ?? entry.activity.dueAt, dueTimeZone: internalDueAt ? 'Europe/Stockholm' : current?.dueTimeZone || 'Europe/Stockholm', nextFollowupAt: null,
     recurrenceInterval: null, recurrenceSequence: null, primaryChannel: 'email', fallbackChannel: null,
     evidenceRequirement: 'optional', evidenceRequirements: [], initialDispatchPending: !entry.activity.responsibleShared,
     issuerId: entry.managerId, issuerName: managerName, canDelete: false,

@@ -54,7 +54,8 @@ function fixture() {
       async range(from, to) {
         const data = (rows[table] || []).filter(row => filters.every(([key, value]) => Array.isArray(value) ? value.includes(row[key]) : row[key] === value))
           .sort((a, b) => { for (const key of orders) { const cmp = String(a[key]).localeCompare(String(b[key])); if (cmp) return cmp } return 0 })
-          .slice(from, to + 1).map(row => Object.fromEntries(call.fields.split(',').map(key => [key, row[key]])))
+          .slice(from, to + 1).map(row => Object.fromEntries(call.fields.split(',').map(key =>
+            key === 'internal_due_at:request->>internalDueAt' ? ['internal_due_at',row.request?.internalDueAt] : [key, row[key]])))
         return { data, error: null }
       },
     }
@@ -176,6 +177,26 @@ test('group sharing never masquerades as sharing with an uninvited responsible p
   assert.equal(questionSharingLabel((await f.load())[0].activity), 'Delad med deltagare · inte med ansvarig')
   f.rows.action_case_question_participants[1].shared = true
   assert.equal(questionSharingLabel((await f.load())[0].activity), 'Delad med ansvarig')
+})
+
+test('internal deadlines survive edits; a new dispatch supersedes them even after completion',async()=>{
+  const f=fixture(), events=f.rows.action_case_question_events
+  const view=async()=>projectQuestionTask((await f.load([questionId],true))[0],[],'Manager')
+  const event={org_id:ctx.orgId,question_id:questionId,operation:'update',created_at:stamp}
+  events.push({...event,id:id(30),revision:3,request:{internalDueAt:'2020-12-01T15:00:00Z',text:'PRIVATE NOTE'}})
+  events.push({...event,id:id(31),revision:4})
+  const original=await view()
+  assert.equal(original.dueAt,'2020-12-01T15:00:00Z')
+  assert.equal(original.risk,'red')
+  assert.equal(original.projectQuestion.activity.shared,false)
+  assert.doesNotMatch(JSON.stringify(original),/PRIVATE NOTE/)
+  events.push({...event,id:id(32),revision:5,operation:'send',task_id:taskId})
+  f.rows.operational_tasks.push({id:taskId,org_id:ctx.orgId,status:'assigned',due_at:stamp,updated_at:stamp})
+  assert.equal((await view()).dueAt,stamp)
+  f.rows.operational_tasks[0].status='approved'
+  assert.equal((await view()).dueAt,stamp)
+  events.push({...event,id:id(33),revision:6,request:{internalDueAt:'2032-03-10T15:00:00Z'}})
+  assert.equal((await view()).dueAt,'2032-03-10T15:00:00Z')
 })
 
 test('overview pages all history, scopes requested IDs and never loads private file or note content', async () => {

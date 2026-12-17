@@ -168,8 +168,9 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     compositionEdited.current = false
     setReplacement(''); setAssignmentConfirmed(false)
     setMessage(''); setReportedBy(''); setDue(''); setFollowup(''); setDueTime('16:00'); setFollowupTime('09:00'); setConfirmed(false); pending.current = null; setLocalError('')
-    if (section === 'reschedule' && activeTask) {
-      const current = taskIsoToDateTimeInput(activeTask.dueAt, 'Europe/Stockholm')
+    const deadline = section === 'reschedule' ? activeTask?.dueAt : section === 'send' ? question?.activity?.internalDueAt : null
+    if (deadline) {
+      const current = taskIsoToDateTimeInput(deadline, 'Europe/Stockholm')
       setDue(current?.date || ''); setDueTime(current?.time || '16:00')
     }
     if (['details', 'history', 'dialogue', 'participants'].includes(section)) return
@@ -427,7 +428,9 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
         {question?.activity && <section className="gizmo-question-summary" aria-label="Ansvarig, delning och svarsstatus">
           <div><span>Ansvarig</span><strong>{question.body.assignee?.name || 'Ej tilldelad'}</strong><small>{question.body.assignee?.email}</small></div>
           <div><span>Delning</span><strong>{questionSharingLabel(question.activity)}</strong></div>
-          <div><span>Svar senast</span><strong>{question.activity.dueAt ? stamp(question.activity.dueAt) : 'Inte angivet'}</strong></div>
+          {question.activity.internalDueAt
+            ? <div><span>Intern slutdag</span><strong>{stamp(question.activity.internalDueAt)}</strong></div>
+            : <div><span>Svar senast</span><strong>{question.activity.dueAt ? stamp(question.activity.dueAt) : 'Inte angivet'}</strong></div>}
           <div><span>Senaste inkomna svar</span><strong>{questionReplyLabel(question.activity)}</strong>{question.activity.latestReply && <small>{stamp(question.activity.latestReply.createdAt)}{question.activity.latestReply.source === 'recorded' ? ' · registrerat internt' : ''}</small>}<button type="button" className="gizmo-text-button" onClick={() => void switchMode('dialogue')} disabled={busy}>Visa kommunikation</button></div>
         </section>}
         {activeTask && <section className="gizmo-question-callout" aria-label="Uppdrag kopplat till frågan">

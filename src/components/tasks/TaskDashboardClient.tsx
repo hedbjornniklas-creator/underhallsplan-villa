@@ -192,8 +192,8 @@ function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, tog
   const created = useMemo(() => taskIsoToDateTimeInput(task.createdAt, raw.timeZone), [task.createdAt, raw.timeZone])
   const editable = quickDueTarget(task, raw)
   const zoneLabel = useMemo(() => taskTimeZoneLabel(zone), [zone])
-  const dateTitle = due ? due.date + ' kl. ' + due.time + ' · ' + zoneLabel :
-    task.projectQuestion && !editable ? 'Slutdag anges när frågan tilldelas.' : 'Utan slutdag'
+  const dateTitle = due ? due.date + ' kl. ' + due.time + ' · ' + zoneLabel : 'Utan slutdag'
+  const internalDate = task.projectQuestion && !task.projectQuestion.activeTaskId
   function openCalendar() {
     const input = picker.current
     if (!input) return
@@ -230,7 +230,7 @@ function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, tog
       <span>Slutdag </span>
       {editable ? <>
         {!manualDate && <button type="button" disabled={busy || selecting} onClick={openCalendar}
-          aria-label={'Ändra slutdag: ' + task.title} title={'Ändra slutdag · ' + dateTitle}>
+          aria-label={'Ändra slutdag: ' + task.title} title={(internalDate ? 'Intern slutdag · Inget utskick' : 'Ändra slutdag') + ' · ' + dateTitle}>
           {due?.date ?? <CalendarPlus size={16}/>}
         </button>}
         <input ref={picker} type="date" required aria-label={'Ny slutdag: ' + task.title}

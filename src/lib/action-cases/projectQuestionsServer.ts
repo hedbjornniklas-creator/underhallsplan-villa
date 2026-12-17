@@ -141,6 +141,13 @@ export async function mutateProjectQuestion(ctx: Context, caseId: string, payloa
     checked(result.error)
     return { questionId: String(result.data) }
   }
+  if (payload.operation === 'set_internal_due') {
+    const request = questionDueDateMutation(payload)
+    await requireProject(ctx, caseId)
+    const result = await createSupabaseAdminClient().rpc('set_gizmo_question_deadline', { p_org_id: ctx.orgId, p_case_id: caseId, p_actor_id: ctx.userId, p_request: request })
+    checked(result.error)
+    return result.data
+  }
   if (payload.operation === 'reschedule') {
     const request = questionDueDateMutation(payload)
     await requireProject(ctx, caseId)

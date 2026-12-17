@@ -31,9 +31,33 @@ test('quick deadline uses existing rights, an active assignment and no unresolve
   const question = { activeTaskId:id, body:{status:'open'}, managerId:issuer }
   const target = change => quickDueTarget({ ...task, id:'question', projectQuestion:{...question,...change} },raw)
   assert.equal(target({}),task)
-  for (const change of [{managerId:contact},{activeTaskId:null},{body:{status:'closed'}},{projectClosed:true}]) {
+  assert.equal(target({activeTaskId:null}).id,'question')
+  for (const change of [{managerId:contact},{activeTaskId:randomUUID()},{body:{status:'closed'}},{projectClosed:true}]) {
     assert.equal(target(change),null)
   }
+})
+test('an unsent question uses its own revision, including when a previous assignment is finished',async () => {
+  const q = { id:randomUUID(),caseId:randomUUID(),managerId:issuer,revision:6,activeTaskId:null,body:{status:'open'},activity:{shared:false} }
+  const row = { ...task,id:q.id,projectQuestion:q,version:6,status:'draft',dueAt:null }
+  const sent = []
+  const postInbox = async (data,url) => {
+    sent.push({data,url})
+    return {questionId:q.id,revision:7,updatedAt:'2026-12-17T10:00:00Z'}
+  }
+  const { saveQuickDueDate } = load('lib/tasks/quickDueDate.ts', { './dateTime':dateTime,'./quickActions':{postInbox} })
+  const merge = await saveQuickDueDate(row,raw,'2030-07-14')
+  const changed = merge({...raw,projectQuestions:[row]})
+  assert.equal(changed.tasks,raw.tasks)
+  assert.equal(changed.projectQuestions[0].projectQuestion.revision,7)
+  assert.equal(changed.projectQuestions[0].projectQuestion.activity.internalDueAt,'2030-07-14T14:00:00.000Z')
+  assert.equal(changed.projectQuestions[0].dueAt,'2030-07-14T14:00:00.000Z')
+  assert.equal(sent[0].url,'/api/action-cases/'+q.caseId+'/questions')
+  assert.equal(sent[0].data.operation,'set_internal_due')
+  assert.equal(sent[0].data.taskId,undefined)
+  const newer = { ...row,projectQuestion:{...q,revision:8,activeTaskId:id} }
+  assert.equal(merge({...raw,projectQuestions:[newer]}).projectQuestions[0],newer)
+  await assert.rejects(saveQuickDueDate({...row,projectQuestion:{...q,managerId:contact}},raw,'2030-07-15'))
+  assert.equal(sent.length,1)
 })
 test('quick deadline keeps the earlier follow-up and never replaces other rows or newer revisions',async () => {
   const row = { ...task, canEditDetails:true, title:'Test', dueTimeZone:'Europe/Stockholm',

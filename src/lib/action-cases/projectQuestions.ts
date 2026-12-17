@@ -62,12 +62,18 @@ export function questionFileUpdateMutation(value: Record<string, unknown>) {
   return { operation: 'share_files', questionId: value.questionId, requestId: value.requestId, taskId: value.taskId, revision: Number(value.revision), taskVersion: Number(value.taskVersion), fileIds: value.fileIds as string[], confirmed: true }
 }
 export function questionDueDateMutation(value: Record<string, unknown>) {
-  if (!questionUuid(value.questionId) || !questionUuid(value.requestId) || !questionUuid(value.taskId)
-    || !Number.isSafeInteger(value.revision) || Number(value.revision) < 1 || !Number.isSafeInteger(value.taskVersion) || Number(value.taskVersion) < 1
-    || value.operation !== 'reschedule') throw new Error('PROJECT_QUESTION_INVALID')
+  if (!questionUuid(value.questionId) || !questionUuid(value.requestId)
+    || !Number.isSafeInteger(value.revision) || Number(value.revision) < 1) throw new Error('PROJECT_QUESTION_INVALID')
   if (typeof value.dueAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/.test(value.dueAt)
     || !questionDate(value.dueAt.slice(0, 10)) || !Number.isFinite(Date.parse(value.dueAt))) throw new Error('PROJECT_QUESTION_DATES')
-  return { questionId: value.questionId, requestId: value.requestId, taskId: value.taskId, revision: Number(value.revision), taskVersion: Number(value.taskVersion), operation: 'reschedule', dueAt: new Date(value.dueAt).toISOString() }
+  const base = { questionId: value.questionId, requestId: value.requestId, revision: Number(value.revision) }
+  const dueAt = new Date(value.dueAt).toISOString()
+  if (value.operation === 'set_internal_due' && value.taskId === undefined && value.taskVersion === undefined) {
+    return { ...base, operation: 'set_internal_due', internalDueAt: dueAt }
+  }
+  if (value.operation !== 'reschedule' || !questionUuid(value.taskId) || !Number.isSafeInteger(value.taskVersion)
+    || Number(value.taskVersion) < 1) throw new Error('PROJECT_QUESTION_INVALID')
+  return { ...base, taskId: value.taskId, taskVersion: Number(value.taskVersion), operation: 'reschedule', dueAt }
 }
 export function questionAssignmentMutation(value: Record<string, unknown>) {
   if (!questionUuid(value.questionId) || !questionUuid(value.requestId) || !questionUuid(value.taskId)

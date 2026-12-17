@@ -49,7 +49,7 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
       pages((a, b) => db.from('action_cases').select('id,title,status,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).in('id', caseIds).order('id').range(a, b)),
       pages((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,active,shared').eq('org_id', ctx.orgId).in('question_id', batch).order('id').range(a, b)),
       // Deliberately no note text, internal files, or message bodies in this overview.
-      pages((a, b) => db.from('action_case_question_events').select('id,question_id,operation,actor_name,reported_by,task_id,created_at').eq('org_id', ctx.orgId).in('question_id', batch).order('created_at').order('id').range(a, b)),
+      pages((a, b) => db.from('action_case_question_events').select('id,question_id,operation,actor_name,reported_by,task_id,created_at,revision,internal_due_at:request->>internalDueAt').eq('org_id', ctx.orgId).in('question_id', batch).order('question_id').order('revision').range(a, b)),
       pages((a, b) => db.from('action_case_question_messages').select('id,question_id,participant_id,operation,actor_name,created_at').in('question_id', batch).eq('operation', 'reply').order('created_at').order('id').range(a, b)),
       pages((a, b) => db.from('action_case_question_conversations').select('question_id,shared_at').in('question_id', batch).order('question_id').range(a, b)),
       includeReads ? pages((a, b) => db.from('question_inbox_reads').select('message_id').eq('profile_id', ctx.userId)
@@ -87,6 +87,10 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
       const linkedIds = [...new Set(history.flatMap(e => e.task_id ? [String(e.task_id)] : []))]
       const linked = tasks.filter(t => linkedIds.includes(t.id)).sort((a, b) => String(a.updated_at).localeCompare(String(b.updated_at)))
       const current = linked.findLast(t => !t.archived_at && !['approved', 'cancelled'].includes(t.status)) || linked.at(-1)
+      const activeTaskId = current && !current.archived_at && !['approved','cancelled'].includes(current.status) ? current.id : null
+      // A newer dispatch supersedes the internal date, even after its task has been closed.
+      const lastDeadline = history.findLast(e => e.task_id || e.operation === 'send' || e.internal_due_at)
+      const internalDueAt = !activeTaskId && lastDeadline?.internal_due_at
       const pending = Boolean(current && rules.some(r => r.task_id === current.id && r.initial_dispatch_pending))
       const matches = current && body.assignee && (body.assignee.kind === 'profile' ? current.assignee_profile_id === body.assignee.id : current.assignee_contact_id === body.assignee.id)
       const roster = participants.filter(p => p.question_id === question.id)
@@ -116,10 +120,10 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
         ...(projectLink ? { projectLink } : {}),
         number: question.number, body, revision: question.revision, createdAt: history.find(e => e.operation === 'create')?.created_at || null,
         updatedAt: question.updated_at, taskIds: linkedIds,
-        ...(includeReads ? { unreadReplyIds, projectClosed: project.status === 'completed',
-          activeTaskId: current && !current.archived_at && !['approved','cancelled'].includes(current.status) ? current.id : null } : {}),
+        ...(includeReads ? { unreadReplyIds, projectClosed: ['completed','cancelled'].includes(project.status), activeTaskId } : {}),
         activity: { shared: Boolean(conversations.find(c => c.question_id === question.id)?.shared_at || history.some(e => e.operation === 'send')),
           responsibleShared, awaitingDispatch: pending, dueAt: current?.due_at || null,
+          ...(internalDueAt ? { internalDueAt } : {}),
           latestReply: latest ? { actorName: latest.actorName, createdAt: latest.createdAt, source: latest.source } : null } })
     }
   }

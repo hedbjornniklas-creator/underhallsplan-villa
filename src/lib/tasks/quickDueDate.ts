@@ -4,11 +4,13 @@ import { postInbox } from './quickActions'
 
 export function quickDueTarget(row: TaskView, raw: TaskWorkspace) {
   const q = row.projectQuestion
-  const task = q ? raw.tasks.find(t => t.id === q.activeTaskId) : row
   if (row.status === 'approved' || row.status === 'cancelled' || q?.body.status === 'closed') return null
+  if (q && (q.managerId !== raw.currentUser.id || q.projectClosed)) return null
+  if (q && !q.activeTaskId) return row
+  const task = q ? raw.tasks.find(t => t.id === q.activeTaskId) : row
   if (!task || task.status === 'approved' || task.status === 'cancelled' || task.recurrenceInterval ||
     task.deadlineRequests.some(r => r.status === 'pending')) return null
-  if (q) return q.managerId === raw.currentUser.id && !q.projectClosed ? task : null
+  if (q) return task
   return !task.detailsManaged && (task.canEditDueDate || task.canEditDetails) ? task : null
 }
 
@@ -20,6 +22,25 @@ export async function saveQuickDueDate(row: TaskView, raw: TaskWorkspace, date: 
   const time = taskIsoToDateTimeInput(task.dueAt, zone)?.time ?? '16:00'
   const dueAt = taskDateTimeInputToIso(date, time, zone)
   if (!dueAt) throw new Error('Klockslaget finns inte den dagen. Välj ett annat klockslag i ärendet.')
+
+  if (q && !q.activeTaskId) {
+    const result = await postInbox({ operation: 'set_internal_due', questionId: q.id, revision: q.revision,
+      requestId: crypto.randomUUID(), dueAt }, '/api/action-cases/' + q.caseId + '/questions')
+    if (result.questionId !== q.id || result.revision !== q.revision + 1 || !result.updatedAt) {
+      throw new Error('Kunde inte bekräfta datumändringen.')
+    }
+    const { revision, updatedAt } = result
+    const risk = Date.parse(dueAt) < Date.now() ? 'red' : 'green'
+    return (previous: TaskWorkspace): TaskWorkspace => ({
+      ...previous,
+      projectQuestions: previous.projectQuestions?.map(t => {
+        const entry = t.projectQuestion
+        if (t.id !== q.id || entry?.revision !== q.revision || entry.activeTaskId) return t
+        return { ...t, dueAt, dueTimeZone: zone, risk, version: revision, updatedAt,
+          projectQuestion: { ...entry, revision, updatedAt, activity: { ...entry.activity, internalDueAt: dueAt } } }
+      }),
+    })
+  }
 
   let fresh: TaskWorkspace | undefined
   if (q) {

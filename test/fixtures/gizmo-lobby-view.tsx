@@ -75,6 +75,14 @@ const sample = [
   makeQuestion(4, 'Förbered underlag inför byggmöte', null, 'draft'),
   makeQuestion(5, 'Ta in pris på belysning', null, 'draft'),
 ]
+for (const {task,question} of sample) {
+  const saved = sessionStorage.getItem('test-internal-due:' + task.id)
+  if (!saved) continue
+  const {revision,dueAt} = JSON.parse(saved)
+  question.activity!.internalDueAt = dueAt
+  question.revision = task.projectQuestion!.revision = task.version = revision
+  task.dueAt = dueAt
+}
 const draftKey = 'gizmo-lobby-fixture-draft'
 const savedDraft = () => JSON.parse(sessionStorage.getItem(draftKey) ?? 'null') as ProjectQuestion | null
 function taskWorkspace(): TaskWorkspace {
@@ -157,6 +165,11 @@ window.fetch = async (input, options) => {
     const body = JSON.parse(String(options?.body))
     mutations.push(body)
     if (body.operation === 'reschedule') deadlines.set(body.taskId, body.dueAt)
+    if (body.operation === 'set_internal_due') {
+      const saved = { questionId:body.questionId, revision:body.revision+1, updatedAt:now, dueAt:body.dueAt }
+      sessionStorage.setItem('test-internal-due:' + body.questionId,JSON.stringify(saved))
+      return Response.json(saved)
+    }
     return Response.json({ messageId:body.requestId, questionId:body.questionId || path.split('/').at(-2) })
   }
   if (url.origin !== location.origin) return Response.json({ error: 'Endast lokala testuppgifter.' }, { status: 403 })

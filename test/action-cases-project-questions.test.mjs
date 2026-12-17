@@ -4,7 +4,7 @@ import { randomUUID, createHmac, timingSafeEqual } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
 import ts from 'typescript'
-import { emptyQuestion, questionAssigneeOptions, questionMutation, questionUuid, questionFileUpdateMutation } from '../src/lib/action-cases/projectQuestions.ts'
+import { emptyQuestion, questionAssigneeOptions, questionMutation, questionUuid, questionFileUpdateMutation, questionDueDateMutation } from '../src/lib/action-cases/projectQuestions.ts'
 
 const dialogueModule = { exports: {} }
 new Function('require', 'module', 'exports', ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/questionDialogue.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText)(() => ({ questionUuid }), dialogueModule, dialogueModule.exports)
@@ -555,6 +555,53 @@ test('current attachments and supplements preserve the existing question, privac
     assert.equal((await db.query('select count(*)::int n from action_case_question_messages where question_id=$1',[q])).rows[0].n,0)
     assert.deepEqual(await effective(q),[])
   })
+})
+
+test('internal deadlines are audited, revision protected, and never write tasks, messages or recipient state', async () => {
+  const migration = readFileSync(new URL('../docs/db/2026-12-17_01_gizmo_internal_question_deadline.sql',import.meta.url),'utf8')
+  const baseline = (await db.query('select * from action_case_questions order by id')).rows
+  await db.exec(migration)
+  await db.exec(migration)
+  assert.deepEqual((await db.query('select * from action_case_questions order by id')).rows,baseline)
+  const standalone = (await db.query('select ensure_gizmo_question_workspace($1,$2) id',[org,actor])).rows[0].id
+  const deadline = (questionId,revision,dueAt='2030-07-14T14:00:00Z') =>
+    questionDueDateMutation({questionId,revision,requestId:randomUUID(),operation:'set_internal_due',dueAt})
+  const save = async (c,request,user=actor) => (await db.query(
+    'select set_gizmo_question_deadline($1,$2,$3,$4) value',[org,c,user,request])).rows[0].value
+  for (const c of [standalone,caseId]) {
+    const q=randomUUID(), content={...body(),assignee:c===standalone?null:{id:contact,kind:'contact',name:'Test'}}
+    await write(mutation(q,0,'create',{body:content}),org,c)
+    const before = await row(q)
+    const request = deadline(q,1)
+    const counts = () => Promise.all(['operational_tasks','test_outbox','test_comment_outbox','action_case_question_messages','action_case_question_participants'].map(count))
+    const initial = await counts()
+    await assert.rejects(save(c,request,id(970)),/FORBIDDEN/)
+    await assert.rejects(save(c,{...request,taskId:randomUUID()}),/INVALID/)
+    await assert.rejects(save(c,{...request,internalDueAt:'infinity'}),/DATES/)
+    const saved = await save(c,request)
+    assert.equal(saved.revision,2)
+    assert.equal(saved.questionId,q)
+    assert.deepEqual(await save(c,request),saved)
+    await assert.rejects(save(c,deadline(q,1)),/STALE/)
+    await assert.rejects(save(c,{...request,internalDueAt:'2029-01-02T15:00:00Z'}),/STALE/)
+    await save(c,deadline(q,2,'2030-12-01T15:00:00Z'))
+    assert.deepEqual((await row(q)).body,before.body)
+    assert.deepEqual((await row(q)).attachment_ids,before.attachment_ids)
+    const history=(await db.query("select message,task_id,request->>'internalDueAt' as deadline from action_case_question_events where question_id=$1 and revision>1 order by revision",[q])).rows
+    assert.equal(history.length,2)
+    assert.equal(history[0].deadline,request.internalDueAt)
+    assert.match(history[1].message,/2030-12-01 16:00/)
+    assert.equal(history[1].task_id,null)
+    assert.deepEqual(await counts(),initial)
+    if (c === standalone) {
+      await write(mutation(q,3,'close',{text:'Klar'}),org,c)
+      await assert.rejects(save(c,deadline(q,4)),/CLOSED/)
+    } else {
+      await write(mutation(q,3,'send',{confirmed:true,dueAt:'2031-02-01T15:00:00Z'}),org,c)
+      await assert.rejects(save(c,deadline(q,4)),/TASK_OPEN/)
+      assert.equal(await count('test_outbox'),initial[1]+1)
+    }
+  }
 })
 
 test('linking a sent standalone question retains its IDs, files, participants, history and outbox', async () => {
