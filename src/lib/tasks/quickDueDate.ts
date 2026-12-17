@@ -5,8 +5,12 @@ import { postInbox } from './quickActions'
 export function quickDueTarget(row: TaskView, raw: TaskWorkspace) {
   const q = row.projectQuestion
   if (row.status === 'approved' || row.status === 'cancelled' || q?.body.status === 'closed') return null
-  if (q && (q.managerId !== raw.currentUser.id || q.projectClosed)) return null
-  if (q && !q.activeTaskId) return row
+  if (q) {
+    if (q.projectClosed) return null
+    const manager = q.managerId === raw.currentUser.id
+    if (q.activeTaskId === null) return manager || q.managerId === null ? row : null
+    if (!manager) return null
+  }
   const task = q ? raw.tasks.find(t => t.id === q.activeTaskId) : row
   if (!task || task.status === 'approved' || task.status === 'cancelled' || task.recurrenceInterval ||
     task.deadlineRequests.some(r => r.status === 'pending')) return null

@@ -13,7 +13,7 @@ export type QuestionProjectLink = {
   projectId: string; projectTitle: string; linkedAt: string; actorName: string
 }
 export type QuestionInboxEntry = {
-  id: string; caseId: string; projectTitle: string; managerId: string; number: number
+  id: string; caseId: string; projectTitle: string; managerId: string | null; number: number
   body: QuestionBody; revision: number; createdAt: string | null; updatedAt: string
   taskIds: string[]; activity: QuestionActivity; standalone?: boolean; projectLink?: QuestionProjectLink
   activeTaskId?: string | null
@@ -61,7 +61,7 @@ export function projectQuestionTask(entry: QuestionInboxEntry, tasks: TaskView[]
     dueAt: internalDueAt ?? entry.activity.dueAt, dueTimeZone: internalDueAt ? 'Europe/Stockholm' : current?.dueTimeZone || 'Europe/Stockholm', nextFollowupAt: null,
     recurrenceInterval: null, recurrenceSequence: null, primaryChannel: 'email', fallbackChannel: null,
     evidenceRequirement: 'optional', evidenceRequirements: [], initialDispatchPending: !entry.activity.responsibleShared,
-    issuerId: entry.managerId, issuerName: managerName, canDelete: false,
+    issuerId: entry.managerId ?? 'missing', issuerName: managerName, canDelete: false,
     assignee: { id: assignee?.id || 'missing', kind: assignee?.kind === 'profile' ? 'profile' : 'contact',
       name: assignee?.name || 'Ej tilldelad', email: assignee?.email || null, companyName: null, phone: null, whatsappNumber: null, isActive: true },
     reviewRound: 0, version: entry.revision, childCount: 0, openChildCount: 0, requirements: [], events: [],

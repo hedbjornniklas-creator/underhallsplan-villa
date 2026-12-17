@@ -32,6 +32,10 @@ test('quick deadline uses existing rights, an active assignment and no unresolve
   const target = change => quickDueTarget({ ...task, id:'question', projectQuestion:{...question,...change} },raw)
   assert.equal(target({}),task)
   assert.equal(target({activeTaskId:null}).id,'question')
+  assert.equal(target({managerId:null,activeTaskId:null}).id,'question')
+  assert.equal(target({managerId:null}),null)
+  assert.equal(target({managerId:null,activeTaskId:null,projectClosed:true}),null)
+  assert.equal(target({managerId:contact,activeTaskId:null}),null)
   for (const change of [{managerId:contact},{activeTaskId:randomUUID()},{body:{status:'closed'}},{projectClosed:true}]) {
     assert.equal(target(change),null)
   }

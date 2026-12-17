@@ -54,7 +54,8 @@ function makeQuestion(number: number, title: string, project: ActionCaseView | n
   const shared = kind !== 'draft'
   const questionId = id(50 + number)
   const entry: QuestionInboxEntry = {
-    id: questionId, caseId: project?.id ?? inboxId, number, projectTitle: project?.title ?? '', managerId: person.id,
+    id: questionId, caseId: project?.id ?? inboxId, number, projectTitle: project?.title ?? '',
+    managerId: quickScenario && kind === 'unread' ? null : person.id, activeTaskId: null,
     body, revision: 1, createdAt: now, updatedAt: now, taskIds: [], standalone: !project,
     activity: { shared, responsibleShared: shared, awaitingDispatch: false,
       dueAt: kind === 'overdue' ? '2026-12-10T15:00:00Z' : null,

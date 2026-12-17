@@ -24,7 +24,7 @@ begin
   if due_at is null or not isfinite(due_at) then raise exception 'PROJECT_QUESTION_DATES'; end if;
 
   perform 1 from public.action_cases where id=p_case_id and org_id=p_org_id
-    and manager_profile_id=p_actor_id and status not in ('completed','cancelled') for update;
+    and (manager_profile_id=p_actor_id or manager_profile_id is null) and status not in ('completed','cancelled') for update;
   if not found or public.project_question_internal_participant(p_org_id,p_case_id,qid,p_actor_id) is not true then
     raise exception 'PROJECT_QUESTION_FORBIDDEN';
   end if;

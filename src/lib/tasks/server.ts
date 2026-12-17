@@ -1144,7 +1144,8 @@ export async function getTaskWorkspace(input: InternalTaskContext): Promise<Task
 
   return {
     timeZone: rows.timeZone,
-    projectQuestions: questionInbox.filter(questionAppearsInTodo).map(q => projectQuestionTask(q, taskViews, profilesById.get(q.managerId)?.full_name || 'Projektansvarig')),
+    projectQuestions: questionInbox.filter(questionAppearsInTodo).map(q => projectQuestionTask(q, taskViews,
+      q.managerId ? profilesById.get(q.managerId)?.full_name || 'Projektansvarig' : 'Projektansvarig saknas')),
     timeEstimatesAvailable: rows.timeEstimatesAvailable,
     currentUser: {
       id: input.userId,

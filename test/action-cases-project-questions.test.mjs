@@ -568,8 +568,10 @@ test('internal deadlines are audited, revision protected, and never write tasks,
     questionDueDateMutation({questionId,revision,requestId:randomUUID(),operation:'set_internal_due',dueAt})
   const save = async (c,request,user=actor) => (await db.query(
     'select set_gizmo_question_deadline($1,$2,$3,$4) value',[org,c,user,request])).rows[0].value
-  for (const c of [standalone,caseId]) {
-    const q=randomUUID(), content={...body(),assignee:c===standalone?null:{id:contact,kind:'contact',name:'Test'}}
+  const noManager = randomUUID()
+  await db.query("insert into action_cases(id,org_id,title,status) values($1,$2,'Utan projektansvarig','pricing')",[noManager,org])
+  for (const c of [standalone,caseId,noManager]) {
+    const q=randomUUID(), content={...body(),assignee:c===caseId?{id:contact,kind:'contact',name:'Test'}:null}
     await write(mutation(q,0,'create',{body:content}),org,c)
     const before = await row(q)
     const request = deadline(q,1)
@@ -593,7 +595,11 @@ test('internal deadlines are audited, revision protected, and never write tasks,
     assert.match(history[1].message,/2030-12-01 16:00/)
     assert.equal(history[1].task_id,null)
     assert.deepEqual(await counts(),initial)
-    if (c === standalone) {
+    if (c === noManager) {
+      assert.equal((await db.query('select manager_profile_id from action_cases where id=$1',[c])).rows[0].manager_profile_id,null)
+      await db.query("update action_cases set status='completed' where id=$1",[c])
+      await assert.rejects(save(c,deadline(q,3)),/FORBIDDEN/)
+    } else if (c === standalone) {
       await write(mutation(q,3,'close',{text:'Klar'}),org,c)
       await assert.rejects(save(c,deadline(q,4)),/CLOSED/)
     } else {
