@@ -37,9 +37,12 @@ const acknowledged = new Set<string>()
 const messages = new Map<string, Array<Record<string, unknown>>>()
 const persist = () => localStorage.setItem(storageKey, JSON.stringify(workspace))
 const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+const questionReads: string[] = []
+Object.assign(window, { questionReads })
 window.fetch = async (input, options) => {
   const url = new URL(String(input), location.origin)
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/action-cases/')) throw Error('No live requests in this fixture')
+  if (!options?.method) questionReads.push(url.pathname + url.search)
   await new Promise(resolve => setTimeout(resolve, 200))
   if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
   if (url.pathname.endsWith('/dialogue')) {
@@ -61,7 +64,15 @@ window.fetch = async (input, options) => {
     }
     return json({ questionId: q.id, version: 1, sharedAt: q.id === id(2) ? createdAt : null, snapshot: null, status: q.body.status, managerId: manager.id, canManage: true, viewerId: id(90), participants: [manager, jn].map((p, i) => ({ id: id(90 + i), personId: p.id, kind: p.kind, name: p.name, email: p.email, shared: true })), messages: messages.get(q.id) || [], deliveries: [] })
   }
-  if (!options?.method) return json(structuredClone(workspace))
+  if (!options?.method) {
+    if (url.searchParams.get('view') === 'list') return json({
+      userId: workspace.userId, managerId: workspace.managerId, canManageParticipants: true, assignees: [manager],
+      questions: workspace.questions.map(({ id, number, body, activity, createdAt, updatedAt }) => ({ id, number, body, activity, createdAt, updatedAt })),
+    })
+    const target = url.searchParams.get('questionId')
+    if (!target) throw Error('Unexpected request for every detail')
+    return json({ ...workspace, questions: workspace.questions.filter(q => q.id === target) })
+  }
   const body = JSON.parse(String(options.body))
   if (failNext) { failNext = false; return json({ error: 'Fiktivt sparfel. Din text finns kvar.' }, 503) }
   if (acknowledged.has(body.requestId)) return json({ questionId: body.questionId })

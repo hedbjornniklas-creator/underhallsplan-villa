@@ -53,7 +53,7 @@ function harness() {
     assert.ok(name in deps, name); return deps[name]
   }), mod, mod.exports, (url, options) => new Promise(resolve => {
     requests.push({ url, options, finish(status = 200) {
-      resolve({ ok: status === 200, json: async () => url.endsWith('/questions')
+      resolve({ ok: status === 200, json: async () => url.endsWith('/questions?view=list')
         ? { questions: [], assignees: [], userId: 'me', managerId: null }
         : { rows: [], available: true } })
     } })

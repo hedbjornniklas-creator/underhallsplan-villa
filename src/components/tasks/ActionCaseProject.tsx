@@ -1,6 +1,7 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { createQuestionListLoader } from '@/lib/action-cases/projectQuestionList'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import PendingLink from '@/components/ui/PendingLink'
@@ -159,6 +160,9 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const [diaryDirty, setDiaryDirty] = useState(false)
   const [sharingDirty, setSharingDirty] = useState(false)
   const [questionsRefresh, setQuestionsRefresh] = useState(0)
+  // Changing manager invalidates the register's permissions for the same project.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const loadQuestionList = useMemo(() => createQuestionListLoader(caseId), [caseId, questionsRefresh])
   const [overviewRefresh, setOverviewRefresh] = useState(0)
   const overviewChanged = useCallback(() => setOverviewRefresh(value => value + 1), [])
   const [questionOpenRequest, setQuestionOpenRequest] = useState<QuestionOpenRequest | null>(null)
@@ -370,7 +374,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
           onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key) } }}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
-        {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
+        {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} loadQuestionList={loadQuestionList} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
           completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
           questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} /> : view === 'overview' && <section aria-label="Projektöversikt" className="gizmo-project-properties">
           <div className="gizmo-section-heading"><h2>Projektöversikt</h2></div>
@@ -418,7 +422,7 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
         </div>
         {/* Keep the existing editors mounted so switching sections cannot discard drafts or uploads. */}
         {isBuildingProject && <>
-          <ProjectQuestions caseId={caseId} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
+          <ProjectQuestions caseId={caseId} loadQuestionList={loadQuestionList} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
           <ProjectDiary key={caseId} caseId={caseId} active={view === 'diary'} refreshKey={questionsRefresh} onDirty={setDiaryDirty} />
         </>}
         <ActionCaseWorkspaceTools initialWorkspace={initialWorkspace} initialError={null} caseId={caseId} people={people}

@@ -1,6 +1,8 @@
 // Real question components, fictional local data, no database or email.
 import { mkdir, readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
+import assert from 'node:assert/strict'
+import puppeteer from 'puppeteer-core'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
@@ -18,7 +20,7 @@ await new Promise((ok, fail) => webpack({
     './project-questions.css': false, './uppdrag-theme.css': false, './gizmo-recipient-layout.css': false,
     '@/lib/supabaseClient$': resolve('test/helpers/project-supabase-stub.ts'), '@': resolve('src'),
   } },
-  module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }] },
+  module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },
 }, (error, stats) => error || stats.hasErrors() ? fail(error ?? Error(stats.toString('errors-only'))) : ok()))
 const cssSource = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";')
 const globalCss = (await postcss([tailwind()]).process(cssSource, { from: resolve('src/app/globals.css') })).css
@@ -43,3 +45,45 @@ const server = createServer((request, response) => {
 const portFlag = process.argv.indexOf('--port')
 await new Promise(ok => server.listen(portFlag < 0 ? 0 : Number(process.argv[portFlag + 1]), '127.0.0.1', ok))
 console.log(`Question stability preview: http://127.0.0.1:${server.address().port}/`)
+if (process.argv.includes('--test')) {
+  let browser
+  try {
+    browser = await puppeteer.launch({ executablePath: process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+    const page = await browser.newPage()
+    const errors = []
+    page.on('pageerror', e => errors.push(e.message))
+    page.setDefaultTimeout(6000)
+    const reads = () => page.evaluate(() => window.questionReads)
+    const close = async () => {
+      await page.click('[role="dialog"] header [title="Stäng"]')
+      await page.waitForSelector('[role="dialog"]', { hidden: true })
+      await page.waitForFunction(() => document.querySelector('.gizmo-question-toolbar [role="status"]')?.textContent === '2 frågor')
+    }
+    await page.goto(`http://127.0.0.1:${server.address().port}/`)
+    await page.waitForSelector('.gizmo-question-open')
+    const initial = await reads()
+    assert.equal(initial.length, 1)
+    assert.match(initial[0], /questions\?view=list$/)
+    await page.click('.gizmo-question-open')
+    await page.waitForSelector('[role="dialog"] h2')
+    assert.equal(await page.$eval('[role="dialog"] h2', e => e.textContent), 'TEST - En ansvarig')
+    assert.match((await reads())[1], /questionId=[a-f0-9-]+001$/)
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]').textContent.includes('Fiktiv exempelbild.png'))
+    await close()
+    await page.evaluate(() => {
+      const buttons = document.querySelectorAll('.gizmo-question-open')
+      buttons[0].click(); buttons[1].click()
+    })
+    await page.waitForSelector('[role="dialog"] h2')
+    assert.equal(await page.$eval('[role="dialog"] h2', e => e.textContent), 'TEST - Grupp och historik')
+    await page.evaluate(() => Array.from(document.querySelectorAll('[role="tab"]')).find(el => el.textContent === 'Historik').click())
+    await page.waitForFunction(() => document.querySelector('[role="dialog"]').textContent.includes('Testperson B'))
+    await close()
+    await page.evaluate(() => Array.from(document.querySelectorAll('button')).find(el => el.textContent === 'Ny fråga').click())
+    await page.waitForSelector('[role="dialog"] h2')
+    assert.equal(await page.$eval('[role="dialog"] h2', e => e.textContent), 'Ny fråga')
+    assert.ok((await reads()).some(url => url.endsWith('?questionId=new')))
+    assert.deepEqual(errors, [])
+    console.log('PASS: list only, one selected question, attachment, rapid switch, history, new question')
+  } finally { await browser?.close(); server.closeAllConnections(); await new Promise(done => server.close(done)) }
+}

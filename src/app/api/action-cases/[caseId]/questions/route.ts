@@ -1,12 +1,18 @@
 import { after, NextResponse } from 'next/server'
 import { customerOfferContext, customerOfferError, offerRequestBody } from '@/lib/action-cases/customerOffersHttp'
-import { getProjectQuestions, mutateProjectQuestion } from '@/lib/action-cases/projectQuestionsServer'
+import { getProjectQuestionList, getProjectQuestions, mutateProjectQuestion } from '@/lib/action-cases/projectQuestionsServer'
 import { runTaskFollowupBatch } from '@/lib/tasks/automation'
 
 export const dynamic = 'force-dynamic'
 type Route = { params: Promise<{ caseId: string }> }
-export async function GET(_request: Request, route: Route) {
-  try { return NextResponse.json(await getProjectQuestions(await customerOfferContext(), (await route.params).caseId), { headers: { 'Cache-Control': 'no-store' } }) }
+export async function GET(request: Request, route: Route) {
+  try {
+    const ctx = await customerOfferContext(), { caseId } = await route.params
+    const params = new URL(request.url).searchParams
+    const data = params.get('view') === 'list' ? await getProjectQuestionList(ctx, caseId)
+      : await getProjectQuestions(ctx, caseId, params.get('questionId') ?? undefined)
+    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
+  }
   catch (error) { return customerOfferError(error) }
 }
 export async function POST(request: Request, route: Route) {

@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { projectQuestionTask, mergeQuestionInbox, questionSharingLabel, questionReplyLabel, questionInboxUrl, questionInboxWorkspace, standaloneQuestionDraftUrl, standaloneQuestionUrl, questionAppearsInTodo } from '../src/lib/action-cases/questionActivity.ts'
 import * as questions from '../src/lib/action-cases/projectQuestions.ts'
 import * as navigation from '../src/lib/action-cases/projectNavigation.ts'
+import * as questionList from '../src/lib/action-cases/projectQuestionList.ts'
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const ctx = { orgId: id(1), userId: id(2) }, caseId = id(3), questionId = id(4), recipient = id(5), taskId = id(6)
@@ -230,6 +231,7 @@ test('actual project controller handles question links and keeps the optional pi
     const react = {
       useState(initial) { const i = si++; if (i >= states.length) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; changed = true }] },
       useRef(value) { return refs[ri++] ??= { current: value } },
+      useMemo: fn => fn(),
       useEffect(fn, deps) { const i = ei++; if (!effects[i] || !same(effects[i].deps, deps)) effects[i] = { fn, deps, pending: true } },
       useCallback(fn, deps) { const i = mi++; if (!memos[i] || !same(memos[i].deps, deps)) memos[i] = { fn, deps }; return memos[i].fn },
     }
@@ -238,6 +240,7 @@ test('actual project controller handles question links and keeps the optional pi
     globalThis.window = { location, history: { state: {}, replaceState(_state, _title, value) { url = new URL(value, url) } }, addEventListener() {}, removeEventListener() {} }
     const deps = { react, 'react/jsx-runtime': { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) },
       'next/dynamic': { default: () => 'ProjectFileLibrary' },
+      '@/lib/action-cases/projectQuestionList': questionList,
       '@/components/ui/AppToastProvider': { useToast: () => ({}) },
       './ProjectSaveProtection': { useProjectSaveNavigation: () => null, useProjectSaveProtection() {} },
       '@/lib/action-cases/projectNavigation': navigation, '@/lib/action-cases/contractWork': { sharedWorkScopeKey: () => '' },

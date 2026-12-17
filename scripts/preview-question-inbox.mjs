@@ -77,6 +77,7 @@ if (process.argv.includes('--test')) {
       await editorOpen()
       await page.locator('::-p-text(Tidigare lokala utkast)').click()
       await page.locator('::-p-aria(Öppna: Ett ofullständigt första utkast)').click()
+      await page.waitForFunction(id => new URLSearchParams(location.search).get('draft') === id, {}, firstDraft)
       assert.equal(await draftId(), firstDraft)
       assert.equal(await title(), 'Ett ofullständigt första utkast')
       await backToInbox()
@@ -89,11 +90,10 @@ if (process.argv.includes('--test')) {
       assert.equal(await page.$eval('.gizmo-question-attachment-sources', node => node.textContent.includes('Från projektet')), false)
       await page.click('[aria-label="Tillbaka till Att göra"]')
       await page.waitForFunction(() => location.search === '?view=current')
-      const row = width < 768 ? 'button' : 'tr'
-      const inboxRow = `${row}[aria-label="Öppna uppdraget F-023: Fristående fiktiv fråga"]`
+      const inboxRow = '.gq-row button[aria-label="Öppna uppdraget F-023: Fristående fiktiv fråga"]'
       try {
         await page.waitForSelector(inboxRow, {visible:true,timeout:5000})
-        assert.match(await page.$eval(inboxRow, node => node.textContent), /Ej skickad/)
+        assert.ok(await page.$eval(inboxRow, node => node.closest('.gq-row').querySelector('[aria-label^="Intern kommentar:"]') !== null))
         await page.locator(inboxRow).setTimeout(5000).click()
       }
       catch (error) {
@@ -117,7 +117,7 @@ if (process.argv.includes('--test')) {
       assert.equal(await page.evaluate(() => new URLSearchParams(location.search).get('question')), originalQuestion)
       await page.click('[aria-label="Tillbaka till Att göra"]')
       await page.waitForSelector(inboxRow, {visible:true})
-      assert.match(await page.$eval(inboxRow, node => node.textContent), /Fiktivt testprojekt/)
+      assert.match(await page.$eval(inboxRow, node => node.closest('.gq-row').textContent), /Fiktivt testprojekt/)
       await page.goto(`http://127.0.0.1:${server.address().port}/uppdrag/${projectId}?view=questions`)
       const projectRow = `a.gizmo-question-open[href*="${originalQuestion}"]`
       await page.waitForSelector(projectRow, {visible:true})

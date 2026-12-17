@@ -1,7 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { createQuestionListLoader, type ProjectQuestionList, type QuestionListLoader } from '@/lib/action-cases/projectQuestionList'
 import { incomingReplyIds, readDialogue } from '@/lib/tasks/quickActions'
 import { ArrowLeft, CalendarClock, ClipboardList, ExternalLink, History, Loader2, MessageSquare, Plus, RefreshCw, Save, Search, Send, Users, X } from 'lucide-react'
 import { questionSharingLabel, questionReplyLabel, standaloneQuestionUrl } from '@/lib/action-cases/questionActivity'
@@ -32,15 +33,37 @@ function localStandaloneDrafts(userId: string, caseId: string, includeLegacy = f
   catch { return [] }
 }
 
-export default function ProjectQuestions({ caseId, active, refreshKey = 0, openRequest, files, onDirty, onWorkspaceChanged, projectClosed = false, contractVersions = [], onOpenContract, projectTitle, standalone = false, returnToTodo = false, onOpened, onNewDraft, onClosed }: {
+export default function ProjectQuestions({ caseId, active, loadQuestionList, refreshKey = 0, openRequest, files, onDirty, onWorkspaceChanged, projectClosed = false, contractVersions = [], onOpenContract, projectTitle, standalone = false, returnToTodo = false, onOpened, onNewDraft, onClosed }: {
   caseId: string; active: boolean; refreshKey?: number; openRequest?: QuestionOpenRequest | null; files: ActionCaseAttachmentView[]; onFiles: (files: ActionCaseAttachmentView[]) => void; onDirty: (dirty: boolean) => void
   projectClosed?: boolean
+  loadQuestionList?: QuestionListLoader
   onWorkspaceChanged?: () => void
   contractVersions?: ContractSigningVersion[]; onOpenContract?: () => void
   projectTitle?: string; standalone?: boolean; returnToTodo?: boolean; onOpened?: (id: string) => void; onNewDraft?: (id: string) => void; onClosed?: () => void
 }) {
   const [data, setData] = useState<QuestionWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [refreshError, setRefreshError] = useState('')
+  const [register, setRegister] = useState<ProjectQuestionList | null>(null)
+  const [listLoading, setListLoading] = useState(false)
+  const [opening, setOpening] = useState<string | null>(null)
+  const listLoader = useMemo(() => loadQuestionList ?? createQuestionListLoader(caseId), [caseId, loadQuestionList])
+  const listSequence = useRef(0), openingRequest = useRef<AbortController | null>(null)
+  const currentId = useRef<string | null>(null)
+  const refreshList = useCallback(async (fresh = true) => {
+    if (standalone) return
+    const sequence = ++listSequence.current
+    setListLoading(true)
+    try {
+      const result = await listLoader(fresh)
+      if (sequence !== listSequence.current) return
+      setRegister(result)
+      setRefreshError('')
+    } catch (e) {
+      if (sequence !== listSequence.current) return
+      setRegister(null)
+      setRefreshError(e instanceof Error ? e.message : 'Frågorna kunde inte hämtas.')
+    } finally { if (sequence === listSequence.current) setListLoading(false) }
+  }, [listLoader, standalone])
   const [selected, setSelected] = useState<string | null>(null), [search, setSearch] = useState(''), [filter, setFilter] = useState('active')
   const [draft, setDraft] = useState<QuestionBody>(emptyQuestion), [fileIds, setFileIds] = useState<string[]>([])
   const [standaloneDrafts, setStandaloneDrafts] = useState<StandaloneLocalDraft[]>([])
@@ -61,8 +84,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   const running = useRef(false), dialog = useRef<HTMLDivElement>(null), pending = useRef<{ key: string; id: string } | null>(null)
   const backdrop = useRef(false)
   const titleInput = useRef<HTMLInputElement>(null)
-  const headingId = useId(), focusBefore = useRef<HTMLElement | null>(null), initialized = useRef(false)
-  const loadedKey = useRef<number | null>(null)
+  const headingId = useId(), focusBefore = useRef<HTMLElement | null>(null)
   const handledOpen = useRef<number | null>(null)
   const readSequence = useRef(0), canBackgroundRefresh = useRef(false)
   const readReplies = useRef(new Set<string>())
@@ -89,6 +111,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   }, [caseId, question])
   const openSaved = useRef<string | null>(null)
   openSaved.current = question?.id || null
+  currentId.current = selected
   const autosave = useQuestionAutosave<{ questionId: string; body: QuestionBody; fileIds: string[]; attachmentSelection?: 1 }>({
     valid: value => Boolean(value.body.title.trim() && value.body.description.trim()),
     upgradeStoredValue: (stored, current) => stored.attachmentSelection === 1 ? stored : { ...stored, fileIds: current.fileIds, attachmentSelection: 1 },
@@ -103,7 +126,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       setData(current => {
         if (!current) return current
         const existing = current.questions.find(q => q.id === value.questionId)
-        const saved = { ...(existing || { id: value.questionId, number: Math.max(0, ...current.questions.map(q => q.number)) + 1, createdAt: new Date().toISOString(), events: [], tasks: [], participants: [] }), body: value.body, attachmentIds: value.attachmentSelection === 1 ? value.fileIds : questionAttachmentIds(existing), revision, updatedAt: new Date().toISOString() }
+        const saved = { ...(existing || { id: value.questionId, number: 0, createdAt: new Date().toISOString(), events: [], tasks: [], participants: [] }), body: value.body, attachmentIds: value.attachmentSelection === 1 ? value.fileIds : questionAttachmentIds(existing), revision, updatedAt: new Date().toISOString() }
         return { ...current, questions: existing ? current.questions.map(q => q.id === saved.id ? saved : q) : [...current.questions, saved] }
       })
       void refresh()
@@ -111,23 +134,35 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   })
   canBackgroundRefresh.current = active && !busy && !autosave.busy
   const dirty = Boolean(selected && (dialogueDirty || autosave.dirty || localError || failedUploads.length))
-  const refresh = useCallback(async (signal?: AbortSignal, background = false) => {
+  const refresh = useCallback(async (signal?: AbortSignal, background = false, id = currentId.current) => {
     const sequence = ++readSequence.current
     if (!background) setLoading(true)
     try {
-      const r = await fetch(`/api/action-cases/${caseId}/questions`, { signal, cache: 'no-store' }), next = await r.json()
+      const r = await fetch(`/api/action-cases/${caseId}/questions?questionId=${encodeURIComponent(id ?? 'new')}`, { signal, cache: 'no-store' }), next = await r.json()
       if (!r.ok) throw new Error(next.error || 'Frågorna kunde inte hämtas.')
       if (signal?.aborted || sequence !== readSequence.current) return
-      if (openSaved.current && !next.questions.some((q: ProjectQuestion) => q.id === openSaved.current)) { setSelected(null); setDraft(emptyQuestion()); setMessage(''); setFileIds([]); setDialogueDirty(false) }
-      setData(current => ({ ...next, questions: next.questions.map((q: ProjectQuestion) => { const old = current?.questions.find(p => p.id === q.id); return old && old.revision > q.revision ? old : q }) })); setRefreshError(''); initialized.current = true
+      if (openSaved.current === id && id && !next.questions.some((q: ProjectQuestion) => q.id === id)) {
+        setSelected(null); setDraft(emptyQuestion()); setMessage(''); setFileIds([]); setDialogueDirty(false)
+        setRegister(null); void refreshList()
+      }
+      setData(current => ({ ...next, questions: next.questions.map((q: ProjectQuestion) => { const old = current?.questions.find(p => p.id === q.id); return old && old.revision > q.revision ? old : q }) })); setRefreshError('')
       onWorkspaceChanged?.()
       return next as QuestionWorkspace
     } catch (e) { if (!signal?.aborted && sequence === readSequence.current) setRefreshError(e instanceof Error ? e.message : 'Frågorna kunde inte hämtas.') }
     finally { if (sequence === readSequence.current) setLoading(false) }
-  }, [caseId, onWorkspaceChanged])
+  }, [caseId, onWorkspaceChanged, refreshList])
   const dialogueChanged = useCallback(() => { void refresh() }, [refresh])
   const refreshLinkedTasks = useCallback(async () => { await refresh(undefined, true) }, [refresh])
-  useEffect(() => { if (!active || (openRequest && handledOpen.current !== openRequest.token) || (initialized.current && loadedKey.current === refreshKey)) return; loadedKey.current = refreshKey; const c = new AbortController(); void refresh(c.signal); return () => c.abort() }, [active, refresh, refreshKey, openRequest])
+  useEffect(() => {
+    if (!active) { setOpening(null); setLoading(false); setListLoading(false); return }
+    if (!standalone && !openRequest && !currentId.current) void refreshList(false)
+    const lists = listSequence, details = readSequence
+    return () => {
+      ++lists.current
+      ++details.current
+      openingRequest.current?.abort()
+    }
+  }, [active, refreshList, refreshKey, openRequest, standalone])
   useEffect(() => {
     if (!active || !selected) return
     const controller = new AbortController()
@@ -193,8 +228,9 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     if (autosave.busy) return
     focusBefore.current = document.activeElement as HTMLElement
     let id = q?.id || draftContext?.id || crypto.randomUUID()
-    if (!q && !standalone) try { const previous = localStorage.getItem(draftKey('new', 'identity')); if (previous && /^[0-9a-f-]{36}$/i.test(previous)) id = previous; localStorage.setItem(draftKey('new', 'identity'), id) } catch { /* The autosave hook reports storage failures for the draft. */ }
+    if (!q && !standalone) try { const previous = localStorage.getItem(draftKey('new', 'identity', draftContext?.userId)); if (previous && /^[0-9a-f-]{36}$/i.test(previous)) id = previous; localStorage.setItem(draftKey('new', 'identity', draftContext?.userId), id) } catch { /* The autosave hook reports storage failures for the draft. */ }
     const body = q ? structuredClone(q.body) : emptyQuestion()
+    currentId.current = id
     reset(body); setSelected(id); setNotice(''); setError('')
     if (q) onOpened?.(q.id)
     else {
@@ -209,6 +245,24 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       { questionId: id, body, fileIds: attached, attachmentSelection: 1 }, q?.revision || 0)
     if (restored) { setDraft(restored.body); setFileIds(restored.fileIds) }
   }
+  async function openItem(id: string | null, localDraft?: StandaloneDraftContext) {
+    if (busy || autosave.busy) return
+    openingRequest.current?.abort()
+    const controller = new AbortController()
+    openingRequest.current = controller
+    setOpening(id ?? 'new'); setError(''); setRefreshError('')
+    const next = await refresh(controller.signal, false, id)
+    if (controller.signal.aborted) return
+    setOpening(null)
+    if (!next) return
+    const item = next.questions.find(q => q.id === id)
+    if (id && !item && !localDraft) {
+      setError('Frågan är inte längre tillgänglig för dig.')
+      void refreshList()
+      return
+    }
+    open(item, localDraft ?? { userId: next.userId, drafts: [] })
+  }
   const openContext = useRef({ open, dirty, busy })
   openContext.current = { open, dirty, busy }
   useEffect(() => {
@@ -220,7 +274,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     }
     const controller = new AbortController()
     // Recheck membership before opening a question reached from the overview.
-    void refresh(controller.signal).then(next => {
+    void refresh(controller.signal, false, openRequest.id ?? openRequest.draftId ?? null).then(next => {
       if (!next || controller.signal.aborted) return
       handledOpen.current = openRequest.token
       if (openContext.current.dirty || openContext.current.busy) return
@@ -229,14 +283,14 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       const requested = next.questions.find(q => q.id === (openRequest.id ?? draftId))
       const linked = next.linkedQuestions?.find(q => q.id === openRequest.id)
       if (linked) { window.location.replace(standaloneQuestionUrl(linked.caseId, linked.id, caseId)); return }
-      if (openRequest.id && !requested) { setError('Frågan är inte längre tillgänglig för dig.'); return }
+      if (openRequest.id && !requested) { setError('Frågan är inte längre tillgänglig för dig.'); void refreshList(); return }
       openContext.current.open(requested, startingStandalone
         ? { id: draftId, userId: next.userId, drafts: localStandaloneDrafts(next.userId, caseId, true) }
-        : undefined)
+        : { userId: next.userId, drafts: [] })
     })
     return () => controller.abort()
-  }, [active, caseId, openRequest, refresh, standalone])
-  async function close() { if (running.current || busy || !rememberMode()) return; if (failedUploads.length && !window.confirm('Några filer har inte laddats upp. Stäng ändå? Dessa filer behöver väljas igen.')) return; if (dialogueFlush.current && !await dialogueFlush.current()) return; await autosave.flush(); if (!autosave.isLocal()) return; setUploadEntries([]); setSelected(null); setError(''); onClosed?.(); void refresh() }
+  }, [active, caseId, openRequest, refresh, refreshList, standalone])
+  async function close() { if (running.current || busy || !rememberMode()) return; if (failedUploads.length && !window.confirm('Några filer har inte laddats upp. Stäng ändå? Dessa filer behöver väljas igen.')) return; if (dialogueFlush.current && !await dialogueFlush.current()) return; await autosave.flush(); if (!autosave.isLocal()) return; setUploadEntries([]); currentId.current = null; ++readSequence.current; setLoading(false); setSelected(null); setData(null); setError(''); onClosed?.(); void refreshList() }
   function patch(value: Partial<QuestionBody>) { const next = { ...draft, ...value }; setDraft(next); if (selected) autosave.change({ questionId: selected, body: next, fileIds, attachmentSelection: 1 }) }
   function changeFiles(next: string[]) { setFileIds(next); if (selected) autosave.change({ questionId: selected, body: draft, fileIds: next, attachmentSelection: 1 }) }
   function compose(set: (value: string) => void, value: string) { compositionEdited.current = true; set(value) }
@@ -298,7 +352,12 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       setNotice(createNext ? 'Frågan är sparad. Nästa fråga är tom.' : sharing ? 'Bilagorna är delade. Aviseringen är sparad i utskickskön. Samma fråga och uppgiftslänk behålls.' : reschedule ? 'Färdigdatumet är ändrat. Påminnelserna följer den nya tiden. Ingen ny tilldelning har skickats.' : operation === 'reassign' ? 'Ansvarig har bytts. Inget nytt utskick har gjorts.' : operation === 'send' || operation === 'dispatch_reassignment' ? 'Uppgiften är sparad i utskickskön. Leveransstatus finns i Gizmo.' : 'Sparat i historiken.')
       if (createNext) { reset(emptyQuestion()); setSelected(crypto.randomUUID()) }
       else { reset({ ...draft, status: operation === 'close' ? 'closed' : operation === 'reopen' ? 'open' : draft.status }); setSelected(null) }
-      const next = await refresh()
+      const next = linkedChange ? await refresh(undefined, false, selected) : undefined
+      if (!linkedChange) {
+        if (!createNext) { setData(null); onClosed?.() }
+        onWorkspaceChanged?.()
+        void refreshList()
+      }
       if (linkedChange) {
         const saved = next?.questions.find(q => q.id === selected)
         if (saved) { reset(saved.body); setSelected(saved.id); const attached = questionAttachmentIds(saved); setFileIds(attached); autosave.seed(draftKey(saved.id, 'details'), { questionId: saved.id, body: saved.body, fileIds: attached, attachmentSelection: 1 }, saved.revision, true) }
@@ -352,7 +411,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
     }
     finally { running.current = false; setBusy(false) }
   }
-  const rows = [...data?.questions || [], ...data?.linkedQuestions || []].filter(q => (filter === 'all' || (filter === 'closed' ? q.body.status === 'closed' : q.body.status !== 'closed')) && `${q.number} ${q.body.title} ${q.body.description} ${q.body.assignee?.name || ''}`.toLocaleLowerCase('sv').includes(search.toLocaleLowerCase('sv')))
+  const rows = [...register?.questions || [], ...register?.linkedQuestions || []].filter(q => (filter === 'all' || (filter === 'closed' ? q.body.status === 'closed' : q.body.status !== 'closed')) && `${q.number} ${q.body.title} ${q.body.description} ${q.body.assignee?.name || ''}`.toLocaleLowerCase('sv').includes(search.toLocaleLowerCase('sv')))
   const linkEndpoint = question ? `/api/action-cases/${caseId}/questions/${question.id}/project` : ''
   async function linkQuestion(project: ProjectSwitchOption) {
     if (!standalone || !question || !data?.canManageParticipants || running.current || pending.current || question.projectLink) return
@@ -416,7 +475,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
       if (e.shiftKey && (document.activeElement === controls[0] || document.activeElement === dialog.current)) { e.preventDefault(); controls.at(-1)?.focus() }
       else if (!e.shiftKey && document.activeElement === controls.at(-1)) { e.preventDefault(); controls[0]?.focus() }
     }}>
-      <header><div className="flex min-w-0 items-center gap-4"><button className={`${button} gizmo-icon-button`} title={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} aria-label={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} disabled={busy} onClick={close}><ArrowLeft size={18} /></button><div className="min-w-0"><p className="gizmo-secondary">Gizmo · {projectLink?.projectTitle ?? (standalone ? 'Fristående fråga' : projectTitle || 'Projektfråga')} · {question ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
+      <header><div className="flex min-w-0 items-center gap-4"><button className={`${button} gizmo-icon-button`} title={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} aria-label={returnToTodo ? 'Tillbaka till Att göra' : 'Tillbaka till projektets frågor'} disabled={busy} onClick={close}><ArrowLeft size={18} /></button><div className="min-w-0"><p className="gizmo-secondary">Gizmo · {projectLink?.projectTitle ?? (standalone ? 'Fristående fråga' : projectTitle || 'Projektfråga')} · {question?.number ? `F-${String(question.number).padStart(3, '0')} · ${questionStatuses[question.body.status]}` : question ? 'Fråga' : 'Ny fråga · Intern'}</p><h2 id={headingId}>{question?.body.title || 'Ny fråga'}</h2></div></div><button className={`${button} gizmo-icon-button`} title="Stäng" aria-label="Stäng fråga" disabled={busy} onClick={close}><X size={18} /></button></header>
       {question && <div className="gizmo-register-tabs gizmo-question-tabs" role="tablist" aria-label="Frågans innehåll" onKeyDown={event => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -454,7 +513,7 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
           <summary>Tidigare lokala utkast ({recoverableDrafts.length})</summary>
           <ul>{recoverableDrafts.map(item => <li key={item.id}>
             <button type="button" className={button} disabled={busy || dirty || autosave.busy}
-              onClick={() => { if (data) open(data.questions.find(q => q.id === item.id), { id: item.id, userId: data.userId, drafts: standaloneDrafts }) }}>
+              onClick={() => { if (data) void openItem(item.id, { id: item.id, userId: data.userId, drafts: standaloneDrafts }) }}>
               Öppna: {item.title || 'Utkast utan rubrik'}
             </button>
           </li>)}</ul>
@@ -563,29 +622,29 @@ export default function ProjectQuestions({ caseId, active, refreshKey = 0, openR
   if (standalone) return <>{!selected && (error || refreshError) && <p role="alert" className="gizmo-question-error">{error || refreshError}</p>}
     {!selected && loading && <p role="status" className="gizmo-secondary">Hämtar frågan…</p>}{panel}</>
   return <section className="gizmo-questions" aria-label="Frågor och beslut" hidden={!active}>
-    <div className="gizmo-section-heading"><h2>Frågor och beslut</h2><div className="flex gap-2"><button className={`${button} gizmo-icon-button`} disabled={loading || busy} title="Hämta sparade frågor och svar" aria-label="Hämta sparade frågor och svar" onClick={() => void refresh()}><RefreshCw size={17} /></button><button className={button} disabled={!data || loading || projectClosed} title={projectClosed ? 'Återöppna projektet först' : undefined} onClick={() => open()}><Plus size={17} />Ny fråga</button></div></div>
-    {data && onOpenContract && contractVersions.some(version => version.signedCopyTask && !version.releasedAt && (data.canManageParticipants || version.signedCopyTask.assigneeProfileId === data.userId)) && <section className="mb-5 border-b border-slate-200 pb-4" aria-label="Interna projektuppgifter"><h3 className="mb-2 font-semibold">Interna projektuppgifter</h3>
-      {contractVersions.filter(version => version.signedCopyTask && !version.releasedAt && (data.canManageParticipants || version.signedCopyTask.assigneeProfileId === data.userId)).map(version => <div key={version.id} className="flex flex-wrap items-center justify-between gap-3 py-2"><div><strong>Ladda upp signerat avtal</strong><p className="text-sm text-slate-600">Avtalsversion {version.version} · {version.delivery?.signedCopy ? 'Klar · Underskriven kopia registrerad' : 'Återstår att registrera'}{!version.delivery?.signedCopy && version.signedCopyTask?.dueAt ? ` · Senast ${stamp(version.signedCopyTask.dueAt)}` : ''}</p></div><button type="button" className={button} disabled={busy} onClick={onOpenContract}>{version.delivery?.signedCopy ? 'Visa underskriven kopia' : 'Ladda upp signerad PDF'}</button></div>)}
+    <div className="gizmo-section-heading"><h2>Frågor och beslut</h2><div className="flex gap-2"><button className={`${button} gizmo-icon-button`} disabled={listLoading || loading || busy} title="Hämta sparade frågor och svar" aria-label="Hämta sparade frågor och svar" onClick={() => void refreshList()}><RefreshCw size={17} /></button><button className={button} disabled={!register || loading || projectClosed} title={projectClosed ? 'Återöppna projektet först' : undefined} onClick={() => void openItem(null)}><Plus size={17} />Ny fråga</button></div></div>
+    {register && onOpenContract && contractVersions.some(version => version.signedCopyTask && !version.releasedAt && (register.canManageParticipants || version.signedCopyTask.assigneeProfileId === register.userId)) && <section className="mb-5 border-b border-slate-200 pb-4" aria-label="Interna projektuppgifter"><h3 className="mb-2 font-semibold">Interna projektuppgifter</h3>
+      {contractVersions.filter(version => version.signedCopyTask && !version.releasedAt && (register.canManageParticipants || version.signedCopyTask.assigneeProfileId === register.userId)).map(version => <div key={version.id} className="flex flex-wrap items-center justify-between gap-3 py-2"><div><strong>Ladda upp signerat avtal</strong><p className="text-sm text-slate-600">Avtalsversion {version.version} · {version.delivery?.signedCopy ? 'Klar · Underskriven kopia registrerad' : 'Återstår att registrera'}{!version.delivery?.signedCopy && version.signedCopyTask?.dueAt ? ` · Senast ${stamp(version.signedCopyTask.dueAt)}` : ''}</p></div><button type="button" className={button} disabled={busy} onClick={onOpenContract}>{version.delivery?.signedCopy ? 'Visa underskriven kopia' : 'Ladda upp signerad PDF'}</button></div>)}
     </section>}
     {!selected && error && <p role="alert" className="gizmo-question-error">{error}</p>}{!selected && notice && <p role="status">{notice}</p>}
     {!selected && refreshError && <p role="alert" className="gizmo-question-error">{refreshError}</p>}
-    <div className="gizmo-question-toolbar"><label className="gizmo-question-search"><Search size={17} /><input className={field} placeholder="Sök frågor" aria-label="Sök frågor" value={search} onChange={e => setSearch(e.target.value)} /></label><label>Visa<select className={field} aria-label="Filtrera frågor" value={filter} onChange={e => setFilter(e.target.value)}><option value="active">Aktiva</option><option value="all">Alla</option><option value="closed">Avslutade</option></select></label><span className="gizmo-secondary" role="status">{loading ? 'Hämtar…' : `${rows.length} ${rows.length === 1 ? 'fråga' : 'frågor'}`}</span></div>
+    <div className="gizmo-question-toolbar"><label className="gizmo-question-search"><Search size={17} /><input className={field} placeholder="Sök frågor" aria-label="Sök frågor" value={search} onChange={e => setSearch(e.target.value)} /></label><label>Visa<select className={field} aria-label="Filtrera frågor" value={filter} onChange={e => setFilter(e.target.value)}><option value="active">Aktiva</option><option value="all">Alla</option><option value="closed">Avslutade</option></select></label><span className="gizmo-secondary" role="status">{opening ? 'Hämtar frågan…' : listLoading ? 'Hämtar…' : `${rows.length} ${rows.length === 1 ? 'fråga' : 'frågor'}`}</span></div>
     <div className="gizmo-question-table" role="table" aria-label="Projektfrågor">
       <div role="row" className="gizmo-question-table-head"><span role="columnheader">Nr / Fråga</span><span role="columnheader">Ansvarig</span><span role="columnheader">Status</span><span role="columnheader">Skapad</span><span role="columnheader">Uppdaterad</span></div>
       {rows.map(q => {
-        const href = 'caseId' in q ? standaloneQuestionUrl(q.caseId, q.id, caseId) : null
+        const href = 'caseId' in q && typeof q.caseId === 'string' ? standaloneQuestionUrl(q.caseId, q.id, caseId) : null
         const title = <><span className="gizmo-secondary">F-{String(q.number).padStart(3, '0')}{href ? ' · Från Att göra' : ''}</span><strong>{q.body.title}</strong></>
         return <div role="row" key={q.id} className="gizmo-question-table-row" onClick={event => {
           if ((event.target as HTMLElement).closest('button,a,input,select,textarea')) return
-          if ('caseId' in q) window.location.assign(standaloneQuestionUrl(q.caseId, q.id, caseId))
-          else open(q)
+          if (href) window.location.assign(href)
+          else void openItem(q.id)
         }}>
-        <div role="cell">{'caseId' in q ? <a className="gizmo-question-open" href={href!}>{title}</a> : <button className="gizmo-question-open" onClick={() => open(q)}>{title}</button>}</div>
+        <div role="cell">{href ? <a className="gizmo-question-open" href={href}>{title}</a> : <button className="gizmo-question-open" onClick={() => void openItem(q.id)}>{title}{opening === q.id && <Loader2 className="animate-spin" size={16} aria-hidden="true" />}</button>}</div>
         <span role="cell">{q.body.assignee?.name || 'Ej tilldelad'}</span><span role="cell">{questionStatuses[q.body.status]}{q.activity && <><small className="gizmo-question-row-status">{questionSharingLabel(q.activity)}</small><small className="gizmo-question-row-status">{questionReplyLabel(q.activity)}</small></>}</span>
         <span role="cell" className="gizmo-secondary gizmo-question-date"><span className="gizmo-question-date-label">Skapad: </span>{q.createdAt ? <time dateTime={q.createdAt}>{stamp(q.createdAt)}</time> : '-'}</span>
         <span role="cell" className="gizmo-secondary gizmo-question-date"><span className="gizmo-question-date-label">Uppdaterad: </span><time dateTime={q.updatedAt}>{stamp(q.updatedAt)}</time></span>
       </div>})}
     </div>
-    {data && !rows.length && <div className="gizmo-question-empty"><MessageSquare size={22} /><p>{search || filter === 'closed' ? 'Inga frågor matchar urvalet.' : 'Inga öppna projektfrågor.'}</p></div>}{panel}
+    {register && !listLoading && !rows.length && <div className="gizmo-question-empty"><MessageSquare size={22} /><p>{search || filter === 'closed' ? 'Inga frågor matchar urvalet.' : 'Inga öppna projektfrågor.'}</p></div>}{panel}
   </section>
 }

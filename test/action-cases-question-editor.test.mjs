@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { emptyQuestion, questionAssigneeOptions, questionStatuses } from '../src/lib/action-cases/projectQuestions.ts'
 import * as questionModel from '../src/lib/action-cases/projectQuestions.ts'
 import * as questionActivity from '../src/lib/action-cases/questionActivity.ts'
+import * as questionList from '../src/lib/action-cases/projectQuestionList.ts'
 import * as questionUploadBatch from '../src/lib/action-cases/questionUploadBatch.ts'
 import { taskDateTimeInputToIso, taskIsoToDateTimeInput } from '../src/lib/tasks/dateTime.ts'
 
@@ -34,6 +35,14 @@ function harness({ onWorkspaceChanged, directFiles = false } = {}) {
     }
     if (!options?.method) {
       const body = structuredClone(workspace)
+      const params = new URL(_url, 'https://test.invalid').searchParams
+      if (params.get('view') === 'list') {
+        body.questions = body.questions.map(({ id, number, body, activity, createdAt, updatedAt }) => ({ id, number, body, activity, createdAt, updatedAt }))
+        delete body.privateFiles
+      } else {
+        assert.ok(params.has('questionId'))
+        body.questions = body.questions.filter(q => q.id === params.get('questionId'))
+      }
       if (deferReads) return new Promise(resolve => reads.push({ body, resolve }))
       return { ok: !failRefresh, json: async () => failRefresh ? { error: 'Listan kunde inte hämtas.' } : body }
     }
@@ -46,7 +55,7 @@ function harness({ onWorkspaceChanged, directFiles = false } = {}) {
       return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value }]
     },
     useRef(value) { const index = refIndex++; return refs[index] ??= { current: value } },
-    useEffect() {}, useCallback: fn => fn, useId: () => 'question-heading'
+    useEffect() {}, useMemo: fn => fn(), useCallback: fn => fn, useId: () => 'question-heading'
   }
   const dependencies = {
     '@/lib/action-cases/questionUploadBatch': questionUploadBatch,
@@ -55,6 +64,7 @@ function harness({ onWorkspaceChanged, directFiles = false } = {}) {
     '@/lib/tasks/dateTime': { taskDateTimeInputToIso, taskIsoToDateTimeInput, formatTaskDateTime: value => value },
     '@/lib/action-cases/projectQuestions': questionModel,
     '@/lib/action-cases/questionActivity': questionActivity,
+    '@/lib/action-cases/projectQuestionList': questionList,
     '@/lib/tasks/quickActions': { incomingReplyIds: () => [], readDialogue: async () => {} },
     '@/lib/action-cases/standaloneQuestionDrafts': { readStandaloneQuestionDrafts: () => [] },
     './QuestionDialogue': { default: () => null },
@@ -78,7 +88,7 @@ function harness({ onWorkspaceChanged, directFiles = false } = {}) {
   return { requests, reads, fileRequests, customer, workspace, render, button, field, nodes: () => nodes(tree), text: () => content(tree),
     async click(name) { button(name).props.onClick(); await tick(); render() },
     input(label, value) { field(label).props.onChange({ target: { value } }); render() },
-    async start() { button('Hämta sparade frågor och svar').props.onClick(); await tick(); render(); button('Ny fråga').props.onClick(); render() },
+    async start() { button('Hämta sparade frågor och svar').props.onClick(); await tick(); render(); button('Ny fråga').props.onClick(); await tick(); render() },
     async reply(index, error, questionId, status) {
       const request = requests[index].body
       if (!error && (!questionId || questionId === request.questionId)) {
@@ -109,7 +119,7 @@ test('supplementing an existing question autosaves attachments, retries exactly 
     const task={id:id(61),version:4,active:true,awaitingDispatch:false,status:'in_progress',dueAt:'2030-01-20T15:00:00Z',assigneeName:h.customer.name,events:[],files:[]}
     const body={...emptyQuestion(),title:'Bilagetest',description:'Underlag',assignee:h.customer}
     h.workspace.questions.push({id:id(60),number:1,revision:1,body,attachmentIds:[],createdAt:'2026-11-12',updatedAt:'2026-11-12',events:[],tasks:[task],participants:[]})
-    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}});h.render()
+    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); await tick(); h.render()
     h.nodes().find(n=>n.props?.attachedIds).props.onChange([id(80)]);h.render()
     assert.equal(h.button('Skicka uppdatering till Testbeställare').props.disabled,true)
     await new Promise(r=>setTimeout(r,730));h.render();assert.equal(h.requests[0].body.operation,'update');assert.equal(h.requests[0].body.attachmentSelection,1)
@@ -120,7 +130,7 @@ test('supplementing an existing question autosaves attachments, retries exactly 
     await h.reply(2);assert.equal(h.workspace.questions[0].tasks.length,1);assert.equal(h.workspace.questions[0].tasks[0].status,'in_progress')
     assert.deepEqual(h.workspace.questions[0].body,body);assert.match(h.text(),/Aviseringen är sparad i utskickskön/)
     assert.equal(h.button('Skicka uppdatering till Testbeställare').props.disabled,true)
-    await h.click('Stäng');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}});h.render()
+    await h.click('Stäng');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); await tick(); h.render()
     assert.deepEqual(h.nodes().find(n=>n.props?.attachedIds).props.attachedIds,[id(80)])
   } finally {h.dispose()}
 })
@@ -134,7 +144,7 @@ test('one question view shows the linked status, cancels using the saved task ve
     h.workspace.questions.push({id:id(60),number:13,revision:1,body:{...emptyQuestion(),title:'Testfråga',description:'Underlag',assignee:h.customer},
       attachmentIds:[],createdAt:'2026-11-12',updatedAt:'2026-11-12',events:[],tasks:[task],participants:[]})
     await h.click('Hämta sparade frågor och svar')
-    h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}});h.render()
+    h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); await tick(); h.render()
     assert.match(h.text(),/Uppdrag till Testbeställare/)
     assert.equal(h.button('Avsluta fråga').props.disabled,true)
     await h.click('Kommunikation')
@@ -159,7 +169,7 @@ test('manager edits a sent question deadline with Stockholm time, exact retry an
     const task={id:id(61),version:4,active:true,awaitingDispatch:false,status:'in_progress',dueAt:'2030-01-20T15:00:00Z',events:[],files:[]}
     const body={...emptyQuestion(),title:'Datumtest',description:'Underlag',assignee:h.customer}
     h.workspace.questions.push({id:id(60),number:1,revision:1,body,createdAt:'2026-11-12',updatedAt:'2026-11-12',events:[],tasks:[task],participants:[]})
-    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}});h.render()
+    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); await tick(); h.render()
     await h.click('Ändra färdigdatum')
     assert.equal(h.field('Nytt färdigdatum').props.value,'2030-01-20')
     assert.equal(h.field('Klockslag (Stockholm)').props.value,'16:00')
@@ -184,7 +194,7 @@ test('a stale date change retains the desired date but requires a new version-bo
     const task={id:id(61),version:4,active:true,status:'assigned',dueAt:'2030-01-20T15:00:00Z',events:[],files:[]}
     const q={id:id(60),number:1,revision:1,body:{...emptyQuestion(),title:'Datumtest',description:'Underlag',assignee:h.customer},events:[],tasks:[task],participants:[]}
     h.workspace.questions.push(q)
-    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}});h.render()
+    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); await tick(); h.render()
     await h.click('Ändra färdigdatum');h.input('Nytt färdigdatum','2030-01-23');await h.click('Spara färdigdatum')
     const original=h.requests[0].body;q.revision=2;task.version=5;task.dueAt='2030-01-21T15:00:00Z'
     await h.reply(0,'Fiktiv versionskonflikt',undefined,409)
@@ -200,7 +210,7 @@ test('a question participant who is not manager has no internal date-edit action
   try {
     h.workspace.canManageParticipants=false
     h.workspace.questions.push({id:id(60),number:1,revision:1,body:{...emptyQuestion(),title:'Datumtest',description:'Underlag'},events:[],tasks:[{id:id(61),version:4,active:true,status:'assigned',dueAt:'2030-01-20T15:00:00Z',events:[],files:[]}],participants:[]})
-    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}});h.render()
+    await h.click('Hämta sparade frågor och svar');h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); await tick(); h.render()
     assert.doesNotMatch(h.text(),/Ändra färdigdatum/)
   } finally {h.dispose()}
 })
@@ -212,7 +222,7 @@ test('manager changes a sent question with exact retry and dispatches separately
     h.workspace.assignees.push(next)
     const task = { id: id(61), version: 4, active: true, awaitingDispatch: false, status: 'in_progress', dueAt: '2030-01-20T16:00:00Z', events: [], files: [] }
     h.workspace.questions.push({ id: id(60), number: 1, revision: 1, body: { ...emptyQuestion(), title: 'Fiktiv fråga', description: 'Underlag', assignee: h.customer }, createdAt: '2026-11-12', updatedAt: '2026-11-12', events: [], tasks: [task], participants: [] })
-    await h.click('Hämta sparade frågor och svar'); h.nodes().find(n => n.props?.className === 'gizmo-question-table-row').props.onClick({ target: { closest: () => null } }); h.render()
+    await h.click('Hämta sparade frågor och svar'); h.nodes().find(n => n.props?.className === 'gizmo-question-table-row').props.onClick({ target: { closest: () => null } }); await tick(); h.render()
     await h.click('Byt ansvarig'); h.input('Ny ansvarig', `profile:${next.id}`)
     const confirm = () => h.nodes().find(n => n.type === 'label' && content(n).includes('Jag bekräftar bytet av ansvarig.')).props.children[0]
     confirm().props.onChange({ target: { checked: true } }); h.render()
@@ -245,7 +255,7 @@ test('a definite assignment conflict reloads versions, preserves the selected pe
   try {
     const next={id:id(10),kind:'profile',name:'Ny ansvarig',email:'next@example.invalid'}; h.workspace.assignees.push(next)
     const q={id:id(60),number:1,revision:1,body:{...emptyQuestion(),title:'Fråga',description:'Underlag',assignee:h.customer},createdAt:'2026-11-12',updatedAt:'2026-11-12',events:[],participants:[],tasks:[{id:id(61),version:4,active:true,status:'in_progress',dueAt:'2030-01-20T16:00:00Z',events:[],files:[]}]}; h.workspace.questions.push(q)
-    await h.click('Hämta sparade frågor och svar'); h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); h.render()
+    await h.click('Hämta sparade frågor och svar'); h.nodes().find(n=>n.props?.className==='gizmo-question-table-row').props.onClick({target:{closest:()=>null}}); await tick(); h.render()
     await h.click('Byt ansvarig'); h.input('Ny ansvarig',`profile:${next.id}`)
     const confirm=()=>h.nodes().find(n=>n.type==='label'&&content(n).includes('Jag bekräftar bytet av ansvarig.')).props.children[0]
     confirm().props.onChange({target:{checked:true}});h.render();await h.click('Bekräfta byte')
@@ -377,7 +387,7 @@ test('history interleaves question events, participant changes and shared eviden
         { id: id(73), operation: 'share', actorName: 'Manager', createdAt: '2026-11-05T10:03:00Z', selected: [], added: null, removed: null, snapshot: { title: 'Sparat underlag', description: 'Delad beskrivning' }, files: [{ id: id(74), name: 'Test.pdf' }], deliveries: [{ id: id(75), name: 'nh', status: 'sent', sentAt: '2026-11-05T10:04:00Z' }] }
       ] })
     await h.click('Hämta sparade frågor och svar')
-    h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); h.render()
+    h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); await tick(); h.render()
     h.nodes().find(n => n.props?.role === 'tab' && content(n) === 'Historik').props.onClick(); await tick(); h.render()
     assert.match(h.text(), /Tidigare urval saknas/)
     assert.match(h.text(), /Borttagna ur urvalet: jn/)
@@ -395,7 +405,7 @@ test('refreshing linked tasks keeps unsaved question text and ignores an older o
     const q = { id: id(60), number: 13, revision: 1, body: { ...emptyQuestion(), title: 'Test', description: 'Frågan' }, createdAt: '2026-11-05T10:00:00Z', updatedAt: '2026-11-05T10:00:00Z', events: [], participants: [], tasks: [{ id: id(61), status: 'assigned', active: true, dueAt: '2026-11-09T15:00:00Z', assigneeName: 'Testperson', events: [], files: [] }] }
     h.workspace.questions.push(q)
     await h.click('Hämta sparade frågor och svar')
-    h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); h.render()
+    h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); await tick(); h.render()
     h.input('Sammanhang / möte', 'Min påbörjade text')
     // Exercise the same callback that the dialog refresh button invokes.
     const dialogTab = h.nodes().find(n => n.props?.role === 'tab' && content(n) === 'Kommunikation')
@@ -427,7 +437,7 @@ test('the whole question row opens the shared register tabs and closing flushes 
     await h.click('Hämta sparade frågor och svar')
     const row = h.nodes().find(n => n.props?.className === 'gizmo-question-table-row')
     assert.ok(row)
-    row.props.onClick({ target: { closest: () => null } }); h.render()
+    row.props.onClick({ target: { closest: () => null } }); await tick(); h.render()
     assert.deepEqual(h.nodes().filter(n => n.props?.role === 'tab').map(content), ['Fråga', 'Kommunikation', 'Deltagare', 'Historik'])
     assert.equal(h.nodes().filter(n => n.props?.role === 'tab' && content(n) === 'Skicka till ansvarig').length, 0)
     h.input('Sammanhang / möte', 'Autosparat')
@@ -446,13 +456,13 @@ test('an unsent dispatch keeps dates across collapse, closing and reopening, wit
     const q = { id: id(60), number: 13, revision: 1, body: { ...emptyQuestion(), title: 'Test', description: 'Frågan', assignee: h.customer }, createdAt: '2026-11-05T10:00:00Z', updatedAt: '2026-11-05T10:00:00Z', events: [], tasks: [], participants: [] }
     h.workspace.questions.push(q)
     await h.click('Hämta sparade frågor och svar')
-    const open = () => { h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); h.render() }
+    const open = async () => { h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); await tick(); h.render() }
     const toggle = async () => { h.nodes().find(n => n.type === 'summary' && content(n).startsWith('Skicka till ansvarig')).props.onClick({ preventDefault() {} }); await tick(); h.render() }
-    open(); await toggle()
+    await open(); await toggle()
     h.input('Svar senast', '2026-11-10'); h.input('Första uppföljning', '2026-11-09')
     await toggle(); await toggle()
     assert.equal(h.field('Svar senast').props.value, '2026-11-10')
-    await h.click('Stäng'); open(); await toggle()
+    await h.click('Stäng'); await open(); await toggle()
     assert.equal(h.field('Svar senast').props.value, '2026-11-10')
     assert.equal(h.field('Första uppföljning').props.value, '2026-11-09')
     assert.equal(h.button('Skicka uppgift').props.disabled, true)
@@ -485,7 +495,7 @@ test('question dispatch needs only the deadline; clearing an incomplete optional
   try {
     h.workspace.questions.push({ id: id(61), number: 14, revision: 1, body: { ...emptyQuestion(), title: 'Deadline only', description: 'Fiktiv fråga', assignee: h.customer }, createdAt: '2026-11-05T10:00:00Z', updatedAt: '2026-11-05T10:00:00Z', events: [], tasks: [], participants: [] })
     await h.click('Hämta sparade frågor och svar')
-    h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); h.render()
+    h.nodes().find(n => n.props?.className === 'gizmo-question-open').props.onClick(); await tick(); h.render()
     h.nodes().find(n => n.type === 'summary' && content(n).startsWith('Skicka till ansvarig')).props.onClick({ preventDefault() {} }); await tick(); h.render()
     h.input('Svar senast', '2026-11-19')
     const confirmation = h.nodes().find(n => n.type === 'label' && content(n).startsWith('Jag har granskat mottagaren'))

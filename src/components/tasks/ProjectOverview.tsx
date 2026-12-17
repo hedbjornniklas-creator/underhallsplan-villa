@@ -6,7 +6,7 @@ import { ArrowRight, ArrowUpRight, CalendarCheck2, CalendarClock, CircleAlert, F
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { type CustomerOfferWorkspace } from '@/lib/action-cases/customerOffers'
 import { overviewDate, overviewPointStatus, overviewTimeline, overviewToday, projectOverview, type OverviewPoint } from '@/lib/action-cases/projectOverview'
-import type { QuestionWorkspace } from '@/lib/action-cases/projectQuestions'
+import type { ProjectQuestionList, QuestionListLoader } from '@/lib/action-cases/projectQuestionList'
 import { scheduleStatuses, type ProjectSchedule } from '@/lib/action-cases/projectSchedule'
 import type { ProjectView } from '@/lib/action-cases/projectNavigation'
 import ProjectCompletion from './ProjectCompletion'
@@ -22,14 +22,14 @@ function SectionHead({ title, children }: { title: string; children?: ReactNode 
   return <div className="gizmo-home-sectionhead"><h3>{title}</h3>{children}</div>
 }
 
-export default function ProjectOverview({ project, offer, active, refreshKey, questionsDirty, scheduleDirty = false, onNavigate, onQuestion, completionBlocked, onStatus, onCompletionDirty }: {
+export default function ProjectOverview({ project, offer, active, loadQuestionList, refreshKey, questionsDirty, scheduleDirty = false, onNavigate, onQuestion, completionBlocked, onStatus, onCompletionDirty }: {
   project: ActionCaseView; offer: CustomerOfferWorkspace | null; active: boolean; refreshKey: number
-  questionsDirty: boolean; scheduleDirty?: boolean
+  questionsDirty: boolean; scheduleDirty?: boolean; loadQuestionList?: QuestionListLoader
   onNavigate: (view: ProjectView) => void; onQuestion: (id: string | null) => void
   completionBlocked: boolean; onStatus: (status: ActionCaseStatus) => void; onCompletionDirty: (dirty: boolean) => void
 }) {
   const { text: vatText, money } = useCustomerPriceDisplay()
-  const [questions, setQuestions] = useState<Resource<QuestionWorkspace>>(pending)
+  const [questions, setQuestions] = useState<Resource<ProjectQuestionList>>(pending)
   const [schedule, setSchedule] = useState<Resource<ProjectSchedule>>(pending)
   const [reload, setReload] = useState(0), [mine, setMine] = useState(false), [all, setAll] = useState(false)
   const loaded = useRef<{ key: string; at: number } | null>(null)
@@ -47,7 +47,7 @@ export default function ProjectOverview({ project, offer, active, refreshKey, qu
     setRefreshing(true)
     const load = async <T,>(endpoint: string, set: (value: Resource<T>) => void) => {
       try {
-        const response = await fetch(`/api/action-cases/${project.id}/${endpoint}`, { signal: controller.signal, cache: 'no-store' })
+        const response = await fetch(`/api/action-cases/${project.id}/${endpoint}${endpoint === 'questions' ? '?view=list' : ''}`, { signal: controller.signal, cache: 'no-store' })
         const data = await response.json()
         if (!response.ok) throw new Error('Read failed')
         if (endpoint === 'questions' ? !Array.isArray(data.questions) || !Array.isArray(data.assignees) || typeof data.userId !== 'string'
@@ -57,13 +57,20 @@ export default function ProjectOverview({ project, offer, active, refreshKey, qu
         return true
       } catch { if (!controller.signal.aborted) set({ data: null, loading: false, error: true }); return false }
     }
-    void Promise.all([load('questions', setQuestions), load('schedule', setSchedule)]).then(results => {
+    const register = loadQuestionList ? loadQuestionList(reload > 0).then(data => {
+      if (!controller.signal.aborted) setQuestions({ data, loading: false, error: false })
+      return true
+    }).catch(() => {
+      if (!controller.signal.aborted) setQuestions({ data: null, loading: false, error: true })
+      return false
+    }) : load('questions', setQuestions)
+    void Promise.all([register, load('schedule', setSchedule)]).then(results => {
       if (controller.signal.aborted) return
       if (results.every(Boolean)) loaded.current = { key, at: Date.now() }
       setRefreshing(false)
     })
     return () => controller.abort()
-  }, [active, project.id, refreshKey, reload, questionsDirty, scheduleDirty])
+  }, [active, project.id, refreshKey, reload, questionsDirty, scheduleDirty, loadQuestionList])
   useEffect(() => {
     if (!active) return
     setNow(Date.now())

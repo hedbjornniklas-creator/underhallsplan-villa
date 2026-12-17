@@ -1,5 +1,7 @@
 import 'server-only'
 import { loadProjectLinkedQuestions, loadQuestionInbox } from './questionInboxServer'
+import type { QuestionInboxEntry } from './questionActivity'
+import type { ProjectQuestionList, QuestionListRow } from './projectQuestionList'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getTaskPeople } from '@/lib/tasks/server'
 import { createTaskAttachmentSignedUrl } from '@/lib/tasks/attachments'
@@ -76,12 +78,49 @@ async function loadLinkedTasks(db: ReturnType<typeof createSupabaseAdminClient>,
   return result
 }
 
-export async function getProjectQuestions(ctx: Context, caseId: string): Promise<QuestionWorkspace> {
+function listRow(q: QuestionInboxEntry): QuestionListRow {
+  const { title, description, status, assignee } = q.body
+  return {
+    id: q.id, number: q.number, createdAt: q.createdAt, updatedAt: q.updatedAt,
+    body: { title, description, status, assignee: assignee && { id: assignee.id, kind: assignee.kind, name: assignee.name } },
+    activity: q.activity, activeDueAt: q.activeTaskId ? q.activity.dueAt : null, lastChange: q.lastChange ?? null,
+  }
+}
+
+export async function getProjectQuestionList(ctx: Context, caseId: string): Promise<ProjectQuestionList> {
   if (!questionUuid(caseId)) throw new Error('PROJECT_QUESTION_INVALID')
+  const db = createSupabaseAdminClient()
+  // Use the same membership-filtered status metadata as Att göra. Neither
+  // question history snapshots nor message text or files are read here.
+  const [project, entries, linked, people] = await Promise.all([
+    db.from('action_cases').select('manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle(),
+    loadQuestionInbox(ctx, undefined, false, caseId),
+    loadProjectLinkedQuestions(ctx, caseId),
+    getTaskPeople({ ...ctx, isOrgAdmin: false }),
+  ])
+  checked(project.error)
+  if (!project.data) throw new Error('PROJECT_QUESTION_NOT_FOUND')
+  const managerId = project.data.manager_profile_id ?? null
+  return {
+    userId: ctx.userId, managerId, canManageParticipants: managerId === ctx.userId,
+    assignees: people.filter(p => p.id === managerId && p.isActive && p.kind === 'profile').map(({ id, kind, name }) => ({ id, kind, name })),
+    questions: entries.filter(q => q.caseId === caseId).map(listRow).sort((a,b) => a.number - b.number),
+    linkedQuestions: project.data.question_workspace_owner_id ? [] : linked.map(q => ({ ...listRow(q), caseId: q.caseId })),
+  }
+}
+
+export async function getProjectQuestions(ctx: Context, caseId: string, questionId?: string): Promise<QuestionWorkspace> {
+  if (!questionUuid(caseId)) throw new Error('PROJECT_QUESTION_INVALID')
+  if (questionId !== undefined && questionId !== 'new' && !questionUuid(questionId)) throw new Error('PROJECT_QUESTION_INVALID')
   const db = createSupabaseAdminClient()
   const [project, ownMemberships] = await Promise.all([
     db.from('action_cases').select('id,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle(),
-    pages<{ question_id: string }>((a, b) => db.from('action_case_question_participants').select('question_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId).eq('person_kind', 'profile').eq('person_id', ctx.userId).eq('active', true).order('question_id').range(a, b)),
+    questionId === 'new' ? [] : pages<{ question_id: string }>((a, b) => {
+      let query = db.from('action_case_question_participants').select('question_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId)
+        .eq('person_kind', 'profile').eq('person_id', ctx.userId).eq('active', true)
+      if (questionId) query = query.eq('question_id', questionId)
+      return query.order('question_id').range(a, b)
+    }),
   ])
   checked(project.error)
   if (!project.data) throw new Error('PROJECT_QUESTION_NOT_FOUND')
@@ -93,7 +132,7 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
   const dialogueQuery = visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_question_messages').select('id,question_id,operation,actor_name,created_at,request,snapshot,files:action_case_question_message_files(attachment_id,file_name)').in('question_id', visible).in('operation', ['participants', 'share']).order('created_at').order('id').range(a, b)) : Promise.resolve([])
   const [directory, linkedQuestions, activity, members, rows, events, dialogueRows, sourceFiles, privateRows, taskDetails, deliveries] = await Promise.all([
     questionAssignees(ctx, caseId),
-    project.data.question_workspace_owner_id ? [] : loadProjectLinkedQuestions(ctx, caseId),
+    project.data.question_workspace_owner_id || questionId === 'new' || (questionId && visible.length) ? [] : loadProjectLinkedQuestions(ctx, caseId, questionId),
     visible.length ? loadQuestionInbox(ctx, visible) : [],
     visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,email,shared,active').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('joined_at').order('id').range(a, b)) : [],
     visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_questions').select('id,number,revision,body,updated_at,attachment_ids').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('id', visible).order('number').range(a, b)) : [],
@@ -207,7 +246,7 @@ export async function mutateProjectQuestion(ctx: Context, caseId: string, payloa
   await requireProject(ctx, caseId)
   if (request.body?.assignee || request.operation === 'send') {
     const { assignees } = await questionAssignees(ctx, caseId)
-    const b = request.body ?? (await getProjectQuestions(ctx, caseId)).questions.find(q => q.id === request.questionId)?.body
+    const b = request.body ?? (await getProjectQuestions(ctx, caseId, request.questionId)).questions.find(q => q.id === request.questionId)?.body
     const assignee = b?.assignee
     const person = assignees.find(p => p.id === assignee?.id && p.kind === assignee.kind)
     if (!person || (request.operation === 'send' && person.kind !== 'profile' && !person.email)) throw new Error('PROJECT_QUESTION_ASSIGNEE')

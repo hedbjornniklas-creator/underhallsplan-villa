@@ -8,6 +8,7 @@ import { activeSigningVersion } from './contractSigning.ts'
 // @ts-expect-error Node strip-types tests require the explicit extension.
 import { legacyChoiceCategories } from './customerPlanning.ts'
 import type { QuestionWorkspace } from './projectQuestions'
+import type { ProjectQuestionList } from './projectQuestionList'
 import type { ProjectSchedule } from './projectSchedule'
 import type { ProjectView } from './projectNavigation'
 
@@ -53,7 +54,7 @@ export function overviewContract(offer: CustomerOfferWorkspace | null) {
     version: version?.version ?? null, at: accepted?.acceptedAt ?? published?.publishedAt ?? paper?.createdAt ?? null }
 }
 
-export function projectOverview(project: ActionCaseView, offer: CustomerOfferWorkspace | null, questions: QuestionWorkspace | null, schedule: ProjectSchedule | null, today: string) {
+export function projectOverview(project: ActionCaseView, offer: CustomerOfferWorkspace | null, questions: ProjectQuestionList | QuestionWorkspace | null, schedule: ProjectSchedule | null, today: string) {
   const contract = overviewContract(offer)
   const manager = questions?.assignees.find(person => person.kind === 'profile' && person.id === questions.managerId)?.name || 'Projektansvarig'
   const managedByMe = Boolean(questions?.userId && questions.userId === questions.managerId)
@@ -68,9 +69,9 @@ export function projectOverview(project: ActionCaseView, offer: CustomerOfferWor
   // The input is already membership-filtered by the existing question endpoint.
   for (const q of questions?.questions ?? []) {
     if (q.body.status === 'closed') continue
-    const task = q.tasks.find(task => task.active ?? !['approved', 'cancelled'].includes(task.status))
+    const due = 'activeDueAt' in q ? q.activeDueAt : q.tasks.find(task => task.active ?? !['approved', 'cancelled'].includes(task.status))?.dueAt
     points.push({ id: `question:${q.id}`, title: q.body.title, owner: q.body.assignee?.name || 'Ej tilldelad', source: 'Fråga', view: 'questions', questionId: q.id,
-      due: task?.dueAt || null, mine: q.body.assignee?.kind === 'profile' && q.body.assignee.id === questions?.userId })
+      due: due || null, mine: q.body.assignee?.kind === 'profile' && q.body.assignee.id === questions?.userId })
   }
   const planning = offer?.planning
   const categories = planning?.available ? planning.categories ?? legacyChoiceCategories(planning.items) : []
@@ -94,7 +95,7 @@ export function projectOverview(project: ActionCaseView, offer: CustomerOfferWor
   const operationLabels: Record<string, string> = { create: 'Fråga registrerad', update: 'Fråga uppdaterad', answer: 'Svar registrerat', note: 'Intern anteckning', close: 'Fråga avslutad', reopen: 'Fråga återöppnad', send: 'Fråga skickad' }
   for (const q of questions?.questions ?? []) {
     // Do not copy message bodies, files or hidden question counts into the overview.
-    const event = q.events.reduce<(typeof q.events)[number] | null>((latest, event) => !latest || event.createdAt > latest.createdAt ? event : latest, null)
+    const event = 'lastChange' in q ? q.lastChange : q.events.reduce<(typeof q.events)[number] | null>((latest, event) => !latest || event.createdAt > latest.createdAt ? event : latest, null)
     const exactEvent = event?.createdAt === q.updatedAt ? event : null
     activities.push({ id: `activity:${q.id}`, title: `${operationLabels[exactEvent?.operation || ''] || 'Fråga uppdaterad'}: ${q.body.title}`, actor: exactEvent?.actorName || '', at: q.updatedAt, view: 'questions', questionId: q.id })
   }

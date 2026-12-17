@@ -47,6 +47,7 @@ async function workspace({ legacy = false, packageState = 'active', stalePart = 
     const chain = {
       select(value) { columns = value; record.columns = value; return chain },
       eq(...args) { record.filters.push(args); return chain },
+      is(...args) { record.filters.push(args); return chain },
       in(...args) { record.filters.push(args); return chain },
       order() { return chain }, async then(resolve) {
         onRead(table)
@@ -63,6 +64,7 @@ async function workspace({ legacy = false, packageState = 'active', stalePart = 
     './contractWorkServer': { getContractWorkLinks: async () => { onRead('contract_links'); await lockWait; if (lockError) throw new Error(lockError); return contractLinks } },
     './quoteRequests': requests, './quotePackages': packages, './domain': domain, './rfqDelivery': rfq, './lumpSum': lumpSum })
   const data = await server.getActionCaseWorkspace({ orgId: id(9), userId: id(10) })
+  assert.ok(reads.find(r => r.table === 'action_case_attachments').filters.some(([k,v]) => k === 'question_id' && v === null))
   return { data, reads, maxConcurrentReads }
 }
 

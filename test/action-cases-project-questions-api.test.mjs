@@ -106,7 +106,7 @@ test('task file access requires the exact project/task relationship before signi
   assert.equal(signed.length,0)
 })
 
-function questionReader(rows, reads) {
+function questionReader(rows, reads, inbox = {}) {
   const db = { rpc: async () => ({ data: [] }), from(table) {
     const filters = []
     const q = { select() { return q }, eq(key, value) { filters.push([key, value]); return q }, in(key, value) { filters.push([key, value]); return q }, or() { return q }, order() { return q },
@@ -116,8 +116,75 @@ function questionReader(rows, reads) {
         return { data: (rows[table] || []).filter(row => filters.every(([key, value]) => row[key] === undefined || (Array.isArray(value) ? value.includes(row[key]) : row[key] === value))).slice(a, b + 1) } } }
     return q
   } }
-  return load('../src/lib/action-cases/projectQuestionsServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/tasks/server': { getTaskPeople: async () => [] }, '@/lib/tasks/attachments': {}, './projectQuestions': questionModel })
+  return load('../src/lib/action-cases/projectQuestionsServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '@/lib/tasks/server': { getTaskPeople: async () => [] }, '@/lib/tasks/attachments': {}, './projectQuestions': questionModel,
+    './questionInboxServer': { loadQuestionInbox: async () => [], loadProjectLinkedQuestions: async () => [], ...inbox } })
 }
+
+test('the register shares a scoped read but never returns history, messages, files or contact data', async () => {
+  const reads = []
+  const entry = { id: id(10), number: 2, caseId, body: { ...emptyQuestion(), title: 'Test', description: 'Sökbar',
+    assignee: { kind: 'profile', id: id(7), name: 'Person', email: 'private' }, internal: 'private' },
+    activeTaskId: id(9), taskIds: [id(9)], activity: { shared: true, dueAt: '2026-12-17' },
+    files: ['private'], events: ['private'], messages: ['private'] }
+  const server = questionReader({}, reads, {
+    loadQuestionInbox: async (...args) => {
+      assert.deepEqual(args, [ctx, undefined, false, caseId])
+      return [entry, { ...entry, id: id(11), caseId: id(88) }]
+    },
+    loadProjectLinkedQuestions: async () => [{ ...entry, id: id(12), caseId: id(89) }],
+  })
+  const list = await server.getProjectQuestionList(ctx, caseId)
+  assert.deepEqual(reads, [])
+  assert.deepEqual(list.questions.map(q => q.id), [entry.id])
+  assert.equal(list.questions[0].body.description, 'Sökbar')
+  assert.equal(list.questions[0].activeDueAt, entry.activity.dueAt)
+  assert.equal(list.linkedQuestions[0].caseId, id(89))
+  assert.doesNotMatch(JSON.stringify(list), /private|taskIds|events|messages|files|email/i)
+})
+
+test('opening one question scopes all detail reads to active membership; new or inaccessible reads fetch no history', async () => {
+  const reads = [], body = { ...emptyQuestion(), title: 'Test' }
+  const questions = [1,2,3].map(n => ({ id: id(10+n), number: n, body, revision: 1 }))
+  const server = questionReader({
+    action_case_questions: questions,
+    action_case_question_participants: questions.map(q => ({ question_id: q.id, person_id: ctx.userId, active: q.number !== 3 })),
+    action_case_question_events: questions.map(q => ({ question_id: q.id, operation: 'create', body, revision: 1 })),
+    action_case_attachments: questions.map(q => ({ id: id(20+q.number), question_id: q.id, file_name: q.number + '.pdf' })),
+  }, reads)
+  const details = await server.getProjectQuestions(ctx, caseId, id(12))
+  assert.deepEqual(details.questions.map(q => q.id), [id(12)])
+  assert.deepEqual(details.privateFiles.map(f => f.id), [id(22)])
+  for (const table of ['action_case_question_events','action_case_question_messages']) {
+    const call = reads.find(read => read.table === table)
+    assert.deepEqual(Object.fromEntries(call.filters).question_id, [id(12)])
+  }
+  reads.length = 0
+  for (const target of [id(13), 'new']) {
+    const workspace = await server.getProjectQuestions(ctx, caseId, target)
+    assert.deepEqual(workspace.questions, [])
+    assert.deepEqual(workspace.privateFiles, [])
+  }
+  assert.ok(reads.every(r => r.table === 'action_case_question_participants'))
+  await assert.rejects(server.getProjectQuestions(ctx, caseId, ''), /INVALID/)
+})
+
+test('overview and questions reuse only successful register reads within a project, with explicit refresh', async t => {
+  const { createQuestionListLoader } = await import('../src/lib/action-cases/projectQuestionList.ts')
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(url)
+    return Response.json({ userId: ctx.userId, questions: [], assignees: [] }, { status: calls.length === 2 ? 503 : 200 })
+  })
+  const loadList = createQuestionListLoader(caseId)
+  const first = loadList()
+  assert.equal(loadList(), first)
+  await first
+  assert.equal(loadList(), first)
+  await assert.rejects(loadList(true))
+  await loadList()
+  await createQuestionListLoader(id(23))()
+  assert.deepEqual(calls, [caseId,caseId,caseId,id(23)].map(project => '/api/action-cases/'+project+'/questions?view=list'))
+})
 
 test('project list batches linked tasks, pages long histories and keeps files and pending dispatch on their own task', async () => {
   const reads = [], body = { ...emptyQuestion(), title: 'Test' }

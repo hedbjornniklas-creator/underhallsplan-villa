@@ -14,10 +14,13 @@ async function pages<Row>(query: (from: number, to: number) => PromiseLike<{ dat
     if ((result.data?.length || 0) < 400) return rows
   }
 }
-export async function loadProjectLinkedQuestions(ctx: Context, projectId: string): Promise<QuestionInboxEntry[]> {
+export async function loadProjectLinkedQuestions(ctx: Context, projectId: string, questionId?: string): Promise<QuestionInboxEntry[]> {
   const db = createSupabaseAdminClient()
-  const links = await pages((a, b) => db.from('action_case_question_project_links').select('question_id')
-    .eq('org_id', ctx.orgId).eq('project_id', projectId).order('question_id').range(a, b), true)
+  const links = await pages((a, b) => {
+    let query = db.from('action_case_question_project_links').select('question_id').eq('org_id', ctx.orgId).eq('project_id', projectId)
+    if (questionId) query = query.eq('question_id', questionId)
+    return query.order('question_id').range(a, b)
+  }, true)
   const result: QuestionInboxEntry[] = []
   for (let i = 0; i < links.length; i += 80) {
     const visible = await loadQuestionInbox(ctx, links.slice(i, i + 80).map(link => link.question_id))
@@ -27,12 +30,13 @@ export async function loadProjectLinkedQuestions(ctx: Context, projectId: string
 }
 // All queries are read-only. Scope is the same active internal membership as the question editor,
 // not organization-wide admin access, task ownership, a matching name, or a shared external link.
-export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], includeReads = false): Promise<QuestionInboxEntry[]> {
+export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], includeReads = false, projectId?: string): Promise<QuestionInboxEntry[]> {
   const db = createSupabaseAdminClient()
   const memberships = await pages((a, b) => {
     let query = db.from('action_case_question_participants').select('question_id,action_case_id').eq('org_id', ctx.orgId)
       .eq('person_kind', 'profile').eq('person_id', ctx.userId).eq('active', true)
     if (requestedIds) query = query.in('question_id', requestedIds)
+    if (projectId) query = query.eq('action_case_id', projectId)
     return query.order('question_id').range(a, b)
   })
   const ids = [...new Set(memberships.map(m => String(m.question_id)))]
@@ -89,6 +93,7 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
       const current = linked.findLast(t => !t.archived_at && !['approved', 'cancelled'].includes(t.status)) || linked.at(-1)
       const activeTaskId = current && !current.archived_at && !['approved','cancelled'].includes(current.status) ? current.id : null
       // A newer dispatch supersedes the internal date, even after its task has been closed.
+      const lastChange = history.at(-1)
       const lastDeadline = history.findLast(e => e.task_id || e.operation === 'send' || e.internal_due_at)
       const internalDueAt = !activeTaskId && lastDeadline?.internal_due_at
       const pending = Boolean(current && rules.some(r => r.task_id === current.id && r.initial_dispatch_pending))
@@ -120,6 +125,7 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
         ...(projectLink ? { projectLink } : {}),
         number: question.number, body, revision: question.revision, createdAt: history.find(e => e.operation === 'create')?.created_at || null,
         updatedAt: question.updated_at, taskIds: linkedIds,
+        ...(projectId ? { activeTaskId, lastChange: lastChange && { operation: lastChange.operation, actorName: lastChange.actor_name, createdAt: lastChange.created_at } } : {}),
         ...(includeReads ? { unreadReplyIds, projectClosed: ['completed','cancelled'].includes(project.status), activeTaskId } : {}),
         activity: { shared: Boolean(conversations.find(c => c.question_id === question.id)?.shared_at || history.some(e => e.operation === 'send')),
           responsibleShared, awaitingDispatch: pending, dueAt: current?.due_at || null,

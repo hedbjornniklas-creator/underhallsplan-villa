@@ -153,7 +153,7 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
         admin.from('action_case_items').select('*').in('action_case_id', caseIds).order('sort_order'),
         admin.from('action_case_work_parts').select('*').eq('org_id', context.orgId).in('action_case_id', caseIds).order('sort_order'),
         admin.from('action_case_participants').select('*').in('action_case_id', caseIds).order('created_at'),
-        admin.from('action_case_attachments').select('*').in('action_case_id', caseIds).order('created_at', { ascending: false }),
+        admin.from('action_case_attachments').select('*').in('action_case_id', caseIds).is('question_id', null).order('created_at', { ascending: false }),
         admin.from('action_case_cost_lines').select('*').in('action_case_id', caseIds).order('sort_order'),
         admin.from('action_case_cost_suggestions').select('id,action_case_item_id,source_updated_at,created_at,lines,warnings,applied_at')
           .eq('org_id', context.orgId).in('action_case_id', caseIds).order('created_at', { ascending: false }),
