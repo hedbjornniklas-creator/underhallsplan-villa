@@ -34,29 +34,79 @@ async function pages<T>(query: (from: number, to: number) => PromiseLike<{ data:
   }
 }
 export async function questionAssignees(ctx: Context, caseId: string) {
-  const people = (await getTaskPeople({ ...ctx, isOrgAdmin: false })).filter(p => p.isActive)
-  const result = await createSupabaseAdminClient().rpc('project_question_customers', { p_org_id: ctx.orgId, p_case_id: caseId })
+  const [directory, result] = await Promise.all([
+    getTaskPeople({ ...ctx, isOrgAdmin: false }),
+    createSupabaseAdminClient().rpc('project_question_customers', { p_org_id: ctx.orgId, p_case_id: caseId }),
+  ])
+  const people = directory.filter(p => p.isActive)
   const missing = ['42883', 'PGRST202'].includes(result.error?.code || '')
   if (!missing) checked(result.error)
   const customers: QuestionAssignee[] = (missing ? [] : result.data || []).map((c: { id: string; name: string; email: string | null }) => ({ id: c.id, name: c.name, email: c.email, kind: 'customer' }))
   return { customersAvailable: !missing, assignees: [...customers, ...people.map(p => ({ id: p.id, kind: p.kind, name: p.name, email: p.email }))] }
 }
+type LinkedTaskRow = {
+  id: string; status: string; version: number; due_at: string; archived_at: string | null
+  issuer_profile_id: string; assignee_profile_id: string | null; assignee_contact_id: string | null
+}
+type TaskDetailRow = Record<string, unknown> & { task_id: string }
+
+async function loadLinkedTasks(db: ReturnType<typeof createSupabaseAdminClient>, orgId: string, events: Record<string, unknown>[]) {
+  // Only IDs from authorized question events. Bound the IN lists and page each
+  // history independently so a busy task cannot truncate the other tasks.
+  const ids = [...new Set(events.flatMap(e => typeof e.task_id === 'string' ? [e.task_id] : []))]
+  const result = new Map<string, { data: LinkedTaskRow; comments: TaskDetailRow[]; files: TaskDetailRow[]; awaitingDispatch: boolean }>()
+  for (let start = 0; start < ids.length; start += 80) {
+    const batch = ids.slice(start, start + 80)
+    const [tasks, rules, comments, files] = await Promise.all([
+      pages<LinkedTaskRow>((a, b) => db.from('operational_tasks').select('id,status,version,due_at,archived_at,issuer_profile_id,assignee_profile_id,assignee_contact_id')
+        .eq('org_id', orgId).in('id', batch).order('id').range(a, b)),
+      pages<{ task_id: string; initial_dispatch_pending: boolean }>((a, b) => db.from('task_followup_rules').select('task_id,initial_dispatch_pending')
+        .eq('org_id', orgId).in('task_id', batch).order('task_id').range(a, b)),
+      pages<TaskDetailRow>((a, b) => db.from('task_events').select('task_id,id,event_type,actor_type,actor_profile_id,actor_contact_id,actor_name,message,created_at,metadata')
+        .eq('org_id', orgId).in('task_id', batch).in('event_type', ['comment', 'attachment_added', 'status_changed', 'task_submitted_for_review', 'task_approved', 'task_returned'])
+        .order('created_at').order('id').range(a, b)),
+      pages<TaskDetailRow>((a, b) => db.from('task_attachments').select('task_id,id,file_name,title,text_content,created_at,storage_bucket,file_path,is_completion_evidence,content_type')
+        .eq('org_id', orgId).in('task_id', batch).order('created_at').order('id').range(a, b)),
+    ])
+    const pending = new Set(rules.filter(rule => rule.initial_dispatch_pending).map(rule => rule.task_id))
+    for (const data of tasks) result.set(data.id, { data, comments: [], files: [], awaitingDispatch: pending.has(data.id) })
+    for (const comment of comments) result.get(comment.task_id)?.comments.push(comment)
+    for (const file of files) result.get(file.task_id)?.files.push(file)
+  }
+  return result
+}
+
 export async function getProjectQuestions(ctx: Context, caseId: string): Promise<QuestionWorkspace> {
-  await requireProject(ctx, caseId)
+  if (!questionUuid(caseId)) throw new Error('PROJECT_QUESTION_INVALID')
   const db = createSupabaseAdminClient()
-  const project = await db.from('action_cases').select('manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle(); checked(project.error)
-  const managerId: string | null = project.data?.manager_profile_id ?? null
-  const directory = await questionAssignees(ctx, caseId)
-  const ownMemberships = await pages<{ question_id: string }>((a, b) => db.from('action_case_question_participants').select('question_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId).eq('person_kind', 'profile').eq('person_id', ctx.userId).eq('active', true).order('question_id').range(a, b))
+  const [project, ownMemberships] = await Promise.all([
+    db.from('action_cases').select('id,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle(),
+    pages<{ question_id: string }>((a, b) => db.from('action_case_question_participants').select('question_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId).eq('person_kind', 'profile').eq('person_id', ctx.userId).eq('active', true).order('question_id').range(a, b)),
+  ])
+  checked(project.error)
+  if (!project.data) throw new Error('PROJECT_QUESTION_NOT_FOUND')
+  const managerId: string | null = project.data.manager_profile_id ?? null
   const visible = ownMemberships.map(m => m.question_id)
-  const members = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,email,shared,active').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('joined_at').order('id').range(a, b)) : []
-  const rows = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_questions').select('id,number,revision,body,updated_at,attachment_ids').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('id', visible).order('number').range(a, b)) : []
-  const events = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_question_events').select('id,question_id,revision,operation,actor_name,body,message,reported_by,task_id,created_at,files:action_case_question_files(attachment_id,file_name)').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('created_at').order('id').range(a, b)) : []
+  const eventsQuery = visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_question_events').select('id,question_id,revision,operation,actor_name,body,message,reported_by,task_id,created_at,files:action_case_question_files(attachment_id,file_name)').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('created_at').order('id').range(a, b)) : Promise.resolve([])
   // These immutable requests describe saved selections, not necessarily the
   // complete effective roster before the first request. Do not invent a baseline.
-  const dialogueRows = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_question_messages').select('id,question_id,operation,actor_name,created_at,request,snapshot,files:action_case_question_message_files(attachment_id,file_name)').in('question_id', visible).in('operation', ['participants', 'share']).order('created_at').order('id').range(a, b)) : []
-  const shareIds = dialogueRows.filter(r => r.operation === 'share').map(r => String(r.id))
-  const deliveries = shareIds.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_question_deliveries').select('id,message_id,recipient_name,status,sent_at').in('message_id', shareIds).order('id').range(a, b)) : []
+  const dialogueQuery = visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_question_messages').select('id,question_id,operation,actor_name,created_at,request,snapshot,files:action_case_question_message_files(attachment_id,file_name)').in('question_id', visible).in('operation', ['participants', 'share']).order('created_at').order('id').range(a, b)) : Promise.resolve([])
+  const [directory, linkedQuestions, activity, members, rows, events, dialogueRows, sourceFiles, privateRows, taskDetails, deliveries] = await Promise.all([
+    questionAssignees(ctx, caseId),
+    project.data.question_workspace_owner_id ? [] : loadProjectLinkedQuestions(ctx, caseId),
+    visible.length ? loadQuestionInbox(ctx, visible) : [],
+    visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,email,shared,active').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('joined_at').order('id').range(a, b)) : [],
+    visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_questions').select('id,number,revision,body,updated_at,attachment_ids').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('id', visible).order('number').range(a, b)) : [],
+    eventsQuery,
+    dialogueQuery,
+    visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_attachments').select('id,question_id,storage_bucket,file_path').eq('org_id', ctx.orgId).eq('action_case_id', caseId).or(`question_id.is.null,question_id.in.(${visible.join(',')})`).order('id').range(a, b)) : [],
+    visible.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_attachments').select('id,question_id,file_name,content_type,file_size_bytes,created_at,attachment_type').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('created_at').order('id').range(a, b)) : [],
+    eventsQuery.then(history => loadLinkedTasks(db, ctx.orgId, history)),
+    dialogueQuery.then(history => {
+      const shareIds = history.filter(r => r.operation === 'share').map(r => String(r.id))
+      return shareIds.length ? pages<Record<string, unknown>>((a, b) => db.from('action_case_question_deliveries').select('id,message_id,recipient_name,status,sent_at').in('message_id', shareIds).order('id').range(a, b)) : []
+    }),
+  ])
   const dialogueHistory = new Map<string, QuestionDialogueAudit[]>()
   const selections = new Map<string, QuestionHistoryPerson[] | null>()
   for (const row of dialogueRows) {
@@ -72,17 +122,13 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
     dialogueHistory.set(questionId, [...dialogueHistory.get(questionId) || [], entry])
   }
   const tasks = new Map<string, QuestionTask>()
-  const sourceFiles = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_attachments').select('id,question_id,storage_bucket,file_path').eq('org_id', ctx.orgId).eq('action_case_id', caseId).or(`question_id.is.null,question_id.in.(${visible.join(',')})`).order('id').range(a, b)) : []
-  const taskIds = [...new Set(events.flatMap(event => typeof event.task_id === 'string' ? [event.task_id] : []))]
-  const rules = taskIds.length ? await pages<{ task_id: string; initial_dispatch_pending: boolean }>((a, b) => db.from('task_followup_rules').select('task_id,initial_dispatch_pending').eq('org_id', ctx.orgId).in('task_id', taskIds).order('task_id').range(a, b)) : []
   for (const event of events) {
     if (typeof event.task_id !== 'string') continue
     const tid = event.task_id
     if (tasks.has(tid)) continue
-    const t = await db.from('operational_tasks').select('id,status,version,due_at,archived_at,issuer_profile_id,assignee_profile_id,assignee_contact_id').eq('org_id', ctx.orgId).eq('id', tid).maybeSingle(); checked(t.error)
-    if (!t.data) continue
-    const comments = await pages<Record<string, unknown>>((a, b) => db.from('task_events').select('id,event_type,actor_type,actor_profile_id,actor_contact_id,actor_name,message,created_at,metadata').eq('org_id', ctx.orgId).eq('task_id', tid).in('event_type', ['comment', 'attachment_added', 'status_changed', 'task_submitted_for_review', 'task_approved', 'task_returned']).order('created_at').order('id').range(a, b))
-    const files = await pages<Record<string, unknown>>((a, b) => db.from('task_attachments').select('id,file_name,title,text_content,created_at,storage_bucket,file_path,is_completion_evidence,content_type').eq('org_id', ctx.orgId).eq('task_id', tid).order('created_at').order('id').range(a, b))
+    const t = taskDetails.get(tid)
+    if (!t) continue
+    const { comments, files, awaitingDispatch } = t
     const recipient = t.data.assignee_profile_id === ctx.userId ? { kind: 'profile' as const, id: t.data.issuer_profile_id } : t.data.assignee_profile_id ? { kind: 'profile' as const, id: t.data.assignee_profile_id } : { kind: 'contact' as const, id: t.data.assignee_contact_id }
     const target = directory.assignees.find(p => p.kind === recipient.kind && p.id === recipient.id)
     const canReply = !t.data.archived_at && [t.data.issuer_profile_id, t.data.assignee_profile_id].includes(ctx.userId)
@@ -93,13 +139,13 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
     const evidence = new Set(files.filter(f => f.is_completion_evidence && f.file_path).map(f => String(f.id)))
     const eventFiles = (c: Record<string, unknown>) => canSeeMessageFiles ? taskEventFileIds(String(c.event_type), c.metadata)
       .filter(id => c.event_type === 'attachment_added' ? evidence.has(id) && !linked.has(id) : downloadable.has(id)) : []
-    const awaitingDispatch = rules.some(rule => rule.task_id === tid && rule.initial_dispatch_pending)
     const lastIncoming = canReply ? comments.filter(c => c.event_type === 'comment' && typeof c.message === 'string' && c.message.trim()
       && taskEventAuthorSide(c as { actor_type?: string; actor_profile_id?: string; actor_contact_id?: string }, { kind: 'profile', profileId: ctx.userId }) === 'other').at(-1) : null
     tasks.set(tid, { id: tid, status: t.data.status, version: t.data.version, awaitingDispatch, active: !t.data.archived_at && !['approved', 'cancelled'].includes(t.data.status), dueAt: t.data.due_at,
       canCancel: Boolean(ctx.isOrgAdmin || t.data.issuer_profile_id === ctx.userId),
       assigneeName: (rows.find(row => row.id === event.question_id)?.body as QuestionBody | undefined)?.assignee?.name || (event.body as QuestionBody).assignee?.name || '',
-      replyTarget: !awaitingDispatch && canReply && target?.email?.trim() ? { taskId: tid, name: target.name, recipient: { ...recipient, email: target.email.trim().toLowerCase() } } : null,
+      replyTarget: !awaitingDispatch && canReply && recipient.id && target?.email?.trim()
+        ? { taskId: tid, name: target.name, recipient: { kind: recipient.kind, id: recipient.id, email: target.email.trim().toLowerCase() } } : null,
       readThroughEventId: lastIncoming ? String(lastIncoming.id) : null,
       events: comments.flatMap(c => {
         const fileIds = eventFiles(c)
@@ -120,16 +166,11 @@ export async function getProjectQuestions(ctx: Context, caseId: string): Promise
       files: ((e.files || []) as Array<{ attachment_id: string; file_name: string }>).map(f => ({ id: f.attachment_id, name: f.file_name })) })),
     tasks: [...new Set(events.filter(e => e.question_id === r.id && typeof e.task_id === 'string').map(e => String(e.task_id)))].flatMap(id => tasks.has(id) ? [tasks.get(id)!] : []) }))
   for (const question of questions) question.attachmentIds = questionAttachmentIds(question)
-  const [activity, linkedQuestions] = await Promise.all([
-    visible.length ? loadQuestionInbox(ctx, visible) : [],
-    project.data?.question_workspace_owner_id ? [] : loadProjectLinkedQuestions(ctx, caseId),
-  ])
   for (const question of questions) {
     const entry = activity.find(q => q.id === question.id)
     question.activity = entry?.activity
     if (entry?.projectLink) question.projectLink = entry.projectLink
   }
-  const privateRows = visible.length ? await pages<Record<string, unknown>>((a, b) => db.from('action_case_attachments').select('id,question_id,file_name,content_type,file_size_bytes,created_at,attachment_type').eq('org_id', ctx.orgId).eq('action_case_id', caseId).in('question_id', visible).order('created_at').order('id').range(a, b)) : []
   const privateFiles = privateRows.map(f => ({ id: String(f.id), questionId: String(f.question_id), fileName: String(f.file_name), contentType: String(f.content_type), fileSizeBytes: Number(f.file_size_bytes), type: f.attachment_type as 'image' | 'document', createdAt: String(f.created_at), actionCaseItemId: null, title: null, grantedParticipantIds: [] }))
   return { questions, privateFiles, ...(linkedQuestions.length ? { linkedQuestions } : {}), userId: ctx.userId, managerId, canManageParticipants: managerId === ctx.userId, ...directory }
 }
