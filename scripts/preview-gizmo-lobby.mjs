@@ -177,6 +177,18 @@ if (testing) {
       assert.equal(new Set(heights).size,1,'Row heights at ' + width + ': ' + heights.join(', '))
       await page.screenshot({path:resolve(output, 'inbox-' + width + '.png')})
     }
+    const searchBox = '[aria-label="Sök uppgifter"]'
+    const clearSearch = '.gq-search [aria-label="Rensa sökning"]'
+    assert.equal(await page.$(clearSearch), null)
+    await page.click('.gq-tabs button:nth-child(2)')
+    await page.type(searchBox, 'ritningsrevision')
+    await page.waitForFunction(()=>document.querySelectorAll('.gq-row').length===1)
+    await page.click(clearSearch)
+    await page.waitForFunction(()=>document.querySelectorAll('.gq-row').length===2)
+    assert.equal(await page.$(clearSearch), null)
+    assert.equal(await page.$eval(searchBox, el=>el.value==='' && document.activeElement===el), true)
+    assert.equal(await page.$eval('.gq-tabs button:nth-child(2)',el=>el.getAttribute('aria-pressed')), 'true')
+    await page.click('.gq-tabs button:first-child')
     const quick = title => page.click('.gq-actions button[aria-label*="' + title + '"]')
     const compose = '.gq-compose textarea'
     const close = () => page.waitForSelector('.gq-panel', {hidden:true})

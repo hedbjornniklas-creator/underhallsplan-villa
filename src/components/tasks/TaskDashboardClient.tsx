@@ -279,6 +279,7 @@ export default function TaskDashboardClient({
   const [taskDrilldown, setTaskDrilldown] = useState<TaskDrilldown | null>(null)
   const [filter, setFilter] = useState<FilterKey>('active')
   const [search, setSearch] = useState('')
+  const searchInput = useRef<HTMLInputElement>(null)
   const [facets, setFacets] = useState<TaskListFacets>({ ...EMPTY_TASK_FACETS })
   const [listMode, setListMode] = useState<TaskListMode>('grouped')
   const [quickId, setQuickId] = useState<string | null>(null)
@@ -924,16 +925,22 @@ export default function TaskDashboardClient({
                       </button>)}
                   </div>
                   <div className="gizmo-task-toolbar">
-                  <label className="relative block min-w-0 flex-1">
+                  <div className="gq-search relative min-w-0 flex-1">
                     <Search className="pointer-events-none absolute left-3.5 top-3 text-slate-400" size={18} />
                     <input
+                      ref={searchInput}
                       value={search}
                       aria-label="Sök uppgifter"
                       onChange={(event) => setSearch(event.target.value)}
                       placeholder="Sök uppgift, projekt eller person"
-                      className="min-h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-4 text-sm outline-none focus:border-amber-400 focus:ring-4 focus:ring-amber-100"
+                      className="min-h-11 w-full rounded-xl border border-slate-200 bg-white pl-10 pr-11 text-sm outline-none focus:border-amber-400 focus:ring-4 focus:ring-amber-100"
                     />
-                  </label>
+                    {search && <button type="button" aria-label="Rensa sökning" title="Rensa sökning"
+                      className="absolute inset-y-0 right-0 flex w-11 items-center justify-center text-slate-500 hover:text-slate-950"
+                      onClick={() => { setSearch(''); searchInput.current?.focus() }}>
+                      <X size={18} aria-hidden="true" />
+                    </button>}
+                  </div>
                   <select className="gq-filter" aria-label="Filtrera projekt / sammanhang" value={facets.context} onChange={event => changeFacet('context', event.target.value)}>
                     <option value="">Alla projekt</option>
                     {facetOptions.context.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}

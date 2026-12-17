@@ -82,7 +82,7 @@
   .gq-row,.gq-head { grid-template-columns: 38px minmax(0,1.6fr) minmax(0,1fr) 80px 80px minmax(0,1.3fr) 74px; gap: 0 6px; }
   .gq-person,.gq-head > :nth-child(4) { display:none; }
   .gq-filter { flex: 1; }
-  .gq-list .gizmo-task-toolbar > label:first-child { flex-basis: 100%; }
+  .gq-list .gizmo-task-toolbar > .gq-search { flex-basis: 100%; }
 }
 @container (max-width: 660px) {
   .gq-head { display: none; }
