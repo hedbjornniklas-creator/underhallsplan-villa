@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import ProjectQuestions from '@/components/tasks/ProjectQuestions'
+import ProjectCompletion from '@/components/tasks/ProjectCompletion'
+import { ProjectSaveProtectionProvider, useProjectSaveNavigation } from '@/components/tasks/ProjectSaveProtection'
 import UppdragScope from '@/components/tasks/UppdragScope'
 import { emptyQuestion, type ProjectQuestion, type QuestionWorkspace } from '@/lib/action-cases/projectQuestions'
 
@@ -42,6 +44,14 @@ Object.assign(window, { questionReads })
 window.fetch = async (input, options) => {
   const url = new URL(String(input), location.origin)
   if (url.origin !== location.origin || !url.pathname.startsWith('/api/action-cases/')) throw Error('No live requests in this fixture')
+  if (url.pathname.endsWith('/administration')) {
+    return new Promise<Response>(resolve => {
+      Object.assign(window, { finishStatus: () => resolve(json({
+        status: 'in_progress', canManage: true, revision: options?.method ? 2 : 1,
+        workComplete: false, invoiced: false, openQuestions: 2, events: [],
+      })) })
+    })
+  }
   if (!options?.method) questionReads.push(url.pathname + url.search)
   await new Promise(resolve => setTimeout(resolve, 200))
   if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
@@ -116,4 +126,14 @@ function View() {
   const changeRecipient = () => { workspace.questions.find(q => q.id === id(1))!.tasks[0].replyTarget = { taskId: id(50), name: nh.name, recipient: { kind: 'contact', id: nh.id, email: nh.email } }; persist(); setCount(count + 1) }
   return <UppdragScope><aside className="fixture-controls"><details><summary>Fiktiva testverktyg</summary><button onClick={simulate}>Simulera mottagarsvar</button><button onClick={changeRecipient}>Byt fiktiv mottagare</button><button onClick={() => { failNext = true; setCount(count + 1) }}>Fel vid nasta sparning</button><p>Simuleringar: {count} · Skrivningar: {writes} · Utskick: {sends}</p></details></aside><main className="fixture-workspace"><h1>TEST - Fragor och beslut</h1><ProjectQuestions caseId={id(99)} active files={libraryFiles} onFiles={() => {}} onDirty={() => {}} /></main></UppdragScope>
 }
-createRoot(document.getElementById('root')!).render(<View />)
+function OverviewNavigation() {
+  const [overview, setOverview] = useState(true)
+  const navigate = useProjectSaveNavigation()
+  return overview ? <>
+    <button id="questions" onClick={() => void navigate?.(() => setOverview(false))}>Frågor och beslut</button>
+    <ProjectCompletion caseId={id(99)} active refreshKey={0} blocked={false} onStatus={() => {}} onDirty={() => {}} />
+  </> : <View />
+}
+createRoot(document.getElementById('root')!).render(location.search === '?overview'
+  ? <ProjectSaveProtectionProvider onLocate={() => {}}><OverviewNavigation /></ProjectSaveProtectionProvider>
+  : <View />)
