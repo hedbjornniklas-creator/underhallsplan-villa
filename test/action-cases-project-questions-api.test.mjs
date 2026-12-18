@@ -168,6 +168,34 @@ test('opening one question scopes all detail reads to active membership; new or 
   await assert.rejects(server.getProjectQuestions(ctx, caseId, ''), /INVALID/)
 })
 
+test('an immediate click joins the streamed read; refresh wins even when the stream arrives last', async t => {
+  const { createQuestionListLoader } = await import('../src/lib/action-cases/projectQuestionList.ts')
+  const pending = Promise.withResolvers(), requests = []
+  const first = { userId: ctx.userId, questions: [{ number: 1 }], assignees: [] }
+  const updated = { ...first, questions: [{ number: 2 }] }
+  t.mock.method(globalThis, 'fetch', async url => { requests.push(url); return Response.json(updated) })
+  const loadList = createQuestionListLoader(caseId, pending.promise)
+  const overview = loadList()
+  assert.equal(loadList(), overview)
+  assert.deepEqual(requests, [])
+  assert.deepEqual(await loadList(true), updated)
+  pending.resolve({ caseId, list: first })
+  assert.deepEqual(await overview, first)
+  assert.deepEqual(await loadList(), updated)
+  assert.equal(requests.length, 1)
+  const immediate = createQuestionListLoader(caseId, pending.promise)
+  assert.deepEqual(await immediate(), first)
+  assert.deepEqual(await immediate(), first)
+  assert.equal(requests.length, 1)
+  for (const seed of [null, { caseId: id(90), list: first }]) {
+    const fallback = createQuestionListLoader(caseId, Promise.resolve(seed))
+    assert.deepEqual(await fallback(), updated)
+  }
+  const interrupted = createQuestionListLoader(caseId, Promise.reject(Error('connection interrupted')))
+  assert.deepEqual(await interrupted(), updated)
+  assert.deepEqual(requests, Array(4).fill('/api/action-cases/'+caseId+'/questions?view=list'))
+})
+
 test('overview and questions reuse only successful register reads within a project, with explicit refresh', async t => {
   const { createQuestionListLoader } = await import('../src/lib/action-cases/projectQuestionList.ts')
   const calls = []

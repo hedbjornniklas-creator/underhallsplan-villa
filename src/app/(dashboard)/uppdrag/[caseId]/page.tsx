@@ -7,6 +7,7 @@ import { requireOrgContext } from '@/lib/assignments/server'
 import { requireModuleAccess } from '@/lib/access/server'
 import { getActionCaseWorkspace } from '@/lib/action-cases/server'
 import { getCustomerOfferWorkspace } from '@/lib/action-cases/customerOffersServer'
+import { getProjectQuestionList } from '@/lib/action-cases/projectQuestionsServer'
 import { getTaskPeople } from '@/lib/tasks/server'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { parseProjectView } from '@/lib/action-cases/projectNavigation'
@@ -17,7 +18,7 @@ export const dynamic = 'force-dynamic'
 
 export default async function ProjectPage({ params, searchParams }: {
   params: Promise<{ caseId: string }>
-  searchParams: Promise<{ view?: string }>
+  searchParams: Promise<{ view?: string; question?: string }>
 }) {
   const { caseId } = await params
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(caseId)) notFound()
@@ -32,14 +33,25 @@ export default async function ProjectPage({ params, searchParams }: {
     if (!project) notFound()
     return { workspace, project }
   })
+  const peopleRead = getTaskPeople({ ...ctx, isOrgAdmin: org.role === 'admin' }).then((people) => ({ people, unavailable: false }))
+    .catch(() => ({ people: [], unavailable: true }))
+  // Stream the register alongside the offer, without putting it on the critical
+  // path for opening a project. Direct links only need the selected question.
+  const initialQuestionList = workspaceRead.then(async ({ project }) => {
+    if (project.isBuildingProject === false) return null
+    const query = await searchParams
+    const view = parseProjectView(query.view, org.role === 'admin' && project.fileLibraryPilot === true)
+    if (view !== 'overview' && (view !== 'questions' || query.question)) return null
+    const list = await getProjectQuestionList(ctx, caseId, peopleRead.then(result => result.people))
+    return { caseId, list }
+  }).catch(() => null)
   const db = createSupabaseAdminClient()
   const [{ workspace, project }, offerResult, peopleResult, organization, profile, company, projectOptions] = await Promise.all([
     workspaceRead,
     workspaceRead.then(({ project }) => project.isBuildingProject === false ? null : getCustomerOfferWorkspace(ctx, caseId)).then((data) => ({ data, error: null })).catch(() => ({
       data: null, error: 'Offertuppgifterna kunde inte hämtas. Försök igen. Kalkyl och filer är fortfarande tillgängliga.',
     })),
-    getTaskPeople({ ...ctx, isOrgAdmin: org.role === 'admin' }).then((people) => ({ people, unavailable: false }))
-      .catch(() => ({ people: [], unavailable: true })),
+    peopleRead,
     db.from('organizations').select('name').eq('id', org.orgId).maybeSingle(),
     db.from('profiles').select('full_name,email,phone').eq('id', org.userId).maybeSingle(),
     readOrganizationBranding(org.orgId).then((data) => ({ data, unavailable: false })).catch(() => ({ data: null, unavailable: true })),
@@ -51,7 +63,7 @@ export default async function ProjectPage({ params, searchParams }: {
     {peopleResult.unavailable && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Kontaktlistan kunde inte hämtas. Mottagare kan fortfarande anges manuellt.</p>}
     {company.unavailable && project.isBuildingProject !== false && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Entreprenörens företagsuppgifter kunde inte hämtas. De kan fyllas i under Avtal.</p>}
     <ActionCaseProject key={`${caseId}:${project.isBuildingProject}`} caseId={caseId} initialWorkspace={workspace} initialOffer={offerResult.data} initialOfferError={offerResult.error} projectOptions={projectOptions.projects} projectOptionsError={projectOptions.error}
-      canEnableBuildingProject={project.canEnableBuildingProject}
+      initialQuestionList={initialQuestionList} canEnableBuildingProject={project.canEnableBuildingProject}
       initialView={parseProjectView((await searchParams).view, fileLibraryPilot)} fileLibraryPilot={fileLibraryPilot} people={peopleResult.people} issuerName={company.data?.name ?? organization.data?.name ?? ''} replyEmail={profile.data?.email ?? ''}
       contractorSource={{ companyName: company.data?.name ?? organization.data?.name ?? '',
         organizationNumber: company.data?.organizationNumber ?? '', street: company.data?.address ?? '',

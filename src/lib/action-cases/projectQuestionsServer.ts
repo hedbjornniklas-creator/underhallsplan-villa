@@ -87,7 +87,7 @@ function listRow(q: QuestionInboxEntry): QuestionListRow {
   }
 }
 
-export async function getProjectQuestionList(ctx: Context, caseId: string): Promise<ProjectQuestionList> {
+export async function getProjectQuestionList(ctx: Context, caseId: string, peopleRead?: ReturnType<typeof getTaskPeople>): Promise<ProjectQuestionList> {
   if (!questionUuid(caseId)) throw new Error('PROJECT_QUESTION_INVALID')
   const db = createSupabaseAdminClient()
   // Use the same membership-filtered status metadata as Att göra. Neither
@@ -96,7 +96,7 @@ export async function getProjectQuestionList(ctx: Context, caseId: string): Prom
     db.from('action_cases').select('manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle(),
     loadQuestionInbox(ctx, undefined, false, caseId),
     loadProjectLinkedQuestions(ctx, caseId),
-    getTaskPeople({ ...ctx, isOrgAdmin: false }),
+    peopleRead ?? getTaskPeople({ ...ctx, isOrgAdmin: false }),
   ])
   checked(project.error)
   if (!project.data) throw new Error('PROJECT_QUESTION_NOT_FOUND')

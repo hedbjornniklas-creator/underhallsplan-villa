@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { createQuestionListLoader } from '@/lib/action-cases/projectQuestionList'
+import { createQuestionListLoader, type InitialQuestionList } from '@/lib/action-cases/projectQuestionList'
 import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import PendingLink from '@/components/ui/PendingLink'
@@ -115,9 +115,10 @@ function ProjectBuildingSetup({ caseId, customerName, propertyAddress }: { caseI
   </details>
 }
 
-function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, canEnableBuildingProject = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
+function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, canEnableBuildingProject = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
   caseId: string
   initialWorkspace: ActionCaseWorkspace
+  initialQuestionList?: InitialQuestionList
   initialOffer: CustomerOfferWorkspace | null
   initialOfferError?: string | null
   initialView?: ProjectView
@@ -161,8 +162,8 @@ function ProjectContent({ caseId, initialWorkspace, initialOffer, initialOfferEr
   const [sharingDirty, setSharingDirty] = useState(false)
   const [questionsRefresh, setQuestionsRefresh] = useState(0)
   // Changing manager invalidates the register's permissions for the same project.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const loadQuestionList = useMemo(() => createQuestionListLoader(caseId), [caseId, questionsRefresh])
+  const loadQuestionList = useMemo(() => createQuestionListLoader(caseId, questionsRefresh === 0 ? initialQuestionList : undefined),
+    [caseId, initialQuestionList, questionsRefresh])
   const [overviewRefresh, setOverviewRefresh] = useState(0)
   const overviewChanged = useCallback(() => setOverviewRefresh(value => value + 1), [])
   const [questionOpenRequest, setQuestionOpenRequest] = useState<QuestionOpenRequest | null>(null)

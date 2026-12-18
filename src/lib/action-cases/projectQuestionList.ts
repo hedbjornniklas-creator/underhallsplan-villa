@@ -13,18 +13,29 @@ export type ProjectQuestionList = Pick<QuestionWorkspace, 'userId' | 'managerId'
   assignees: Pick<QuestionAssignee, 'kind' | 'id' | 'name'>[]
 }
 
-// One mounted project only. Share the overview's in-flight read with the
-// register, never a question detail, a failed read or a cross-project cache.
-export function createQuestionListLoader(caseId: string) {
+export type InitialQuestionList = Promise<{ caseId: string; list: ProjectQuestionList } | null>
+
+// Only the first read in this mounted project may use the streamed list.
+// Refreshes, including a return from an edit, must never replay it.
+export function createQuestionListLoader(caseId: string, initial?: InitialQuestionList) {
   let cached: { result: Promise<ProjectQuestionList>; expires: number } | undefined
+  async function read(seed?: InitialQuestionList): Promise<ProjectQuestionList> {
+    if (seed) {
+      try {
+        const ready = await seed
+        if (ready?.caseId === caseId) return ready.list
+      } catch { /* A disconnected stream can still recover via the list endpoint. */ }
+    }
+    const response = await fetch('/api/action-cases/' + caseId + '/questions?view=list', { cache: 'no-store' })
+    const data = await response.json()
+    if (!response.ok || !Array.isArray(data.questions) || !Array.isArray(data.assignees) || typeof data.userId !== 'string')
+      throw new Error(data.error || 'Frågorna kunde inte hämtas.')
+    return data
+  }
   return function load(fresh = false) {
     if (!fresh && cached && cached.expires > Date.now()) return cached.result
-    const result = fetch('/api/action-cases/' + caseId + '/questions?view=list', { cache: 'no-store' }).then(async response => {
-      const data = await response.json()
-      if (!response.ok || !Array.isArray(data.questions) || !Array.isArray(data.assignees) || typeof data.userId !== 'string')
-        throw new Error(data.error || 'Frågorna kunde inte hämtas.')
-      return data as ProjectQuestionList
-    })
+    const result = read(fresh ? undefined : initial)
+    initial = undefined
     cached = { result, expires: Date.now() + 30_000 }
     result.catch(() => { if (cached?.result === result) cached = undefined })
     return result

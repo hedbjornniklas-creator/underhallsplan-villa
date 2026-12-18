@@ -49,7 +49,8 @@ test('switching uses the existing save guard, retains the original selection on 
 
 test('a missing project directory leaves the current project visible and provides retry feedback',()=>{
   const source=readFileSync(new URL('../src/app/(dashboard)/uppdrag/[caseId]/page.tsx',import.meta.url),'utf8')
-  assert.match(source,/getProjectSwitchOptions\(ctx\)/);assert.match(source,/key=\{caseId\}/)
+  assert.match(source,/getProjectSwitchOptions\(ctx\)/)
+  assert.ok(source.includes('<ActionCaseProject key={`${caseId}:${project.isBuildingProject}`}'))
   const ui=readFileSync(new URL('../src/components/tasks/ProjectSwitcher.tsx',import.meta.url),'utf8')
   assert.match(ui,/Hämta projektlistan igen/);assert.match(ui,/pageshow/)
 })
