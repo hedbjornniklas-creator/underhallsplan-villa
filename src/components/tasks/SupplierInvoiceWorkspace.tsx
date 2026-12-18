@@ -71,7 +71,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
       setInvoices(result.invoices)
     }).catch((caught) => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : 'Kunde inte läsa fakturorna.') }).finally(() => { if (!controller.signal.aborted) setLoading(false) })
     // Refresh project choices after an action case was created in the adjacent workspace.
-    if (!caseId) void fetch('/api/action-cases', { cache: 'no-store', signal: controller.signal }).then(async (response) => {
+    if (!caseId) void fetch('/api/action-cases?view=register', { cache: 'no-store', signal: controller.signal }).then(async (response) => {
       if (response.ok) { const result = await response.json(); if (Array.isArray(result.workspace?.cases)) setProjectCases(result.workspace.cases) }
     }).catch(() => undefined)
     return () => controller.abort()

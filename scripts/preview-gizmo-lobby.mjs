@@ -16,7 +16,7 @@ const portArg = process.argv.find(arg => arg.startsWith('--port='))
 const port = portArg ? Number(portArg.split('=')[1]) : 0
 await mkdir(output, { recursive: true })
 
-const files = await new Promise((done, fail) => webpack({
+const { files, chunks } = await new Promise((done, fail) => webpack({
   mode: 'development', devtool: false, entry: resolve('test/fixtures/gizmo-lobby-view.tsx'),
   output: { path: output, filename: 'view.js' },
   plugins: [
@@ -36,7 +36,10 @@ const files = await new Promise((done, fail) => webpack({
   ] },
 }, (error, stats) => {
   if (error || stats.hasErrors()) return fail(error ?? new Error(stats.toString('errors-only')))
-  done(Array.from(stats.compilation.modules, module => module.resource).filter(file => file?.endsWith('.css')))
+  done({
+    files: Array.from(stats.compilation.modules, module => module.resource).filter(file => file?.endsWith('.css')),
+    chunks: stats.compilation.getAssets().map(asset => asset.name).filter(name => name.endsWith('.js')),
+  })
 }))
 const global = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";',
   '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui";\n@source "../components/Topbar.tsx";')
@@ -45,7 +48,7 @@ const bundleCss = await Promise.all([...new Set(files)].sort((a, b) =>
   Number(a.endsWith('gizmo-lobby.css')) - Number(b.endsWith('gizmo-lobby.css'))
 ).map(file => readFile(file, 'utf8')))
 const assets = new Map([
-  ['/view.js', ['text/javascript', await readFile(resolve(output, 'view.js'))]],
+  ...await Promise.all(chunks.map(async name => ['/' + name, ['text/javascript', await readFile(resolve(output, name))]])),
   ['/view.css', ['text/css', [globalCss, ...bundleCss].join('\n')]],
   ['/uppdrag/brand/manrope.ttf', ['font/ttf', await readFile('public/uppdrag/brand/manrope.ttf')]],
   ['/uppdrag/brand/symbol.svg', ['image/svg+xml', await readFile('public/uppdrag/brand/symbol.svg')]],

@@ -503,37 +503,47 @@ async function loadRows(orgId: string, directoryOnly = false) {
   if (memberResult.error) throw new Error('TASK_MEMBERS_READ_FAILED')
   if (settingsResult.error) throw new Error('TASKS_SCHEMA_REQUIRED')
 
-  const estimateResult = directoryOnly ? { data: [], error: null } : await admin.from('task_time_estimates')
-    .select('task_id,estimated_minutes,version').eq('org_id', orgId)
-    .in('task_id', (taskResult.data ?? []).map(task => String(task.id)))
+  const tasks = (taskResult.data ?? []) as OperationalTaskRow[]
+  const taskIds = tasks.map(task => task.id)
+  const contacts = (contactResult.data ?? []) as ContactRow[]
+  const memberProfileIds = (memberResult.data ?? []).map(row => String(row.profile_id))
+  const profileIds = Array.from(new Set([
+    ...memberProfileIds,
+    ...tasks.map(task => task.issuer_profile_id),
+    ...tasks.flatMap(task => task.assignee_profile_id ? [task.assignee_profile_id] : []),
+  ]))
+
+  // These reads only depend on the organization's task and member IDs.
+  const [estimateResult, managedTaskIds, taskModuleProfileIds, profileResult, contractTasks, details] = await Promise.all([
+    directoryOnly ? { data: [], error: null } : admin.from('task_time_estimates')
+      .select('task_id,estimated_minutes,version').eq('org_id', orgId).in('task_id', taskIds),
+    loadManagedTaskIds(orgId, taskIds),
+    getInternalTaskModuleAccessProfileIds({ orgId, profileIds: memberProfileIds }),
+    profileIds.length ? admin.from('profiles').select('id,full_name,email').in('id', profileIds) : { data: [], error: null },
+    taskIds.length ? admin.from('action_case_contract_upload_tasks').select('task_id')
+      .eq('org_id', orgId).in('task_id', taskIds) : { data: [], error: null },
+    loadTaskDetails(admin, taskIds),
+  ])
   const timeEstimatesAvailable = !directoryOnly && !estimateResult.error
   if (estimateResult.error && !['42P01', 'PGRST205', 'PGRST204'].includes(estimateResult.error.code)) throw new Error('TASK_ESTIMATE_READ_FAILED')
-
-  const tasks = (taskResult.data ?? []) as OperationalTaskRow[]
-  const managedTaskIds = await loadManagedTaskIds(orgId, tasks.map(task => task.id))
-  const contacts = (contactResult.data ?? []) as ContactRow[]
-  const memberProfileIds = (memberResult.data ?? []).map((row) => String(row.profile_id))
-  const taskModuleProfileIdsPromise = getInternalTaskModuleAccessProfileIds({
-    orgId,
-    profileIds: memberProfileIds,
-  })
-  const profileIds = Array.from(
-    new Set([
-      ...memberProfileIds,
-      ...tasks.map((task) => task.issuer_profile_id),
-      ...tasks.flatMap((task) => (task.assignee_profile_id ? [task.assignee_profile_id] : [])),
-    ])
-  )
-
-  let profiles: ProfileRow[] = []
-  if (profileIds.length > 0) {
-    const profileResult = await admin.from('profiles').select('id,full_name,email').in('id', profileIds)
-    if (profileResult.error) throw new Error('TASK_PROFILES_READ_FAILED')
-    profiles = (profileResult.data ?? []) as ProfileRow[]
+  if (profileResult.error) throw new Error('TASK_PROFILES_READ_FAILED')
+  if (contractTasks.error && !['42P01', 'PGRST205'].includes(contractTasks.error.code)) throw new Error('TASKS_SCHEMA_REQUIRED')
+  const profiles = (profileResult.data ?? []) as ProfileRow[]
+  return {
+    timeZone: normalizeTaskTimeZone(settingsResult.data?.timezone),
+    timeEstimatesAvailable,
+    timeEstimates: (estimateResult.data ?? []) as { task_id: string; estimated_minutes: number | null; version: number }[],
+    tasks,
+    managedTaskIds,
+    contacts,
+    profiles,
+    taskModuleProfileIds,
+    projectTaskIds: new Set((contractTasks.data ?? []).map(task => task.task_id)),
+    ...details,
   }
-  const taskModuleProfileIds = await taskModuleProfileIdsPromise
+}
 
-  const taskIds = tasks.map((task) => task.id)
+async function loadTaskDetails(admin: ReturnType<typeof createSupabaseAdminClient>, taskIds: string[]) {
   let requirements: RequirementRow[] = []
   let events: EventRow[] = []
   let deadlineRequests: DeadlineRequestRow[] = []
@@ -623,14 +633,6 @@ async function loadRows(orgId: string, directoryOnly = false) {
   }
 
   return {
-    timeZone: normalizeTaskTimeZone(settingsResult.data?.timezone),
-    timeEstimatesAvailable,
-    timeEstimates: (estimateResult.data ?? []) as { task_id: string; estimated_minutes: number | null; version: number }[],
-    tasks,
-    managedTaskIds,
-    contacts,
-    profiles,
-    taskModuleProfileIds,
     requirements,
     events,
     deadlineRequests,
@@ -675,31 +677,29 @@ export async function getTaskPeople(input: InternalTaskContext): Promise<TaskPer
 }
 
 export async function getTaskWorkspace(input: InternalTaskContext): Promise<TaskWorkspace> {
-  const [rows, questionInbox] = await Promise.all([loadRows(input.orgId), loadQuestionInbox(input, undefined, true)])
+  const rowsRead = loadRows(input.orgId)
+  const [rows, questionInbox, { visibleTasks, conversationByTask }] = await Promise.all([
+    rowsRead,
+    loadQuestionInbox(input, undefined, true),
+    rowsRead.then(async ({ tasks, projectTaskIds }) => {
+      const visibleIds = actorCanSeeTaskTree(tasks, input.userId, input.isOrgAdmin)
+      // Project upload tasks stay in their project, never in the general inbox.
+      const visibleTasks = tasks.filter(task => visibleIds.has(task.id) && !projectTaskIds.has(task.id))
+      const unreadTaskIds = new Set(visibleTasks
+        .filter(task => task.issuer_profile_id === input.userId || task.assignee_profile_id === input.userId)
+        .map(task => task.id))
+      const conversationByTask = await loadTaskConversationSnapshots({
+        taskIds: visibleTasks.map(task => task.id),
+        viewer: { kind: 'profile', profileId: input.userId },
+        unreadTaskIds,
+      })
+      return { visibleTasks, conversationByTask }
+    }),
+  ])
   const analyticsAsOf = new Date().toISOString()
-  const visibleIds = actorCanSeeTaskTree(rows.tasks, input.userId, input.isOrgAdmin)
-  const contractTasks = rows.tasks.length ? await createSupabaseAdminClient().from('action_case_contract_upload_tasks')
-    .select('task_id').eq('org_id', input.orgId).in('task_id', rows.tasks.map(task => task.id)) : { data: [], error: null }
-  if (contractTasks.error && !['42P01', 'PGRST205'].includes(contractTasks.error.code)) throw new Error('TASKS_SCHEMA_REQUIRED')
-  // These system tasks are handled inside their project, not in the general inbox.
-  const projectTaskIds = new Set((contractTasks.data || []).map(task => task.task_id))
-  const visibleTasks = rows.tasks.filter((task) => visibleIds.has(task.id) && !projectTaskIds.has(task.id))
   const profilesById = new Map(rows.profiles.map((profile) => [profile.id, profile]))
   const contactsById = new Map(rows.contacts.map((contact) => [contact.id, contact]))
   const currentProfile = profilesById.get(input.userId)
-  const unreadTaskIds = new Set(
-    visibleTasks
-      .filter(
-        (task) =>
-          task.issuer_profile_id === input.userId || task.assignee_profile_id === input.userId
-      )
-      .map((task) => task.id)
-  )
-  const conversationByTask = await loadTaskConversationSnapshots({
-    taskIds: visibleTasks.map((task) => task.id),
-    viewer: { kind: 'profile', profileId: input.userId },
-    unreadTaskIds,
-  })
 
   const people = taskPeople(rows)
 

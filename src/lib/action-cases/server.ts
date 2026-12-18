@@ -125,7 +125,7 @@ function mapCostLine(row: Record<string, unknown>): ActionCaseCostLineView {
   }
 }
 
-export async function getActionCaseWorkspace(context: Context, caseId?: string): Promise<ActionCaseWorkspace> {
+async function readActionCases(context: Context, caseId?: string) {
   const admin = createSupabaseAdminClient()
   let query = admin
     .from('action_cases')
@@ -144,7 +144,34 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
     throw new Error('ACTION_CASES_READ_FAILED')
   }
 
-  const caseIds = (cases ?? []).map((row) => row.id)
+  return { cases, nextProjectNumber }
+}
+
+// Only start the other project reads after verifying organization, ID and workspace type.
+export async function startProjectWorkspace(context: Context, caseId: string) {
+  const rows = await readActionCases(context, caseId)
+  const project = rows.cases.find(row => row.id === caseId)
+  if (!project) return null
+  return {
+    isBuildingProject: project.is_building_project !== false,
+    workspace: assembleWorkspace(context, rows, caseId),
+  }
+}
+
+export async function getActionCaseWorkspace(context: Context, caseId?: string): Promise<ActionCaseWorkspace> {
+  return assembleWorkspace(context, await readActionCases(context, caseId), caseId)
+}
+
+// List and invoice pickers only. Resolve the same prices and statuses as the full
+// workspace, without loading project files, contacts or sending editor data.
+export async function getActionCaseRegister(context: Context): Promise<ActionCaseWorkspace> {
+  return assembleWorkspace(context, await readActionCases(context), undefined, true)
+}
+
+async function assembleWorkspace(context: Context, { cases, nextProjectNumber }: Awaited<ReturnType<typeof readActionCases>>, caseId?: string, registerOnly = false): Promise<ActionCaseWorkspace> {
+  const admin = createSupabaseAdminClient()
+  const caseIds = cases.map(row => row.id)
+  const empty = { data: [], error: null }
   // These reads depend on the authorized case IDs, not on one another.
   const [contractLinks, results] = await Promise.all([
     caseIds.length ? getContractWorkLinks(context, caseId) : Promise.resolve<Awaited<ReturnType<typeof getContractWorkLinks>>>({}),
@@ -152,14 +179,14 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
     ? Promise.all([
         admin.from('action_case_items').select('*').in('action_case_id', caseIds).order('sort_order'),
         admin.from('action_case_work_parts').select('*').eq('org_id', context.orgId).in('action_case_id', caseIds).order('sort_order'),
-        admin.from('action_case_participants').select('*').in('action_case_id', caseIds).order('created_at'),
-        admin.from('action_case_attachments').select('*').in('action_case_id', caseIds).is('question_id', null).order('created_at', { ascending: false }),
+        registerOnly ? empty : admin.from('action_case_participants').select('*').in('action_case_id', caseIds).order('created_at'),
+        registerOnly ? empty : admin.from('action_case_attachments').select('*').in('action_case_id', caseIds).is('question_id', null).order('created_at', { ascending: false }),
         admin.from('action_case_cost_lines').select('*').in('action_case_id', caseIds).order('sort_order'),
-        admin.from('action_case_cost_suggestions').select('id,action_case_item_id,source_updated_at,created_at,lines,warnings,applied_at')
+        registerOnly ? empty : admin.from('action_case_cost_suggestions').select('id,action_case_item_id,source_updated_at,created_at,lines,warnings,applied_at')
           .eq('org_id', context.orgId).in('action_case_id', caseIds).order('created_at', { ascending: false }),
         admin.from('action_case_quote_requests').select(REQUEST_VIEW_COLUMNS).eq('org_id', context.orgId).in('action_case_id', caseIds).order('created_at', { ascending: false }),
         admin.from('action_case_quote_packages').select(`${PACKAGE_VIEW_COLUMNS},action_case_id`).eq('org_id', context.orgId).in('action_case_id', caseIds),
-        admin.from('action_case_rfq_deliveries').select(RFQ_DELIVERY_COLUMNS).eq('org_id', context.orgId).in('action_case_id', caseIds),
+        registerOnly ? empty : admin.from('action_case_rfq_deliveries').select(RFQ_DELIVERY_COLUMNS).eq('org_id', context.orgId).in('action_case_id', caseIds),
       ])
     : Promise.resolve(Array.from({ length: 9 }, () => ({ data: [], error: null }))),
   ])
@@ -259,6 +286,11 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
       }
     }
     view.costSuggestion = proposal && !proposal.applied_at ? { id: proposal.id, sourceUpdatedAt: proposal.source_updated_at, createdAt: proposal.created_at, lines: proposal.lines, warnings: proposal.warnings } : null
+    if (registerOnly) {
+      view.costLines = []
+      view.workParts = []
+      delete view.contractWork
+    }
     list.push(view)
     itemsByCase.set(row.action_case_id, list)
   }
@@ -321,11 +353,11 @@ export async function getActionCaseWorkspace(context: Context, caseId?: string):
     items: itemsByCase.get(row.id) ?? [],
     participants: participantsByCase.get(row.id) ?? [],
     attachments: attachmentsByCase.get(row.id) ?? [],
-    quoteRequests: (requestRows as unknown as Record<string, unknown>[] | null)?.filter((r) => r.action_case_id === row.id).map((r) => {
+    quoteRequests: registerOnly ? [] : (requestRows as unknown as Record<string, unknown>[] | null)?.filter((r) => r.action_case_id === row.id).map((r) => {
       const delivery = deliveries.find((d) => d.request_id === r.id)
       return { ...mapQuoteRequest(r), delivery: delivery ? mapRfqDelivery(delivery) : null }
     }) ?? [],
-    quotePackages: packages.filter((price) => price.action_case_id === row.id).map(mapQuotePackage),
+    quotePackages: registerOnly ? [] : packages.filter((price) => price.action_case_id === row.id).map(mapQuotePackage),
   }))
 
   for (const view of views) {

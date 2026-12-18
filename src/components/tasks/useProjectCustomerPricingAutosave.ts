@@ -29,7 +29,7 @@ export function useProjectCustomerPricingAutosave<T>({ caseId, coordinate, onSav
       entries.current[itemId] = { ...entry, status: 'saving', inFlight: true }; publish()
       try {
         const response = await fetch('/api/action-cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45000),
-          body: JSON.stringify({ action: 'save_project_customer_pricing', payload: request }) })
+          body: JSON.stringify({ action: 'save_project_customer_pricing', payload: request, workspaceCaseId: caseId }) })
         const result = await response.json()
         if (!response.ok) throw new Error(result.error || 'Kundpriset kunde inte sparas. Dina ändringar är kvar.')
         if (result.requestId !== request.requestId || result.itemId !== itemId || result.previousRevision !== request.revision || result.revision !== request.revision + 1 ||

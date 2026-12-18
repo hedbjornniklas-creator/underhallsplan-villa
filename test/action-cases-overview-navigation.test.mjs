@@ -72,6 +72,36 @@ function harness() {
   }
 }
 
+test('overview uses the initial schedule once and refreshes it after edits', async () => {
+  const h = harness()
+  h.render({ initialSchedule: Promise.resolve({ rows: [], available: true, revision: 7 }) })
+  await h.finish()
+  assert.equal(h.requests.length, 1)
+  assert.ok(h.resources().some(resource => resource.data?.revision === 7))
+  h.render({ refreshKey: 1 })
+  assert.equal(h.requests.filter(request => request.url.endsWith('/schedule')).length, 1)
+  await h.finish(200, 1)
+})
+
+test('failed or superseded schedule preloads cannot leave the overview empty or stale', async () => {
+  const h = harness()
+  h.render({ initialSchedule: Promise.resolve(null) })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.requests.length, 2)
+  await h.finish()
+  assert.ok(h.resources().every(resource => resource.data))
+
+  const pending = Promise.withResolvers()
+  const slow = harness()
+  slow.render({ initialSchedule: pending.promise })
+  slow.render({ active: false })
+  slow.render({ active: true })
+  pending.resolve({ rows: [], available: true, revision: 55 })
+  await slow.finish()
+  assert.equal(slow.requests.length, 3)
+  assert.ok(slow.resources().every(resource => resource.data && resource.data.revision !== 55))
+})
+
 test('rapid overview revisits keep loaded data and do not repeat either request', async () => {
   const h = harness(); h.render()
   assert.equal(h.requests.length, 2)

@@ -41,14 +41,12 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
   })
   const ids = [...new Set(memberships.map(m => String(m.question_id)))]
   if (!ids.length) return []
-  const result: QuestionInboxEntry[] = []
-  // Bound IN lists as well as result pages; large organizations must not exceed URL limits.
-  for (let offset = 0; offset < ids.length; offset += 80) {
-    const batch = ids.slice(offset, offset + 80)
+  const loadBatch = async (batch: string[]) => {
+    const result: QuestionInboxEntry[] = []
     const questions = await pages((a, b) => db.from('action_case_questions').select('id,action_case_id,number,body,revision,updated_at')
       .eq('org_id', ctx.orgId).in('id', batch).order('id').range(a, b))
     const caseIds = [...new Set(questions.map(q => String(q.action_case_id)))]
-    if (!caseIds.length) continue
+    if (!caseIds.length) return result
     const [projects, participants, events, messages, conversations, receipts] = await Promise.all([
       pages((a, b) => db.from('action_cases').select('id,title,status,manager_profile_id,question_workspace_owner_id').eq('org_id', ctx.orgId).in('id', caseIds).order('id').range(a, b)),
       pages((a, b) => db.from('action_case_question_participants').select('id,question_id,person_kind,person_id,name,active,shared').eq('org_id', ctx.orgId).in('question_id', batch).order('id').range(a, b)),
@@ -132,6 +130,17 @@ export async function loadQuestionInbox(ctx: Context, requestedIds?: string[], i
           ...(internalDueAt ? { internalDueAt } : {}),
           latestReply: latest ? { actorName: latest.actorName, createdAt: latest.createdAt, source: latest.source } : null } })
     }
+    return result
+  }
+  // Run at most two batches of already authorized questions, preserving membership order.
+  const result: QuestionInboxEntry[] = []
+  const size = 80
+  for (let offset = 0; offset < ids.length; offset += 2 * size) {
+    const [first, second] = await Promise.all([
+      loadBatch(ids.slice(offset, offset + size)),
+      offset + size < ids.length ? loadBatch(ids.slice(offset + size, offset + 2 * size)) : [],
+    ])
+    result.push(...first, ...second)
   }
   return result
 }

@@ -30,14 +30,16 @@ function contractSnapshot(draft: CustomerOfferDraft, project: { title: string; p
     issuerName: parties?.contractor.companyName ?? '', replyEmail: parties?.contractor.email ?? '' }
 }
 export async function getContractSigningVersions(ctx: Context, caseId: string): Promise<{ signingAvailable: boolean; deliveryAvailable?: boolean; signingVersions: ContractSigningVersion[] }> {
-  const result = await createSupabaseAdminClient().from(table).select('*').eq('org_id', ctx.orgId).eq('action_case_id', caseId).order('version', { ascending: false }).limit(100)
+  const db = createSupabaseAdminClient()
+  const [result, deliveries, tasks] = await Promise.all([
+    db.from(table).select('*').eq('org_id', ctx.orgId).eq('action_case_id', caseId).order('version', { ascending: false }).limit(100),
+    db.from('action_case_contract_signing_delivery').select('document_id,participant_id,shared_at,withdrawn_at,signed_copy,signed_at').eq('org_id', ctx.orgId).eq('action_case_id', caseId),
+    db.from('action_case_contract_upload_tasks').select('document_id,task_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId),
+  ])
   if (result.error && ['42P01', 'PGRST205'].includes(result.error.code)) return { signingAvailable: false, signingVersions: [] }
   checked(result.error)
-  const deliveries = await createSupabaseAdminClient().from('action_case_contract_signing_delivery').select('document_id,participant_id,shared_at,withdrawn_at,signed_copy,signed_at').eq('org_id', ctx.orgId).eq('action_case_id', caseId)
   const deliveryAvailable = !deliveries.error
   if (deliveries.error && !['42P01', 'PGRST205'].includes(deliveries.error.code)) checked(deliveries.error)
-  const db = createSupabaseAdminClient()
-  const tasks = await db.from('action_case_contract_upload_tasks').select('document_id,task_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId)
   if (tasks.error && !['42P01', 'PGRST205'].includes(tasks.error.code)) checked(tasks.error)
   const ids = (tasks.data || []).map(t => t.task_id)
   const taskStates = ids.length ? await db.from('operational_tasks').select('id,status,due_at,assignee_profile_id').eq('org_id', ctx.orgId).in('id', ids) : { data: [], error: null }

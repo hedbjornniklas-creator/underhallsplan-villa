@@ -8,7 +8,7 @@ import { requireModuleAccess } from '@/lib/access/server'
 import { requireOrgContext } from '@/lib/assignments/server'
 import { getTaskWorkspace } from '@/lib/tasks/server'
 import type { TaskWorkspace } from '@/lib/tasks/contracts'
-import { getActionCaseWorkspace } from '@/lib/action-cases/server'
+import { getActionCaseRegister } from '@/lib/action-cases/server'
 import type { ActionCaseWorkspace } from '@/lib/action-cases/contracts'
 
 export const dynamic = 'force-dynamic'
@@ -30,7 +30,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
     })
     const [tasks, projects] = await Promise.all([
       getTaskWorkspace({ orgId: context.orgId, userId: context.userId, isOrgAdmin: context.role === 'admin' }),
-      getActionCaseWorkspace({ orgId: context.orgId, userId: context.userId, isOrgAdmin: context.role === 'admin' })
+      getActionCaseRegister({ orgId: context.orgId, userId: context.userId, isOrgAdmin: context.role === 'admin' })
         .then(workspace => ({ workspace, error: null }))
         .catch((error: unknown) => ({ workspace: null, error: error instanceof Error && error.message === 'ACTION_CASES_SCHEMA_REQUIRED'
           ? 'Kör databasmigrationen för åtgärdsärenden för att aktivera vyn.'

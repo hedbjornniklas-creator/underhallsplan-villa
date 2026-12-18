@@ -11,6 +11,7 @@ import {
   createActionCaseSignedUpload,
   deleteActionCaseAttachment,
   enableBuildingProject,
+  getActionCaseRegister,
   getActionCaseWorkspace,
   issueActionCaseParticipantLink,
   deleteActionCaseCostLine,
@@ -174,8 +175,18 @@ function errorResponse(error: unknown) {
   return NextResponse.json({ error: 'Åtgärdsärendet kunde inte hanteras just nu.', code }, { status: 500 })
 }
 
-export async function GET() {
-  try { return NextResponse.json({ workspace: await getActionCaseWorkspace(await context()) }) }
+const projectId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const invalidProject = () => NextResponse.json({ error: 'Ogiltigt projekt.' }, { status: 400 })
+
+export async function GET(request: Request) {
+  try {
+    const ctx = await context()
+    const query = new URL(request.url).searchParams
+    const caseId = query.get('caseId')
+    if (caseId !== null && !projectId.test(caseId)) return invalidProject()
+    if (caseId === null && query.get('view') === 'register') return NextResponse.json({ workspace: await getActionCaseRegister(ctx) })
+    return NextResponse.json({ workspace: await getActionCaseWorkspace(ctx, caseId ?? undefined) })
+  }
   catch (error) { return errorResponse(error) }
 }
 
@@ -185,6 +196,9 @@ export async function POST(request: Request) {
     const action = typeof body.action === 'string' ? body.action : ''
     const payload = body.payload && typeof body.payload === 'object' ? body.payload as Record<string, unknown> : {}
     const ctx = await context()
+    // Restrict only the response read. The mutation still uses its own validated payload and guards.
+    const { workspaceCaseId } = body
+    if (workspaceCaseId !== undefined && (typeof workspaceCaseId !== 'string' || !projectId.test(workspaceCaseId))) return invalidProject()
     if (['save_calculation', 'save_item_readiness', 'save_project_customer_pricing', 'enable_building_project', 'set_next_project_number'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Begäran måste komma från samma webbplats.' }, { status: 403 })
     if (action === 'save_item_readiness') {
       const command = workReadinessCommand(payload)
@@ -194,7 +208,7 @@ export async function POST(request: Request) {
     await assertContractWorkMutation(ctx, action, payload)
     if (action === 'save_item_scope') return NextResponse.json(await saveActionCaseScope(ctx, scopeSavePayload(payload)))
     if (action === 'save_calculation') return NextResponse.json(await saveActionCaseCalculation(ctx, payload))
-    if (action === 'save_project_customer_pricing') return NextResponse.json({ ...await saveProjectCustomerPricing(ctx, payload), workspace: await getActionCaseWorkspace(ctx) })
+    if (action === 'save_project_customer_pricing') return NextResponse.json({ ...await saveProjectCustomerPricing(ctx, payload), workspace: await getActionCaseWorkspace(ctx, workspaceCaseId) })
     let accessUrl: string | undefined
     let itemId: string | undefined
     let upload: Awaited<ReturnType<typeof createActionCaseSignedUpload>> | undefined
@@ -231,6 +245,9 @@ export async function POST(request: Request) {
     else if (action === 'send_grouped_quote_request') await sendGroupedRequest(ctx, payload, new URL(request.url).origin)
     else if (action === 'revoke_rfq_delivery') await revokeRfqDelivery(ctx, payload)
     else throw new Error('ACTION_CASE_ACTION_INVALID')
-    return NextResponse.json({ workspace: await getActionCaseWorkspace(ctx), accessUrl, upload, itemId, caseId, attachmentId })
+    if ((workspaceCaseId || payload.questionId) && (action === 'create_signed_upload' || action === 'abort_upload')) {
+      return NextResponse.json({ upload })
+    }
+    return NextResponse.json({ workspace: await getActionCaseWorkspace(ctx, workspaceCaseId), accessUrl, upload, itemId, caseId, attachmentId })
   } catch (error) { return errorResponse(error) }
 }

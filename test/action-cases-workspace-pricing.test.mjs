@@ -20,7 +20,7 @@ const packages = compile('quotePackages', { './quotes': quotes, './quoteRequests
 const stamp = '2026-09-09T10:00:00.123456Z'
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
-async function workspace({ legacy = false, packageState = 'active', stalePart = false, regular = false, sourcePatch = {}, omitPart = false, delayReads = false, lockWait, lockError, contractLinks = {}, onRead = () => {}, hostedFiles = () => false } = {}) {
+async function workspace({ register = false, legacy = false, packageState = 'active', stalePart = false, regular = false, sourcePatch = {}, omitPart = false, delayReads = false, lockWait, lockError, contractLinks = {}, onRead = () => {}, hostedFiles = () => false } = {}) {
   const tables = {
     action_cases: [{ id: id(1), org_id: id(9), title: 'Wall', customer_name: 'Customer', property_address: 'Address', status: 'quote_ready', created_at: stamp, updated_at: stamp }],
     action_case_items: [{ id: id(2), action_case_id: id(1), org_id: id(9), title: 'Wall', scope: 'Build wall', status: 'ready_for_quote', estimated_cost: 900, customer_price: 1080, sort_order: 100, updated_at: stamp }],
@@ -63,10 +63,26 @@ async function workspace({ legacy = false, packageState = 'active', stalePart = 
     './sharePointPilotConfig': { sharePointPilotAvailable: () => false, sharePointProjectsAvailable: hostedFiles },
     './contractWorkServer': { getContractWorkLinks: async () => { onRead('contract_links'); await lockWait; if (lockError) throw new Error(lockError); return contractLinks } },
     './quoteRequests': requests, './quotePackages': packages, './domain': domain, './rfqDelivery': rfq, './lumpSum': lumpSum })
-  const data = await server.getActionCaseWorkspace({ orgId: id(9), userId: id(10) })
-  assert.ok(reads.find(r => r.table === 'action_case_attachments').filters.some(([k,v]) => k === 'question_id' && v === null))
+  const context = { orgId: id(9), userId: id(10) }
+  const data = register ? await server.getActionCaseRegister(context) : await server.getActionCaseWorkspace(context)
+  if (!register) assert.ok(reads.find(r => r.table === 'action_case_attachments').filters.some(([k,v]) => k === 'question_id' && v === null))
   return { data, reads, maxConcurrentReads }
 }
+
+test('project list and invoice picker keep calculated prices, readiness and order without editor data', async () => {
+  for (const options of [{}, { regular: true, stalePart: true }, { legacy: true }]) {
+    const full = await workspace(options)
+    const { data, reads } = await workspace({ ...options, register: true })
+    for (const name of ['attachments', 'attachment_grants', 'participants', 'cost_suggestions', 'rfq_deliveries']) {
+      assert.equal(reads.some(read => read.table === 'action_case_' + name), false)
+    }
+    const list = w => w.cases.map(p => [p.id, p.status, p.items.map(i => [i.id, i.title, i.status, i.estimatedCost, i.customerPrice])])
+    assert.deepEqual(list(data), list(full.data))
+    assert.deepEqual(data.summary, full.data.summary)
+    assert.deepEqual(data.cases[0].items[0].costLines, [])
+    assert.deepEqual(data.cases[0].quoteRequests, [])
+  }
+})
 
 test('ordinary projects expose hosted files only for an explicitly enabled account', async t => {
   const flag = 'GIZMO_SHAREPOINT_PROJECTS_ENABLED', previous = process.env[flag]

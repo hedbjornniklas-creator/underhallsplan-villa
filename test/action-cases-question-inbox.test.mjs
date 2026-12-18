@@ -14,8 +14,8 @@ const stamp = '2026-11-30T08:00:00Z'
 test('only the current standalone workspace drafts and an explicitly eligible legacy draft can be offered for recovery', () => {
   const compiled = ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/standaloneQuestionDrafts.ts', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  const module = { exports: {} }
-  new Function('require', 'module', 'exports', compiled)(() => questions, module, module.exports)
+  const fixtureModule = { exports: {} }
+  new Function('require', 'module', 'exports', compiled)(() => questions, fixtureModule, fixtureModule.exports)
   const draft = n => JSON.stringify({ value: { questionId: id(n), body: { title: `Exempel ${n}`, description: '' } }, pending: null, revision: 0 })
   const owner = `gizmo-question:${ctx.userId}:${caseId}:`, legacy = `gizmo-question:undefined:${caseId}:`
   const entries = {
@@ -27,7 +27,7 @@ test('only the current standalone workspace drafts and an explicitly eligible le
     [`${legacy}${id(55)}:details`]: draft(55),
   }
   const storage = { length: Object.keys(entries).length, key: i => Object.keys(entries)[i], getItem: key => entries[key] ?? null }
-  const read = includeLegacy => module.exports.readStandaloneQuestionDrafts(storage, ctx.userId, caseId, includeLegacy)
+  const read = includeLegacy => fixtureModule.exports.readStandaloneQuestionDrafts(storage, ctx.userId, caseId, includeLegacy)
   assert.deepEqual(read(false).map(draft => draft.id), [id(51)])
   assert.deepEqual(read(true).map(draft => draft.id), [id(51), id(54)])
   assert.match(standaloneQuestionDraftUrl(caseId, id(51)), new RegExp(`question=new&draft=${id(51)}$`))
@@ -63,9 +63,9 @@ function fixture() {
     return query
   } }
   const compiled = ts.transpileModule(readFileSync(new URL('../src/lib/action-cases/questionInboxServer.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  const module = { exports: {} }
-  new Function('require', 'module', 'exports', compiled)(name => name === 'server-only' ? {} : { createSupabaseAdminClient: () => db }, module, module.exports)
-  return { rows, calls, load: (ids, reads) => module.exports.loadQuestionInbox(ctx, ids, reads), forProject: project => module.exports.loadProjectLinkedQuestions(ctx, project) }
+  const fixtureModule = { exports: {} }
+  new Function('require', 'module', 'exports', compiled)(name => name === 'server-only' ? {} : { createSupabaseAdminClient: () => db }, fixtureModule, fixtureModule.exports)
+  return { rows, calls, load: (ids, reads) => fixtureModule.exports.loadQuestionInbox(ctx, ids, reads), forProject: project => fixtureModule.exports.loadProjectLinkedQuestions(ctx, project) }
 }
 
 test('shared replies count for the signed-in reader, never their own replies, notes or another person’s receipts', async () => {
@@ -77,6 +77,20 @@ test('shared replies count for the signed-in reader, never their own replies, no
   const [entry] = await f.load(undefined,true)
   assert.deepEqual(entry.unreadReplyIds,[id(21)])
   assert.equal(projectQuestionTask(entry, [], 'Test').unreadMessageCount,1)
+})
+
+test('a large inbox keeps every authorized question in order across concurrent batches', async () => {
+  const { rows, calls, load } = fixture()
+  const member = rows.action_case_question_participants[0], question = rows.action_case_questions[0]
+  rows.action_case_questions = Array.from({ length: 162 }, (_, i) => ({ ...question, id: id(1000 + i), number: i + 1 }))
+  rows.action_case_question_participants = rows.action_case_questions.map((row, i) => ({
+    ...member, id: id(2000 + i), question_id: row.id, active: i !== 80,
+  }))
+  const entries = await load()
+  assert.deepEqual(entries.map(entry => entry.number), rows.action_case_questions.filter(q => q.number !== 81).map(q => q.number))
+  const batches = calls.filter(c => c.table === 'action_case_questions').map(c => c.filters.find(([key]) => key === 'id')[1])
+  assert.deepEqual(batches.map(batch => batch.length), [80, 80, 1])
+  assert.ok(!batches.flat().includes(id(1080)))
 })
 
 test('an assigned but unsent question appears without creating an operational task or claiming receipt', async () => {
@@ -246,11 +260,11 @@ test('actual project controller handles question links and keeps the optional pi
       '@/lib/action-cases/projectNavigation': navigation, '@/lib/action-cases/contractWork': { sharedWorkScopeKey: () => '' },
       '@/lib/action-cases/contractSigning': { activeSigningVersion: () => null }, './ProjectQuestions': { default: 'ProjectQuestions' } }
     const compiled = ts.transpileModule(readFileSync(new URL('../src/components/tasks/ActionCaseProject.tsx', import.meta.url), 'utf8') + '\nexport { ProjectContent };', { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
-    const module = { exports: {} }
-    new Function('require', 'module', 'exports', compiled)(name => deps[name] || {}, module, module.exports)
+    const fixtureModule = { exports: {} }
+    new Function('require', 'module', 'exports', compiled)(name => deps[name] || {}, fixtureModule, fixtureModule.exports)
     for (let n = 0; n < 10; n++) {
       si = ri = ei = mi = 0; changed = false
-      tree = module.exports.ProjectContent({ caseId, initialWorkspace: { cases: [{ id: caseId, title: 'Fictional', items: [], attachments: [], status: 'in_progress' }] }, initialOffer: null, initialView: 'questions', fileLibraryPilot, locate: {} })
+      tree = fixtureModule.exports.ProjectContent({ caseId, initialWorkspace: { cases: [{ id: caseId, title: 'Fictional', items: [], attachments: [], status: 'in_progress' }] }, initialOffer: null, initialView: 'questions', fileLibraryPilot, locate: {} })
       for (const effect of effects) if (effect.pending) { effect.pending = false; effect.fn() }
       if (!changed) break
     }

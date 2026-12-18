@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
+import dynamic from 'next/dynamic'
 import { questionInboxWorkspace, questionInboxUrl, questionReplyLabel, standaloneQuestionDraftUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
 import { applyConfirmedCompletions, applyInboxRead, completionChoice, quickRecipient } from '@/lib/tasks/quickActions'
@@ -45,11 +46,6 @@ import {
   taskTimeZoneLabel,
   taskIsoToDateTimeInput,
 } from '@/lib/tasks/dateTime'
-import TaskComposerSheet from './TaskComposerSheet'
-import TaskDetailSheet from './TaskDetailSheet'
-import TaskIssuerAnalyticsPanel from './TaskIssuerAnalyticsPanel'
-import ActionCaseWorkspace from './ActionCaseWorkspace'
-import SupplierInvoiceWorkspace from './SupplierInvoiceWorkspace'
 import { GizmoLobbyOverview, GizmoLobbyShell, type LobbyTaskFilter } from './GizmoLobby'
 import { gizmoLobbyUrl, parseGizmoLobbyView, type LobbyView } from '@/lib/tasks/lobbyNavigation'
 import type { ActionCaseWorkspace as ActionCaseWorkspaceData } from '@/lib/action-cases/contracts'
@@ -58,6 +54,13 @@ import { taskStatusLabel } from './TaskStatusBadge'
 import { parseTaskEstimate, taskEstimateLabel, taskHasMyBall, taskIsTimeCandidate, TASK_ESTIMATE_PRESETS } from '@/lib/tasks/timeEstimate'
 import { compareTaskList as compareTasks, EMPTY_TASK_FACETS, readTaskFacets, taskFacetOptions, taskMatchesFacets, TASK_SORT_FIELDS,
   type TaskFacetKey, type TaskListFacets, type TaskSortField as SortField, type TaskSortDirection as SortDirection } from '@/lib/tasks/listView'
+
+const loading = () => <p role="status" className="gizmo-secondary py-3">Laddar…</p>
+const TaskComposerSheet = dynamic(() => import('./TaskComposerSheet'), { loading })
+const TaskDetailSheet = dynamic(() => import('./TaskDetailSheet'), { loading })
+const TaskIssuerAnalyticsPanel = dynamic(() => import('./TaskIssuerAnalyticsPanel'), { loading })
+const ActionCaseWorkspace = dynamic(() => import('./ActionCaseWorkspace'), { loading })
+const SupplierInvoiceWorkspace = dynamic(() => import('./SupplierInvoiceWorkspace'), { loading })
 
 type FilterKey = 'all' | 'active' | 'closed' | 'my_ball' | 'review' | 'overdue' | 'unread'
 type WorkspaceView = LobbyView

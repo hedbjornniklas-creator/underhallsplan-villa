@@ -29,7 +29,7 @@ function route({ authorizationError = '', projectsError = '' } = {}) {
       },
     },
     '@/lib/tasks/server': { getTaskWorkspace: async input => { calls.push(['tasks', input]); return workspace } },
-    '@/lib/action-cases/server': { getActionCaseWorkspace: async input => {
+    '@/lib/action-cases/server': { getActionCaseRegister: async input => {
       calls.push(['projects', input])
       if (projectsError) throw new Error(projectsError)
       return projects

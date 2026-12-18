@@ -13,6 +13,7 @@ await mkdir(output, { recursive: true })
 await new Promise((done, fail) => webpack({ mode: 'development', devtool: false,
   entry: resolve('test/fixtures/question-inbox-view.tsx'), output: { path: output, filename: 'view.js' },
   plugins: [new webpack.DefinePlugin({ 'process.env': JSON.stringify({ NODE_ENV: 'development' }) }),
+    new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),
     new webpack.NormalModuleReplacementPlugin(/^(?:@\/components\/Protected|\.\/ActionCaseWorkspace|\.\/TaskIssuerAnalyticsPanel)$/, resolve('test/fixtures/task-time-estimate-stub.tsx'))],
   resolve: { extensions: ['.tsx', '.ts', '.js'], alias: { 'next/navigation$': resolve('test/helpers/question-inbox-navigation.ts'), 'next/image$': resolve('test/helpers/fixture-next-image.tsx'), '@/lib/supabaseClient$': resolve('test/helpers/project-supabase-stub.ts'), '@': resolve('src') } },
   module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },

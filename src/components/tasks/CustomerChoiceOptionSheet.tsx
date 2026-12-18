@@ -64,7 +64,7 @@ export default function CustomerChoiceOptionSheet({ caseId, revision, offerAvail
     uploadingRef.current = true; setUploading(true); setError('')
     try {
       const post = async (action: string, payload: Record<string, unknown>) => {
-        const response = await fetch('/api/action-cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, payload: { ...payload, caseId } }) })
+        const response = await fetch('/api/action-cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, payload: { ...payload, caseId }, workspaceCaseId: caseId }) })
         const result = await response.json(); if (!response.ok) throw new Error(result.error || 'PDF:en kunde inte laddas upp.'); return result
       }
       const signed = await post('create_signed_upload', { fileName: file.name, contentType: file.type, fileSize: file.size })

@@ -156,13 +156,8 @@ export async function loadTaskConversationSnapshots(input: {
   const comments: ConversationEventRow[] = []
   const readRows: ConversationReadRow[] = []
 
-  for (
-    let taskOffset = 0;
-    taskOffset < taskIds.length;
-    taskOffset += CONVERSATION_TASK_BATCH_SIZE
-  ) {
-    const taskBatch = taskIds.slice(taskOffset, taskOffset + CONVERSATION_TASK_BATCH_SIZE)
-    const [batchComments, batchReads] = await Promise.all([
+  const loadBatch = (taskBatch: string[]) =>
+    Promise.all([
       (async () => {
         const rows: ConversationEventRow[] = []
         for (let rowOffset = 0; ; rowOffset += CONVERSATION_PAGE_SIZE) {
@@ -207,8 +202,15 @@ export async function loadTaskConversationSnapshots(input: {
         return rows
       })(),
     ])
-    comments.push(...batchComments)
-    readRows.push(...batchReads)
+  // Keep paging within each request ordered; limit concurrency even for large inboxes.
+  const size = CONVERSATION_TASK_BATCH_SIZE
+  for (let offset = 0; offset < taskIds.length; offset += 3 * size) {
+    const batches = [offset, offset + size, offset + 2 * size].filter(start => start < taskIds.length)
+    const results = await Promise.all(batches.map(start => loadBatch(taskIds.slice(start, start + size))))
+    for (const [batchComments, batchReads] of results) {
+      comments.push(...batchComments)
+      readRows.push(...batchReads)
+    }
   }
 
   const cursors = new Map(

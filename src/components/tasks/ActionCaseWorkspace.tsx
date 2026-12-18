@@ -451,6 +451,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   const toast = useToast()
   const [createdProject, setCreatedProject] = useState<{ id: string; isBuildingProject: boolean }>()
   const [workspace, setWorkspace] = useState(initialWorkspace)
+  const workspaceUrl = caseId ? `/api/action-cases?caseId=${encodeURIComponent(caseId)}` : '/api/action-cases'
   const [error, setError] = useState(initialError)
   const [busy, setBusy] = useState(false)
   const [uploading, setUploading] = useState(false)
@@ -516,7 +517,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
     setBusy(true)
     void (async () => {
       try {
-        const response = await fetch('/api/action-cases', { signal: controller.signal, cache: 'no-store' })
+        const response = await fetch(workspaceUrl, { signal: controller.signal, cache: 'no-store' })
         const result = await response.json()
         if (!response.ok) throw new Error(result.error || 'Projektets avtalskoppling kunde inte uppdateras.')
         if (!controller.signal.aborted) {
@@ -533,7 +534,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
       } finally { if (!controller.signal.aborted) { running.current = false; setBusy(false) } }
     })()
     return () => { controller.abort(); running.current = false }
-  }, [customerRefresh, onWorkspaceChange, toast, scopeAutosave.hasUnsaved, calculation.hasUnsaved, customerPricing.hasUnsaved, itemDirty, uploading, readinessSaving])
+  }, [workspaceUrl, customerRefresh, onWorkspaceChange, toast, scopeAutosave.hasUnsaved, calculation.hasUnsaved, customerPricing.hasUnsaved, itemDirty, uploading, readinessSaving])
   const [writePending, setWritePending] = useState(false)
   const guarded = writePending || readinessSaving || uploading || scopeAutosave.hasUnsaved || calculation.hasUnsaved || customerPricing.hasUnsaved || itemDirty || Boolean(newItemTitle.trim())
   useEffect(() => { onBusyChange?.(busy || uploading || scopeAutosave.isSaving || calculation.isSaving || customerPricing.isSaving) }, [busy, uploading, scopeAutosave.isSaving, calculation.isSaving, customerPricing.isSaving, onBusyChange])
@@ -589,10 +590,10 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
           ...(beforeLine?.updatedAt && currentLine?.updatedAt && typeof payload.expectedLineUpdatedAt === 'string' && sameCalculationVersion(payload.expectedLineUpdatedAt, beforeLine.updatedAt) ? { expectedLineUpdatedAt: currentLine.updatedAt } : {}),
         }
         setWritePending(true)
-        const response = await fetch('/api/action-cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: name, payload: next }) })
+        const response = await fetch('/api/action-cases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: name, payload: next, workspaceCaseId: caseId }) })
         const result = await response.json()
         if (!response.ok) throw new Error(result.error || 'Kunde inte spara.')
-        receive(result.workspace)
+        if (name !== 'create_signed_upload' && name !== 'abort_upload') receive(result.workspace)
         scopeAutosave.forgetSaved(); calculation.forgetSaved()
         setError(null)
         if (successMessage !== null) toast.success(successMessage ?? (name === 'create_case' ? 'Projektet skapades.' : 'Åtgärden sparades.'))
@@ -601,7 +602,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
     } catch (caught) {
       toast.error(caught instanceof Error ? caught.message : 'Kunde inte spara.')
       if (['update_contract_work_price', 'send_quote_request', 'work_quote', 'quote_request', 'send_grouped_quote_request', 'quote_package', 'work_part', 'set_cost_line_complete', 'delete_attachment', 'revoke_rfq_delivery'].includes(name)) {
-        await fetch('/api/action-cases').then(async (response) => {
+        await fetch(workspaceUrl, { cache: 'no-store' }).then(async (response) => {
           if (response.ok) { const result = await response.json(); receive(result.workspace) }
         }).catch(() => undefined)
       }
@@ -711,7 +712,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
       onCustomerPricingReload={() => {
         if (customerPricing.isSaving) return
         void coordinate(async () => {
-          const response = await fetch('/api/action-cases', { cache: 'no-store' }), result = await response.json()
+          const response = await fetch(workspaceUrl, { cache: 'no-store' }), result = await response.json()
           if (!response.ok || !result.workspace) { toast.error(result.error || 'Kundprisvillkoren kunde inte hämtas.'); return }
           if (customerPricing.discard(selectedItem.id)) { receive(result.workspace); selectWorkItem(null) }
         }).catch(error => toast.error(error, 'Kundprisvillkoren kunde inte hämtas.'))
@@ -720,7 +721,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
         if (running.current || calculation.isSaving || scopeAutosave.hasUnsaved || !window.confirm('Ersätta momentets osparade kalkyländringar med den sparade kalkylen?')) return
         running.current = true; setBusy(true)
         try {
-          const response = await fetch('/api/action-cases', { cache: 'no-store' }), result = await response.json()
+          const response = await fetch(workspaceUrl, { cache: 'no-store' }), result = await response.json()
           if (!response.ok || !result.workspace) throw new Error(result.error || 'Kalkylen kunde inte hämtas.')
           if (calculation.discardItem(selectedItem.id)) { receive(result.workspace); calculation.forgetSaved(); selectWorkItem(null) }
         } catch (error) { toast.error(error, 'Kalkylen kunde inte hämtas. Dina ändringar är kvar.') }

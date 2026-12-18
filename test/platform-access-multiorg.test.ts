@@ -33,9 +33,11 @@ type OrgMember = {
 function accessHarness(memberships: OrgMember[]) {
   const profileId = 'profile-1'
   const orgQueries: Array<Array<[string, unknown]>> = []
+  const reads: string[] = []
 
   const admin = {
     from(table: string) {
+      reads.push(table)
       const filters: Array<[string, unknown]> = []
 
       function result() {
@@ -111,8 +113,21 @@ function accessHarness(memberships: OrgMember[]) {
     },
   })
 
-  return { access, orgQueries, profileId }
+  return { access, orgQueries, profileId, reads }
 }
+
+test('Gizmo returns the authorized identity without rereading access or caching it across requests', async () => {
+  const { access, reads, profileId } = accessHarness([
+    { id: 'm', org_id: 'our-org', profile_id: 'profile-1', role: 'admin', is_active: true },
+  ])
+  for (let request = 1; request <= 2; request++) {
+    const snapshot = await access.requireModuleAccess({ productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: 'our-org' })
+    assert.equal(snapshot.identity.profileId, profileId)
+    for (const table of ['profiles', 'platform_access_assignments', 'org_members']) {
+      assert.equal(reads.filter(read => read === table).length, request, table)
+    }
+  }
+})
 
 const moduleAccess = {
   productKey: 'dashboard',

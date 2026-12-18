@@ -12,6 +12,7 @@ await mkdir(output, { recursive: true })
 await new Promise((done, reject) => webpack({ mode: 'development', devtool: false,
   entry: { recipient: resolve('test/fixtures/task-recipient-usability-view.tsx'), question: resolve('test/fixtures/question-recipient-view.tsx'), dashboard: resolve('test/fixtures/task-time-estimate-view.tsx'), details: resolve('test/fixtures/task-details-view.tsx') },
   plugins: [new webpack.DefinePlugin({ 'process.env': JSON.stringify({ NODE_ENV: 'development' }) }),
+    new webpack.optimize.LimitChunkCountPlugin({ maxChunks: 1 }),
     new webpack.NormalModuleReplacementPlugin(/^(?:@\/components\/Protected|\.\/ActionCaseWorkspace|\.\/TaskIssuerAnalyticsPanel|\.\/SupplierInvoiceWorkspace)$/, resolve('test/fixtures/task-time-estimate-stub.tsx'))],
   output: { path: output, filename: '[name].js' }, resolve: { extensions: ['.tsx', '.ts', '.js'], alias: {
     '@/lib/supabaseClient$': resolve('test/fixtures/gizmo-branding-runtime.tsx'), 'next/navigation': resolve('test/fixtures/gizmo-branding-runtime.tsx'),

@@ -5,7 +5,8 @@ import ActionCaseProject from '@/components/tasks/ActionCaseProject'
 import UppdragScope from '@/components/tasks/UppdragScope'
 import { requireOrgContext } from '@/lib/assignments/server'
 import { requireModuleAccess } from '@/lib/access/server'
-import { getActionCaseWorkspace } from '@/lib/action-cases/server'
+import { startProjectWorkspace } from '@/lib/action-cases/server'
+import { getProjectSchedule } from '@/lib/action-cases/projectScheduleServer'
 import { getCustomerOfferWorkspace } from '@/lib/action-cases/customerOffersServer'
 import { getProjectQuestionList } from '@/lib/action-cases/projectQuestionsServer'
 import { getTaskPeople } from '@/lib/tasks/server'
@@ -28,19 +29,23 @@ export default async function ProjectPage({ params, searchParams }: {
   })
   await requireModuleAccess({ productKey: 'dashboard', moduleKey: 'tasks', scopeType: 'organization', scopeId: org.orgId })
   const ctx = { orgId: org.orgId, userId: org.userId }
-  const workspaceRead = getActionCaseWorkspace({ ...ctx, isOrgAdmin: org.role === 'admin' }, caseId).then(workspace => {
+  const projectRead = startProjectWorkspace({ ...ctx, isOrgAdmin: org.role === 'admin' }, caseId)
+  const workspaceRead = projectRead.then(async start => {
+    if (!start) notFound()
+    const workspace = await start.workspace
     const project = workspace.cases.find(item => item.id === caseId)
     if (!project) notFound()
     return { workspace, project }
   })
   const peopleRead = getTaskPeople({ ...ctx, isOrgAdmin: org.role === 'admin' }).then((people) => ({ people, unavailable: false }))
     .catch(() => ({ people: [], unavailable: true }))
-  // Stream the register alongside the offer, without putting it on the critical
-  // path for opening a project. Direct links only need the selected question.
-  const initialQuestionList = workspaceRead.then(async ({ project }) => {
-    if (project.isBuildingProject === false) return null
+  // Both panels consume the same initial read. Later refreshes always use the live API.
+  const initialSchedule = projectRead.then(start => start?.isBuildingProject ? getProjectSchedule(ctx, caseId) : null)
+    .catch(() => null)
+  const initialQuestionList = projectRead.then(async start => {
+    if (!start?.isBuildingProject) return null
     const query = await searchParams
-    const view = parseProjectView(query.view, org.role === 'admin' && project.fileLibraryPilot === true)
+    const view = query.view || 'overview'
     if (view !== 'overview' && (view !== 'questions' || query.question)) return null
     const list = await getProjectQuestionList(ctx, caseId, peopleRead.then(result => result.people))
     return { caseId, list }
@@ -48,7 +53,7 @@ export default async function ProjectPage({ params, searchParams }: {
   const db = createSupabaseAdminClient()
   const [{ workspace, project }, offerResult, peopleResult, organization, profile, company, projectOptions] = await Promise.all([
     workspaceRead,
-    workspaceRead.then(({ project }) => project.isBuildingProject === false ? null : getCustomerOfferWorkspace(ctx, caseId)).then((data) => ({ data, error: null })).catch(() => ({
+    projectRead.then(start => start?.isBuildingProject ? getCustomerOfferWorkspace(ctx, caseId) : null).then((data) => ({ data, error: null })).catch(() => ({
       data: null, error: 'Offertuppgifterna kunde inte hämtas. Försök igen. Kalkyl och filer är fortfarande tillgängliga.',
     })),
     peopleRead,
@@ -63,7 +68,7 @@ export default async function ProjectPage({ params, searchParams }: {
     {peopleResult.unavailable && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Kontaktlistan kunde inte hämtas. Mottagare kan fortfarande anges manuellt.</p>}
     {company.unavailable && project.isBuildingProject !== false && <p className="mx-auto max-w-7xl px-6 py-3 text-sm" role="alert">Entreprenörens företagsuppgifter kunde inte hämtas. De kan fyllas i under Avtal.</p>}
     <ActionCaseProject key={`${caseId}:${project.isBuildingProject}`} caseId={caseId} initialWorkspace={workspace} initialOffer={offerResult.data} initialOfferError={offerResult.error} projectOptions={projectOptions.projects} projectOptionsError={projectOptions.error}
-      initialQuestionList={initialQuestionList} canEnableBuildingProject={project.canEnableBuildingProject}
+      initialQuestionList={initialQuestionList} initialSchedule={initialSchedule} canEnableBuildingProject={project.canEnableBuildingProject}
       initialView={parseProjectView((await searchParams).view, fileLibraryPilot)} fileLibraryPilot={fileLibraryPilot} people={peopleResult.people} issuerName={company.data?.name ?? organization.data?.name ?? ''} replyEmail={profile.data?.email ?? ''}
       contractorSource={{ companyName: company.data?.name ?? organization.data?.name ?? '',
         organizationNumber: company.data?.organizationNumber ?? '', street: company.data?.address ?? '',

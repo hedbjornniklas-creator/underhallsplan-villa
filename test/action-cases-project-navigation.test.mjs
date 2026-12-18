@@ -50,7 +50,7 @@ function loadPage(path, deps) {
   return loaded.exports.default
 }
 const id = '00000000-0000-4000-8000-000000000001'
-function setup({ authorized = true, found = true, offerFails = false, companyFails = false, switcherFails = false, workspaceWait, listRead, question, role = 'admin', fileLibraryPilot = false, isBuildingProject = true, view = 'payments' } = {}) {
+function setup({ authorized = true, found = true, offerFails = false, companyFails = false, switcherFails = false, workspaceWait, detailsWait, scheduleRead, listRead, question, role = 'admin', fileLibraryPilot = false, isBuildingProject = true, view = 'payments' } = {}) {
   const calls = []
   const page = loadPage('../src/app/(dashboard)/uppdrag/[caseId]/page.tsx', {
     'next/navigation': { notFound: () => { throw new Error('NOT_FOUND') }, redirect: (path) => { throw new Error('REDIRECT:' + path) } },
@@ -60,7 +60,17 @@ function setup({ authorized = true, found = true, offerFails = false, companyFai
     '@/lib/auth/serverRecovery': { currentAuthReturnPath: async (fallback) => fallback },
     '@/lib/assignments/server': { requireOrgContext: async () => ({ orgId: 'org-a', userId: 'user-a', role }) },
     '@/lib/access/server': { requireModuleAccess: async (scope) => { calls.push(['access', scope]); if (!authorized) throw new Error('DENIED') } },
-    '@/lib/action-cases/server': { getActionCaseWorkspace: async (ctx, caseId) => { calls.push(['workspace', ctx, caseId]); await workspaceWait; return { cases: found ? [{ id: caseId, fileLibraryPilot, isBuildingProject }] : [] } } },
+    '@/lib/action-cases/server': { startProjectWorkspace: async (ctx, caseId) => {
+      calls.push(['workspace', ctx, caseId])
+      await workspaceWait
+      return found ? { isBuildingProject, workspace: Promise.resolve(detailsWait).then(() => ({
+        cases: [{ id: caseId, fileLibraryPilot, isBuildingProject }],
+      })) } : null
+    } },
+    '@/lib/action-cases/projectScheduleServer': { getProjectSchedule: async (ctx, caseId) => {
+      calls.push(['schedule', ctx, caseId])
+      return scheduleRead?.() ?? { rows: [] }
+    } },
     '@/lib/action-cases/customerOffersServer': { getCustomerOfferWorkspace: async (ctx, caseId) => { calls.push(['offer', ctx, caseId]); if (offerFails) throw new Error('unavailable'); return { revision: 1 } } },
     '@/lib/tasks/server': { getTaskPeople: async (ctx) => { calls.push(['people', ctx]); return [] } },
     '@/lib/action-cases/projectQuestionsServer': { getProjectQuestionList: async (ctx, caseId, people) => {
@@ -77,6 +87,22 @@ function setup({ authorized = true, found = true, offerFails = false, companyFai
   })
   return { page, calls, run: () => page({ params: Promise.resolve({ caseId: id }), searchParams: Promise.resolve({ view, question }) }) }
 }
+
+test('authorized building projects overlap calculations, contracts, register and a single non-blocking schedule read', async () => {
+  const details = Promise.withResolvers()
+  const schedule = Promise.withResolvers()
+  const h = setup({ view: 'overview', detailsWait: details.promise, scheduleRead: () => schedule.promise })
+  const result = h.run()
+  await new Promise(resolve => setImmediate(resolve))
+  for (const part of ['schedule', 'offer', 'questions']) {
+    assert.deepEqual(h.calls.filter(([name]) => name === part).map(call => call.slice(1, 3)),
+      [[{ orgId: 'org-a', userId: 'user-a' }, id]])
+  }
+  details.resolve()
+  const project = (await result).props.children.props.children[2].props
+  schedule.resolve({ revision: 3, rows: [] })
+  assert.deepEqual(await project.initialSchedule, { revision: 3, rows: [] })
+})
 
 test('overview and question list start the scoped register without blocking project rendering', async () => {
   for (const view of [undefined, 'overview', 'questions']) {
@@ -138,6 +164,8 @@ test('a simple project opens without fetching the building offer workspace', asy
   const project = result.props.children.props.children[2]
   assert.equal(project.props.initialOffer, null)
   assert.equal(project.props.initialOfferError, null)
+  assert.equal(await project.props.initialSchedule, null)
+  assert.equal(calls.some(([name]) => name === 'schedule'), false)
   assert.equal(calls.some(([name]) => name === 'offer'), false)
 })
 
@@ -163,6 +191,7 @@ test('denied access never loads project or offer data', async () => {
 test('missing or other-organization project does not load its offers', async () => {
   const { run, calls } = setup({ found: false, view: 'overview' })
   await assert.rejects(run, /NOT_FOUND/)
+  assert.equal(calls.some(([name]) => name === 'schedule'), false)
   assert.equal(calls.some(([name]) => name === 'questions'), false)
   assert.equal(calls.some(([name]) => name === 'offer'), false)
 })

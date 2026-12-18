@@ -11,10 +11,9 @@ import type { ActionCaseWorkspace, ActionCaseAttachmentView, ActionCaseStatus } 
 import type { TaskPerson } from '@/lib/tasks/contracts'
 import type { CustomerOfferWorkspace } from '@/lib/action-cases/customerOffers'
 import { parseProjectView, projectFilePilotView, projectStatus as statusLabels, projectUrl, type ProjectView } from '@/lib/action-cases/projectNavigation'
-import ActionCaseWorkspaceTools from './ActionCaseWorkspace'
-import CustomerOfferEditor, { type CustomerEditorView } from './CustomerOfferEditor'
+import type { CustomerEditorView } from './CustomerOfferEditor'
 import ProjectScheduleEditor from './ProjectScheduleEditor'
-import type { ProjectScheduleRow } from '@/lib/action-cases/projectSchedule'
+import type { ProjectSchedule, ProjectScheduleRow } from '@/lib/action-cases/projectSchedule'
 import type { ContractContractor } from '@/lib/action-cases/customerContractParties'
 import { activeSigningVersion } from '@/lib/action-cases/contractSigning'
 import ProjectQuestions, { type QuestionOpenRequest } from './ProjectQuestions'
@@ -46,7 +45,23 @@ const sections = [
 ] as const
 const filePilotTab = { key: projectFilePilotView, label: 'Projektfiler (pilot)', icon: FolderOpen } as const
 const simpleProjectViews = new Set<ProjectView>(['overview', 'payments', 'files', 'properties', projectFilePilotView])
-const ProjectFileLibrary = dynamic(() => import('./ProjectFileLibrary'))
+const loading = () => <p role="status" className="gizmo-secondary py-3">Laddar…</p>
+const ProjectFileLibrary = dynamic(() => import('./ProjectFileLibrary'), { loading })
+const ActionCaseWorkspaceTools = dynamic(() => import('./ActionCaseWorkspace'), { loading })
+const CustomerOfferEditor = dynamic(() => import('./CustomerOfferEditor'), { loading })
+
+// Keep editors mounted after the first visit so drafts, uploads and save guards survive tab switches.
+function useVisited(active: boolean) {
+  const [visited, setVisited] = useState(active)
+  if (active && !visited) setVisited(true)
+  return active || visited
+}
+
+function warmEditor(view: ProjectView) {
+  if (view === 'work' || view === 'files') void import('./ActionCaseWorkspace').catch(() => {})
+  else if (offerViews[view]) void import('./CustomerOfferEditor').catch(() => {})
+  else if (view === projectFilePilotView) void import('./ProjectFileLibrary').catch(() => {})
+}
 const offerViews: Partial<Record<ProjectView, CustomerEditorView>> = { offer: 'edit', contract: 'contract', choices: 'planning', payments: 'payments', review: 'document', offerReview: 'offerDocument' }
 const projectViews: Record<CustomerEditorView, ProjectView> = { edit: 'offer', contract: 'contract', planning: 'choices', payments: 'payments', customer: 'customer', document: 'review', offerDocument: 'offerReview' }
 const nameIconButton = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#D5DCDD] bg-white disabled:opacity-50'
@@ -115,10 +130,11 @@ function ProjectBuildingSetup({ caseId, customerName, propertyAddress }: { caseI
   </details>
 }
 
-function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, canEnableBuildingProject = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
+function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initialSchedule, initialOffer, initialOfferError, initialView = 'overview', fileLibraryPilot = false, canEnableBuildingProject = false, people = [], issuerName, replyEmail, contractorSource, locate, projectOptions = [], projectOptionsError }: {
   caseId: string
   initialWorkspace: ActionCaseWorkspace
   initialQuestionList?: InitialQuestionList
+  initialSchedule?: Promise<ProjectSchedule | null>
   initialOffer: CustomerOfferWorkspace | null
   initialOfferError?: string | null
   initialView?: ProjectView
@@ -221,6 +237,9 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
     setCustomerRefresh((value) => value + 1)
   }, [])
   const [view, setView] = useState(() => availableProjectView(initialView, fileLibraryPilot, isBuildingProject))
+  const showWork = useVisited(view === 'work' || view === 'files' || customerRefresh > 0)
+  const showOffer = useVisited(view === 'offer' || view === 'offerReview')
+  const showContract = useVisited(Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview')
   const [compactViewport, setCompactViewport] = useState(false)
   const [desktopMenuOpen, setDesktopMenuOpen] = useState(true)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
@@ -372,10 +391,11 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
       }}>
         {visibleSections.map(({ key, label, icon: Icon }) => <a role="tab" data-project-tab={key} key={key} href={projectUrl(caseId, key)} aria-label={label} title={desktopMenuOpen ? undefined : label} aria-selected={currentSection === key} tabIndex={selectedTab === key ? 0 : -1}
           id={`project-tab-${key}`} aria-controls={`project-content-${caseId}`} aria-current={currentSection === key ? 'page' : undefined}
+          onPointerEnter={() => warmEditor(key)} onFocus={() => warmEditor(key)}
           onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key) } }}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
-        {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} loadQuestionList={loadQuestionList} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
+        {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} initialSchedule={initialSchedule} loadQuestionList={loadQuestionList} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
           completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
           questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} /> : view === 'overview' && <section aria-label="Projektöversikt" className="gizmo-project-properties">
           <div className="gizmo-section-heading"><h2>Projektöversikt</h2></div>
@@ -426,27 +446,27 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
           <ProjectQuestions caseId={caseId} loadQuestionList={loadQuestionList} active={view === 'questions'} refreshKey={questionsRefresh} openRequest={questionOpenRequest} files={project.attachments} onFiles={questionFiles} onDirty={setQuestionsDirty} onWorkspaceChanged={overviewChanged} projectClosed={project.status === 'completed'} contractVersions={offer?.signingVersions} onOpenContract={() => navigate('contract')} projectTitle={project.title} returnToTodo={questionFromTodo} onOpened={questionOpened} onClosed={questionClosed} />
           <ProjectDiary key={caseId} caseId={caseId} active={view === 'diary'} refreshKey={questionsRefresh} onDirty={setDiaryDirty} />
         </>}
-        <ActionCaseWorkspaceTools initialWorkspace={initialWorkspace} initialError={null} caseId={caseId} people={people}
+        {showWork && <ActionCaseWorkspaceTools initialWorkspace={workspace} initialError={null} caseId={caseId} people={people}
           customerRefresh={customerRefresh} openWorkRequest={workOpenRequest}
-          section={view === 'work' || view === 'files' ? view : 'hidden'} onWorkspaceChange={setWorkspace} onBusyChange={setWorkBusy} onDirtyChange={setWorkDirty} />
+          section={view === 'work' || view === 'files' ? view : 'hidden'} onWorkspaceChange={setWorkspace} onBusyChange={setWorkBusy} onDirtyChange={setWorkDirty} />}
         {fileLibraryPilot && view === projectFilePilotView && <section aria-label={filePilotTab.label}>
           <div className="gizmo-section-heading"><h2>{filePilotTab.label}</h2></div>
           <ProjectFileLibrary key={caseId} caseId={caseId} onBusyChange={setPilotFilesBusy} />
         </section>}
         {isBuildingProject && <><div hidden={!offerViews[view] || view === 'offer' || view === 'offerReview'}>
-          {initialOffer ? <CustomerOfferEditor key={`contract:${senderReset}`} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
+          {initialOffer ? showContract && <CustomerOfferEditor key={`contract:${senderReset}`} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
             embedded draftTarget="contract" linkedRevision={Math.max(0, ...project.items.map(item => item.contractWork?.revision ?? 0))} offerItems={estimate?.draft.items ?? []} active={Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview'} view={view !== 'offer' && view !== 'offerReview' ? offerViews[view] ?? 'contract' : 'contract'} onViewChange={navigateOffer} onWorkspaceChange={receiveContract} onCustomerChanged={customerChanged} onDirtyChange={setOfferDirty} sharedSchedule={sharedSchedule} sourcePending={workDirty || workBusy || scheduleDirty} />
             : <section className="gizmo-empty" role="alert"><h2>{sectionLabel}</h2><p>{initialOfferError || 'Offertuppgifterna kunde inte hämtas. Kalkyl och filer är fortfarande tillgängliga.'}</p><button className="gizmo-button" onClick={() => window.location.reload()}>Försök igen</button></section>}
         </div>
         <div hidden={view !== 'offer' && view !== 'offerReview'}>
-          {estimate && <CustomerOfferEditor key={`offer:${senderReset}`} actionCase={project} initial={estimate} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
+          {showOffer && estimate && <CustomerOfferEditor key={`offer:${senderReset}`} actionCase={project} initial={estimate} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
             embedded draftTarget="offer" projectDetails={offer?.offerProjectDetails} active={view === 'offer' || view === 'offerReview'} view={view === 'offerReview' ? 'offerDocument' : 'edit'}
             onEditProjectWork={itemId => { if (senderPending || workDirty || workBusy) return; if (itemId) setWorkOpenRequest({ itemId, token: crypto.randomUUID() }); navigate('work') }}
             onViewChange={navigateOffer} onWorkspaceChange={receiveEstimate} onDirtyChange={setEstimateDirty} sourcePending={workDirty || workBusy || scheduleDirty} />}
         </div>
         <section hidden={view !== 'schedule'}>
           <div className="gizmo-section-heading"><h2>Tidsplan</h2></div>
-          <ProjectScheduleEditor caseId={caseId} items={project.items} onDirty={setScheduleDirty} onShared={receiveSchedule} customerRefresh={customerRefresh} />
+          <ProjectScheduleEditor caseId={caseId} initialSchedule={initialSchedule} items={project.items} onDirty={setScheduleDirty} onShared={receiveSchedule} customerRefresh={customerRefresh} />
           <section className="gizmo-schedule-section"><h3>{accepted || paper?.delivery?.signedCopy ? 'Avtalade tider' : published ? 'Tider i publicerat avtal' : paper ? 'Tider i låst avtalsversion' : 'Planerade tider i avtalsutkast'}</h3>
             <p className="whitespace-pre-wrap">{(contract?.snapshot.schedule ?? offer?.draft.schedule)?.trim() || 'Inga tider angivna.'}</p>
             {contract ? <p className="gizmo-secondary">Grundavtal version {contract.version}{accepted ? ' · Godkänt' : ' · Inte godkänt'}</p> : open('contract', 'Ange tider i grundavtalet')}

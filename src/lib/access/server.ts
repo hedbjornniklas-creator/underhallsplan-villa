@@ -187,7 +187,7 @@ function isPlatformSchemaMissing(error: unknown) {
   )
 }
 
-async function requireAuthenticatedIdentity(): Promise<PlatformIdentity> {
+async function requireAuthenticatedUser(): Promise<User> {
   const userClient = createSupabaseServerClient()
   const {
     data: { user },
@@ -198,7 +198,7 @@ async function requireAuthenticatedIdentity(): Promise<PlatformIdentity> {
     throw new Error('UNAUTHORIZED')
   }
 
-  return loadAuthenticatedIdentity(user)
+  return user
 }
 
 async function loadAuthenticatedIdentity(user: User): Promise<PlatformIdentity> {
@@ -427,8 +427,12 @@ async function hasProductAccessInContext(context: PlatformAccessContext, product
 }
 
 export async function getCurrentUserPlatformAccessContext(): Promise<PlatformAccessContext> {
-  const identity = await requireAuthenticatedIdentity()
-  const assignments = await loadNormalizedAssignments(identity.profileId)
+  const user = await requireAuthenticatedUser()
+  const [identity, assignments] = await Promise.all([
+    loadAuthenticatedIdentity(user),
+    loadNormalizedAssignments(user.id),
+  ])
+  if (identity.profileId !== user.id) throw new Error('UNAUTHORIZED')
 
   return {
     identity,
@@ -440,7 +444,12 @@ export async function getCurrentUserPlatformAccessContext(): Promise<PlatformAcc
 export async function hasCurrentUserAccess<TProduct extends PlatformProductKey>(
   input: AccessCheckInput<TProduct>
 ) {
-  const context = await getCurrentUserPlatformAccessContext()
+  return hasAccessInContext(await getCurrentUserPlatformAccessContext(), input)
+}
+
+async function hasAccessInContext<TProduct extends PlatformProductKey>(
+  context: PlatformAccessContext, input: AccessCheckInput<TProduct>
+) {
   const productAssignments = context.assignments.filter((item) => item.productKey === input.productKey)
 
   if (productAssignments.length > 0) {
@@ -535,11 +544,12 @@ export async function requireProductAccess(productKey: PlatformProductKey) {
 export async function requireModuleAccess<TProduct extends PlatformProductKey>(
   input: AccessCheckInput<TProduct> & { moduleKey: PlatformModuleKeyMap[TProduct] }
 ) {
-  const hasAccess = await hasCurrentUserAccess(input)
+  const context = await getCurrentUserPlatformAccessContext()
+  const hasAccess = await hasAccessInContext(context, input)
 
   if (!hasAccess) {
     throw new Error('MODULE_ACCESS_REQUIRED')
   }
 
-  return getCurrentUserPlatformAccessContext()
+  return context
 }

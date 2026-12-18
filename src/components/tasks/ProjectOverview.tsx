@@ -22,8 +22,9 @@ function SectionHead({ title, children }: { title: string; children?: ReactNode 
   return <div className="gizmo-home-sectionhead"><h3>{title}</h3>{children}</div>
 }
 
-export default function ProjectOverview({ project, offer, active, loadQuestionList, refreshKey, questionsDirty, scheduleDirty = false, onNavigate, onQuestion, completionBlocked, onStatus, onCompletionDirty }: {
+export default function ProjectOverview({ project, offer, active, initialSchedule, loadQuestionList, refreshKey, questionsDirty, scheduleDirty = false, onNavigate, onQuestion, completionBlocked, onStatus, onCompletionDirty }: {
   project: ActionCaseView; offer: CustomerOfferWorkspace | null; active: boolean; refreshKey: number
+  initialSchedule?: Promise<ProjectSchedule | null>
   questionsDirty: boolean; scheduleDirty?: boolean; loadQuestionList?: QuestionListLoader
   onNavigate: (view: ProjectView) => void; onQuestion: (id: string | null) => void
   completionBlocked: boolean; onStatus: (status: ActionCaseStatus) => void; onCompletionDirty: (dirty: boolean) => void
@@ -31,12 +32,14 @@ export default function ProjectOverview({ project, offer, active, loadQuestionLi
   const { text: vatText, money } = useCustomerPriceDisplay()
   const [questions, setQuestions] = useState<Resource<ProjectQuestionList>>(pending)
   const [schedule, setSchedule] = useState<Resource<ProjectSchedule>>(pending)
+  const firstSchedule = useRef(active ? initialSchedule : undefined)
   const [reload, setReload] = useState(0), [mine, setMine] = useState(false), [all, setAll] = useState(false)
   const loaded = useRef<{ key: string; at: number } | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [now, setNow] = useState(Date.now)
   const today = overviewToday(new Date(now))
   useEffect(() => {
+    if (!active || questionsDirty || scheduleDirty) firstSchedule.current = undefined
     if (questionsDirty || scheduleDirty) loaded.current = null
     if (!active || questionsDirty || scheduleDirty) return
     const key = `${project.id}:${refreshKey}:${reload}`
@@ -64,7 +67,15 @@ export default function ProjectOverview({ project, offer, active, loadQuestionLi
       if (!controller.signal.aborted) setQuestions({ data: null, loading: false, error: true })
       return false
     }) : load('questions', setQuestions)
-    void Promise.all([register, load('schedule', setSchedule)]).then(results => {
+    const readSchedule = async () => {
+      const data = !refreshKey && !reload && firstSchedule.current ? await firstSchedule.current : null
+      if (controller.signal.aborted) return false
+      firstSchedule.current = undefined
+      if (!data) return load('schedule', setSchedule)
+      setSchedule({ data, loading: false, error: false })
+      return true
+    }
+    void Promise.all([register, readSchedule()]).then(results => {
       if (controller.signal.aborted) return
       if (results.every(Boolean)) loaded.current = { key, at: Date.now() }
       setRefreshing(false)

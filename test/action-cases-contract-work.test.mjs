@@ -56,6 +56,32 @@ test('HTTP rejects locked mutations before running AI, writing or emailing, and 
   assert.deepEqual(calls,[])
 })
 
+test('workspace refreshes scope the response to the project, while upload preparation reads no workspace', async () => {
+  const reads = [], writes = []
+  const api = load('src/app/api/action-cases/route.ts', new Proxy({
+    'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    '@/lib/access/server': { requireModuleAccess: async () => {} },
+    '@/lib/assignments/server': { requireOrgContext: async () => ctx },
+    '@/lib/action-cases/contractWorkServer': { assertContractWorkMutation: async () => {} },
+    '@/lib/action-cases/server': {
+      async getActionCaseWorkspace(actor, caseId) { reads.push([actor.orgId, caseId]); return { cases: [] } },
+      async getActionCaseRegister(actor) { reads.push([actor.orgId, 'register']); return { cases: [] } },
+      async addActionCaseItem(_, payload) { writes.push(payload.caseId); return id(4) },
+      async createActionCaseSignedUpload() { return { filePath: 'test' } },
+    },
+  }, { has: () => true, get: (target, key) => target[key] ?? {} }))
+  const url = 'https://example.test/api/action-cases'
+  const post = (action, workspaceCaseId) => api.POST(new Request(url, { method: 'POST',
+    body: JSON.stringify({ action, payload: { caseId: id(3) }, workspaceCaseId }) }))
+  for (const path of ['', '?view=register', '?caseId=' + id(3)]) assert.equal((await api.GET(new Request(url + path))).status, 200)
+  assert.equal((await api.GET(new Request(url + '?caseId=bad'))).status, 400)
+  assert.equal((await post('add_item', 'bad')).status, 400)
+  assert.equal((await post('add_item', id(3))).status, 200)
+  assert.deepEqual(await (await post('create_signed_upload', id(3))).json(), { upload: { filePath: 'test' } })
+  assert.deepEqual(writes, [id(3)])
+  assert.deepEqual(reads, [undefined, 'register', id(3), id(3)].map(value => [ctx.orgId, value]))
+})
+
 test('cost type HTTP write keeps the lock guard and returns a small receipt without reading the full workspace', async () => {
   const calls = []
   const precheckedLinks = { [id(4)]: { locked: false } }

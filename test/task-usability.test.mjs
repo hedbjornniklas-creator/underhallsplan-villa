@@ -63,7 +63,9 @@ test('closed tasks never render an active deadline meter and never invent a comp
   assert.match(renderToStaticMarkup(createElement(Component, { status: 'approved', startedAt: '', dueAt: '', completedAt: '2026-11-06T10:00:00Z' })), /Avslutat 6 november/)
 })
 test('active and closed filters partition statuses without changing my-ball and review rules', () => {
-  const { taskMatchesFilter } = load('src/components/tasks/TaskDashboardClient.tsx', { '@/lib/tasks/timeEstimate': estimates }, '\nexport { taskMatchesFilter };')
+  const { taskMatchesFilter } = load('src/components/tasks/TaskDashboardClient.tsx', {
+    '@/lib/tasks/timeEstimate': estimates, 'next/dynamic': { default: () => () => null },
+  }, '\nexport { taskMatchesFilter };')
   for (const status of ['draft', 'assigned', 'in_progress', 'waiting', 'ready_for_review', 'returned', 'approved', 'cancelled']) {
     const task = { status, issuerId: 'issuer', assignee: { id: 'recipient', kind: 'profile' }, ballHolder: 'assignee', deadlineRequests: [], unreadMessageCount: 0 }
     assert.equal(taskMatchesFilter(task, 'active', 'issuer'), !['approved', 'cancelled'].includes(status))

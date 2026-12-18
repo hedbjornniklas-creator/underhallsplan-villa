@@ -25,8 +25,9 @@ export function ProjectScheduleDocument({ rows }: { rows: ProjectScheduleRow[] }
   </section>
 }
 
-export default function ProjectScheduleEditor({ caseId, items, onDirty, onShared, customerRefresh = 0 }: {
+export default function ProjectScheduleEditor({ caseId, items, onDirty, onShared, customerRefresh = 0, initialSchedule }: {
   caseId: string; items: { id: string; title: string }[]
+  initialSchedule?: Promise<ProjectSchedule | null>
   onDirty: (dirty: boolean) => void
   onShared: (rows: ProjectScheduleRow[]) => void
   customerRefresh?: number
@@ -71,9 +72,14 @@ export default function ProjectScheduleEditor({ caseId, items, onDirty, onShared
     const before = JSON.stringify(currentRows.current)
     setBusy('load'); setError(false)
     try {
-      const response = await fetch(`/api/action-cases/${caseId}/schedule`, { signal })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || 'Tidsplanen kunde inte hämtas.')
+      let data = initialSchedule && !discard && loadedRefresh.current === null && customerRefresh === 0 ? await initialSchedule : null
+      if (signal?.aborted) return
+      if (!data) {
+        const response = await fetch(`/api/action-cases/${caseId}/schedule`, { signal })
+        const result = await response.json()
+        if (!response.ok) throw new Error(result.error || 'Tidsplanen kunde inte hämtas.')
+        data = result as ProjectSchedule
+      }
       if (signal?.aborted || before !== JSON.stringify(currentRows.current) || saveRef.current.isSaving) return
       currentSaved.current = data; currentRows.current = data.rows
       setSaved(data); setRowsState(data.rows); onShared(data.sharedRows); saveRef.current.reset(data.revision); setSaveError('')
@@ -81,7 +87,7 @@ export default function ProjectScheduleEditor({ caseId, items, onDirty, onShared
     } catch (e) {
       if (!signal?.aborted) { setError(true); toast.error(e, 'Tidsplanen kunde inte hämtas.') }
     } finally { if (!signal?.aborted) setBusy('') }
-  }, [caseId, onShared, toast, customerRefresh])
+  }, [caseId, onShared, toast, customerRefresh, initialSchedule])
   useEffect(() => {
     if (loadedRefresh.current === customerRefresh || dirty || saveRef.current.isPending()) return
     const controller = new AbortController(); void refresh(controller.signal); return () => controller.abort()
