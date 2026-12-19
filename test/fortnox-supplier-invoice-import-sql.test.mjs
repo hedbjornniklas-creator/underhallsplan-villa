@@ -17,6 +17,7 @@ const companyReviewMigration = sql('2026-12-14_02_fortnox_supplier_invoice_revie
 const companySyncMigration = sql('2026-12-14_04_fortnox_supplier_invoice_company_sync')
 const bookedCutoverMigration = sql('2026-12-14_05_fortnox_booked_invoice_cutover')
 const newCountMigration = sql('2026-12-19_01_fortnox_company_invoice_new_count')
+const countReadMigration = sql('2026-12-19_02_fortnox_company_invoice_counter_read')
 
 before(async () => {
   await db.exec(`
@@ -687,9 +688,16 @@ test('company sync opts in, guards date and connection, and resumes annual windo
   // Exercise the runtime clock without waiting until 2027 or skipping the cutoff.
   await db.exec(`create function public.company_sync_fixture_clock() returns timestamptz language sql as
     $$ select current_setting('fixture.fortnox_now')::timestamptz $$;`)
-  const timeControlled = (companySyncMigration + '\n' + newCountMigration).replaceAll('clock_timestamp()', 'public.company_sync_fixture_clock()')
+  const timeControlled = [companySyncMigration, newCountMigration, countReadMigration].join('\n').replaceAll('clock_timestamp()', 'public.company_sync_fixture_clock()')
   await db.exec(timeControlled)
   await db.exec(timeControlled)
+  const { rows: [access] } = await db.query(`select
+    has_column_privilege('service_role','public.gizmo_fortnox_company_invoice_sync','last_new_count','SELECT') as can_read,
+    has_column_privilege('service_role','public.gizmo_fortnox_company_invoice_sync','last_new_count','UPDATE') as can_edit,
+    has_column_privilege('service_role','public.gizmo_fortnox_company_invoice_sync','sweep_new_count','SELECT') as can_read_pending,
+    has_column_privilege('authenticated','public.gizmo_fortnox_company_invoice_sync','last_new_count','SELECT') as member,
+    has_column_privilege('anon','public.gizmo_fortnox_company_invoice_sync','last_new_count','SELECT') as anon`)
+  assert.deepEqual(access, { can_read: true, can_edit: false, can_read_pending: false, member: false, anon: false })
   await db.exec("set fixture.fortnox_now='2026-12-30T12:00:00Z'")
   await dueSync()
   assert.deepEqual(await claimSync(), [])

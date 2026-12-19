@@ -12,9 +12,6 @@ import SupplierInvoiceEditor, { invoiceToday } from './SupplierInvoiceEditor'
 import FortnoxSupplierInvoiceImport from './FortnoxSupplierInvoiceImport'
 import FortnoxSupplierInvoiceReview from './FortnoxSupplierInvoiceReview'
 import FortnoxSupplierInvoiceProjects from './FortnoxSupplierInvoiceProjects'
-import '@fontsource/roboto/latin-400.css'
-import '@fontsource/roboto/latin-700.css'
-import '@fontsource/exo-2/latin-700.css'
 import './supplier-invoice-register.css'
 
 type Props = { cases: ActionCaseView[]; caseId?: string; initialInvoices?: SupplierInvoice[]; canImportFortnox?: boolean }

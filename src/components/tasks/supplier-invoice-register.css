@@ -1,9 +1,10 @@
-.uppdrag-scope .gizmo-invoice-index .gizmo-index-inner { max-width: none; width: 100%; padding: 0 0 16px; }
+.uppdrag-scope .gizmo-invoice-index .gizmo-index-inner { max-width: none; width: 100%; padding: 0 3% 16px; }
 .sir {
   min-width: 0;
   background: #fff;
   color: #4d4d4d;
-  font: 400 12px/1.45 Roboto, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.45;
   --sir-line: 1px solid rgb(0 0 0 / 11%);
 }
 .sir [data-status="all"] { --row: #f5f5f5; --hover: #e9e9e9; }
@@ -15,9 +16,9 @@
 .sir-bar, .sir-tools, .sir-footer, .sir-pages, .sir-actions, .sir-sync, .sir-editor-nav, .sir-review > header {
   display: flex; align-items: center; gap: 10px;
 }
-.sir-bar, .sir-tools, .sir-footer { padding-inline: 16px; flex-wrap: wrap; }
+.sir-bar, .sir-tools, .sir-footer { flex-wrap: wrap; }
 .sir-bar { min-height: 50px; gap: 8px 14px; padding-block: 9px; }
-#supplier-register .sir-bar h1 { font: 700 16px/30px 'Exo 2', Arial, sans-serif; color: #3b3b3b; margin: 0 12px 0 0; }
+#supplier-register .sir-bar h1 { font-size: 16px; line-height: 30px; font-weight: 700; color: #3b3b3b; margin: 0 12px 0 0; }
 .sir-search { position: relative; display: flex; align-items: center; width: 286px; color: #67717e; }
 .sir-search > svg { position: absolute; left: 9px; pointer-events: none; }
 .sir-project { width: 190px; }
@@ -25,7 +26,7 @@
 #supplier-register .sir-bar .sir-project select,
 #supplier-register .sir-footer label select {
   width: 100%; height: 30px; min-height: 30px; padding: 0 9px; border: 1px solid #bfc5cb;
-  border-radius: 3px; background-color: white; font: 400 13px/1 Roboto, Arial, sans-serif; color: #363b40;
+  border-radius: 3px; background-color: white; font-size: 13px; line-height: 1; color: #363b40;
 }
 #supplier-register .sir-bar .sir-search input { padding-inline: 32px; }
 #supplier-register .sir-bar .sir-search button { position: absolute; right: 0; width: 30px; display: grid; place-items: center; min-height: 30px; }
@@ -51,7 +52,7 @@
 #supplier-register .sir-tools div button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-height: 28px; min-width: 80px; padding: 0 15px; border-radius: 3px;
-  background: var(--row, #e7e7e7); border: 1px solid #0002; color: #272727; font: 400 11px/1.2 Roboto, Arial, sans-serif;
+  background: var(--row, #e7e7e7); border: 1px solid #0002; color: #272727; font-size: 12px; line-height: 1.2; font-weight: 500;
 }
 #supplier-register .sir-tools div button:is(:hover,[aria-pressed=true]) { background: var(--hover, #e9e9e9); }
 #supplier-register .sir-tools div button[aria-pressed=true] { border-color: #777; box-shadow: inset 0 -2px #4d4d4d; }
@@ -62,11 +63,11 @@
 .sir-table { width: 100%; min-width: 830px; border-spacing: 0; table-layout: fixed; border-collapse: separate; text-align: left; }
 .sir-table th { position: sticky; top: 0; z-index: 1; background: #fff; height: 39px; padding: 0; }
 .sir-table th:not([aria-sort="none"]) { background: #b8b8b8; color: #fff; }
-.sir-table th[data-column="given"] { width: 8%; }
+.sir-table th[data-column="given"] { width: max(82px, 8%); }
 .sir-table th[data-column="date"] { width: max(135px, 13%); }
-.sir-table th[data-column="number"] { width: 13%; }
+.sir-table th[data-column="number"] { width: max(117px, 13%); }
 .sir-table th[data-column="amount"] { width: max(147px, 14%); }
-.sir-table th[data-column="label"] { width: max(115px, 13%); }
+.sir-table th[data-column="label"] { width: max(124px, 13%); }
 .sir-table :is(td,th) { border-bottom: var(--sir-line); border-right: var(--sir-line); }
 .sir-table :is(td,th):last-child { border-right: 0; }
 .sir-table tr:last-child td { border-bottom-color: transparent; }
@@ -76,18 +77,18 @@
 }
 #supplier-register .sir-table th button {
   height: 38px; display: flex; align-items: center; gap: 4px; text-transform: uppercase;
-  padding: 8px; font: 700 11px/20px Roboto, Arial, sans-serif; justify-content: flex-start;
+  padding: 8px; font-size: 12px; font-weight: 700; line-height: 20px; justify-content: flex-start;
 }
 #supplier-register .sir-table th[data-column="amount"] button { justify-content: flex-end; }
 .sir-table tbody tr { background: var(--row); cursor: pointer; }
 .sir-table tbody tr:is(:hover,:focus-within) { background: var(--hover); }
 .sir-table td {
-  height: 37px; padding: 5px 8px; font: 400 12px/26px Roboto, Arial, sans-serif;
+  height: 37px; padding: 5px 8px; line-height: 26px; font-weight: 500;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
 }
 .sir-table td:nth-child(6) { text-align: right; }
 #supplier-register .sir-table button:focus-visible { outline-offset: -2px; outline: 2px solid #16416f; }
-.sir-footer { min-height: 43px; background: #fafafa; border-bottom: var(--sir-line); }
+.sir-footer { min-height: 43px; padding-inline: 8px; background: #fafafa; border-bottom: var(--sir-line); }
 .sir-footer label { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 #supplier-register .sir-footer label select { width: 66px; }
 .sir-totals { margin: 10px 16px; }
@@ -114,10 +115,10 @@
 }
 #supplier-register .sir-review .sir-actions .sir-primary { background: #165c85; border-color: #165c85; color: #fff; }
 @media (max-width: 760px) {
-  .sir-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 10px; }
+  .sir-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 10px 0; }
   .sir-more { grid-row: 1; grid-column: 2; }
   .sir-project, .sir-search, .sir-sync { width: 100%; grid-column: 1 / -1; margin: 0; }
-  .sir-tools, .sir-footer { padding: 6px 10px; gap: 6px; }
+  .sir-tools, .sir-footer { padding: 6px 0; gap: 6px; }
   .sir-tools .sir-pages, .sir-footer .sir-pages { margin-left: auto; }
   #supplier-register .sir-tools div button { min-width: 0; padding: 0 8px; min-height: 34px; }
   #supplier-register nav.sir-pages button { min-height: 34px; width: 34px; }
@@ -125,9 +126,8 @@
   .sir-table tr > :is(:nth-child(1),:nth-child(2),:nth-child(4),:nth-child(5)) { display: none; }
   .sir-table th[data-column="label"] { width: 105px; }
   #supplier-register .sir-table th button { white-space: normal; line-height: 13px; padding: 3px 6px; }
-  .sir-table td { padding-inline: 6px; }
-  .sir-table th[data-column="amount"] { width: 104px; }
-  .sir-table td:nth-child(6) { font-size: 11px; }
+  .sir-table td { padding-inline: 6px; font-size: 12px; }
+  .sir-table th[data-column="amount"] { width: 112px; }
   .sir-tools .sir-pages:has(button:first-child:disabled):has(button:last-child:disabled) { display:none; }
 
   .sir-scroll { max-height: 65dvh; }

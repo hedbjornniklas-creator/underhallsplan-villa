@@ -158,4 +158,4 @@ window.fetch = async (input, init) => {
   throw Error(`Blocked synthetic preview request: ${method} ${path}`)
 }
 
-createRoot(document.getElementById('root')!).render(<AppToastProvider><div className="uppdrag-scope uppdrag-page"><main className="mx-auto max-w-7xl px-4 py-5 sm:px-7"><p className="text-xs text-slate-500">HusHub · Lokal förhandsvisning med syntetiska fakturor</p><SupplierInvoiceWorkspace cases={cases} caseId={state === 'project' ? id(1) : undefined} canImportFortnox={state === 'fortnox'} /></main></div></AppToastProvider>)
+createRoot(document.getElementById('root')!).render(<AppToastProvider><div className="uppdrag-scope uppdrag-page"><main className="gizmo-workspace gizmo-index gizmo-invoice-index"><div className="gizmo-index-inner"><p className="text-xs text-slate-500">HusHub · Lokal förhandsvisning med syntetiska fakturor</p><SupplierInvoiceWorkspace cases={cases} caseId={state === 'project' ? id(1) : undefined} canImportFortnox={state === 'fortnox'} /></div></main></div></AppToastProvider>)

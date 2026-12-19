@@ -44,6 +44,19 @@ export async function testSupplierInvoices(base, output) {
       assert.ok(!text.includes('F-VOID'), 'Voided invoice hidden by default')
       const rowHeights = await page.$$eval('[data-invoice-id]', (rows) => rows.map((row) => row.getBoundingClientRect().height))
       assert.ok(rowHeights.every((height) => height === 37), `${width}px: invoice rows stay compact: ${rowHeights}`)
+      const layout = await page.evaluate(() => {
+        const area = document.querySelector('.gizmo-index-inner').getBoundingClientRect()
+        const list = document.querySelector('.sir-scroll').getBoundingClientRect()
+        const cell = getComputedStyle(document.querySelector('.sir-table tbody td button'))
+        return { width: area.width, left: list.left - area.left, right: area.right - list.right,
+          heading: document.querySelector('.sir-bar h1').getBoundingClientRect().left - list.left,
+          filter: document.querySelector('.sir-tools button').getBoundingClientRect().left - list.left,
+          family: cell.fontFamily, size: cell.fontSize }
+      })
+      assert.match(layout.family, /Uppdrag Manrope/)
+      assert.equal(layout.size, width <= 760 ? '12px' : '13px')
+      assert.ok(Math.abs(layout.left - layout.width * 0.03) < 1 && Math.abs(layout.left - layout.right) < 1)
+      assert.ok(Math.abs(layout.heading) < 1 && Math.abs(layout.filter) < 1, 'Heading, filters and list align')
       // The real table control must still open its invoice using the keyboard.
       await page.focus('[data-invoice-id] td button')
       await page.keyboard.press('Enter')
