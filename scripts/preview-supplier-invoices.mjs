@@ -1,7 +1,8 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { resolve, sep } from 'node:path'
+import { PDFDocument } from 'pdf-lib'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 
@@ -20,15 +21,33 @@ await new Promise((ok, fail) => webpack({
 }, (error, stats) => error || stats.hasErrors() ? fail(error ?? Error(stats.toString('errors-only'))) : ok()))
 const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks/SupplierInvoiceEditor.tsx";\n@source "../components/tasks/SupplierInvoiceWorkspace.tsx";\n@source "../components/tasks/FortnoxCompanyImport.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceImport.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceOriginals.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceProjects.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceReview.tsx";\n@source "../components/ui/ActionButton.tsx";\n@source "../components/ui/AppToastProvider.tsx";\n@source "../../test/fixtures/supplier-invoices-view.tsx";')
 const globalCss = await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })
-const css = `${await readFile('src/components/tasks/supplier-invoice-register.css', 'utf8')}\n${globalCss.css}\n${await readFile('src/components/tasks/uppdrag-theme.css', 'utf8')}\nbody{margin:0;background:#f4f6f6;color:#252a2d;font-family:'Uppdrag Manrope',Arial,sans-serif}`
-await writeFile(resolve(output, 'invoice.pdf'), '%PDF-1.7\nSynthetic UI file upload fixture\n')
+const css = `${await readFile('src/components/tasks/supplier-invoice-register.css', 'utf8')}\n${globalCss.css}\n${await readFile('src/components/tasks/uppdrag-theme.css', 'utf8')}\n${await readFile('src/components/tasks/supplier-invoice-pdf-preview.css','utf8')}\nbody{margin:0;background:#f4f6f6;color:#252a2d;font-family:'Uppdrag Manrope',Arial,sans-serif}`
+const pdf = await PDFDocument.create()
+const first = pdf.addPage([595, 842])
+first.drawText('TESTFAKTURA 1702', { x: 45, y: 755, size: 23 })
+first.drawText('Exkl. moms 1 000,00 kr     Moms 250,00 kr     Totalt 1 250,00 kr', { x: 45, y: 690, size: 14 })
+pdf.addPage([595, 842]).drawText('Specifikation', { x: 45, y: 755, size: 23 })
+const invoice = await pdf.save()
+await writeFile(resolve(output, 'invoice.pdf'), invoice)
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store')
-  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'")
+  response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob:; connect-src 'self'; form-action 'none'; base-uri 'none'")
   const url = new URL(request.url, 'http://127.0.0.1')
   if (request.method !== 'GET') { response.writeHead(405); response.end('Only synthetic browser-side changes are available'); return }
   if (url.pathname === '/favicon.ico') { response.writeHead(204); response.end(); return }
-  if (url.pathname === '/view.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(await readFile(resolve(output, 'view.js'))); return }
+  if (url.pathname === '/invoice.pdf') { response.setHeader('Content-Type', 'application/pdf'); response.end(invoice); return }
+  if (/^\/[a-zA-Z0-9_.-]+\.js$/.test(url.pathname)) {
+    try { response.setHeader('Content-Type', 'text/javascript'); response.end(await readFile(resolve(output, url.pathname.slice(1)))) }
+    catch { response.writeHead(404); response.end() }
+    return
+  }
+  if (url.pathname.startsWith('/vendor/pdfjs/')) {
+    const root = resolve('public/vendor/pdfjs'), file = resolve('public', '.' + decodeURIComponent(url.pathname))
+    if (!file.startsWith(root + sep)) { response.writeHead(404); response.end(); return }
+    try { const bytes = await readFile(file); response.setHeader('Content-Type', file.endsWith('.mjs') ? 'text/javascript' : 'application/octet-stream'); response.end(bytes) }
+    catch { response.writeHead(404); response.end() }
+    return
+  }
   if (url.pathname === '/uppdrag/brand/manrope.ttf') { response.setHeader('Content-Type', 'font/ttf'); response.end(await readFile('public/uppdrag/brand/manrope.ttf')); return }
   if (url.pathname !== '/') { response.writeHead(404); response.end(); return }
   response.setHeader('Content-Type', 'text/html; charset=utf-8')

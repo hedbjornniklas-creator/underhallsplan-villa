@@ -21,6 +21,14 @@ test('a linked invoice has one row, scope is by organization source identity, no
   assert.equal(companyInvoiceRows([{ ...invoice, source: 'manual' }], [entry], project).length, 2)
 })
 
+test('local payment filters never mistake a Fortnox invoice for a local liability', () => {
+  const imported = { ...invoice, documentKind: 'invoice', paymentStatus: 'unpaid', dueDate: '2026-12-02' }
+  const manual = { ...imported, id: 'manual', externalId: null, source: 'manual' }
+  const rows = companyInvoiceRows([imported, manual], [], project)
+  assert.equal(select(rows, 'all').length, 2)
+  for (const filter of ['unpaid', 'overdue']) assert.deepEqual(select(rows, filter).map(row => row.invoice.id), ['manual'])
+})
+
 test('approval, exclusion and actual moment distribution are distinct', () => {
   const status = patch => companyInvoiceRows([{ ...invoice, ...patch }], [], project)[0].status
   assert.equal(status({}), 'done')

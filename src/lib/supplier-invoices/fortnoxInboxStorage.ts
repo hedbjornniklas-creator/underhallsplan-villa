@@ -22,6 +22,7 @@ export type FortnoxInboxRow = {
 export const fortnoxInboxColumns = 'id,tenant_id,given_number,status,project_case_id,supplier_invoice_id,revision,reason,manually_routed,updated_at,snapshot,reviewed_at,company_intake'
 
 const storedReasons: Record<string, string> = {
+  'Fortnox visar ett annat saldo än hela fakturabeloppet. Kontrollera betalstatus.': 'Kontrollera projektkopplingen.',
   manual_review: 'Ny faktura från Fortnox.',
   source_changed: IMPORT_REVIEW.sourceChanged,
   project_mapping_changed: IMPORT_REVIEW.projectChanged,
@@ -42,8 +43,8 @@ export function fortnoxInboxEntry(row: FortnoxInboxRow): FortnoxSupplierInvoiceI
     projectNumber: snapshot.projectNumber, amountOre: snapshot.totalAmountOre, currency: snapshot.currency,
     updatedAt: row.updated_at, reviewedAt: row.reviewed_at ?? null, companyIntake: row.company_intake ?? false,
     dueDate: snapshot.dueDate || null, supplierNumber: snapshot.supplierNumber || null, ocr: snapshot.ocr || null,
-    balanceOre: snapshot.balanceOre ?? null, vatAmountOre: snapshot.vatAmountOre ?? null,
-    booked: snapshot.booked ?? null, cancelled: snapshot.cancelled ?? null, credit: snapshot.credit ?? null, paymentPending: snapshot.paymentPending ?? null,
+    vatAmountOre: snapshot.vatAmountOre ?? null,
+    booked: snapshot.booked ?? null, cancelled: snapshot.cancelled ?? null, credit: snapshot.credit ?? null,
   }
 }
 
@@ -65,11 +66,9 @@ export function fortnoxCompanyInboxSnapshot(data: FortnoxInvoiceRecord) {
     supplierNumber: data.supplierNumber.slice(0, 100),
     ocr: data.ocr.slice(0, 100),
     vatAmountOre: data.vatAmountOre,
-    balanceOre: data.balanceOre,
     booked: data.booked,
     cancelled: data.cancelled,
     credit: data.credit,
-    paymentPending: data.paymentPending,
   }
 }
 

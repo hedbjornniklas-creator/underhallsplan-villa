@@ -22,7 +22,6 @@ export const IMPORT_REVIEW = {
   unsupportedCurrency: 'Importen stöder fakturor i SEK.',
   cancelled: 'Fakturan är makulerad i Fortnox.',
   credit: 'Kreditfakturan behöver granskas separat.',
-  balance: 'Fortnox visar ett annat saldo än hela fakturabeloppet. Kontrollera betalstatus.',
   missingFields: 'Datum, belopp eller andra fakturauppgifter behöver kontrolleras.',
   changedDuringImport: 'Fakturan har ändrats. Förhandsgranska den igen.',
   unknownOutcome: 'Importresultatet kunde inte verifieras. Förhandsgranska igen innan du försöker på nytt.',
@@ -98,6 +97,7 @@ export function readFortnoxInvoice(row: Row) {
   return {
     givenNumber,
     projectNumber: PROJECT_NUMBER.test(project) ? project : null,
+    invalidProjectData: hasInvalidRows || (row.Project != null && typeof row.Project !== 'string') || Boolean(project && !PROJECT_NUMBER.test(project)),
     mixedProjects: hasInvalidRows || (row.Project != null && typeof row.Project !== 'string') ||
       Boolean(project && !PROJECT_NUMBER.test(project)) || rowProjects.some((number) => number !== project),
     invoiceNumber: field(row.InvoiceNumber),
@@ -109,11 +109,9 @@ export function readFortnoxInvoice(row: Row) {
     currency: field(row.Currency).toUpperCase(),
     totalAmountOre: amountOre(row.Total),
     vatAmountOre: amountOre(row.VAT),
-    balanceOre: amountOre(row.Balance),
     booked: typeof row.Booked === 'boolean' ? row.Booked : null,
     cancelled: typeof row.Cancelled === 'boolean' ? row.Cancelled : null,
     credit: typeof row.Credit === 'boolean' ? row.Credit : null,
-    paymentPending: typeof row.PaymentPending === 'boolean' ? row.PaymentPending : null,
     hasCreditReference: row.CreditReference != null && !/^0*$/.test(String(row.CreditReference).trim()),
   }
 }
@@ -122,7 +120,7 @@ export type FortnoxInvoiceRecord = ReturnType<typeof readFortnoxInvoice>
 
 export function assessFortnoxInvoice(data: FortnoxInvoiceRecord) {
   const { invoiceDate, dueDate, currency, cancelled, credit, supplierName, invoiceNumber,
-    totalAmountOre, vatAmountOre, balanceOre } = data
+    totalAmountOre, vatAmountOre } = data
   if (cancelled) return IMPORT_REVIEW.cancelled
   if (credit || data.hasCreditReference || (totalAmountOre !== null && totalAmountOre < 0)) return IMPORT_REVIEW.credit
   if (!isInvoiceDate(invoiceDate) || !isInvoiceDate(dueDate) || !supplierName || supplierName.length > 200 ||
@@ -130,7 +128,6 @@ export function assessFortnoxInvoice(data: FortnoxInvoiceRecord) {
       totalAmountOre === null || vatAmountOre === null) return IMPORT_REVIEW.missingFields
   if (currency !== 'SEK') return IMPORT_REVIEW.unsupportedCurrency
   if (vatAmountOre < 0 || totalAmountOre <= vatAmountOre) return IMPORT_REVIEW.missingFields
-  if (balanceOre === null || balanceOre !== totalAmountOre) return IMPORT_REVIEW.balance
   if (data.mixedProjects) return IMPORT_REVIEW.mixedProjects
   return null
 }

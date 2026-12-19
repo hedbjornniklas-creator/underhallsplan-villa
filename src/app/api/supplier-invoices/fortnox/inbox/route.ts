@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { fortnoxFailure } from '@/lib/fortnox/http'
-import { getFortnoxSupplierInvoiceInbox, moveFortnoxSupplierInvoice, reviewFortnoxSupplierInvoice } from '@/lib/supplier-invoices/fortnoxInboxServer'
+import { getFortnoxSupplierInvoiceInbox, getReviewAmounts, moveFortnoxSupplierInvoice, reviewFortnoxSupplierInvoice } from '@/lib/supplier-invoices/fortnoxInboxServer'
 import { supplierInvoiceInboxContext, supplierInvoiceError, supplierInvoiceRequestBody } from '@/lib/supplier-invoices/http'
 
 export const dynamic = 'force-dynamic'
@@ -11,6 +11,7 @@ export async function GET(request: Request) {
   try {
     const context = await supplierInvoiceInboxContext()
     const params = new URL(request.url).searchParams
+    if (params.has('detail')) return NextResponse.json(await getReviewAmounts(context, params.get('detail')!, Number(params.get('revision'))), { headers })
     const caseId = params.get('caseId')
     return NextResponse.json(await getFortnoxSupplierInvoiceInbox(context, caseId, params.get('view') === 'register'), { headers })
   } catch (error) {

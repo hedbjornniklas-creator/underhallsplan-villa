@@ -258,22 +258,23 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
         <summary>{actionCase ? 'Projektekonomi' : 'Summering av registrerade fakturor'}</summary>
         {actionCase ? <SupplierInvoiceProjectEconomy actionCase={actionCase} invoices={invoices} /> :
           <dl>{Object.entries({
-            'Nettokostnad exkl. moms': summary.registeredNetCostOre, 'Obetalt inkl. moms': summary.unpaidGrossOre,
-            'Förfallet inkl. moms': summary.overdueGrossOre, 'Ofördelat exkl. moms': summary.unallocatedNetOre,
+            'Nettokostnad exkl. moms': summary.registeredNetCostOre, 'Obetalt inkl. moms (manuella)': summary.unpaidGrossOre,
+            'Förfallet inkl. moms (manuella)': summary.overdueGrossOre, 'Ofördelat exkl. moms': summary.unallocatedNetOre,
           }).map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{formatInvoiceAmount(amount)}</dd></div>)}</dl>}
       </details>}
     </>}
-    {detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={current?.invoice ?? null}
+    {detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={current?.invoice ?? null} entry={current?.entry}
       invoices={invoices} cases={availableCases} defaultCaseId={selectedProjectId || undefined} navigate={current ? navigate : undefined}
       onClose={() => setDetail(null)} onSaved={workspace => setInvoices(workspace.invoices)} />
       : detail && current?.entry && inbox && <FortnoxSupplierInvoiceReview key={detail.key} cases={availableCases} workspace={inbox} entry={current.entry}
         onClose={() => setDetail(null)} navigate={navigate}
         openRegistered={current.invoice ? () => setDetail({ ...detail, registered: true }) : undefined}
         onConflict={message => { setDetail(null); setNotice(message); refresh() }}
-        onChange={entry => {
+        onChange={(entry, parts) => {
           if (entry.status === 'project') {
             setDetail(null)
-            setNotice('Faktura ' + entry.givenNumber + ' har kopplats till ' + (availableCases.find(p => p.id === entry.projectCaseId)?.title || 'projektet') + '.')
+            setNotice(parts ? 'Fördelningen för faktura ' + entry.givenNumber + ' har sparats.' :
+              'Faktura ' + entry.givenNumber + ' har kopplats till ' + (availableCases.find(p => p.id === entry.projectCaseId)?.title || 'projektet') + '.')
             refresh()
           } else {
             setInbox({ ...inbox, entries: inbox.entries.map(e => e.id === entry.id ? entry : e) })

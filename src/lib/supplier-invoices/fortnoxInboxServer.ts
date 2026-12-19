@@ -7,7 +7,7 @@ import { assessFortnoxInvoice, readFortnoxInvoice } from './fortnoxImportDomain'
 import { buildFortnoxInvoiceDraft } from './fortnoxImportServer'
 import { fortnoxInboxColumns, fortnoxInboxDbError, fortnoxInboxEntry, fortnoxInboxSnapshot, fortnoxInboxStoredReason } from './fortnoxInboxStorage'
 import type { FortnoxInboxRow } from './fortnoxInboxStorage'
-import type { FortnoxSupplierInvoiceInboxWorkspace } from './fortnoxImportContracts'
+import type { FortnoxProjectPart, FortnoxSupplierInvoiceInboxWorkspace } from './fortnoxImportContracts'
 import { getProjectSupplierInvoiceContext } from './projectServer'
 import type { SupplierInvoiceDraft } from './contracts'
 
@@ -63,17 +63,69 @@ async function currentConnection(db: Db, orgId: string) {
   return { tenantId, connectionVersion }
 }
 
+async function verifiedDetail(ctx: Context, saved: FortnoxInboxRow, version: number) {
+  const access = await getFortnoxSupplierInvoiceAccess(ctx.orgId)
+  if (access.profileId !== ctx.userId) throw new Error('INVOICE_FORBIDDEN')
+  if (access.tenantId !== saved.tenant_id || access.connectionVersion !== version) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+  const detail = readFortnoxInvoice(await fetchFortnoxSupplierInvoice(access.accessToken, saved.given_number))
+  const snapshot = fortnoxInboxSnapshot(detail)
+  const prior = saved.snapshot
+  if (detail.givenNumber !== saved.given_number ||
+      (prior.supplierName && snapshot.supplierName !== prior.supplierName) ||
+      (prior.invoiceNumber && snapshot.invoiceNumber !== prior.invoiceNumber) ||
+      (prior.invoiceDate && snapshot.invoiceDate !== prior.invoiceDate) ||
+      (prior.currency && snapshot.currency !== prior.currency) ||
+      (prior.totalAmountOre !== null && snapshot.totalAmountOre !== prior.totalAmountOre) ||
+      (prior.vatAmountOre != null && prior.vatAmountOre !== detail.vatAmountOre)) {
+    throw new Error('FORTNOX_INBOX_SOURCE_MISMATCH')
+  }
+  return detail
+}
+
+export async function getReviewAmounts(ctx: Context, id: string, revision: number) {
+  if (!ctx.isAdmin) throw new Error('ORG_ADMIN_REQUIRED')
+  if (!administrationUuid(id) || !Number.isSafeInteger(revision) || revision < 1) throw new Error('INVOICE_INVALID')
+  const db = createSupabaseAdminClient()
+  const connection = await currentConnection(db, ctx.orgId)
+  if (!connection) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+  const result = await db.from('fortnox_supplier_invoice_inbox').select(fortnoxInboxColumns)
+    .eq('org_id', ctx.orgId).eq('tenant_id', connection.tenantId).eq('id', id).eq('status', 'review').maybeSingle()
+  if (result.error) throw new Error(fortnoxInboxDbError(result.error))
+  if (result.data?.revision !== revision) throw new Error('FORTNOX_INBOX_STALE')
+  const detail = await verifiedDetail(ctx, result.data as FortnoxInboxRow, connection.connectionVersion)
+  return { amountOre: detail.totalAmountOre, vatAmountOre: detail.vatAmountOre, currency: detail.currency }
+}
+
+function projectParts(value: unknown, first: string) {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 100 || value[0]?.caseId !== first) {
+    throw new Error('INVOICE_ALLOCATION_INVALID')
+  }
+  const seen = new Set<string | null>()
+  return value.map((row): FortnoxProjectPart => {
+    if (!row || Object.keys(row).length !== 2 ||
+        (row.caseId !== null && (typeof row.caseId !== 'string' || !administrationUuid(row.caseId))) ||
+        seen.has(row.caseId) || !Number.isSafeInteger(row.amountOre) || row.amountOre <= 0 || row.amountOre > 99_999_999_999) {
+      throw new Error('INVOICE_ALLOCATION_INVALID')
+    }
+    seen.add(row.caseId)
+    return { caseId: row.caseId, amountOre: row.amountOre }
+  })
+}
+
 export async function moveFortnoxSupplierInvoice(ctx: Context, input: Record<string, unknown>) {
   if (!ctx.isAdmin) throw new Error('ORG_ADMIN_REQUIRED')
   const { organizationId, id, expectedRevision, caseId } = input
   if (organizationId !== ctx.orgId) throw new Error('ORG_SELECTION_INVALID')
-  if (Object.keys(input).some((key) => !['organizationId', 'id', 'expectedRevision', 'caseId'].includes(key)) ||
+  const confirm = input.confirmReview === true
+  if (Object.keys(input).some((key) => !['organizationId', 'id', 'expectedRevision', 'caseId', 'confirmReview', 'parts'].includes(key)) ||
+      (('confirmReview' in input || 'parts' in input) && (!confirm || !caseId)) ||
       typeof id !== 'string' || !administrationUuid(id) ||
       typeof expectedRevision !== 'number' || !Number.isInteger(expectedRevision) || expectedRevision < 1 || expectedRevision > 2147483647 ||
       (caseId !== null && (typeof caseId !== 'string' || !administrationUuid(caseId)))) {
     throw new Error('INVOICE_INVALID')
   }
 
+  const parts = caseId && 'parts' in input ? projectParts(input.parts, caseId) : null
   const db = createSupabaseAdminClient()
   const connection = await currentConnection(db, ctx.orgId)
   if (!connection) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
@@ -84,38 +136,32 @@ export async function moveFortnoxSupplierInvoice(ctx: Context, input: Record<str
   if (!lookup.data) throw new Error('FORTNOX_INBOX_NOT_FOUND')
   const saved = lookup.data as FortnoxInboxRow
   if (saved.revision !== expectedRevision) throw new Error('FORTNOX_INBOX_STALE')
-  if (caseId !== null && caseId !== saved.project_case_id && saved.company_intake && !saved.reviewed_at) {
+  if (confirm && (saved.status !== 'review' || saved.project_case_id || (parts && saved.supplier_invoice_id))) throw new Error('FORTNOX_INBOX_STALE')
+  if (!confirm && caseId !== null && caseId !== saved.project_case_id && saved.company_intake && !saved.reviewed_at) {
     throw new Error('FORTNOX_INBOX_REVIEW_REQUIRED')
   }
   let body: SupplierInvoiceDraft | null = null
   let reason: string | null = null
   if (caseId !== null && caseId !== saved.project_case_id && !saved.supplier_invoice_id) {
     if (saved.reason === 'possible_duplicate') throw new Error('FORTNOX_INBOX_POSSIBLE_DUPLICATE')
-    const project = await getProjectSupplierInvoiceContext(ctx, caseId)
-    if (project.status === 'completed' || project.status === 'cancelled') throw new Error('FORTNOX_PROJECT_UNAVAILABLE')
-    const access = await getFortnoxSupplierInvoiceAccess(ctx.orgId)
-    if (access.profileId !== ctx.userId) throw new Error('INVOICE_FORBIDDEN')
-    if (access.tenantId !== tenantId || access.connectionVersion !== connectionVersion) {
-      throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
+    for (const part of parts ?? [{ caseId }]) {
+      if (!part.caseId) continue
+      const project = await getProjectSupplierInvoiceContext(ctx, part.caseId)
+      if (project.status === 'completed' || project.status === 'cancelled') throw new Error('FORTNOX_PROJECT_UNAVAILABLE')
     }
-    const detail = readFortnoxInvoice(await fetchFortnoxSupplierInvoice(access.accessToken, saved.given_number))
-    const snapshot = fortnoxInboxSnapshot(detail)
-    const prior = saved.snapshot
-    if (detail.givenNumber !== saved.given_number ||
-        (prior.supplierName && snapshot.supplierName !== prior.supplierName) ||
-        (prior.invoiceNumber && snapshot.invoiceNumber !== prior.invoiceNumber) ||
-        (prior.invoiceDate && snapshot.invoiceDate !== prior.invoiceDate) ||
-        (prior.currency && snapshot.currency !== prior.currency) ||
-        (prior.totalAmountOre !== null && snapshot.totalAmountOre !== prior.totalAmountOre)) {
-      throw new Error('FORTNOX_INBOX_SOURCE_MISMATCH')
-    }
-    reason = assessFortnoxInvoice(detail)
+    const detail = await verifiedDetail(ctx, saved, connectionVersion)
+    if (confirm && (detail.cancelled || detail.booked !== true)) throw new Error('FORTNOX_INBOX_SOURCE_MISMATCH')
+    // A verified, explicit split replaces automatic project matching, not the other import checks.
+    reason = assessFortnoxInvoice(parts && !detail.invalidProjectData ? { ...detail, mixedProjects: false } : detail)
+    if (parts && reason) throw new Error('FORTNOX_INBOX_SPLIT_UNAVAILABLE')
     if (!reason) body = buildFortnoxInvoiceDraft(detail, caseId)
+    if (parts && parts.reduce((sum, p) => sum + p.amountOre, 0) !== body?.netAmountOre) throw new Error('INVOICE_ALLOCATION_INVALID')
   }
-  const result = await db.rpc('move_fortnox_supplier_invoice', {
+  const result = await db.rpc(confirm ? 'assign_reviewed_fortnox_invoice' : 'move_fortnox_supplier_invoice', {
     p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: tenantId, p_connection_version: connectionVersion,
     p_inbox_id: id, p_expected_revision: expectedRevision, p_project_case_id: caseId,
     p_body: body, p_reason: fortnoxInboxStoredReason(reason),
+    ...(confirm && { p_parts: parts }),
   })
   if (result.error) throw new Error(fortnoxInboxDbError(result.error))
   if (!result.data?.id) throw new Error('FORTNOX_IMPORT_WRITE_FAILED')

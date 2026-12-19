@@ -160,6 +160,19 @@ test('supplier invoice selection uses a bounded GET with invoice date range, pro
   })
 })
 
+test('invoice list and detail discard settlement fields at the boundary, with no payment requests', async () => {
+  const calls: CapturedRequest[] = []
+  const cost = { GivenNumber: 123, Total: 1250, VAT: 250, Booked: true, SupplierInvoiceRows: [{ Project: '4' }] }
+  const raw = { ...cost, PaymentPending: true, Balance: 900, FinalPayDate: '2026-12-10', Payments: [350],
+    SupplierInvoiceRows: [{ Project: '4', Balance: 900 }] }
+  const list = await provider.listFortnoxSupplierInvoices('test-token', { fromDate: '2026-12-01', toDate: '2026-12-31' },
+    capturingFetch({ SupplierInvoices: [raw], MetaInformation: { '@CurrentPage': 1, '@TotalPages': 1, '@TotalResources': 1 } }, calls))
+  assert.deepEqual(list.rows, [cost])
+  assert.deepEqual(await provider.fetchFortnoxSupplierInvoice('test-token', '123',
+    capturingFetch({ SupplierInvoice: raw }, calls)), cost)
+  assert.deepEqual(calls.map(call => new URL(call.url).pathname), ['/3/supplierinvoices', '/3/supplierinvoices/123'])
+})
+
 test('supplier invoice selection rejects invalid dates and wrong provider pages', async () => {
   const calls: CapturedRequest[] = []
   const capture = capturingFetch({

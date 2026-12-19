@@ -37,10 +37,18 @@ const fortnoxWorkspace = { organizationId: id(50), companyName: 'Testföretaget 
 let inbox: FortnoxSupplierInvoiceInboxEntry[] = []
 let companySettings = { organizationId: id(50), connectionVersion: 1, enabled: false, revision: 0, lastSuccessfulAt: null, lastRunAt: null, lastError: null, nextRunAt: '2026-12-15T02:00:00Z' }
 Object.assign(window, { __invoiceTest: fixture })
+const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const path = new URL(String(input), location.href).pathname, method = init?.method ?? 'GET'
   fixture.requests.push(`${method} ${path}`)
   await new Promise((resolve) => setTimeout(resolve, fixture.delay))
+  if (path === '/api/supplier-invoices/fortnox/inbox' && String(input).includes('?detail=')) {
+    return Response.json({ amountOre: 125000, vatAmountOre: 25000, currency: 'SEK' })
+  }
+  if (path === `/api/supplier-invoices/fortnox/inbox/${id(1702)}/originals`) {
+    return Response.json({ files: [{ id: 'pdf', name: 'Faktura-1702.pdf' }] })
+  }
+  if (path.endsWith('/originals/pdf') || path.includes('/attachments/')) return nativeFetch('/invoice.pdf')
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/projects') {
     if (method === 'PUT') {
       const { caseId, projectNumber } = JSON.parse(String(init?.body))
@@ -79,7 +87,7 @@ window.fetch = async (input, init) => {
     if (!exists) inbox = [...inbox, { id: id(Number(givenNumber)), givenNumber, projectCaseId: null, invoiceId: null, status: 'review', revision: 1,
       reason: null, supplierName: secondPage ? 'Projektlös Test AB' : 'Kontrollerad Test AB', invoiceNumber: `TEST-${givenNumber}`, invoiceDate: body.fromDate,
       projectNumber: secondPage ? null : '3111', amountOre: 125000, currency: 'SEK', updatedAt: new Date().toISOString(), companyIntake: true,
-      dueDate: '2026-12-31', vatAmountOre: 25000, balanceOre: secondPage ? 125000 : 0, booked: true, cancelled: false, credit: false }]
+      dueDate: '2026-12-31', vatAmountOre: 25000, booked: true, cancelled: false, credit: false }]
     return Response.json({ scanned: secondPage ? 1 : 2, savedForReview: Number(!exists), existing: Number(exists), updated: 0, nextCursor: secondPage ? null : 'test-page-2' })
   }
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/inbox') {
@@ -105,6 +113,7 @@ window.fetch = async (input, init) => {
   if (state === 'fortnox' && path === `/api/supplier-invoices/fortnox/inbox/${id(1701)}/originals/test-original`) {
     return new Response('syntetisk bilaga', { headers: { 'Content-Type': 'application/octet-stream' } })
   }
+  if (path.endsWith('/originals')) return Response.json({ files: [] })
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox' && method === 'POST') {
     const body = JSON.parse(String(init?.body))
     fixture.fortnox.push(body)

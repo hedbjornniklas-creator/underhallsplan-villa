@@ -117,19 +117,57 @@
 .sir-hide { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .sir-editor-nav { padding: 5px 20px; justify-content: flex-end; flex-wrap: wrap; border-bottom: var(--sir-line); }
 .sir-project-link { margin-right: auto; overflow-wrap: anywhere; color: #155889; text-decoration: underline; font-size: 13px; }
-.sir-review { margin: auto; width: min(1050px, 96vw); max-height: 94dvh; padding: 0; border: 0; border-radius: 5px; color: #343a40; font-size: 14px; }
+.sir-review { margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; padding: 0; border: 0; color: #252a2d; background: white; font-size: 14px; }
+.sir-review[open] { display: flex; flex-direction: column; overflow: hidden; }
 .sir-review::backdrop { background: #0c162b70; }
-.sir-review > header { padding: 12px 18px; border-bottom: var(--sir-line); flex-wrap: wrap; }
+.sir-review > header { padding: 12px 18px; border-bottom: var(--sir-line); flex-wrap: wrap; background: #fff; }
 .sir-review > header > div { flex: 1; min-width: 132px; overflow-wrap: anywhere; }
 .sir-review > header > div p { font-size: 12px; }
 .sir-review h2 { font-size: 17px; font-weight: 700; }
-.sir-review-body { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; padding: 6px 18px 20px; }
+.sir-split-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); flex: 1; min-height: 0; }
+.sir-review-body { min-width: 0; overflow: auto; padding: 20px 24px; }
+.sir-review-body > dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px; border-bottom: var(--sir-line); margin-bottom: 12px; padding-bottom: 18px; }
+.sir-review-body dt { font-size: 12px; color: #59636b; }
+.sir-review-body dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sir-review-body :is(h3,legend) { font-weight: 700; font-size: 16px; }
+.sir-review-body form { margin-top: 20px; }
+.sir-review-body fieldset { min-width: 0; padding: 0; border: 0; }
+.sir-review-body label { display: grid; font-size: 13px; font-weight: 600; min-width: 0; gap: 4px; }
+.sir-review-body :is(select,input), .sir-original select {
+  display: block; min-width: 0; max-width: 100%; width: 100%; padding: 7px 10px; font-size: 14px;
+  background: white; border: 1px solid #b9c3cf; font-weight: 400;
+}
+.sir-review-body .sir-actions { margin-block: 12px; gap: 6px; }
+#supplier-register .sir-review .sir-modes button[aria-pressed=true] { border-color: #19588c; color: #154e7e; background: #e8f4ff; font-weight: 700; }
+.sir-part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(114px, 30%) 36px; align-items: end; gap: 8px; margin-top: 10px; }
+.sir-part input { text-align: right; font-variant-numeric: tabular-nums; }
+.sir-part button { display: grid; place-items: center; color: #9c2525; }
+.sir-review button:disabled { opacity: .5; cursor: not-allowed; }
+.sir-balance { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; background: #f3f6f7; border-block: var(--sir-line); padding: 10px; font-variant-numeric: tabular-nums; }
+.sir-original { background: #edf1f3; border-left: var(--sir-line); min-width: 0; padding: 12px; overflow: auto; }
+.sir-original, .sir-original-content { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.sir-original-content, .sir-original .supplier-pdf-preview, .sir-original .sir-original { flex: 1; }
+.sir-original :is(img,select,a) { max-width: 100%; overflow-wrap: anywhere; }
+.sir-original img { object-fit: contain; max-height: 85dvh; }
+.sir-original a { font-size: 13px; color: #155889; }
+.sir-original .supplier-pdf-preview { min-height: 300px; }
+.sir-review .sir-discard { background: #fff7dd; padding: 12px 18px; border-top: var(--sir-line); }
 .sir-actions { flex-wrap: wrap; }
 #supplier-register .sir-review .sir-actions :is(button,select) {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b9c3cf; max-width: 100%;
   min-height: 36px; border-radius: 4px; padding: 4px 12px; background: white;
 }
 #supplier-register .sir-review .sir-actions .sir-primary { background: #165c85; border-color: #165c85; color: #fff; }
+@media (max-width: 900px) {
+  .sir-split-view { display: flex; flex-direction: column; overflow-y: auto; }
+  .sir-split-view > form, .sir-split-view > .sir-review-body { flex: none; overflow: visible; }
+  .sir-split-view > .sir-original { flex: none; border: 0; border-top: var(--sir-line); }
+  .sir-review-body { padding: 16px; }
+  .sir-review-body > dl { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .sir-original .supplier-pdf-preview { flex: none; height: 66dvh; }
+  .sir-review .sir-actions button { padding: 6px 8px; }
+  .sir-registered > header, .sir-registered .sir-editor-nav { padding: 8px 12px; }
+}
 @media (max-width: 760px) {
   .sir-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 10px 0; }
   .sir-more { grid-row: 1; grid-column: 2; }

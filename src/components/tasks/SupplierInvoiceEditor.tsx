@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ClipboardPaste, FileText, Plus, Save, Trash2, Upload, X } from 'lucide-react'
 import ActionButton from '@/components/ui/ActionButton'
 import { useToast } from '@/components/ui/AppToastProvider'
@@ -8,6 +8,9 @@ import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import type { InvoiceCostCategory, SupplierInvoice, SupplierInvoiceAllocation, SupplierInvoiceDraft, SupplierInvoiceSaveResult, SupplierInvoiceWorkspace } from '@/lib/supplier-invoices/contracts'
 import { extractInvoiceText, formatInvoiceAmount, normalizeSupplierInvoiceDraft, parseInvoiceAmount } from '@/lib/supplier-invoices/domain'
+import type { FortnoxSupplierInvoiceInboxEntry } from '@/lib/supplier-invoices/fortnoxImportContracts'
+import FortnoxSupplierInvoiceOriginals from './FortnoxSupplierInvoiceOriginals'
+import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
 
 const field = 'mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-950 disabled:bg-slate-50'
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50'
@@ -20,6 +23,7 @@ export function invoiceToday() {
 function inputAmount(ore: number) { return (ore / 100).toFixed(2).replace('.', ',') }
 type AllocationForm = Omit<SupplierInvoiceAllocation, 'amountOre'> & { key: string; amount: string }
 type Props = {
+  entry?: FortnoxSupplierInvoiceInboxEntry
   initial: SupplierInvoice | null
   invoices: SupplierInvoice[]
   cases: readonly ActionCaseView[]
@@ -42,7 +46,38 @@ async function readResponse(response: Response): Promise<InvoiceResponse> {
   return result
 }
 
-export default function SupplierInvoiceEditor({ initial, invoices, cases, defaultCaseId, onClose, onSaved, navigate }: Props) {
+function RegisteredPreview({ id, attachments, entry, files }: {
+  id: string; attachments: SupplierInvoice['attachments']; entry?: FortnoxSupplierInvoiceInboxEntry; files: File[]
+}) {
+  const [selected, setSelected] = useState('')
+  const choices = [
+    ...attachments.map(a => ({ key: a.id, name: a.fileName, type: a.contentType, source: '/api/supplier-invoices/' + id + '/attachments/' + a.id + '?inline=1' })),
+    ...files.map((f, index) => ({ key: 'file-' + index, name: f.name, type: f.type, source: f })),
+  ]
+  const file = choices.find(a => a.key === selected) ?? choices.find(a => a.type === 'application/pdf') ?? choices[0]
+  const source = file?.source
+  const previewLocalImage = useCallback((image: HTMLImageElement | null) => {
+    if (!image || !(source instanceof File)) return
+    const local = URL.createObjectURL(source)
+    image.src = local
+    return () => URL.revokeObjectURL(local)
+  }, [source])
+  if (entry && !choices.length) return <FortnoxSupplierInvoiceOriginals entry={entry} />
+  return <aside className="sir-original" aria-label="Fakturans original">
+    {file ? <>
+      <select aria-label="Visa bilaga" value={selected === 'fortnox' ? selected : file.key} onChange={e => setSelected(e.target.value)}>
+        {choices.map(a => <option key={a.key} value={a.key}>{a.name}</option>)}
+        {entry && <option value="fortnox">Original från Fortnox</option>}
+      </select>
+      {entry && selected === 'fortnox' ? <FortnoxSupplierInvoiceOriginals entry={entry} />
+        : file.type === 'application/pdf' ? <SupplierInvoicePdfPreview source={file.source} />
+        // eslint-disable-next-line @next/next/no-img-element -- Local blobs and authenticated originals must load in the browser.
+        : <img alt={file.name} ref={previewLocalImage} src={typeof source === 'string' ? source : undefined} />}
+    </> : <p>Original saknas</p>}
+  </aside>
+}
+
+export default function SupplierInvoiceEditor({ initial, entry, invoices, cases, defaultCaseId, onClose, onSaved, navigate }: Props) {
   const [changed, setChanged] = useState(false)
   const toast = useToast()
   const [draft, setDraft] = useState<SupplierInvoiceDraft>(() => initial ?? emptyDraft())
@@ -149,13 +184,14 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
   }
 
   return <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/45" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose() }}>
-    <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="invoice-editor-title" className="flex h-full w-full max-w-4xl flex-col bg-white shadow-2xl">
+    <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="invoice-editor-title" className="sir-registered flex h-full w-full flex-col bg-white">
       <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-5 py-5 sm:px-7">
         <div><p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Leverantörsfaktura · SEK</p><h2 id="invoice-editor-title" className="mt-1 text-xl font-semibold text-slate-950">{isFortnox ? 'Faktura från Fortnox' : revision ? 'Granska och redigera faktura' : 'Registrera leverantörsfaktura'}</h2><p className="mt-1 text-sm text-slate-500">{isFortnox ? `Fortnox löpnummer ${initial.externalId?.split(':').at(-1) ?? 'saknas'}. Här kan du lägga till originalet som bilaga.` : 'Fördela kostnaden på projekt och åtgärder.'}</p></div>
         <button type="button" onClick={onClose} disabled={busy} aria-label="Stäng faktura" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 disabled:opacity-50"><X size={20} /></button>
       </header>
       {navigate && <div className="sir-editor-nav">{navigate(busy || changed || allocations !== originalAllocations || files.length > 0 || draft !== initial || Boolean(error))}</div>}
-      <form onChangeCapture={() => setChanged(true)} onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
+      <div className="sir-split-view">
+      <form onChangeCapture={() => setChanged(true)} onSubmit={(event) => void submit(event)} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-7">
           <fieldset disabled={busy || isFortnox} className="space-y-7 disabled:opacity-75">
             {!isFortnox && <section className="rounded-xl border border-violet-200 bg-violet-50/50 p-4">
@@ -201,11 +237,11 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
               {remainingOre > 0 ? <p className="mt-2 text-xs leading-5 text-slate-500">Ofördelade belopp syns i fakturaregistret men räknas inte som kostnad i något projekt.</p> : null}
             </section>
 
-            <section><h3 className="text-base font-semibold text-slate-950">Granskning och betalning</h3><div className="mt-3 grid gap-4 sm:grid-cols-2">
+            {!isFortnox && <section><h3 className="text-base font-semibold text-slate-950">Granskning och betalning</h3><div className="mt-3 grid gap-4 sm:grid-cols-2">
               <label className="text-sm font-semibold text-slate-700">Granskningsstatus<select value={draft.approvalStatus} onChange={(e) => update('approvalStatus', e.target.value as SupplierInvoiceDraft['approvalStatus'])} className={field}>{Object.entries(INVOICE_APPROVALS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
               <label className="text-sm font-semibold text-slate-700">Betalningsstatus<select value={draft.paymentStatus} onChange={(e) => { update('paymentStatus', e.target.value as SupplierInvoiceDraft['paymentStatus']); update('paidOn', e.target.value === 'paid' ? invoiceToday() : null) }} className={field}><option value="unpaid">Obetald / oreglerad</option><option value="paid">Betald / reglerad</option></select></label>
               {draft.paymentStatus === 'paid' ? <label className="text-sm font-semibold text-slate-700">Betalningsdatum<input required type="date" value={draft.paidOn ?? ''} onChange={(e) => update('paidOn', e.target.value || null)} className={field} /></label> : null}
-            </div><p className="mt-2 text-xs leading-5 text-slate-500">Status anges manuellt. Granskad innebär att uppgifterna har kontrollerats; betalningsstatus uppdateras separat. Makulerade fakturor räknas inte i ekonomin.</p></section>
+            </div><p className="mt-2 text-xs leading-5 text-slate-500">Status anges manuellt. Granskad innebär att uppgifterna har kontrollerats; betalningsstatus uppdateras separat. Makulerade fakturor räknas inte i ekonomin.</p></section>}
 
             <label className="block text-sm font-semibold text-slate-700">Intern anteckning<textarea rows={3} maxLength={5000} value={draft.notes} onChange={(e) => update('notes', e.target.value)} className={`${field} resize-y`} /></label>
             {draft.sourceText.trim() ? <label className="flex items-start gap-3 rounded-xl border border-violet-200 bg-violet-50 p-4 text-sm leading-6 text-slate-800"><input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-violet-700" />Jag har kontrollerat uppgifterna och beloppen mot fakturaunderlaget.</label> : null}
@@ -222,6 +258,8 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
           <p className="max-w-sm text-xs leading-5 text-slate-500">{isFortnox ? 'Fakturauppgifterna kommer från Fortnox.' : !canSave ? 'Fyll i leverantör, fakturanummer, datum och giltiga belopp. Fördelningen får inte överstiga nettobeloppet.' : files.length ? 'Fakturan sparas först, därefter laddas bilagorna upp.' : 'Fakturan sparas i organisationens interna register.'}</p><div className="flex gap-2"><button type="button" disabled={busy} onClick={onClose} className={secondary}>{isFortnox ? 'Stäng' : 'Avbryt'}</button><ActionButton type="submit" busy={busy} busyLabel={isFortnox ? 'Sparar bilagor…' : files.length ? 'Sparar faktura och bilagor…' : 'Sparar faktura…'} disabled={!canSave} icon={<Save size={17} />} tone="slate" className="min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">{isFortnox ? 'Spara bilagor' : 'Spara faktura'}</ActionButton></div>
         </footer>
       </form>
+      <RegisteredPreview id={id} attachments={savedAttachments} files={files} entry={entry} />
+      </div>
     </div>
   </div>
 }

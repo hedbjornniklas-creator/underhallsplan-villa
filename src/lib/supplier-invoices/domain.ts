@@ -183,13 +183,17 @@ export function invoiceUnallocatedOre(invoice: Pick<SupplierInvoiceDraft, 'netAm
   return invoice.netAmountOre - invoiceAllocatedOre(invoice) - (invoice.projectExclusions ?? []).reduce((sum, e) => sum + e.amountOre, 0)
 }
 
+export function isLocallyUnpaid(invoice: Pick<SupplierInvoice, 'source' | 'paymentStatus'>) {
+  return invoice.source === 'manual' && invoice.paymentStatus === 'unpaid'
+}
+
 export function summarizeSupplierInvoices(invoices: readonly SupplierInvoice[], today: string) {
   const active = invoices.filter((invoice) => invoice.approvalStatus !== 'void')
   return active.reduce((total, invoice) => {
     const gross = invoice.netAmountOre + invoice.vatAmountOre
     total.registeredNetCostOre += invoiceSignedAmount(invoice, invoice.netAmountOre)
     if (invoice.approvalStatus === 'approved') total.approvedNetCostOre += invoiceSignedAmount(invoice, invoice.netAmountOre)
-    if (invoice.paymentStatus === 'unpaid') {
+    if (isLocallyUnpaid(invoice)) {
       total.unpaidGrossOre += invoiceSignedAmount(invoice, gross)
       // Unsettled credits are not assumed to have paid an overdue debit invoice.
       if (invoice.documentKind === 'invoice' && invoice.dueDate && invoice.dueDate < today) total.overdueGrossOre += gross

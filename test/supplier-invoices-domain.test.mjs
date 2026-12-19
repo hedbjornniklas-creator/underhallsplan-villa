@@ -100,6 +100,15 @@ test('totals count each invoice once, separate approval/payment, and subtract cr
   })
 })
 
+test('Fortnox invoices count as costs but not as locally managed overdue or unpaid invoices', () => {
+  const manual = invoice()
+  const imported = invoice({ source: 'fortnox', id: id(11), allocations: [allocation()] })
+  const totals = summarizeSupplierInvoices([manual, imported], '2026-12-01')
+  assert.equal(totals.registeredNetCostOre, 200000)
+  assert.equal(totals.unpaidGrossOre, 125000)
+  assert.equal(totals.overdueGrossOre, 125000)
+})
+
 test('due today is not overdue and an unresolved dispute remains visible as invoice cost', () => {
   const summary = summarizeSupplierInvoices([invoice({ approvalStatus: 'disputed', dueDate: '2026-11-05' })], '2026-11-05')
   assert.equal(summary.overdueGrossOre, 0)

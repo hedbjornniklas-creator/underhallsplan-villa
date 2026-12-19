@@ -85,16 +85,16 @@ export type FortnoxSupplierInvoiceInboxEntry = {
   dueDate?: string | null
   supplierNumber?: string | null
   ocr?: string | null
-  balanceOre?: number | null
   vatAmountOre?: number | null
   booked?: boolean | null
   cancelled?: boolean | null
   credit?: boolean | null
-  paymentPending?: boolean | null
   canMove?: boolean
   externalId?: string
   needsAttention?: boolean
 }
+
+export type FortnoxProjectPart = { caseId: string | null; amountOre: number }
 
 export type FortnoxSupplierInvoiceInboxWorkspace = {
   organizationId: string

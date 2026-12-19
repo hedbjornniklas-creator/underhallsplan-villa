@@ -516,6 +516,23 @@ function parsePageNumber(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
 }
 
+// Fortnox bundles settlement fields with invoices. Only pass project-cost data to Gizmo.
+function supplierInvoiceFields(row: Record<string, unknown>) {
+  const invoice: Record<string, unknown> = {}
+  for (const key of ['GivenNumber', 'Project', 'InvoiceNumber', 'SupplierName', 'SupplierNumber',
+    'OCR', 'InvoiceDate', 'DueDate', 'Currency', 'Total', 'VAT', 'Booked', 'Cancelled', 'Credit', 'CreditReference']) {
+    if (Object.hasOwn(row, key)) invoice[key] = row[key]
+  }
+  const lines = row.SupplierInvoiceRows
+  if (lines != null) {
+    // Keep malformed lines invalid for the project consistency check.
+    invoice.SupplierInvoiceRows = Array.isArray(lines)
+      ? lines.map(line => isRecord(line) ? { Project: line.Project } : null)
+      : false
+  }
+  return invoice
+}
+
 export async function listFortnoxSupplierInvoices(
   accessToken: string,
   { fromDate, toDate, projectNumber, lastModified, page = 1 }: SupplierInvoiceListOptions,
@@ -570,7 +587,7 @@ export async function listFortnoxSupplierInvoices(
     if (!isRecord(row) || !normalizeSupplierInvoiceGivenNumber(row.GivenNumber)) {
       throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
     }
-    invoices.push(row)
+    invoices.push(supplierInvoiceFields(row))
   }
   return { rows: invoices, totalPages, totalResources }
 }
@@ -590,7 +607,7 @@ export async function fetchFortnoxSupplierInvoice(
   if (!isRecord(invoice) || normalizeSupplierInvoiceGivenNumber(invoice.GivenNumber) !== invoiceId) {
     throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
   }
-  return invoice
+  return supplierInvoiceFields(invoice)
 }
 
 function validFortnoxInvoiceFileId(value: unknown): value is string {

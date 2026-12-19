@@ -1,13 +1,13 @@
 import type { SupplierInvoice } from './contracts'
 import type { FortnoxSupplierInvoiceInboxEntry as Entry } from './fortnoxImportContracts'
 // @ts-expect-error Shared Node strip-types tests require the extension.
-import { invoiceAllocatedOre, invoiceSignedAmount, invoiceUnallocatedOre } from './domain.ts'
+import { invoiceAllocatedOre, invoiceSignedAmount, invoiceUnallocatedOre, isLocallyUnpaid } from './domain.ts'
 // @ts-expect-error Shared Node strip-types tests require the extension.
 import { projectInvoiceDistribution } from './listView.ts'
 
 export const registerFilters = {
   all: 'Alla', review: 'Att granska', allocate: 'Att fördela', done: 'Klara', outside: 'Ej projekt',
-  attention: 'Kräver åtgärd', unpaid: 'Obetalda / oreglerade', overdue: 'Förfallna', disputed: 'Bestridda', void: 'Makulerade',
+  attention: 'Kräver åtgärd', unpaid: 'Obetalda (manuella)', overdue: 'Förfallna (manuella)', disputed: 'Bestridda', void: 'Makulerade',
 }
 export type RegisterFilter = keyof typeof registerFilters
 export type RegisterSort = { field: 'given' | 'date' | 'supplier' | 'number' | 'project' | 'amount' | 'label'; descending: boolean }
@@ -84,7 +84,7 @@ export function selectCompanyInvoices(rows: RegisterRow[], filter: RegisterFilte
     const { invoice, entry, status } = row
     if (filter === 'void' ? status !== 'void' : status === 'void') return false
     if (filter === 'unpaid' || filter === 'overdue') {
-      if (!invoice || invoice.paymentStatus !== 'unpaid') return false
+      if (!invoice || !isLocallyUnpaid(invoice)) return false
       if (filter === 'overdue' && (invoice.documentKind === 'credit' || !invoice.dueDate || invoice.dueDate >= today)) return false
     } else if (filter === 'disputed') {
       if (invoice?.approvalStatus !== 'disputed') return false

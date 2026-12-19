@@ -255,6 +255,7 @@ export function buildFortnoxInvoiceDraft(data: FortnoxInvoiceRecord, caseId: str
     supplierName: data.supplierName, supplierOrgNumber: '', invoiceNumber: data.invoiceNumber,
     invoiceDate: data.invoiceDate, dueDate: data.dueDate, documentKind: 'invoice', creditReferenceInvoiceId: null,
     currency: 'SEK', netAmountOre, vatAmountOre: data.vatAmountOre!, approvalStatus: 'registered',
+    // Required by the V1 writer; never a statement about the balance of a Fortnox invoice.
     paymentStatus: 'unpaid', paidOn: null, notes: 'Importerad från Fortnox.', sourceText: '',
     allocations: [{ id: randomUUID(), caseId, itemId: null, category: 'other',
       description: 'Leverantörsfaktura från Fortnox', amountOre: netAmountOre }],

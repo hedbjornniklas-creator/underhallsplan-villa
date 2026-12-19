@@ -49,9 +49,11 @@ function harness(initial = {}) {
       if (table === 'fortnox_supplier_invoice_inbox') return {
         select() { return this },
         eq(field, value) {
-          assert.ok(field === 'org_id' ? value === context.orgId : field === 'tenant_id' && value === '89')
+          if (options.reviewEntry && (field === 'id' || field === 'status')) assert.equal(options.reviewEntry[field], value)
+          else assert.ok(field === 'org_id' ? value === context.orgId : field === 'tenant_id' && value === '89')
           return this
         },
+        maybeSingle() { return { data: options.reviewEntry } },
         in(field, values) {
           assert.equal(field, 'given_number')
           return { data: (options.inbox ?? []).filter((entry) => values.includes(entry.given_number)), error: null }
@@ -132,8 +134,65 @@ function harness(initial = {}) {
   const apply = (previewToken, overrides = {}) => backend.runFortnoxSupplierInvoiceImport(context, {
     operation: 'import', ...search, givenNumbers: ['1001'], previewToken, ...overrides,
   })
-  return { options, calls, queries, details, preview, apply, automatic, company }
+  const inbox = options.reviewEntry && load(`${path}/fortnoxInboxServer.ts`, {
+    ...dependencies, './fortnoxImportServer': backend,
+    '@/lib/action-cases/projectCompletion': { administrationUuid: value => /^00000000-0000-4000-8000-\d{12}$/.test(value) },
+    './projectServer': { getProjectSupplierInvoiceContext: (_ctx, caseId) => ({ status: caseId === id(5) ? 'completed' : 'active' }) },
+  })
+  return { options, calls, queries, details, preview, apply, automatic, company, inbox }
 }
+
+test('review compares the live Fortnox net and allows zero VAT, never missing or contradictory amounts', async () => {
+  const admin = { ...context, isAdmin: true }
+  const saved = { id: id(9), tenant_id: '89', given_number: '1001', revision: 1, status: 'review', company_intake: true,
+    project_case_id: null, supplier_invoice_id: null, snapshot: inboxStorage.fortnoxInboxSnapshot(importDomain.readFortnoxInvoice(source())) }
+  const result = { ...saved, status: 'project', revision: 3, project_case_id: id(3), supplier_invoice_id: id(12) }
+  const h = harness({ reviewEntry: saved, result, detail: source({ VAT: null }) })
+  const parts = [{ caseId: id(3), amountOre: 100000 }, { caseId: id(4), amountOre: 24000 }, { caseId: null, amountOre: 1000 }]
+  const input = { id: saved.id, caseId: id(3), expectedRevision: 1, organizationId: context.orgId, parts, confirmReview: true }
+  const save = (changes = {}) => h.inbox.moveFortnoxSupplierInvoice(admin, { ...input, ...changes })
+  await assert.rejects(h.inbox.getReviewAmounts(context, saved.id, 1), /ORG_ADMIN_REQUIRED/)
+  assert.equal((await h.inbox.getReviewAmounts(admin, saved.id, 1)).vatAmountOre, null)
+  await assert.rejects(save(), /SPLIT_UNAVAILABLE/)
+  h.options.detail = source({ VAT: 250 })
+  await assert.rejects(save(), /ALLOCATION_INVALID/)
+  h.options.detail = source({ VAT: 0, SupplierInvoiceRows: [{ Project: '3111' }, { Project: '3112' }] })
+  assert.equal((await h.inbox.getReviewAmounts(admin, saved.id, 1)).vatAmountOre, 0)
+  await assert.rejects(save({ parts: [parts[0],parts[0]] }), /ALLOCATION_INVALID/)
+  await assert.rejects(save({ parts: [parts[0],{ caseId: id(5), amountOre: 25000 }] }), /PROJECT_UNAVAILABLE/)
+  await assert.rejects(save({ confirmReview: false }), /INVOICE_INVALID/)
+  saved.snapshot.vatAmountOre = 5000
+  await assert.rejects(save(), /SOURCE_MISMATCH/)
+  saved.snapshot.vatAmountOre = null
+  assert.equal(h.calls.length, 0)
+  assert.equal((await save()).entry.invoiceId, id(12))
+  assert.equal(h.calls.length, 1)
+  assert.equal(h.calls[0].name, 'assign_reviewed_fortnox_invoice')
+  assert.deepEqual(h.calls[0].payload.p_parts, parts)
+  assert.equal(h.calls[0].payload.p_body.netAmountOre, 125000)
+})
+
+test('one project and split reviews use the full net irrespective of payment or missing balance', async () => {
+  const saved = { id: id(9), tenant_id: '89', given_number: '1001', revision: 1, status: 'review', company_intake: true,
+    project_case_id: null, supplier_invoice_id: null, snapshot: inboxStorage.fortnoxCompanyInboxSnapshot(importDomain.readFortnoxInvoice(source())) }
+  const result = { ...saved, status: 'project', revision: 3, project_case_id: id(3), supplier_invoice_id: id(12) }
+  const parts = [{ caseId: id(3), amountOre: 55000 }, { caseId: id(4), amountOre: 40000 }, { caseId: null, amountOre: 5000 }]
+  for (const Balance of [1250, 500, 0, undefined]) {
+    const h = harness({ reviewEntry: saved, result, detail: source({ Balance, PaymentPending: Balance === 500 }) })
+    for (const changes of [{}, { parts }]) {
+      await h.inbox.moveFortnoxSupplierInvoice({ ...context, isAdmin: true }, {
+        id: saved.id, caseId: id(3), expectedRevision: 1, organizationId: context.orgId, confirmReview: true, ...changes,
+      })
+      const { name, payload } = h.calls.at(-1)
+      assert.equal(name, 'assign_reviewed_fortnox_invoice')
+      assert.equal(payload.p_reason, null)
+      assert.deepEqual(payload.p_parts, changes.parts ?? null)
+      assert.equal(payload.p_body.netAmountOre, 100000)
+      assert.equal(payload.p_body.vatAmountOre, 25000)
+      assert.equal(payload.p_body.paidOn, null)
+    }
+  }
+})
 
 test('date bounds, validated project codes and canonical numbers reject malformed selections', () => {
   assert.throws(() => importDomain.parseInvoiceImportRequest({ operation: 'preview', ...search, fromDate: '2026-02-30' }), /PERIOD_INVALID/)
@@ -253,7 +312,10 @@ test('a sparse project invoice in a larger preview is saved when verified on con
   assert.equal(pendingResult.placedInProject, 0)
   assert.equal(pendingResult.imported, 0)
   assert.equal(pendingResult.savedForReview, 1)
-  assert.equal(pending.calls[0].payload.p_invoices[0].snapshot.balanceOre, 0)
+  const snapshot = pending.calls[0].payload.p_invoices[0].snapshot
+  assert.ok(!('balanceOre' in snapshot) && !('paymentPending' in snapshot))
+  const legacy = inboxStorage.fortnoxInboxEntry({ snapshot: { ...snapshot, balanceOre: 0, paymentPending: true } })
+  assert.ok(!('balanceOre' in legacy) && !('paymentPending' in legacy))
 })
 
 const claim = {
@@ -447,7 +509,7 @@ test('Fortnox lists without VAT use authoritative details to confirm strict lega
 })
 
 test('known project invoices with unresolved financial fields stay visible outside project totals', async () => {
-  for (const fields of [{ Balance: '0' }, { Balance: 500 }, { Credit: true }, { Cancelled: true }, { Currency: 'EUR' },
+  for (const fields of [{ Credit: true }, { Cancelled: true }, { Currency: 'EUR' },
     { CreditReference: 29 }, { DueDate: '' }, { Credit: undefined }]) {
     const h = harness({ pages: [[source(fields)]] })
     const preview = await h.preview()

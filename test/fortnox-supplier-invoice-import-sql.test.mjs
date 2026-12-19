@@ -670,6 +670,56 @@ test('company intake review is independent of project placement and reopens on c
   assert.equal(changed.reviewed_by, null)
 })
 
+test('one atomic review creates only the approved project shares, including zero VAT and outside cost', async () => {
+  const migration = sql('2026-12-19_03_fortnox_review_distribution')
+  await db.exec(migration)
+  await db.exec(migration)
+  const body = draft({ invoiceDate: '2027-01-08', dueDate: '2027-02-08', vatAmountOre: 0 })
+  const [{ entry }] = await queue([{ givenNumber: '3019', snapshot: { ...snapshot(body), booked: true, vatAmountOre: 0, balanceOre: 0 } }])
+  assert.ok(!('balanceOre' in entry.snapshot))
+  const [repeat] = await queue([{ givenNumber: '3019', snapshot: {
+    ...snapshot(body), booked: true, vatAmountOre: 0, balanceOre: 50000, paymentPending: true,
+  } }])
+  assert.equal(repeat.entry.revision, entry.revision)
+  assert.deepEqual(repeat.entry.snapshot, entry.snapshot)
+  const first = { caseId: project, amountOre: 55123 }
+  const second = { caseId: alternateProject, amountOre: 33877 }
+  const outside = { caseId: null, amountOre: 11000 }
+  const assign = (parts, user = admin, target = entry) => db.query(
+    'select assign_reviewed_fortnox_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
+    [org, user, '45001', 3, target.id, target.revision, project, body, null, parts && JSON.stringify(parts)])
+    .then(({ rows }) => rows[0].result)
+  const parts = [first, second, outside]
+  await assert.rejects(assign(parts, member), /ADMIN_REQUIRED|FORBIDDEN/)
+  for (const bad of [closedProject, foreignProject]) {
+    await assert.rejects(assign([first, { ...second, caseId: bad }, outside]), /FORTNOX_PROJECT_UNAVAILABLE/)
+  }
+  for (const bad of [[first, second], [first, first], [first, second, outside, outside],
+    [first, second, { ...outside, amountOre: 11001 }], [first, { ...second, amountOre: 0 }, outside]]) {
+    await assert.rejects(assign(bad), /INVOICE_ALLOCATION_INVALID/)
+  }
+  const before = (await db.query('select reviewed_at,revision from fortnox_supplier_invoice_inbox where id=$1', [entry.id])).rows[0]
+  assert.deepEqual(before, { reviewed_at: null, revision: entry.revision })
+  const routed = await assign(parts)
+  assert.equal(routed.status, 'project')
+  assert.equal(routed.reviewed_by, admin)
+  await assert.rejects(assign(parts), /FORTNOX_INBOX_STALE/)
+  await assert.rejects(move(routed, null), /FORTNOX_INBOX_SOURCE_MISMATCH/)
+  const { rows } = await db.query('select i.body,e.snapshot from supplier_invoices i join supplier_invoice_events e on e.invoice_id=i.id where i.id=$1', [routed.supplier_invoice_id])
+  assert.equal(rows.length, 1)
+  assert.deepEqual(rows[0].snapshot, rows[0].body)
+  assert.deepEqual(rows[0].body.allocations.map(({ caseId, amountOre }) => ({ caseId, amountOre })), [first,second])
+  assert.equal(rows[0].body.projectExclusions[0].amountOre, outside.amountOre)
+  assert.equal(rows[0].body.netAmountOre, body.netAmountOre)
+  assert.equal(rows[0].body.vatAmountOre, 0)
+  assert.equal(rows[0].body.reviewParts, undefined)
+  assert.equal(rows[0].body.approvalStatus, 'registered')
+  const [{ entry: single }] = await queue([{ givenNumber: '3020', snapshot: snapshot(draft({ invoiceDate: '2027-01-08' })) }])
+  const response = await db.query('select assign_reviewed_fortnox_invoice($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) result',
+    [org,admin,'45001',3,single.id,single.revision,project,null,'details_unavailable',null])
+  assert.equal(response.rows[0].result.project_case_id, project)
+})
+
 const companyOptIn = (expected, enabled) => db.query(
   'select set_gizmo_fortnox_company_invoice_sync($1,$2,$3,$4,$5,$6) result',
   [org, admin, '45001', 3, expected, enabled]).then(({ rows }) => rows[0].result)
