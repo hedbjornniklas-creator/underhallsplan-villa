@@ -249,8 +249,8 @@ function previewSignature(ctx: Context, access: Access, search: FortnoxInvoiceSe
   ])).digest('base64url')
 }
 
-export function buildFortnoxInvoiceDraft(data: FortnoxInvoiceRecord, caseId: string): SupplierInvoiceDraft {
-  const netAmountOre = data.totalAmountOre! - data.vatAmountOre!
+export function buildFortnoxInvoiceDraft(data: FortnoxInvoiceRecord, caseId: string, roundingOre = 0): SupplierInvoiceDraft {
+  const netAmountOre = data.totalAmountOre! - data.vatAmountOre! - roundingOre
   return normalizeSupplierInvoiceDraft({
     supplierName: data.supplierName, supplierOrgNumber: '', invoiceNumber: data.invoiceNumber,
     invoiceDate: data.invoiceDate, dueDate: data.dueDate, documentKind: 'invoice', creditReferenceInvoiceId: null,

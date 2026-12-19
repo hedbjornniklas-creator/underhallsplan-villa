@@ -81,6 +81,10 @@ export type FortnoxSupplierInvoiceInboxEntry = {
   currency: string
   updatedAt: string
   reviewedAt?: string | null
+  reviewDraft?: FortnoxReviewDraft | null
+  detailStatus?: 'pending' | 'stored'
+  detailIssue?: string | null
+  roundingOre?: number
   companyIntake?: boolean
   dueDate?: string | null
   supplierNumber?: string | null
@@ -95,6 +99,7 @@ export type FortnoxSupplierInvoiceInboxEntry = {
 }
 
 export type FortnoxProjectPart = { caseId: string | null; amountOre: number }
+export type FortnoxReviewDraft = { project: string; amount: string }[]
 
 export type FortnoxSupplierInvoiceInboxWorkspace = {
   organizationId: string

@@ -172,6 +172,62 @@ test('review compares the live Fortnox net and allows zero VAT, never missing or
   assert.equal(h.calls[0].payload.p_body.netAmountOre, 125000)
 })
 
+test('imported costs use stored detail including posting round-off without reconnecting at review time', async () => {
+  const admin = { ...context, isAdmin: true }
+  const data = source({ Total: '59985', VAT: '11996.90', RoundOffValue: '0',
+    SupplierInvoiceRows: [{ Project: '3111', Account: 3740, Debit: 0.50, Credit: 0 }] })
+  const detail = importDomain.readFortnoxCostDetail(data)
+  assert.equal(detail.roundingOre, 50)
+  assert.equal(importDomain.readFortnoxCostDetail({ ...data, SupplierInvoiceRows: [{ Account: 3740, Credit: 0.19 }] }).roundingOre, -19)
+  assert.throws(() => importDomain.readFortnoxCostDetail({ ...data, RoundOffValue: -0.5 }), /INVALID_PROVIDER/)
+  const saved = { id: id(9), tenant_id: '89', given_number: '1001', revision: 1, status: 'review', company_intake: true,
+    project_case_id: null, supplier_invoice_id: null, snapshot: inboxStorage.fortnoxInboxSnapshot(detail), import_detail: detail }
+  const result = { ...saved, status: 'project', revision: 3, project_case_id: id(3), supplier_invoice_id: id(12) }
+  const h = harness({ reviewEntry: saved, result, backgroundOnly: true })
+  const input = { id: saved.id, caseId: id(3), expectedRevision: 1, organizationId: context.orgId, confirmReview: true }
+  assert.equal(inboxStorage.fortnoxInboxEntry(saved).vatAmountOre, 1199690)
+  await h.inbox.moveFortnoxSupplierInvoice(admin, input)
+  assert.equal(h.calls[0].payload.p_body.netAmountOre, 4798760)
+  assert.equal(h.calls[0].payload.p_body.vatAmountOre, 1199690)
+  saved.status = 'project'
+  saved.project_case_id = input.caseId
+  const retry = { ...input }
+  delete retry.confirmReview
+  await h.inbox.moveFortnoxSupplierInvoice(admin, retry)
+  assert.equal(h.calls[1].payload.p_body.netAmountOre, 4798760)
+  assert.deepEqual(h.details, [])
+  saved.import_detail = {}
+  await assert.rejects(h.inbox.moveFortnoxSupplierInvoice(admin, retry), /DETAIL_PENDING/)
+  assert.equal(h.calls.length, 2)
+})
+
+test('import verifies amounts in the worker without payments, even when the file provider is down', async () => {
+  const remote = source({ Total: '59985.00', VAT: '11996.90', SupplierInvoiceRows: [{ Account: 3740, Debit: 0.5 }] })
+  const job = { lease_id: id(1), org_id: context.orgId, tenant_id: '89', connection_version: 4, files: [],
+    given_number: '1001', needs_detail: true, needs_files: true }
+  const calls = []
+  const db = { rpc: async (name, payload) => {
+    calls.push({ name, payload })
+    return { data: calls.length === 1 ? [job] : [], error: null }
+  } }
+  const worker = load(path + '/fortnoxOriginalArchive.ts', {
+    'server-only': {}, 'node:crypto': crypto, './fortnoxImportDomain': importDomain,
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => db },
+    '@/lib/fortnox/server': { getLeasedFortnoxSupplierInvoiceToken: async (_org, _tenant, _version, files) => files ? 'files' : 'details' },
+    '@/lib/fortnox/provider': {
+      fetchFortnoxSupplierInvoice: async (token, given) => token === 'details' && given === '1001' ? remote : null,
+      listFortnoxSupplierInvoiceFiles: async () => { throw new Error('offline') },
+    },
+  })
+  await worker.runFortnoxArchiveBatch(Date.now() + 30000)
+  assert.equal(calls[1].name, 'store_fortnox_invoice_detail')
+  const detail = calls[1].payload.p_detail
+  assert.equal(detail.roundingOre, 50)
+  assert.equal(detail.vatAmountOre, 1199690)
+  assert.equal('balanceOre' in detail || 'Balance' in detail, false)
+  assert.equal(calls[2].payload.p_complete, false)
+})
+
 test('one project and split reviews use the full net irrespective of payment or missing balance', async () => {
   const saved = { id: id(9), tenant_id: '89', given_number: '1001', revision: 1, status: 'review', company_intake: true,
     project_case_id: null, supplier_invoice_id: null, snapshot: inboxStorage.fortnoxCompanyInboxSnapshot(importDomain.readFortnoxInvoice(source())) }
@@ -429,6 +485,7 @@ test('automatic HTTP routes require explicit admin context and a protected cron 
 
   let runs = 0
   const cron = load('src/app/api/cron/fortnox/supplier-invoices/route.ts', {
+    '@/lib/supplier-invoices/fortnoxOriginalArchive': { runFortnoxArchiveBatch: async () => ({ claimed: 0, completed: 0 }) },
     '@/lib/supplier-invoices/fortnoxCompanySync': {
       runFortnoxCompanySyncBatch: () => { runs++; return { claimed: 1, completed: 0, failed: 1 } },
     },

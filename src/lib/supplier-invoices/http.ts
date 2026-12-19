@@ -46,6 +46,8 @@ export function supplierInvoiceError(error: unknown) {
     FORTNOX_INBOX_REVIEW_REQUIRED: [409, 'Markera fakturan som granskad innan du kopplar den till ett projekt.'],
     FORTNOX_INBOX_NOT_FOUND: [404, 'Fortnox-fakturan kunde inte hittas. Uppdatera listan.'],
     FORTNOX_INBOX_SOURCE_MISMATCH: [409, 'Fakturan har ändrats i Fortnox. Förhandsgranska den igen.'],
+    FORTNOX_INBOX_DETAIL_PENDING: [422, 'Fakturauppgifter inväntas. Läs om listan efter nästa hämtning.'],
+    FORTNOX_INBOX_DETAIL_INVALID: [422, 'Projektkostnaden kunde inte registreras. Kontrollera fakturauppgifterna.'],
     FORTNOX_INBOX_POSSIBLE_DUPLICATE: [409, 'Fakturan kan redan finnas i Gizmo. Jämför posterna innan du kopplar den.'],
     FORTNOX_IMPORT_WRITE_FAILED: [503, 'Åtgärden kunde inte bekräftas. Uppdatera listan innan du försöker igen.'],
     ORG_SELECTION_INVALID: [403, 'Välj en organisation som du har tillgång till.'],

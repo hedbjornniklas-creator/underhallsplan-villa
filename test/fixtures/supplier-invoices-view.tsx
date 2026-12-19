@@ -93,17 +93,22 @@ window.fetch = async (input, init) => {
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/inbox') {
     if (method === 'PATCH' || method === 'POST') {
       const body = JSON.parse(String(init?.body))
+      if (body.exclude) {
+        const ids = new Set(body.exclude.map((item: { id: string }) => item.id))
+        inbox = inbox.map(row => ids.has(row.id) ? { ...row, reviewedAt: new Date().toISOString(), revision: row.revision + 1 } : row)
+        return Response.json({ entries: inbox.filter(row => ids.has(row.id)) })
+      }
       const entry = inbox.find((row) => row.id === body.id && row.revision === body.expectedRevision)
       if (!entry || body.organizationId !== fortnoxWorkspace.organizationId) return Response.json({ error: 'Fakturan har ändrats.' }, { status: 409 })
       if (method === 'POST') {
         fixture.reviews.push(body)
-        const updated = { ...entry, revision: entry.revision + 1, reviewedAt: body.reviewed ? new Date().toISOString() : null }
+        const updated = { ...entry, revision: entry.revision + 1, reviewDraft: body.draft ?? null, reviewedAt: body.reviewed ? new Date().toISOString() : null }
         inbox = inbox.map((row) => row.id === entry.id ? updated : row)
         return Response.json({ entry: updated })
       }
       fixture.routes.push(body)
       inbox = inbox.filter((row) => row.id !== entry.id)
-      return Response.json({ entry: { ...entry, status: 'project', revision: entry.revision + 1, projectCaseId: body.caseId } })
+      return Response.json({ entry: { ...entry, status: 'project', invoiceId: id(89), revision: entry.revision + 1, projectCaseId: body.caseId } })
     }
     return Response.json({ organizationId: fortnoxWorkspace.organizationId, canManage: true, entries: inbox })
   }

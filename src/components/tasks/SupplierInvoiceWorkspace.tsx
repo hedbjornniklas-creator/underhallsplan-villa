@@ -44,13 +44,43 @@ function SyncSummary({ reload }: { reload: number }) {
   </span>
 }
 
-function InvoiceTable({ rows, scoped, sort, onSort, onOpen }: {
+function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
   rows: RegisterRow[]; scoped: boolean; sort: RegisterSort; onSort: (field: RegisterSort['field']) => void; onOpen: (row: RegisterRow) => void
+  onExclude?: (entries: Inbox['entries']) => Promise<void>
 }) {
-  return <div className="sir-scroll" role="region" aria-label="Fakturaregister" tabIndex={0}>
+  const [picked, setPicked] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const selectable = rows.flatMap(({ entry, invoice, status }) => entry && !invoice && entry.status === 'review' && status === 'review' &&
+    !entry.invoiceId && !entry.projectCaseId && !entry.reviewDraft && !entry.reviewedAt && entry.canMove !== false ? [entry] : [])
+  const selected = selectable.filter(entry => picked.includes(entry.id))
+  const all = !!selectable.length && selected.length === selectable.length
+  async function exclude() {
+    if (!selected.length || busy || !onExclude) return
+    setBusy(true)
+    setError('')
+    try {
+      await onExclude(selected)
+      setPicked([])
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Ändringen kunde inte bekräftas. Läs om listan.')
+    } finally { setBusy(false) }
+  }
+  return <>
+    {onExclude && selected.length > 0 && <div className="sir-actions sir-batch">
+      <strong>{selected.length} markerade</strong>
+      <button type="button" className="sir-primary" disabled={busy} onClick={() => void exclude()}>{busy ? 'Sparar…' : 'Markera som Ej projekt'}</button>
+      <button type="button" disabled={busy} onClick={() => { setPicked([]); setError('') }}>Avmarkera</button>
+      {error && <span role="alert">{error}</span>}
+    </div>}
+    <div className="sir-scroll" role="region" aria-label="Fakturaregister" tabIndex={0}>
     <table className="sir-table">
       <caption className="sr-only">Leverantörsfakturor. Belopp i SEK om inget annat anges.</caption>
-      <thead><tr>{headings.map(([field, label]) => {
+      <thead><tr>{onExclude && <th className="sir-pick" scope="col">
+        <input type="checkbox" aria-label="Markera valbara fakturor på sidan" title="Markera valbara fakturor på sidan"
+          checked={all} disabled={busy || !selectable.length} ref={el => { if (el) el.indeterminate = !all && selected.length > 0 }}
+          onChange={() => setPicked(all ? [] : selectable.map(entry => entry.id))} />
+      </th>}{headings.map(([field, label]) => {
         const sorted = sort.field === field
         const Icon = sort.descending ? ArrowDown : ArrowUp
         return <th key={field} scope="col" data-column={field} aria-sort={!sorted ? 'none' : sort.descending ? 'descending' : 'ascending'}>
@@ -58,10 +88,18 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen }: {
         </th>
       })}</tr></thead>
       <tbody>{rows.map(row => <tr key={row.key} data-invoice-id={row.invoice?.id} data-inbox-id={row.entry?.id} data-status={row.status}
-        onClick={() => onOpen(row)}>
+        onClick={() => { if (!busy) onOpen(row) }}>
+        {onExclude && <td className="sir-pick" onClick={event => event.stopPropagation()}>
+          {row.entry && selectable.includes(row.entry) && <input type="checkbox" disabled={busy}
+            aria-label={'Markera faktura ' + row.given + ' från ' + row.supplier} checked={picked.includes(row.entry.id)}
+            onChange={event => {
+              const id = row.entry!.id
+              setPicked(event.target.checked ? [...picked, id] : picked.filter(value => value !== id))
+            }} />}
+        </td>}
         <td>{row.given || '–'}</td>
         <td>{row.date || '–'}</td>
-        <td><button type="button" aria-label={'Öppna faktura ' + (row.number || row.given) + ' från ' + row.supplier}
+        <td><button type="button" disabled={busy} aria-label={'Öppna faktura ' + (row.number || row.given) + ' från ' + row.supplier}
           title={row.supplier} onClick={event => { event.stopPropagation(); onOpen(row) }}>{row.supplier}</button></td>
         <td title={row.number}>{row.credit && 'K '}{row.number || '–'}</td>
         <td title={row.project}>{row.project || '–'}</td>
@@ -71,7 +109,7 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen }: {
         <td title={row.entry?.reason || row.label}>{row.label}</td>
       </tr>)}</tbody>
     </table>
-  </div>
+  </div></>
 }
 
 const moneyOrDash = (value: number | null) => value === null ? '–' : formatInvoiceAmount(value)
@@ -108,7 +146,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const [sort, setSort] = useState<RegisterSort>({ field: 'date', descending: true })
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
-  const [detail, setDetail] = useState<{ key: string; order: string[]; registered?: boolean } | null>(null)
+  const [detail, setDetail] = useState<{ key: string; order: string[]; registered?: boolean; refreshOnClose?: boolean } | null>(null)
   const [panel, setPanel] = useState<'fetch' | 'projects' | null>(null)
   const menu = useRef<HTMLDetailsElement>(null)
   const today = invoiceToday()
@@ -157,6 +195,20 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const currentPage = Math.min(page, lastPage)
   const start = currentPage * pageSize
   const current = rows.find(row => row.key === detail?.key)
+  async function excludeSelected(entries: Inbox['entries']) {
+    if (!inbox?.canManage) return
+    const response = await fetch(inboxUrl, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ organizationId: inbox.organizationId, exclude: entries.map(({ id, revision }) => ({ id, revision })) }),
+    })
+    const data = await response.json().catch(() => null)
+    if (!response.ok || data?.entries?.length !== entries.length) {
+      throw new Error(data?.error || 'Ingen bekräftelse från servern. Läs om listan.')
+    }
+    const saved = new Map((data.entries as Inbox['entries']).map(e => [e.id, e]))
+    setInbox(prev => prev && ({ ...prev, entries: prev.entries.map(e => saved.has(e.id) ? { ...e, ...saved.get(e.id) } : e) }))
+    setNotice(entries.length === 1 ? 'En faktura markerad som Ej projekt.' : entries.length + ' fakturor markerade som Ej projekt.')
+  }
   const registered = detail?.registered || (current?.invoice && current.entry?.status !== 'review')
   const closeMenu = () => { if (menu.current) menu.current.open = false }
   function changeFilter(value: RegisterFilter) { setFilter(value); setPage(0); closeMenu() }
@@ -166,6 +218,12 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     setPage(0)
   }
 
+  // A routed inbox item receives a ledger identity. Reconcile keys only after leaving the original selection.
+  function closeDetail() {
+    setDetail(null)
+    if (detail?.refreshOnClose) refresh()
+  }
+
   // Keep the open selection stable when reviewing a row removes it from the current filter.
   function navigate(disabled: boolean) {
     if (!detail || !current) return null
@@ -173,7 +231,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     const move = (offset: number) => {
       const key = detail.order[index + offset]
       if (!key || disabled) return
-      setDetail({ key, order: detail.order })
+      setDetail({ key, order: detail.order, refreshOnClose: detail.refreshOnClose })
       const position = shown.findIndex(row => row.key === key)
       if (position >= 0) setPage(Math.floor(position / pageSize))
     }
@@ -245,6 +303,8 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     {error && <p className="sir-message" role="alert">{error} <button type="button" onClick={refresh}>Försök igen</button></p>}
     {loading ? <p className="sir-message" role="status">Läser leverantörsfakturor…</p> : <>
       {shown.length ? <InvoiceTable rows={shown.slice(start, start + pageSize)} scoped={Boolean(selectedProjectId)}
+        key={JSON.stringify([search, filter, selectedProjectId, sort, pageSize, currentPage])}
+        onExclude={withInbox && inbox?.canManage && !selectedProjectId && ['review','all'].includes(filter) && !error ? excludeSelected : undefined}
         sort={sort} onSort={sortBy} onOpen={row => { setNotice(''); setDetail({ key: row.key, order: shown.map(r => r.key) }) }} />
         : !error && <p className="sir-message">{rows.length || search || filter !== 'all' || selectedProjectId ? 'Inga fakturor matchar urvalet' : 'Inga leverantörsfakturor'}</p>}
       <footer className="sir-footer">
@@ -265,20 +325,14 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     </>}
     {detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={current?.invoice ?? null} entry={current?.entry}
       invoices={invoices} cases={availableCases} defaultCaseId={selectedProjectId || undefined} navigate={current ? navigate : undefined}
-      onClose={() => setDetail(null)} onSaved={workspace => setInvoices(workspace.invoices)} />
+      onClose={closeDetail} onSaved={workspace => setInvoices(workspace.invoices)} />
       : detail && current?.entry && inbox && <FortnoxSupplierInvoiceReview key={detail.key} cases={availableCases} workspace={inbox} entry={current.entry}
-        onClose={() => setDetail(null)} navigate={navigate}
+        onClose={closeDetail} navigate={navigate}
         openRegistered={current.invoice ? () => setDetail({ ...detail, registered: true }) : undefined}
         onConflict={message => { setDetail(null); setNotice(message); refresh() }}
-        onChange={(entry, parts) => {
-          if (entry.status === 'project') {
-            setDetail(null)
-            setNotice(parts ? 'Fördelningen för faktura ' + entry.givenNumber + ' har sparats.' :
-              'Faktura ' + entry.givenNumber + ' har kopplats till ' + (availableCases.find(p => p.id === entry.projectCaseId)?.title || 'projektet') + '.')
-            refresh()
-          } else {
-            setInbox({ ...inbox, entries: inbox.entries.map(e => e.id === entry.id ? entry : e) })
-          }
+        onChange={entry => {
+          if (entry.status === 'project') setDetail({ ...detail, refreshOnClose: true })
+          setInbox(current => current && ({ ...current, entries: current.entries.map(e => e.id === entry.id ? entry : e) }))
         }} />}
   </section>
 }

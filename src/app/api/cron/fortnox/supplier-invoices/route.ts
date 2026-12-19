@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { runFortnoxCompanySyncBatch } from '@/lib/supplier-invoices/fortnoxCompanySync'
+import { runFortnoxArchiveBatch } from '@/lib/supplier-invoices/fortnoxOriginalArchive'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -17,8 +18,10 @@ export async function GET(request: Request) {
     return NextResponse.json({ ok: false, error: 'UNAUTHORIZED' }, { status: 401, headers })
   }
   try {
+    const stopAt = Date.now() + 70_000
     const batch = await runFortnoxCompanySyncBatch()
-    return NextResponse.json({ ok: batch.failed === 0, ...batch }, { status: batch.failed ? 503 : 200, headers })
+    const archive = await runFortnoxArchiveBatch(stopAt).catch(() => ({ unavailable: true }))
+    return NextResponse.json({ ok: batch.failed === 0, ...batch, archive }, { status: batch.failed ? 503 : 200, headers })
   } catch {
     return NextResponse.json({ ok: false, error: 'FORTNOX_SYNC_UNAVAILABLE' }, { status: 503, headers })
   }

@@ -5,6 +5,7 @@ import { fetchFortnoxSupplierInvoiceOriginal, listFortnoxSupplierInvoiceFiles } 
 import { getFortnoxSupplierInvoiceAccess } from '@/lib/fortnox/server'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { fortnoxInboxDbError } from './fortnoxInboxStorage'
+import { downloadInvoiceArchive, readInvoiceArchive } from './fortnoxOriginalArchive'
 
 async function loadOriginals(orgId: string, entryId: string) {
   if (!administrationUuid(entryId)) throw new Error('FORTNOX_INBOX_NOT_FOUND')
@@ -15,22 +16,38 @@ async function loadOriginals(orgId: string, entryId: string) {
   if (result.error) throw new Error(fortnoxInboxDbError(result.error))
   if (!result.data) throw new Error('FORTNOX_INBOX_NOT_FOUND')
 
-  const access = await getFortnoxSupplierInvoiceAccess(orgId, true)
-  if (result.data.tenant_id !== access.tenantId) throw new Error('FORTNOX_INBOX_NOT_FOUND')
-
-  return {
-    accessToken: access.accessToken,
-    files: await listFortnoxSupplierInvoiceFiles(access.accessToken, String(result.data.given_number)),
+  const { tenant_id, given_number } = result.data
+  const archive = await readInvoiceArchive(db, entryId)
+  async function live() {
+    const access = await getFortnoxSupplierInvoiceAccess(orgId, true)
+    if (tenant_id !== access.tenantId) throw new Error('FORTNOX_INBOX_NOT_FOUND')
+    return {
+      accessToken: access.accessToken,
+      files: await listFortnoxSupplierInvoiceFiles(access.accessToken, String(given_number)),
+    }
   }
+  return { db, archive, live }
 }
 
 export async function listSupplierInvoiceOriginals(orgId: string, entryId: string) {
-  const { files } = await loadOriginals(orgId, entryId)
-  return { files }
+  const { archive, live } = await loadOriginals(orgId, entryId)
+  const saved = archive.files.map(({ id, name }) => ({ id, name, archived: true }))
+  if (archive.managed) return { files: saved, pending: !archive.complete }
+  try {
+    const { files } = await live()
+    return { files: [...saved, ...files.filter(f => !saved.some(s => s.id === f.id))] }
+  } catch (error) {
+    if (!saved.length) throw error
+    return { files: saved }
+  }
 }
 
 export async function getSupplierInvoiceOriginal(orgId: string, entryId: string, fileId: string) {
-  const { accessToken, files } = await loadOriginals(orgId, entryId)
+  const { db, archive, live } = await loadOriginals(orgId, entryId)
+  const saved = archive.files.find(f => f.id === fileId)
+  if (saved) return { id: saved.id, name: saved.name, ...await downloadInvoiceArchive(db, orgId, entryId, saved) }
+  if (archive.managed) throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_NOT_FOUND')
+  const { accessToken, files } = await live()
   const file = files.find((item) => item.id === fileId)
   if (!file) throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_NOT_FOUND')
   return { ...file, ...await fetchFortnoxSupplierInvoiceOriginal(accessToken, file.id) }

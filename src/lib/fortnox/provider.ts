@@ -520,14 +520,17 @@ function parsePageNumber(value: unknown) {
 function supplierInvoiceFields(row: Record<string, unknown>) {
   const invoice: Record<string, unknown> = {}
   for (const key of ['GivenNumber', 'Project', 'InvoiceNumber', 'SupplierName', 'SupplierNumber',
-    'OCR', 'InvoiceDate', 'DueDate', 'Currency', 'Total', 'VAT', 'Booked', 'Cancelled', 'Credit', 'CreditReference']) {
+    'OCR', 'InvoiceDate', 'DueDate', 'Currency', 'Total', 'VAT', 'RoundOffValue', 'Booked', 'Cancelled', 'Credit', 'CreditReference']) {
     if (Object.hasOwn(row, key)) invoice[key] = row[key]
   }
   const lines = row.SupplierInvoiceRows
   if (lines != null) {
     // Keep malformed lines invalid for the project consistency check.
     invoice.SupplierInvoiceRows = Array.isArray(lines)
-      ? lines.map(line => isRecord(line) ? { Project: line.Project } : null)
+      ? lines.map(line => isRecord(line) ? {
+          Project: line.Project,
+          ...(String(line.Account) === '3740' && { Account: 3740, Debit: line.Debit, Credit: line.Credit }),
+        } : null)
       : false
   }
   return invoice

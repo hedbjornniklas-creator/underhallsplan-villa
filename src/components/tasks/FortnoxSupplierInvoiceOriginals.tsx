@@ -6,7 +6,7 @@ import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT, type FortnoxSupplierInvoiceInb
 import { fortnoxInvoiceRequest } from './FortnoxSupplierInvoiceProjects'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
 
-type OriginalFile = { id: string; name: string }
+type OriginalFile = { id: string; name: string; archived?: boolean }
 const inlineImages = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const maxOriginalBytes = 20 * 1024 * 1024
 
@@ -14,6 +14,7 @@ export default function FortnoxSupplierInvoiceOriginals({ entry }: {
   entry: FortnoxSupplierInvoiceInboxEntry
 }) {
   const [files, setFiles] = useState<OriginalFile[] | null>(null)
+  const [pending, setPending] = useState(false)
   const [selectedId, setSelectedId] = useState('')
   const [preview, setPreview] = useState<File | string | null>(null)
   const [loadingPreview, setLoadingPreview] = useState(false)
@@ -27,8 +28,8 @@ export default function FortnoxSupplierInvoiceOriginals({ entry }: {
   useEffect(() => {
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
-    void fortnoxInvoiceRequest<{ files: OriginalFile[] }>(endpoint, 'GET', undefined, signal)
-      .then(({ files: originals }) => { if (!controller.signal.aborted) setFiles(originals) })
+    void fortnoxInvoiceRequest<{ files: OriginalFile[]; pending?: boolean }>(endpoint, 'GET', undefined, signal)
+      .then(result => { if (!controller.signal.aborted) { setFiles(result.files); setPending(Boolean(result.pending)) } })
       .catch((failure) => {
         if (!controller.signal.aborted) setListError(failure instanceof Error ? failure.message : 'Originalen kunde inte hämtas.')
       })
@@ -77,10 +78,11 @@ export default function FortnoxSupplierInvoiceOriginals({ entry }: {
   return <section aria-label={`Original för faktura ${entry.givenNumber}`} className="sir-original">
       <div className="sir-original-content">
         {listError ? <p role="alert" className="text-sm text-rose-800">{listError}</p>
-          : files === null ? <p role="status" className="text-sm text-slate-600">Letar efter original i Fortnox…</p>
-            : !file ? <p className="text-sm text-slate-600">Det finns inget bifogat original i Fortnox för fakturan.</p>
+          : files === null ? <p role="status" className="text-sm text-slate-600">Hämtar fakturaunderlag…</p>
+            : !file ? <p className="text-sm text-slate-600">{pending ? 'Originalet finns ännu inte sparat i Gizmo.' : 'Det finns inget bifogat original i Fortnox för fakturan.'}</p>
               : <>
                 <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs text-slate-600">{file.archived ? 'Sparad i Gizmo' : 'Från Fortnox'}</span>
                   {files.length > 1 && <label className="text-sm text-slate-700">Original
                     <select value={file.id} className="ml-2 min-h-9 max-w-full rounded-md border border-slate-300 bg-white px-2" onChange={(event) => setSelectedId(event.target.value)}>
                       {files.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}

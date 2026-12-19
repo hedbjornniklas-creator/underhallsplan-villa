@@ -78,7 +78,12 @@
 .sir-scroll { overflow: auto; max-height: max(360px, calc(100dvh - 219px)); border-block: var(--sir-line); }
 .sir-table { width: 100%; min-width: 830px; border-spacing: 0; table-layout: fixed; border-collapse: separate; text-align: left; }
 .sir-table th { position: sticky; top: 0; z-index: 1; background: #fff; height: 39px; padding: 0; }
-.sir-table th:not([aria-sort="none"]) { background: #b8b8b8; color: #fff; }
+.sir-table th[aria-sort]:not([aria-sort="none"]) { background: #b8b8b8; color: #fff; }
+#supplier-register .sir-table .sir-pick { width: 35px; text-align: center; padding: 0; cursor: default; }
+#supplier-register .sir-table .sir-pick input { width: 16px; height: 16px; min-height: 0; margin: 0; vertical-align: middle; accent-color: #16416f; cursor: pointer; }
+.sir-table tr:has(.sir-pick input:checked) { box-shadow: inset 3px 0 #16416f; }
+.sir-batch { padding: 0 0 10px; gap: 6px; }
+.sir-batch strong { margin-right: 4px; }
 .sir-table th[data-column="given"] { width: max(82px, 8%); }
 .sir-table th[data-column="date"] { width: max(135px, 13%); }
 .sir-table th[data-column="number"] { width: max(117px, 13%); }
@@ -102,7 +107,7 @@
   height: 37px; padding: 5px 8px; line-height: 26px; font-weight: 500;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
 }
-.sir-table td:nth-child(6) { text-align: right; }
+.sir-table td:nth-last-child(2) { text-align: right; }
 #supplier-register .sir-table button:focus-visible { outline-offset: -2px; outline: 2px solid #16416f; }
 .sir-footer { min-height: 43px; padding-inline: 8px; background: #fafafa; border-bottom: var(--sir-line); }
 .sir-footer label { margin-left: auto; display: flex; gap: 8px; align-items: center; }
@@ -153,11 +158,15 @@
 .sir-original .supplier-pdf-preview { min-height: 300px; }
 .sir-review .sir-discard { background: #fff7dd; padding: 12px 18px; border-top: var(--sir-line); }
 .sir-actions { flex-wrap: wrap; }
+#supplier-register .sir-batch button,
 #supplier-register .sir-review .sir-actions :is(button,select) {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b9c3cf; max-width: 100%;
   min-height: 36px; border-radius: 4px; padding: 4px 12px; background: white;
 }
+#supplier-register .sir-batch button { min-height: 32px; padding-inline: 8px; }
+#supplier-register .sir-batch .sir-primary,
 #supplier-register .sir-review .sir-actions .sir-primary { background: #165c85; border-color: #165c85; color: #fff; }
+#supplier-register .sir-batch button:enabled:hover { filter: brightness(.94); }
 @media (max-width: 900px) {
   .sir-split-view { display: flex; flex-direction: column; overflow-y: auto; }
   .sir-split-view > form, .sir-split-view > .sir-review-body { flex: none; overflow: visible; }
@@ -177,7 +186,8 @@
   #supplier-register .sir-tools div button { min-width: 0; padding: 0 8px; min-height: 34px; }
   #supplier-register nav.sir-pages button { min-height: 34px; width: 34px; }
   .sir-table { min-width: 0; }
-  .sir-table tr > :is(:nth-child(1),:nth-child(2),:nth-child(4),:nth-child(5)) { display: none; }
+  .sir-table tr > :is(:nth-last-child(7),:nth-last-child(6),:nth-last-child(4),:nth-last-child(3)) { display: none; }
+  #supplier-register .sir-table .sir-pick { width: 28px; }
   .sir-table th[data-column="label"] { width: 105px; }
   #supplier-register .sir-table th button { white-space: normal; line-height: 13px; padding: 3px 6px; }
   .sir-table td { padding-inline: 6px; font-size: 12px; }

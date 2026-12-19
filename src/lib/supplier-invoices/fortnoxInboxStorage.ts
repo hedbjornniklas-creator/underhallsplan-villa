@@ -1,5 +1,5 @@
 import { isInvoiceDate } from './domain'
-import { IMPORT_REVIEW } from './fortnoxImportDomain'
+import { assessFortnoxInvoice, IMPORT_REVIEW, missingFortnoxFields, type readFortnoxCostDetail } from './fortnoxImportDomain'
 import type { FortnoxInvoiceRecord } from './fortnoxImportDomain'
 import type { FortnoxSupplierInvoiceInboxEntry } from './fortnoxImportContracts'
 
@@ -15,6 +15,8 @@ export type FortnoxInboxRow = {
   manually_routed: boolean
   updated_at: string
   reviewed_at?: string | null
+  review_draft?: FortnoxSupplierInvoiceInboxEntry['reviewDraft']
+  import_detail?: ReturnType<typeof readFortnoxCostDetail> | null
   company_intake?: boolean
   snapshot: ReturnType<typeof fortnoxInboxSnapshot> & Partial<ReturnType<typeof fortnoxCompanyInboxSnapshot>>
 }
@@ -36,6 +38,10 @@ const storedReasons: Record<string, string> = {
 
 export function fortnoxInboxEntry(row: FortnoxInboxRow): FortnoxSupplierInvoiceInboxEntry {
   const { snapshot, reason } = row
+  const detail = row.import_detail?.givenNumber ? row.import_detail : null
+  const missing = detail && missingFortnoxFields(detail)
+  const issue = missing?.length ? 'Kontrollera i Fortnox: ' + missing.join(', ') + '.'
+    : detail ? assessFortnoxInvoice(detail) : null
   return {
     id: row.id, givenNumber: row.given_number, status: row.status, projectCaseId: row.project_case_id,
     invoiceId: row.supplier_invoice_id, revision: row.revision, reason: reason && (storedReasons[reason] ?? reason),
@@ -45,6 +51,12 @@ export function fortnoxInboxEntry(row: FortnoxInboxRow): FortnoxSupplierInvoiceI
     dueDate: snapshot.dueDate || null, supplierNumber: snapshot.supplierNumber || null, ocr: snapshot.ocr || null,
     vatAmountOre: snapshot.vatAmountOre ?? null,
     booked: snapshot.booked ?? null, cancelled: snapshot.cancelled ?? null, credit: snapshot.credit ?? null,
+    ...(row.import_detail != null && { detailStatus: detail ? 'stored' : 'pending' }),
+    ...(detail && {
+      amountOre: detail.totalAmountOre, vatAmountOre: detail.vatAmountOre, roundingOre: detail.roundingOre,
+      detailIssue: issue, booked: detail.booked, cancelled: detail.cancelled, credit: detail.credit,
+      dueDate: detail.dueDate || snapshot.dueDate || null, ocr: detail.ocr || snapshot.ocr || null,
+    }),
   }
 }
 

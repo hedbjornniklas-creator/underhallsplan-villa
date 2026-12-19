@@ -720,6 +720,48 @@ test('one atomic review creates only the approved project shares, including zero
   assert.equal(response.rows[0].result.project_case_id, project)
 })
 
+test('a partial split stays in review, never posts cost and cannot overwrite a concurrent decision', async () => {
+  const migration = sql('2026-12-19_04_fortnox_review_drafts')
+  await db.exec(migration)
+  await db.exec(migration)
+  const body = draft({ invoiceDate: '2027-01-08' })
+  const [{ entry }] = await queue([{ givenNumber: '3030', snapshot: { ...snapshot(body), booked: true } }])
+  const outside = (rev) => db.query('select review_fortnox_supplier_invoice($1,$2,$3,$4,$5,$6,true) result',
+    [org,admin,'45001',3,entry.id,rev]).then(({ rows }) => rows[0].result)
+  const save = (rev, rows, user = admin) => db.query('select save_fortnox_review_draft($1,$2,$3,$4,$5,$6,$7) result',
+    [org,user,'45001',3,entry.id,rev,rows && JSON.stringify(rows)]).then(({ rows }) => rows[0].result)
+  const parts = [{ project, amount: '999,99' }, { project: '', amount: '' }]
+  const reviewed = await outside(entry.revision)
+  assert.ok(reviewed.reviewed_at)
+  await assert.rejects(save(reviewed.revision, parts, member), /ADMIN_REQUIRED|FORBIDDEN/)
+  await assert.rejects(save(reviewed.revision, [parts[0], { project: foreignProject, amount: '' }]), /FORTNOX_PROJECT_UNAVAILABLE/)
+  const open = await save(reviewed.revision, null)
+  assert.equal(open.reviewed_at, null)
+  const draftRow = await save(open.revision, parts)
+  assert.deepEqual(draftRow.review_draft, parts)
+  assert.equal(draftRow.reviewed_at, null)
+  assert.equal(draftRow.supplier_invoice_id, null)
+  assert.equal(draftRow.project_case_id, null)
+  assert.equal(draftRow.status, 'review')
+  await assert.rejects(outside(open.revision), /FORTNOX_INBOX_STALE/)
+  const final = await outside(draftRow.revision)
+  assert.equal(final.review_draft, null)
+  assert.ok(final.reviewed_at)
+  await assert.rejects(save(draftRow.revision, parts), /FORTNOX_INBOX_STALE/)
+  const pair = await queue(['3031','3032'].map(givenNumber => ({
+    givenNumber, snapshot: { ...snapshot(draft({ invoiceDate: '2027-01-08' })), booked: true },
+  })))
+  const selected = pair.map(({ entry: { id, revision } }) => ({ id, revision })).sort((a,b) => a.id.localeCompare(b.id))
+  const exclude = (items, user = admin) => db.query('select exclude_fortnox_review_batch($1,$2,$3,3,$4) result',
+    [org,user,'45001',JSON.stringify(items)]).then(({ rows }) => rows[0].result)
+  await assert.rejects(exclude(selected, member), /ADMIN_REQUIRED|FORBIDDEN/)
+  await assert.rejects(exclude([selected[0], { ...selected[1], revision: 99 }]), /FORTNOX_INBOX_STALE/)
+  const marked = await exclude(selected)
+  assert.equal(marked.length, 2)
+  assert.ok(marked.every(r => r.reviewed_at && !r.project_case_id && !r.supplier_invoice_id))
+  await assert.rejects(exclude(selected), /FORTNOX_INBOX_STALE/)
+})
+
 const companyOptIn = (expected, enabled) => db.query(
   'select set_gizmo_fortnox_company_invoice_sync($1,$2,$3,$4,$5,$6) result',
   [org, admin, '45001', 3, expected, enabled]).then(({ rows }) => rows[0].result)
@@ -881,4 +923,72 @@ test('December nightly reconciliation counts withheld rows and resumes at the ne
   await companyPage(following, 1, [booked], false, 1, 1)
   await companyPage(following, 1, [january], false, 1, 1)
   assert.deepEqual(await counters(), { pending: null, previous: 0 })
+})
+
+test('archive is private, opt-in and insert-only; retry leases cannot replace a saved original', async () => {
+  await db.exec('alter table fortnox_connections add column connected_by_profile_id uuid')
+  const migration = sql('2026-12-19_05_fortnox_original_archive')
+  await db.exec(migration)
+  await db.exec(migration)
+  const claim = () => db.query('select * from claim_fortnox_invoice_archive()').then(({ rows }) => rows)
+  const finish = (job, files, done) => db.query('select finish_fortnox_invoice_archive($1,$2,$3,$4)',
+    [job.lease_id, job.connection_version, JSON.stringify(files), done])
+  const jobs = () => db.query('select * from fortnox_invoice_archive').then(({ rows }) => rows)
+  assert.equal((await db.query("select public from storage.buckets where id='fortnox-invoice-originals'")).rows[0].public, false)
+  assert.equal((await db.query("select has_table_privilege('authenticated','fortnox_invoice_archive','select') as allowed")).rows[0].allowed, false)
+  const item = { givenNumber: '4301', snapshot: { ...snapshot(draft({ invoiceDate: '2027-01-08' })), booked: true } }
+  await queue([{ ...item, givenNumber: '4300' }])
+  await db.query("insert into fortnox_invoice_archive_enabled(org_id,tenant_id) values ($1,'45001')", [org])
+  assert.deepEqual(await jobs(), [])
+  const [{ entry }] = await queue([item])
+  await queue([item])
+  assert.equal((await jobs()).length, 1)
+  assert.deepEqual(await claim(), [])
+  await db.query("update fortnox_connections set connected_by_profile_id=$2, granted_scopes=array['supplierinvoice','connectfile','archive'] where org_id=$1", [org,admin])
+  const [first] = await claim()
+  assert.equal(first.inbox_id, entry.id)
+  assert.deepEqual(await claim(), [])
+  await assert.rejects(finish(first, [], true), /INVOICE_INVALID/)
+  await finish(first, [], false)
+  assert.deepEqual(await claim(), [])
+  const retry = () => db.exec("update fortnox_invoice_archive set next_attempt_at=now()")
+  await retry()
+  const [second] = await claim()
+  const file = { id: 'pdf-1', name: 'Underlag.pdf', size: 95, contentType: 'application/pdf', digest: 'c'.repeat(64) }
+  await assert.rejects(finish(first, [file], true), /FORTNOX_ARCHIVE_STALE/)
+  await finish(second, [file], false)
+  await retry()
+  const [third] = await claim()
+  assert.deepEqual(third.files, [file])
+  const saveDetail = d => db.query('select store_fortnox_invoice_detail($1,$2,$3)', [third.lease_id, third.connection_version, d])
+  const detail = { ...item.snapshot, givenNumber: item.givenNumber, vatAmountOre: 25000, roundingOre: 50, cancelled: false, credit: false }
+  await assert.rejects(saveDetail({ ...detail, totalAmountOre: 4 }), /FORTNOX_INBOX_SOURCE_MISMATCH/)
+  await assert.rejects(saveDetail({ ...detail, balanceOre: 4 }), /FORTNOX_INBOX_SOURCE_MISMATCH/)
+  await saveDetail(detail)
+  await assert.rejects(finish(third, [file], true), /INVOICE_INVALID/)
+  await finish(third, [{ ...file, id: 'pdf-2' }], true)
+  await queue([item])
+  assert.deepEqual(await claim(), [])
+  const [result] = await jobs()
+  assert.equal(result.files.length, 2)
+  assert.ok(result.completed_at)
+  assert.equal(result.next_attempt_at, null)
+  const body = draft({ ...item.snapshot, netAmountOre: item.snapshot.totalAmountOre - 25000 - 50, vatAmountOre: 25000 })
+  delete body.totalAmountOre
+  delete body.projectNumber
+  delete body.booked
+  const assign = b => db.query('select assign_reviewed_fortnox_invoice($1,$2,$3,3,$4,$5,$6,$7,null,null) result',
+    [org,admin,'45001',entry.id,entry.revision,project,b]).then(({ rows }) => rows[0].result)
+  await assert.rejects(assign({ ...body, netAmountOre: body.netAmountOre + 50 }), /FORTNOX_INBOX_SOURCE_MISMATCH/)
+  const routed = await assign(body)
+  assert.ok(routed.supplier_invoice_id)
+  const invoice = (await db.query('select body from supplier_invoices where id=$1', [routed.supplier_invoice_id])).rows[0].body
+  assert.equal(invoice.allocations[0].amountOre, body.netAmountOre)
+  const enable = (tenant, existing) => db.query('select enable_fortnox_invoice_archive($1,$2,$3) as count', [org,tenant,existing])
+  await assert.rejects(enable('45002',true), /FORTNOX_IMPORT_CONNECTION_STALE/)
+  assert.equal((await enable('45001',false)).rows[0].count, 0)
+  assert.ok((await enable('45001',true)).rows[0].count > 0)
+  assert.equal((await enable('45001',true)).rows[0].count, 0)
+  const saved = (await db.query('select import_detail,revision from fortnox_supplier_invoice_inbox where id=$1',[entry.id])).rows[0]
+  assert.deepEqual(saved, { import_detail: detail, revision: routed.revision })
 })

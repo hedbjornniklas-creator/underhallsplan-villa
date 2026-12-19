@@ -39,7 +39,7 @@ function statusOf(invoice?: SupplierInvoice, entry?: Entry): Status {
 function net(entry: Entry) {
   const { amountOre, vatAmountOre } = entry
   if (amountOre == null || vatAmountOre == null || Math.abs(vatAmountOre) > Math.abs(amountOre)) return null
-  return (entry.credit || amountOre < 0 ? -1 : 1) * (Math.abs(amountOre) - Math.abs(vatAmountOre))
+  return (entry.credit || amountOre < 0 ? -1 : 1) * (Math.abs(amountOre) - Math.abs(vatAmountOre)) - (entry.roundingOre ?? 0)
 }
 
 export function companyInvoiceRows(invoices: SupplierInvoice[], entries: Entry[], titles: ReadonlyMap<string, string>, selectedProject = '') {

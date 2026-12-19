@@ -118,14 +118,44 @@ export function readFortnoxInvoice(row: Row) {
 
 export type FortnoxInvoiceRecord = ReturnType<typeof readFortnoxInvoice>
 
+// Only the company detail import needs the posting for rounding. A booked invoice
+// can have a zero header round-off even when the ledger carries the difference.
+export function readFortnoxCostDetail(row: Row) {
+  const invoice = readFortnoxInvoice(row)
+  const header = row.RoundOffValue == null || row.RoundOffValue === '' ? 0 : amountOre(row.RoundOffValue)
+  const lines = Array.isArray(row.SupplierInvoiceRows) ? row.SupplierInvoiceRows.filter(r => r?.Account === 3740) : []
+  let posted = 0
+  for (const line of lines) {
+    const debit = amountOre(line.Debit ?? 0)
+    const credit = amountOre(line.Credit ?? 0)
+    if (debit === null || credit === null || (line.Debit == null && line.Credit == null)) throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+    posted += debit - credit
+  }
+  if (header === null || Math.abs(header) > 100 || Math.abs(posted) > 100 || (header && lines.length && header !== posted)) {
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+  return { ...invoice, roundingOre: lines.length ? posted : header }
+}
+
+export function missingFortnoxFields(data: FortnoxInvoiceRecord) {
+  const missing = []
+  if (!isInvoiceDate(data.invoiceDate)) missing.push('fakturadatum')
+  if (!isInvoiceDate(data.dueDate)) missing.push('förfallodatum')
+  if (!data.supplierName || data.supplierName.length > 200) missing.push('leverantör')
+  if (!data.invoiceNumber || data.invoiceNumber.length > 100) missing.push('fakturanummer')
+  if (data.cancelled === null) missing.push('makuleringsstatus')
+  if (data.credit === null) missing.push('kreditstatus')
+  if (!data.currency) missing.push('valuta')
+  if (data.totalAmountOre === null) missing.push('totalbelopp')
+  if (data.vatAmountOre === null) missing.push('momsbelopp')
+  return missing
+}
+
 export function assessFortnoxInvoice(data: FortnoxInvoiceRecord) {
-  const { invoiceDate, dueDate, currency, cancelled, credit, supplierName, invoiceNumber,
-    totalAmountOre, vatAmountOre } = data
+  const { currency, cancelled, credit, totalAmountOre, vatAmountOre } = data
   if (cancelled) return IMPORT_REVIEW.cancelled
   if (credit || data.hasCreditReference || (totalAmountOre !== null && totalAmountOre < 0)) return IMPORT_REVIEW.credit
-  if (!isInvoiceDate(invoiceDate) || !isInvoiceDate(dueDate) || !supplierName || supplierName.length > 200 ||
-      !invoiceNumber || invoiceNumber.length > 100 || cancelled === null || credit === null || !currency ||
-      totalAmountOre === null || vatAmountOre === null) return IMPORT_REVIEW.missingFields
+  if (missingFortnoxFields(data).length || totalAmountOre === null || vatAmountOre === null) return IMPORT_REVIEW.missingFields
   if (currency !== 'SEK') return IMPORT_REVIEW.unsupportedCurrency
   if (vatAmountOre < 0 || totalAmountOre <= vatAmountOre) return IMPORT_REVIEW.missingFields
   if (data.mixedProjects) return IMPORT_REVIEW.mixedProjects

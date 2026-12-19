@@ -701,6 +701,7 @@ export async function getLeasedFortnoxSupplierInvoiceToken(
   orgId: string,
   tenantId: string,
   connectionVersion: number,
+  originals = false,
 ) {
   const admin = createSupabaseAdminClient()
   async function checkConnection() {
@@ -715,10 +716,14 @@ export async function getLeasedFortnoxSupplierInvoiceToken(
     ) {
       throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
     }
+    if (originals && !hasExactFortnoxScopes(connection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) {
+      throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONSENT_REQUIRED')
+    }
     return data.organization_number as string
   }
   const organizationNumber = await checkConnection()
-  const accessToken = await verifiedSupplierInvoiceToken(tenantId, organizationNumber)
+  const accessToken = await verifiedSupplierInvoiceToken(tenantId, organizationNumber,
+    originals ? FORTNOX_SUPPLIER_INVOICE_ORIGINAL_OPERATION_SCOPES : FORTNOX_SUPPLIER_INVOICE_OPERATION_SCOPES)
   if (await checkConnection() !== organizationNumber) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
   return accessToken
 }
