@@ -57,6 +57,18 @@ export async function testSupplierInvoices(base, output) {
       assert.equal(layout.size, width <= 760 ? '12px' : '13px')
       assert.ok(Math.abs(layout.left - layout.width * 0.03) < 1 && Math.abs(layout.left - layout.right) < 1)
       assert.ok(Math.abs(layout.heading) < 1 && Math.abs(layout.filter) < 1, 'Heading, filters and list align')
+      const frame = await page.evaluate(() => {
+        const style = selector => getComputedStyle(document.querySelector(selector))
+        const list = style('.sir-scroll')
+        const footer = style('.sir-footer')
+        return {
+          background: style('.gizmo-invoice-index').backgroundColor,
+          register: style('.sir').backgroundColor,
+          top: list.borderTopLeftRadius, bottom: footer.borderBottomRightRadius,
+          sides: [list, footer].every(s => parseFloat(s.borderLeftWidth) > 0 && parseFloat(s.borderRightWidth) > 0),
+        }
+      })
+      assert.deepEqual(frame, { background: 'rgb(245, 245, 245)', register: 'rgba(0, 0, 0, 0)', top: '7px', bottom: '7px', sides: true })
       // The real table control must still open its invoice using the keyboard.
       await page.focus('[data-invoice-id] td button')
       await page.keyboard.press('Enter')

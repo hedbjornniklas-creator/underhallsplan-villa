@@ -1,4 +1,20 @@
 .uppdrag-scope .gizmo-invoice-index .gizmo-index-inner { max-width: none; width: 100%; padding: 0 3% 16px; }
+.uppdrag-scope .gizmo-invoice-index { background: #f5f5f5; }
+.gizmo-invoice-index .sir { background: transparent; }
+.gizmo-invoice-index .sir-scroll {
+  background: #fff;
+  border-inline: var(--sir-line);
+  border-radius: 7px 7px 0 0;
+}
+.gizmo-invoice-index .sir-footer {
+  border: var(--sir-line);
+  border-radius: 7px;
+  padding-inline: 8px;
+}
+.gizmo-invoice-index .sir-scroll + .sir-footer {
+  border-top: 0;
+  border-radius: 0 0 7px 7px;
+}
 .sir {
   min-width: 0;
   background: #fff;
