@@ -555,6 +555,7 @@ test('project invoice inbox enforces project access and keeps archived entries r
     }) },
   })
   await assert.rejects(backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, null), /ADMIN_REQUIRED/)
+  await assert.rejects(backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, null, true), /ADMIN_REQUIRED/)
   await assert.rejects(backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, id(20)), /FORBIDDEN/)
   assert.deepEqual(queries, [])
   const workspace = await backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: true }, id(3))
@@ -564,6 +565,14 @@ test('project invoice inbox enforces project access and keeps archived entries r
   const member = await backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, id(3))
   assert.equal(member.canManage, false)
   assert.equal(member.entries.length, 2)
+  queries.length = 0
+  const scoped = await backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: false }, id(3), true)
+  assert.ok(queries.some(([, key, value]) => key === 'project_case_id' && value === id(3)))
+  assert.equal(scoped.entries[0].externalId, undefined)
+  queries.length = 0
+  await backend.getFortnoxSupplierInvoiceInbox({ ...context, isAdmin: true }, null, true)
+  assert.ok(queries.some(([table, key, value]) => table === 'fortnox_supplier_invoice_inbox' && key === 'org_id' && value === context.orgId))
+  assert.ok(!queries.some(([table, key]) => table === 'fortnox_supplier_invoice_inbox' && key === 'status'))
 })
 
 test('detaching a routed invoice checks organization and revision without contacting Fortnox', async () => {

@@ -63,6 +63,17 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   }
   const [recovery, setRecovery] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ id: string; invoice: SupplierInvoice | null; file: File | null } | null>(null), [queued, setQueued] = useState<File[]>([])
+  useEffect(() => {
+    if (!active || !data || editor || recovery || loading) return
+    const url = new URL(window.location.href)
+    const id = url.searchParams.get('supplierInvoice')
+    if (!id || url.searchParams.get('view') !== 'payments') return
+    // Resolve only within the authorized project's current invoice list.
+    const invoice = data.invoices.find(item => item.id === id)
+    url.searchParams.delete('supplierInvoice')
+    window.history.replaceState(window.history.state, '', url.pathname + url.search)
+    if (invoice) setEditor({ id: invoice.id, invoice, file: null })
+  }, [active, data, editor, recovery, loading])
   const token = useRef(0), input = useRef<HTMLInputElement>(null), dirty = useRef(false)
   useEffect(() => { if (!editor) { dirty.current = false; onDirty(false) } }, [editor, onDirty])
   const load = useCallback(async () => {

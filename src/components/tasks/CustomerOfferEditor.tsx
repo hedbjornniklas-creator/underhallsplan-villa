@@ -172,7 +172,11 @@ export default function CustomerOfferEditor({
   const [supplierDirty, setSupplierDirty] = useState(false)
   const [basisRefresh, setBasisRefresh] = useState(0)
   const paymentDirty = billingDirty || invoiceDirty || supplierDirty
-  const [paymentView, setPaymentView] = useState<'plan' | 'billing' | 'basis' | 'supplier' | 'budget'>('plan')
+  const [paymentView, setPaymentView] = useState<'plan' | 'billing' | 'basis' | 'supplier' | 'budget'>(() => {
+    if (typeof window === 'undefined' || draftTarget !== 'contract') return 'plan'
+    const query = new URLSearchParams(window.location.search)
+    return query.get('view') === 'payments' && query.has('supplierInvoice') ? 'supplier' : 'plan'
+  })
   const [billingSupplierId, setBillingSupplierId] = useState<string | undefined>()
   const [billingBasisId, setBillingBasisId] = useState<string | undefined>()
   const planningDirtyRef = useRef(planningDirty)

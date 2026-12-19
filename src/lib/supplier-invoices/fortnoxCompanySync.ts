@@ -20,14 +20,22 @@ type Lease = {
 const pagesPerBatch = 8
 
 async function readSyncWorkspace(db: Db, orgId: string, tenantId: string, connectionVersion: number): Promise<FortnoxCompanySyncWorkspace> {
-  const { data, error } = await db.from('gizmo_fortnox_company_invoice_sync')
-    .select('enabled,revision,last_completed_at,last_attempt_at,last_error,next_run_at')
-    .eq('org_id', orgId).eq('tenant_id', tenantId).maybeSingle()
+  const fields = 'enabled,revision,last_completed_at,last_attempt_at,last_error,next_run_at'
+  const read = (columns: string) => db.from('gizmo_fortnox_company_invoice_sync')
+    .select(columns)
+    .eq('org_id', orgId).eq('tenant_id', tenantId).maybeSingle<{
+      enabled: boolean; revision: number; last_completed_at: string | null; last_attempt_at: string | null
+      last_error: string | null; next_run_at: string | null; last_new_count?: number | null
+    }>()
+  const result = await read(fields + ',last_new_count')
+  // Deployments without the optional counter can still report the last successful run.
+  const { data, error } = result.error?.code === '42703' || result.error?.code === 'PGRST204' ? await read(fields) : result
   if (error) throw new Error(fortnoxInboxDbError(error))
   return {
     organizationId: orgId, connectionVersion, enabled: data?.enabled === true, revision: Number(data?.revision ?? 0),
     lastSuccessfulAt: data?.last_completed_at ?? null, lastRunAt: data?.last_attempt_at ?? null, lastError: data?.last_error ?? null,
     nextRunAt: data?.next_run_at ?? null,
+    ...(data?.last_completed_at && Number.isSafeInteger(data.last_new_count) && { lastNewCount: data.last_new_count }),
   }
 }
 

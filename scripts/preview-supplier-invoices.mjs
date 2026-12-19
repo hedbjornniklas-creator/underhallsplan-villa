@@ -20,13 +20,22 @@ await new Promise((ok, fail) => webpack({
 }, (error, stats) => error || stats.hasErrors() ? fail(error ?? Error(stats.toString('errors-only'))) : ok()))
 const source = (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks/SupplierInvoiceEditor.tsx";\n@source "../components/tasks/SupplierInvoiceWorkspace.tsx";\n@source "../components/tasks/FortnoxCompanyImport.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceImport.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceOriginals.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceProjects.tsx";\n@source "../components/tasks/FortnoxSupplierInvoiceReview.tsx";\n@source "../components/ui/ActionButton.tsx";\n@source "../components/ui/AppToastProvider.tsx";\n@source "../../test/fixtures/supplier-invoices-view.tsx";')
 const globalCss = await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })
-const css = `${globalCss.css}\n${await readFile('src/components/tasks/uppdrag-theme.css', 'utf8')}\nbody{margin:0;background:#f4f6f6;color:#252a2d;font-family:'Uppdrag Manrope',Arial,sans-serif}`
+const fonts = ['roboto/latin-400', 'roboto/latin-700', 'exo-2/latin-700']
+const fontCss = await Promise.all(fonts.map(async path => (await readFile('node_modules/@fontsource/' + path + '.css', 'utf8'))
+  .replaceAll('./files/', '/fonts/' + path.split('/')[0] + '/')))
+const css = `${fontCss.join('\n')}\n${await readFile('src/components/tasks/supplier-invoice-register.css', 'utf8')}\n${globalCss.css}\n${await readFile('src/components/tasks/uppdrag-theme.css', 'utf8')}\nbody{margin:0;background:#f4f6f6;color:#252a2d;font-family:'Uppdrag Manrope',Arial,sans-serif}`
 await writeFile(resolve(output, 'invoice.pdf'), '%PDF-1.7\nSynthetic UI file upload fixture\n')
 const server = createServer(async (request, response) => {
   response.setHeader('Cache-Control', 'no-store')
   response.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'")
   const url = new URL(request.url, 'http://127.0.0.1')
   if (request.method !== 'GET') { response.writeHead(405); response.end('Only synthetic browser-side changes are available'); return }
+  if (/^\/fonts\/(roboto|exo-2)\/[a-z0-9-]+\.woff2$/.test(url.pathname)) {
+    const [, , name, file] = url.pathname.split('/')
+    response.setHeader('Content-Type', 'font/woff2')
+    response.end(await readFile(resolve('node_modules/@fontsource', name, 'files', file)))
+    return
+  }
   if (url.pathname === '/favicon.ico') { response.writeHead(204); response.end(); return }
   if (url.pathname === '/view.js') { response.setHeader('Content-Type', 'text/javascript'); response.end(await readFile(resolve(output, 'view.js'))); return }
   if (url.pathname === '/uppdrag/brand/manrope.ttf') { response.setHeader('Content-Type', 'font/ttf'); response.end(await readFile('public/uppdrag/brand/manrope.ttf')); return }

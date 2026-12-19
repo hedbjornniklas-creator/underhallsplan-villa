@@ -112,6 +112,13 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
   }
   try {
     await page.setViewport({ width: 1440, height: 1000 })
+    await page.goto(`${base}?scenario=fortnox&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000340`, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.psi-panel')
+    assert.match(await page.$eval('.psi-panel', panel => panel.textContent), /Kopplad från Fortnox/)
+    assert.equal(await page.evaluate(() => window.fixture.calls.length), 0, 'deep link must not save anything')
+    await click('Stäng')
+    await page.goto(`${base}?scenario=fortnox&view=payments&supplierInvoice=00000000-0000-4000-8000-000000001111`, { waitUntil: 'networkidle0' })
+    assert.equal(await page.$('.psi-panel'), null)
     await page.goto(`${base}?scenario=fortnox`, { waitUntil: 'networkidle0' })
     await page.waitForSelector('.psi-fortnox-pending')
     assert.match(await page.$eval('.psi-fortnox-pending', e => e.textContent), /Väntar på belopp.*F-342.*Belopp saknas i Fortnox/)

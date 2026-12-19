@@ -26,6 +26,7 @@ type Props = {
   defaultCaseId?: string
   onClose: () => void
   onSaved: (workspace: SupplierInvoiceWorkspace) => void
+  navigate?: (disabled: boolean) => React.ReactNode
 }
 
 function emptyDraft(): SupplierInvoiceDraft {
@@ -41,7 +42,8 @@ async function readResponse(response: Response): Promise<InvoiceResponse> {
   return result
 }
 
-export default function SupplierInvoiceEditor({ initial, invoices, cases, defaultCaseId, onClose, onSaved }: Props) {
+export default function SupplierInvoiceEditor({ initial, invoices, cases, defaultCaseId, onClose, onSaved, navigate }: Props) {
+  const [changed, setChanged] = useState(false)
   const toast = useToast()
   const [draft, setDraft] = useState<SupplierInvoiceDraft>(() => initial ?? emptyDraft())
   const [id] = useState(() => initial?.id ?? crypto.randomUUID())
@@ -49,6 +51,7 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
   const [net, setNet] = useState(initial ? inputAmount(initial.netAmountOre) : '')
   const [vat, setVat] = useState(initial ? inputAmount(initial.vatAmountOre) : '0,00')
   const [allocations, setAllocations] = useState<AllocationForm[]>(() => initial?.allocations.map((a) => ({ ...a, key: crypto.randomUUID(), amount: inputAmount(a.amountOre) })) ?? (defaultCaseId ? [{ key: crypto.randomUUID(), caseId: defaultCaseId, itemId: null, category: 'other', description: '', amount: '' }] : []))
+  const [originalAllocations] = useState(allocations)
   const [files, setFiles] = useState<File[]>([])
   const [savedAttachments, setSavedAttachments] = useState(initial?.attachments ?? [])
   const [busy, setBusy] = useState(false)
@@ -151,7 +154,8 @@ export default function SupplierInvoiceEditor({ initial, invoices, cases, defaul
         <div><p className="text-xs font-semibold uppercase tracking-wide text-violet-700">Leverantörsfaktura · SEK</p><h2 id="invoice-editor-title" className="mt-1 text-xl font-semibold text-slate-950">{isFortnox ? 'Faktura från Fortnox' : revision ? 'Granska och redigera faktura' : 'Registrera leverantörsfaktura'}</h2><p className="mt-1 text-sm text-slate-500">{isFortnox ? `Fortnox löpnummer ${initial.externalId?.split(':').at(-1) ?? 'saknas'}. Här kan du lägga till originalet som bilaga.` : 'Fördela kostnaden på projekt och åtgärder.'}</p></div>
         <button type="button" onClick={onClose} disabled={busy} aria-label="Stäng faktura" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 disabled:opacity-50"><X size={20} /></button>
       </header>
-      <form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
+      {navigate && <div className="sir-editor-nav">{navigate(busy || changed || allocations !== originalAllocations || files.length > 0 || draft !== initial || Boolean(error))}</div>}
+      <form onChangeCapture={() => setChanged(true)} onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-7">
           <fieldset disabled={busy || isFortnox} className="space-y-7 disabled:opacity-75">
             {!isFortnox && <section className="rounded-xl border border-violet-200 bg-violet-50/50 p-4">

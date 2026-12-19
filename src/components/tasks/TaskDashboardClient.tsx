@@ -864,7 +864,7 @@ export default function TaskDashboardClient({
   ) : (
       <div className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : workspaceView === 'current' ? ' gq-index' : ''}`}>
         <div className="gizmo-index-inner">
-          <div className={invoiceView ? 'gizmo-invoice-navigation' : undefined}>
+          <div hidden={invoiceView && Boolean(workspace)}>
             <header className="gizmo-index-header flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
               <div className={invoiceView ? 'gizmo-invoice-title' : undefined}>
                 <h1>{invoiceView ? 'Leverantörsfakturor' : workspaceView === 'action_cases' ? 'Projekt' : workspaceView === 'statistics' ? 'Statistik' : workspaceView === 'overview' ? 'Startsida' : 'Att göra'}</h1>

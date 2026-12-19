@@ -10,8 +10,9 @@ const headers = { 'Cache-Control': 'private, no-store' }
 export async function GET(request: Request) {
   try {
     const context = await supplierInvoiceInboxContext()
-    const caseId = new URL(request.url).searchParams.get('caseId')
-    return NextResponse.json(await getFortnoxSupplierInvoiceInbox(context, caseId), { headers })
+    const params = new URL(request.url).searchParams
+    const caseId = params.get('caseId')
+    return NextResponse.json(await getFortnoxSupplierInvoiceInbox(context, caseId, params.get('view') === 'register'), { headers })
   } catch (error) {
     return supplierInvoiceError(error)
   }

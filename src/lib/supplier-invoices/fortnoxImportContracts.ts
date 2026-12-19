@@ -18,6 +18,7 @@ export type FortnoxCompanySyncWorkspace = {
   enabled: boolean
   revision: number
   lastSuccessfulAt: string | null
+  lastNewCount?: number | null
   lastRunAt: string | null
   lastError: string | null
   nextRunAt: string | null
@@ -91,6 +92,8 @@ export type FortnoxSupplierInvoiceInboxEntry = {
   credit?: boolean | null
   paymentPending?: boolean | null
   canMove?: boolean
+  externalId?: string
+  needsAttention?: boolean
 }
 
 export type FortnoxSupplierInvoiceInboxWorkspace = {

@@ -14,9 +14,10 @@ import type { SupplierInvoiceDraft } from './contracts'
 type Context = { orgId: string; userId: string; isAdmin: boolean }
 type Db = ReturnType<typeof createSupabaseAdminClient>
 
-export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: string | null): Promise<FortnoxSupplierInvoiceInboxWorkspace> {
+export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: string | null, register = false): Promise<FortnoxSupplierInvoiceInboxWorkspace> {
   if (caseId !== null) await getProjectSupplierInvoiceContext(ctx, caseId)
   else if (!ctx.isAdmin) throw new Error('ORG_ADMIN_REQUIRED')
+  const companyRegister = register && caseId === null && ctx.isAdmin
 
   const db = createSupabaseAdminClient()
   const connection = ctx.isAdmin ? await currentConnection(db, ctx.orgId) : null
@@ -24,7 +25,8 @@ export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: strin
   const pageSize = 250
   for (let offset = 0; ; offset += pageSize) {
     const query = db.from('fortnox_supplier_invoice_inbox').select(fortnoxInboxColumns)
-      .eq('org_id', ctx.orgId).eq('status', caseId === null ? 'review' : 'project')
+      .eq('org_id', ctx.orgId)
+    if (!companyRegister) query.eq('status', caseId === null ? 'review' : 'project')
     if (caseId !== null) query.eq('project_case_id', caseId)
     const result = await query.order('updated_at', { ascending: false }).order('id').range(offset, offset + pageSize - 1)
     if (result.error) {
@@ -34,7 +36,13 @@ export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: strin
       throw new Error(fortnoxInboxDbError(result.error))
     }
     const rows = result.data as FortnoxInboxRow[]
-    entries.push(...rows.map((row) => ({ ...fortnoxInboxEntry(row), canMove: connection?.tenantId === row.tenant_id })))
+    entries.push(...rows.map((row) => ({
+      ...fortnoxInboxEntry(row), canMove: connection?.tenantId === row.tenant_id,
+      ...(companyRegister && {
+        externalId: row.tenant_id + ':' + row.given_number,
+        needsAttention: ['possible_duplicate', 'source_changed', 'project_mapping_changed', 'details_unavailable'].includes(row.reason ?? ''),
+      }),
+    })))
     if (rows.length < pageSize) return { organizationId: ctx.orgId, canManage: connection !== null, entries }
   }
 }
