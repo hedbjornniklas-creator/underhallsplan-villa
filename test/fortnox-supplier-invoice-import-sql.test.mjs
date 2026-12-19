@@ -992,3 +992,49 @@ test('archive is private, opt-in and insert-only; retry leases cannot replace a 
   const saved = (await db.query('select import_detail,revision from fortnox_supplier_invoice_inbox where id=$1',[entry.id])).rows[0]
   assert.deepEqual(saved, { import_detail: detail, revision: routed.revision })
 })
+
+test('signed Fortnox purchases and returns balance per project without rewriting the original', async () => {
+  const script = sql('2026-12-19_06_signed_invoice_shares')
+  await db.exec(script)
+  await db.exec(script)
+  async function review(givenNumber, total, vat, parts) {
+    const body = draft({ invoiceDate: '2027-01-08', dueDate: '2027-02-08', netAmountOre: Math.abs(total - vat),
+      vatAmountOre: Math.abs(vat), documentKind: total < 0 ? 'credit' : 'invoice' })
+    const summary = { ...snapshot(body), booked: true, totalAmountOre: total, vatAmountOre: vat, cancelled: false, credit: null }
+    const [{ entry }] = await queue([{ givenNumber, snapshot: summary }])
+    const detail = { ...summary, givenNumber, roundingOre: 0 }
+    await db.query('update fortnox_supplier_invoice_inbox set import_detail=$1 where id=$2', [detail, entry.id])
+    const assign = (draft, shares) => db.query('select assign_reviewed_fortnox_invoice($1,$2,$3,3,$4,$5,$6,$7,null,$8) result',
+      [org,admin,'45001',entry.id,entry.revision,project,draft,shares && JSON.stringify(shares)]).then(r=>r.rows[0].result)
+    await assert.rejects(assign({ ...body, documentKind: total < 0 ? 'invoice' : 'credit' }, parts), /SOURCE_MISMATCH/)
+    if (parts) await assert.rejects(assign(body, parts.map((p,n)=>n ? p : {...p,amountOre:p.amountOre+1})), /ALLOCATION_INVALID/)
+    const { supplier_invoice_id: id } = await assign(body, parts)
+    return (await ledger()).find(row=>row.id === id)
+  }
+  const split = (first,second) => [{caseId:project,amountOre:first},{caseId:alternateProject,amountOre:second}]
+  const purchase = await review('4501',625000,125000,split(800000,-300000))
+  assert.deepEqual(purchase.body.allocations.map(a=>a.amountOre),[800000,-300000])
+  const context = async (target, user = admin) => (await db.query('select project_supplier_invoice_context($1,$2,$3) ctx', [org,target,user])).rows[0].ctx
+  assert.equal((await context(project)).invoiceImports[purchase.id].grossOre,625000)
+  assert.equal((await context(alternateProject)).invoiceImports[purchase.id].givenNumber,'4501')
+  assert.equal((await context(project, member)).invoiceImports[purchase.id],undefined)
+  const credit = await review('4502',-625000,-125000,split(300000,-800000))
+  assert.equal(credit.body.documentKind,'credit')
+  assert.deepEqual(credit.body.allocations.map(a=>a.amountOre),[-300000,800000])
+  const simple = await review('4503',-100000,0,null)
+  assert.equal(simple.body.allocations[0].amountOre,100000)
+  const outside = await review('4504',500000,0,[{caseId:project,amountOre:800000},{caseId:null,amountOre:-300000}])
+  assert.equal(outside.body.projectExclusions[0].amountOre,-300000)
+  const save = (row, changes,user=admin) => db.query('select write_supplier_invoice($1,$2,$3,$4,$5)',
+    [org,user,row.id,row.revision,{...row.body,...changes}])
+  const [a,b]=purchase.body.allocations
+  await assert.rejects(save(purchase,{supplierName:'Different'}),/EXTERNAL_READ_ONLY/)
+  await assert.rejects(save(purchase,{allocations:[{...a,amountOre:700000},{...b,amountOre:-200000}]}),/ALLOCATION_INVALID/)
+  const allocations=[{...a,amountOre:900000},{...allocation(),amountOre:-100000},b]
+  await assert.rejects(save(purchase,{allocations},member),/EXTERNAL_READ_ONLY|FORBIDDEN/)
+  await save(purchase,{allocations})
+  const updated=(await ledger()).find(r=>r.id===purchase.id)
+  assert.deepEqual(updated.body.allocations,allocations)
+  assert.equal(updated.body.netAmountOre,500000)
+  assert.equal(updated.events,2)
+})

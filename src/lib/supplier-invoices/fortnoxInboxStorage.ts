@@ -1,5 +1,5 @@
 import { isInvoiceDate } from './domain'
-import { assessFortnoxInvoice, IMPORT_REVIEW, missingFortnoxFields, type readFortnoxCostDetail } from './fortnoxImportDomain'
+import { reviewedInvoiceIssue, IMPORT_REVIEW, type readFortnoxCostDetail } from './fortnoxImportDomain'
 import type { FortnoxInvoiceRecord } from './fortnoxImportDomain'
 import type { FortnoxSupplierInvoiceInboxEntry } from './fortnoxImportContracts'
 
@@ -39,12 +39,12 @@ const storedReasons: Record<string, string> = {
 export function fortnoxInboxEntry(row: FortnoxInboxRow): FortnoxSupplierInvoiceInboxEntry {
   const { snapshot, reason } = row
   const detail = row.import_detail?.givenNumber ? row.import_detail : null
-  const missing = detail && missingFortnoxFields(detail)
-  const issue = missing?.length ? 'Kontrollera i Fortnox: ' + missing.join(', ') + '.'
-    : detail ? assessFortnoxInvoice(detail) : null
+  const issue = detail ? reviewedInvoiceIssue(detail, detail.roundingOre) : null
   return {
     id: row.id, givenNumber: row.given_number, status: row.status, projectCaseId: row.project_case_id,
-    invoiceId: row.supplier_invoice_id, revision: row.revision, reason: reason && (storedReasons[reason] ?? reason),
+    invoiceId: row.supplier_invoice_id, revision: row.revision,
+    reason: reason === 'Kontrollera i Fortnox: kreditstatus.' || reason === IMPORT_REVIEW.credit
+      ? detail ? issue : 'Kontrollera beloppen i fakturaregistret.' : reason && (storedReasons[reason] ?? reason),
     supplierName: snapshot.supplierName, invoiceNumber: snapshot.invoiceNumber, invoiceDate: snapshot.invoiceDate,
     projectNumber: snapshot.projectNumber, amountOre: snapshot.totalAmountOre, currency: snapshot.currency,
     updatedAt: row.updated_at, reviewedAt: row.reviewed_at ?? null, companyIntake: row.company_intake ?? false,

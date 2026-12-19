@@ -174,7 +174,7 @@ test('review compares the live Fortnox net and allows zero VAT, never missing or
 
 test('imported costs use stored detail including posting round-off without reconnecting at review time', async () => {
   const admin = { ...context, isAdmin: true }
-  const data = source({ Total: '59985', VAT: '11996.90', RoundOffValue: '0',
+  const data = source({ Credit: undefined, Total: '59985', VAT: '11996.90', RoundOffValue: '0',
     SupplierInvoiceRows: [{ Project: '3111', Account: 3740, Debit: 0.50, Credit: 0 }] })
   const detail = importDomain.readFortnoxCostDetail(data)
   assert.equal(detail.roundingOre, 50)
@@ -186,6 +186,10 @@ test('imported costs use stored detail including posting round-off without recon
   const h = harness({ reviewEntry: saved, result, backgroundOnly: true })
   const input = { id: saved.id, caseId: id(3), expectedRevision: 1, organizationId: context.orgId, confirmReview: true }
   assert.equal(inboxStorage.fortnoxInboxEntry(saved).vatAmountOre, 1199690)
+  const blocked = { ...saved, reason: 'Kontrollera i Fortnox: kreditstatus.' }
+  assert.equal(inboxStorage.fortnoxInboxEntry(blocked).reason, null)
+  assert.equal(blocked.reason, 'Kontrollera i Fortnox: kreditstatus.')
+  assert.ok(inboxStorage.fortnoxInboxEntry({ ...saved, reason: 'possible_duplicate' }).reason)
   await h.inbox.moveFortnoxSupplierInvoice(admin, input)
   assert.equal(h.calls[0].payload.p_body.netAmountOre, 4798760)
   assert.equal(h.calls[0].payload.p_body.vatAmountOre, 1199690)
@@ -201,6 +205,28 @@ test('imported costs use stored detail including posting round-off without recon
   assert.equal(h.calls.length, 2)
 })
 
+test('stored detail without credit status uses the signed amount for purchases, credits and mixed shares', async () => {
+  for (const [Total, VAT, RoundOffValue, expected] of [[1250, 250, 0, 100000], [-1250, -250, 0, -100000], [-1250, 250, 0, -100000], [-1250, 0, -0.5, -124950]]) {
+    const detail = importDomain.readFortnoxCostDetail(source({ Total, VAT, RoundOffValue, Credit: undefined }))
+    assert.equal(detail.credit, null)
+    const saved = { id: id(9), tenant_id: '89', given_number: '1001', revision: 1, status: 'review', company_intake: true,
+      project_case_id: null, supplier_invoice_id: null, snapshot: inboxStorage.fortnoxInboxSnapshot(detail), import_detail: detail }
+    const result = { ...saved, status: 'project', revision: 3, project_case_id: id(3), supplier_invoice_id: id(12) }
+    const h = harness({ reviewEntry: saved, result, backgroundOnly: true })
+    const parts = [{ caseId: id(3), amountOre: 130000 }, { caseId: id(4), amountOre: expected - 130000 }]
+    const input = { id: saved.id, caseId: id(3), expectedRevision: 1, organizationId: context.orgId, confirmReview: true, parts }
+    assert.equal(inboxStorage.fortnoxInboxEntry(saved).detailIssue, null)
+    await h.inbox.moveFortnoxSupplierInvoice({ ...context, isAdmin: true }, input)
+    const { p_body: body, p_parts: shares } = h.calls[0].payload
+    assert.deepEqual(shares, parts)
+    assert.equal(body.netAmountOre, Math.abs(expected))
+    assert.equal(body.documentKind, expected < 0 ? 'credit' : 'invoice')
+    assert.equal(body.vatAmountOre, Math.abs(VAT) * 100)
+    assert.deepEqual(h.details, [])
+    assert.match(importDomain.reviewedInvoiceIssue({ ...detail, credit: Total > 0 }, detail.roundingOre), /tecken/)
+    assert.equal(importDomain.reviewedInvoiceIssue({ ...detail, hasCreditReference: true }, detail.roundingOre), null)
+  }
+})
 test('import verifies amounts in the worker without payments, even when the file provider is down', async () => {
   const remote = source({ Total: '59985.00', VAT: '11996.90', SupplierInvoiceRows: [{ Account: 3740, Debit: 0.5 }] })
   const job = { lease_id: id(1), org_id: context.orgId, tenant_id: '89', connection_version: 4, files: [],

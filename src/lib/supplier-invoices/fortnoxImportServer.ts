@@ -3,7 +3,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { getFortnoxSupplierInvoiceAccess } from '@/lib/fortnox/server'
 import { fetchFortnoxSupplierInvoice, getFortnoxConfiguration, listFortnoxSupplierInvoices } from '@/lib/fortnox/provider'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
-import { isInvoiceDate, normalizeSupplierInvoiceDraft } from './domain'
+import { isInvoiceDate, normalizeSupplierInvoiceDraft, signedInvoiceNet } from './domain'
 import { assessFortnoxInvoice, IMPORT_REVIEW, parseInvoiceImportRequest, readFortnoxInvoice } from './fortnoxImportDomain'
 import type { FortnoxInvoiceRecord } from './fortnoxImportDomain'
 import { MAX_FORTNOX_IMPORT_SELECTION } from './fortnoxImportContracts'
@@ -250,11 +250,14 @@ function previewSignature(ctx: Context, access: Access, search: FortnoxInvoiceSe
 }
 
 export function buildFortnoxInvoiceDraft(data: FortnoxInvoiceRecord, caseId: string, roundingOre = 0): SupplierInvoiceDraft {
-  const netAmountOre = data.totalAmountOre! - data.vatAmountOre! - roundingOre
+  const credit = data.totalAmountOre! < 0
+  const net = signedInvoiceNet(data.totalAmountOre, data.vatAmountOre, roundingOre)
+  if (net === null) throw new Error('FORTNOX_INBOX_DETAIL_INVALID')
+  const netAmountOre = Math.abs(net)
   return normalizeSupplierInvoiceDraft({
     supplierName: data.supplierName, supplierOrgNumber: '', invoiceNumber: data.invoiceNumber,
-    invoiceDate: data.invoiceDate, dueDate: data.dueDate, documentKind: 'invoice', creditReferenceInvoiceId: null,
-    currency: 'SEK', netAmountOre, vatAmountOre: data.vatAmountOre!, approvalStatus: 'registered',
+    invoiceDate: data.invoiceDate, dueDate: data.dueDate, documentKind: credit ? 'credit' : 'invoice', creditReferenceInvoiceId: null,
+    currency: 'SEK', netAmountOre, vatAmountOre: Math.abs(data.vatAmountOre!), approvalStatus: 'registered',
     // Required by the V1 writer; never a statement about the balance of a Fortnox invoice.
     paymentStatus: 'unpaid', paidOn: null, notes: 'Importerad från Fortnox.', sourceText: '',
     allocations: [{ id: randomUUID(), caseId, itemId: null, category: 'other',

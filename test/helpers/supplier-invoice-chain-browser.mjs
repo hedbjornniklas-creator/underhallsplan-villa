@@ -32,12 +32,13 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
   const originalPath = resolve(output, 'chain-original.pdf'); await writeFile(originalPath, originalPdf)
   const createInvoice = async (number, net, vat, target, credit = false) => {
     await click('Lägg till fakturor'); await (await page.$('.psi>input[type=file]')).uploadFile(originalPath); await page.waitForSelector('.psi-panel')
-    assert.match(await page.$eval('.psi-progress', e => e.textContent), /Vald på denna enhet/)
+    assert.match(await page.$eval('.psi-original', e => e.textContent), /Vald fil, inte uppladdad/)
     await fill('Leverantör', 'Fiktiv leverantör AB'); await fill('Fakturanummer', number)
-    await fill('Fakturadatum', '2026-11-18'); await fill('Moment eller ÄTA', target); await fill('Kostnadsslag', 'material')
+    await fill('Fakturadatum', '2026-11-18'); await fill('Moment, val eller ÄTA', target); await fill('Kostnadsslag', 'material')
     if (credit) { await page.click('.psi-panel details summary'); await fill('Typ', 'credit') }
     await fill('Belopp exkl. moms', net); await fill('Momsbelopp', vat)
     await page.waitForFunction(() => document.querySelector('.psi-original>a') && document.querySelector('[data-testid=dirty]').textContent === 'clean')
+    assert.equal(await page.$eval('.psi-allocation td:nth-child(4) input', e => e.value), credit ? '-' + net : net)
     await page.click('.psi-result input[type=checkbox]'); await saved()
     await page.waitForFunction(() => document.querySelector('.psi-panel-footer').textContent.includes('Sparat'))
     const value = await page.evaluate(number => window.fixture.data().invoices.find(i => i.invoiceNumber === number), number)
@@ -45,10 +46,10 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
     return value
   }
   const agreement = async (key, name) => {
-    await click('Hämta överenskommelse'); await fill('ÄTA eller avtalad del', key)
+    await click('Hämta överenskommelse'); await fill('Överenskommelse att hämta', key)
     await fill('Godkänt av beställare', 'Fiktiv beställare'); await fill('Hänvisning till beställning / avtal / mejl', 'Fiktivt godkännande, låst testavtal / ÄTA')
     await click('Bekräfta'); await closeDrawer(); await saved()
-    await fill('ÄTA eller avtalsdel', await page.evaluate(name => window.fixture.billing().flow.agreements.find(a => a.title === name).id, name))
+    await fill('Överenskommelse', await page.evaluate(name => window.fixture.billing().flow.agreements.find(a => a.title === name).id, name))
   }
   try {
     await page.setViewport({ width: 1440, height: 1000 }); await page.goto(base, { waitUntil: 'networkidle0' }); await page.waitForSelector('.psi')
@@ -58,11 +59,12 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
       await page.setViewport({ width, height: 1000 }); await page.evaluate(() => document.fonts.ready)
       await page.screenshot({ path: resolve(output, `workflow-${width}.png`), fullPage: true })
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1))
-      assert.equal(await page.$$eval('.psi-progress li', nodes => nodes.length), 4)
+      assert.equal(await page.$eval('.psi-result input[type=checkbox]', e => e.checked), true)
+      assert.match(await page.$eval('.psi-original', e => e.textContent), /Original uppladdat/)
     }
     await page.setViewport({ width: 1440, height: 1000 })
     await click('Stäng'); await closeDrawer(); await page.evaluate(() => window.fixture.legacyIds())
-    await page.reload({ waitUntil: 'networkidle0' }); await click('Fiktiv leverantör ABCHAIN-BUDGET')
+    await page.reload({ waitUntil: 'networkidle0' }); await page.click('.psi-open[aria-label*="CHAIN-BUDGET"]')
     const revisionBefore = await page.evaluate(() => window.fixture.data().invoices[0].revision)
     await saved()
     assert.equal(await page.evaluate(() => window.fixture.data().invoices[0].revision), revisionBefore, 'Opening an old invoice is read-only')
@@ -115,7 +117,7 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
     assert.equal(await page.evaluate(() => window.fixture.billing().flow.entries.at(-1).netOre), 440000)
 
     await tab('Leverantörsfakturor'); await createInvoice('CHAIN-CREDIT', '1000', '250', `change:${id(12)}`, true)
-    await click('Fortsätt till fakturering'); await fill('ÄTA eller avtalsdel', await page.evaluate(() => window.fixture.billing().flow.agreements.find(a => a.title === 'Extra vägg').id))
+    await click('Fortsätt till fakturering'); await fill('Överenskommelse', await page.evaluate(() => window.fixture.billing().flow.agreements.find(a => a.title === 'Extra vägg').id))
     await click('Koppla kostnadsdel'); await page.waitForFunction(() => window.fixture.billing().flow.costs.length === 4 && document.querySelector('[data-testid=dirty]').textContent === 'clean')
     await click('Granska och gör fakturerbart'); await closeDrawer(); await saved()
     assert.equal(await page.evaluate(() => window.fixture.billing().flow.entries.at(-1).netOre), -110000)
@@ -123,10 +125,11 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
     assert.equal(await page.evaluate(() => window.fixture.data().invoices.length), 4)
     assert.equal(await page.evaluate(() => window.fixture.billing().flow.bases[0].lines[0].netOre), 1150000)
     assert.equal(await page.evaluate(id => window.fixture.data().invoices.find(i => i.id === id).allocations[0].amountOre, source.id), 1000000)
-    await click('Fiktiv leverantör ABCHAIN-BUDGET')
+    await page.click('.psi-open[aria-label*="CHAIN-BUDGET"]')
     assert.equal(await page.$eval('.psi-panel label input', e => e.disabled), true, 'Reviewed billing protects the supplier header in the UI too')
     assert.equal(await page.$eval('.psi-allocation select', e => e.disabled), true)
-    assert.match(await page.$eval('.psi-allocation', e => e.textContent), /Rättning hanteras under Fakturering/)
+    await page.click('.psi-progress-cell button')
+    assert.match(await page.$eval('.psi-billing-detail-row', e => e.textContent), /Rättning hanteras under Fakturering/)
     assert.deepEqual(await page.evaluate(() => window.fixture.protected()), protectedBefore)
     assert.deepEqual(errors, [])
     console.log('CHAIN passed: upload -> allocation -> reviewed cost -> 15% fee -> 80% budget review -> frozen basis PDF -> invoice registration; fixed cost without extra billing; running ATA with 10%; credit; duplicate-safe reopen; reload; unchanged contract/calculation/prices.')

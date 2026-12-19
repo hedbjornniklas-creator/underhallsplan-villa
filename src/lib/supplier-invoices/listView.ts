@@ -21,8 +21,9 @@ export function projectInvoiceDistribution(invoice: SupplierInvoice, caseId: str
   const totalOre = rows.reduce((sum, a) => sum + a.amountOre, 0)
   const remainingOre = rows.filter(a => !a.itemId && !a.changeId).reduce((sum, a) => sum + a.amountOre, 0)
   const assignedOre = totalOre - remainingOre
-  const status: keyof typeof distributionLabels = !totalOre && invoice.projectExclusions?.some(e => e.caseId === caseId) ? 'excluded' : !rows.length || (!totalOre && !rows.every(a => a.itemId || a.changeId)) ? 'unassigned'
-    : !remainingOre ? 'assigned' : !assignedOre ? 'unassigned' : 'partial'
+  const targets = rows.filter(a => a.itemId || a.changeId).length
+  const status: keyof typeof distributionLabels = !rows.length && invoice.projectExclusions?.some(e => e.caseId === caseId) ? 'excluded'
+    : !targets ? 'unassigned' : targets === rows.length ? 'assigned' : 'partial'
   return { status, remainingOre, assignedOre, totalOre }
 }
 export function projectInvoiceTargetLabel(invoice: SupplierInvoice, caseId: string, targets: ProjectInvoiceTarget[]) {

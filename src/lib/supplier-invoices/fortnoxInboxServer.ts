@@ -3,7 +3,7 @@ import { getFortnoxSupplierInvoiceAccess } from '@/lib/fortnox/server'
 import { fetchFortnoxSupplierInvoice } from '@/lib/fortnox/provider'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { administrationUuid } from '@/lib/action-cases/projectCompletion'
-import { assessFortnoxInvoice, readFortnoxInvoice } from './fortnoxImportDomain'
+import { assessFortnoxInvoice, readFortnoxInvoice, reviewedInvoiceIssue } from './fortnoxImportDomain'
 import { buildFortnoxInvoiceDraft } from './fortnoxImportServer'
 import { fortnoxInboxColumns, fortnoxInboxDbError, fortnoxInboxEntry, fortnoxInboxSnapshot, fortnoxInboxStoredReason } from './fortnoxInboxStorage'
 import type { FortnoxInboxRow } from './fortnoxInboxStorage'
@@ -111,7 +111,7 @@ function projectParts(value: unknown, first: string) {
   return value.map((row): FortnoxProjectPart => {
     if (!row || Object.keys(row).length !== 2 ||
         (row.caseId !== null && (typeof row.caseId !== 'string' || !administrationUuid(row.caseId))) ||
-        seen.has(row.caseId) || !Number.isSafeInteger(row.amountOre) || row.amountOre <= 0 || row.amountOre > 99_999_999_999) {
+        seen.has(row.caseId) || !Number.isSafeInteger(row.amountOre) || row.amountOre === 0 || Math.abs(row.amountOre) > 99_999_999_999) {
       throw new Error('INVOICE_ALLOCATION_INVALID')
     }
     seen.add(row.caseId)
@@ -160,11 +160,12 @@ export async function moveFortnoxSupplierInvoice(ctx: Context, input: Record<str
     const detail = await verifiedDetail(ctx, saved, connectionVersion)
     if (confirm && (detail.cancelled || detail.booked !== true)) throw new Error('FORTNOX_INBOX_SOURCE_MISMATCH')
     // A verified, explicit split replaces automatic project matching, not the other import checks.
-    reason = assessFortnoxInvoice(parts && !detail.invalidProjectData ? { ...detail, mixedProjects: false } : detail)
+    const candidate = parts && !detail.invalidProjectData ? { ...detail, mixedProjects: false } : detail
+    reason = saved.import_detail ? reviewedInvoiceIssue(candidate, saved.import_detail.roundingOre) : assessFortnoxInvoice(candidate)
     if (parts && reason) throw new Error('FORTNOX_INBOX_SPLIT_UNAVAILABLE')
     if (reason && saved.import_detail) throw new Error('FORTNOX_INBOX_DETAIL_INVALID')
     if (!reason) body = buildFortnoxInvoiceDraft(detail, caseId, saved.import_detail?.roundingOre ?? 0)
-    if (parts && parts.reduce((sum, p) => sum + p.amountOre, 0) !== body?.netAmountOre) throw new Error('INVOICE_ALLOCATION_INVALID')
+    if (parts && parts.reduce((sum, p) => sum + p.amountOre, 0) !== (body && (body.documentKind === 'credit' ? -body.netAmountOre : body.netAmountOre))) throw new Error('INVOICE_ALLOCATION_INVALID')
   }
   const result = await db.rpc(confirm ? 'assign_reviewed_fortnox_invoice' : 'move_fortnox_supplier_invoice', {
     p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: tenantId, p_connection_version: connectionVersion,
@@ -208,7 +209,7 @@ export async function reviewFortnoxSupplierInvoice(ctx: Context, input: Record<s
   if (hasDraft && (reviewed || (draft !== null && (!Array.isArray(draft) || draft.length < 2 || draft.length > 100 ||
       draft.some(p => !p || Object.keys(p).length !== 2 || typeof p.project !== 'string' ||
         (p.project !== '' && p.project !== 'outside' && !administrationUuid(p.project)) ||
-        typeof p.amount !== 'string' || !/^[0-9., ]{0,24}$/.test(p.amount)))))) throw new Error('INVOICE_INVALID')
+        typeof p.amount !== 'string' || !/^[+0-9., \u2212-]{0,24}$/.test(p.amount)))))) throw new Error('INVOICE_INVALID')
 
   const db = createSupabaseAdminClient()
   const connection = await currentConnection(db, ctx.orgId)

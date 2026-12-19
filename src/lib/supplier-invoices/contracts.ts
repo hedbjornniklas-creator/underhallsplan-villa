@@ -18,6 +18,7 @@ export type SupplierInvoiceProjectExclusion = { caseId: string; amountOre: numbe
 export type ProjectInvoiceTarget = { id: string; kind: 'item' | 'change' | 'choice'; planningKind?: 'option'; title: string; mode: 'fixed' | 'running' | 'budget' | 'unknown'; markupPercent: number | null; parts?: { key: string; mode: string; markupPercent: number | null }[] }
 export type SupplierInvoiceBasisLink = { invoiceId: string; allocationId: string; basisId: string; lineId: string; customerNetOre: number; agreement: string }
 export type ProjectInvoiceWorkspace = SupplierInvoiceWorkspace & {
+  invoiceImports?: Record<string, { id: string; givenNumber: string; grossOre: number; original: boolean }>
   userId: string; status: string; targets: ProjectInvoiceTarget[]; links: SupplierInvoiceBasisLink[]
   billingFlowActive?: boolean
   projectExclusionsAvailable?: boolean

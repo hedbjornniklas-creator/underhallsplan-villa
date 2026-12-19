@@ -1,4 +1,4 @@
-import { isInvoiceDate, MAX_INVOICE_AMOUNT_ORE } from './domain'
+import { isInvoiceDate, MAX_INVOICE_AMOUNT_ORE, signedInvoiceNet } from './domain'
 import { FORTNOX_HISTORICAL_IMPORT_END_DATE, MAX_FORTNOX_IMPORT_SELECTION, MAX_FORTNOX_PREVIEW_DAYS } from './fortnoxImportContracts'
 import type { FortnoxInvoiceSearch } from './fortnoxImportContracts'
 
@@ -137,18 +137,35 @@ export function readFortnoxCostDetail(row: Row) {
   return { ...invoice, roundingOre: lines.length ? posted : header }
 }
 
-export function missingFortnoxFields(data: FortnoxInvoiceRecord) {
+export function missingFortnoxFields(data: FortnoxInvoiceRecord, requireCreditStatus = true) {
   const missing = []
   if (!isInvoiceDate(data.invoiceDate)) missing.push('fakturadatum')
   if (!isInvoiceDate(data.dueDate)) missing.push('förfallodatum')
   if (!data.supplierName || data.supplierName.length > 200) missing.push('leverantör')
   if (!data.invoiceNumber || data.invoiceNumber.length > 100) missing.push('fakturanummer')
   if (data.cancelled === null) missing.push('makuleringsstatus')
-  if (data.credit === null) missing.push('kreditstatus')
+  if (requireCreditStatus && data.credit === null) missing.push('kreditstatus')
   if (!data.currency) missing.push('valuta')
   if (data.totalAmountOre === null) missing.push('totalbelopp')
   if (data.vatAmountOre === null) missing.push('momsbelopp')
   return missing
+}
+
+// Only for explicit routing of a verified detail, never for automatic or historical matching.
+// A credit reference can also be present on the positive original.
+export function reviewedInvoiceIssue(data: FortnoxInvoiceRecord, roundingOre: number) {
+  const missing = missingFortnoxFields(data, false)
+  if (missing.length) return 'Kontrollera i Fortnox: ' + missing.join(', ') + '.'
+  if (data.cancelled) return IMPORT_REVIEW.cancelled
+  if (data.booked !== true) return IMPORT_REVIEW.missingFields
+  if (data.currency !== 'SEK') return IMPORT_REVIEW.unsupportedCurrency
+  const total = data.totalAmountOre!, vat = data.vatAmountOre!
+  if ((data.credit != null && data.credit !== (total < 0)) || (total > 0 && vat < 0))
+    return 'Beloppets tecken stämmer inte med fakturauppgifterna. Kontrollera originalet.'
+  if (signedInvoiceNet(total, vat, roundingOre) === null)
+    return 'Nettobeloppet behöver kontrolleras mot fakturan.'
+  if (data.mixedProjects || data.invalidProjectData) return IMPORT_REVIEW.mixedProjects
+  return null
 }
 
 export function assessFortnoxInvoice(data: FortnoxInvoiceRecord) {

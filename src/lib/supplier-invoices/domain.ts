@@ -47,6 +47,9 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
     }
     return raw
   }
+  const allocationAmount = (raw: unknown, key: string) => {
+    return typeof raw === 'number' && raw < 0 ? -amount(-raw, key, true) : amount(raw, key, true)
+  }
   const supplierName = text('supplierName', 200, true)
   const supplierOrgNumber = text('supplierOrgNumber', 40)
   const invoiceNumber = text('invoiceNumber', 100, true)
@@ -91,7 +94,7 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
       try { customerBilling = normalizeSupplierCustomerBilling(row.customerBilling); if (!id) issues.push(`${key}.id`) }
       catch { issues.push(`${key}.customerBilling`) }
     }
-    allocations.push({ ...(typeof id === 'string' ? { id: id.toLowerCase() } : {}), ...(changeId !== undefined ? { changeId: typeof changeId === 'string' ? changeId.toLowerCase() : null } : {}), caseId, itemId: itemId as string | null, category: row.category as SupplierInvoiceAllocation['category'], description, amountOre: amount(row.amountOre, `${key}.amountOre`, true), ...(customerBilling ? { customerBilling } : {}) })
+    allocations.push({ ...(typeof id === 'string' ? { id: id.toLowerCase() } : {}), ...(changeId !== undefined ? { changeId: typeof changeId === 'string' ? changeId.toLowerCase() : null } : {}), caseId, itemId: itemId as string | null, category: row.category as SupplierInvoiceAllocation['category'], description, amountOre: allocationAmount(row.amountOre, `${key}.amountOre`), ...(customerBilling ? { customerBilling } : {}) })
   }
   const ids = allocations.flatMap(a => a.id ? [a.id] : [])
   if (new Set(ids).size !== ids.length) issues.push('allocationIds')
@@ -104,11 +107,13 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
       const caseId = typeof e.caseId === 'string' ? e.caseId.toLowerCase() : ''
       const description = typeof e.description === 'string' ? e.description.trim() : ''
       if (!UUID.test(caseId) || !description || description.length > 500 || Object.keys(e).some(k => !['caseId', 'amountOre', 'description'].includes(k))) issues.push('projectExclusions')
-      projectExclusions.push({ caseId, description, amountOre: amount(e.amountOre, 'projectExclusions', true) })
+      projectExclusions.push({ caseId, description, amountOre: allocationAmount(e.amountOre, 'projectExclusions') })
     }
     if (new Set(projectExclusions.map(e => e.caseId)).size !== projectExclusions.length) issues.push('projectExclusions')
   }
-  if (allocations.reduce((sum, row) => sum + row.amountOre, 0) + projectExclusions.reduce((sum, e) => sum + e.amountOre, 0) > netAmountOre) issues.push('allocationTotal')
+  const distributed = allocations.reduce((sum, row) => sum + row.amountOre, 0) + projectExclusions.reduce((sum, e) => sum + e.amountOre, 0)
+  const mixed = allocations.some(a => a.amountOre < 0) || projectExclusions.some(e => e.amountOre < 0)
+  if (distributed > netAmountOre || (mixed && distributed !== netAmountOre)) issues.push('allocationTotal')
   if (issues.length) throw new SupplierInvoiceValidationError([...new Set(issues)])
   return {
     supplierName, supplierOrgNumber, invoiceNumber, invoiceDate, dueDate,
@@ -131,6 +136,13 @@ export function parseInvoiceAmount(value: string): number | null {
   const [whole, decimals = ''] = normalized.split('.')
   const result = Number(whole) * 100 + Number(decimals.padEnd(2, '0'))
   return Number.isSafeInteger(result) && result <= MAX_INVOICE_AMOUNT_ORE ? result : null
+}
+
+/** User-facing shares carry their own sign. Stored amounts are relative to the document direction. */
+export function parseSignedInvoiceAmount(value: string) {
+  const input = value.trim().replace(/^\u2212/, '-')
+  const amount = parseInvoiceAmount(input.replace(/^[+-]/, ''))
+  return amount === null ? null : input.startsWith('-') && amount !== 0 ? -amount : amount
 }
 
 export function formatInvoiceAmount(ore: number): string {
@@ -169,6 +181,14 @@ export function extractInvoiceText(text: string): Partial<SupplierInvoiceDraft> 
   if (vat !== null) { const parsed = parseInvoiceAmount(vat); if (parsed !== null) result.vatAmountOre = parsed }
   if (lines.some((line) => /^kreditfaktura\b|^credit (?:invoice|note)\b/i.test(line))) result.documentKind = 'credit'
   return result
+}
+
+// The gross total sets the direction. A credit can report VAT as a magnitude or a signed amount.
+export function signedInvoiceNet(total: number | null | undefined, vat: number | null | undefined, rounding = 0) {
+  if (total == null || vat == null || !Number.isSafeInteger(total) || !Number.isSafeInteger(vat) || !Number.isSafeInteger(rounding)
+    || (total > 0 && vat < 0) || Math.abs(total) <= Math.abs(vat)) return null
+  const net = total - Math.sign(total) * Math.abs(vat) - rounding
+  return Math.sign(net) === Math.sign(total) && Math.abs(net) <= MAX_INVOICE_AMOUNT_ORE ? net : null
 }
 
 export function invoiceSignedAmount(invoice: Pick<SupplierInvoiceDraft, 'documentKind'>, ore: number): number {

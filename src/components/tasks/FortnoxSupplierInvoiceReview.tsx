@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
 import { Check, Plus, Trash2, X } from 'lucide-react'
-import { parseInvoiceAmount } from '@/lib/supplier-invoices/domain'
+import { parseSignedInvoiceAmount, signedInvoiceNet } from '@/lib/supplier-invoices/domain'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import {
@@ -48,15 +48,13 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
   const canAssign = canManage && !entry.cancelled && entry.booked !== false && entry.detailStatus !== 'pending'
   const retryCost = workspace.canManage && entry.canMove && entry.status === 'project' && !entry.invoiceId &&
     !openRegistered && entry.projectCaseId && entry.detailStatus === 'stored' && !entry.detailIssue && !entry.cancelled
-  const canSplit = canAssign && !entry.invoiceId && !entry.credit && entry.currency === 'SEK'
+  const canSplit = canAssign && !entry.invoiceId && entry.currency === 'SEK'
   const needDetail = canSplit && !entry.detailStatus && (entry.amountOre == null || entry.vatAmountOre == null)
   const totals = detail ?? entry
-  const net = totals.currency === 'SEK' && totals.amountOre != null && totals.vatAmountOre != null &&
-    Math.abs(totals.amountOre) > Math.abs(totals.vatAmountOre) ? Math.abs(totals.amountOre) - Math.abs(totals.vatAmountOre) -
-      (entry.credit || totals.amountOre < 0 ? -1 : 1) * (entry.roundingOre ?? 0) : null
+  const net = totals.currency === 'SEK' ? signedInvoiceNet(totals.amountOre, totals.vatAmountOre, entry.roundingOre) : null
   const dirty = pending !== null
   const committing = busy && pending && !('draft' in pending)
-  const partsTotal = parts.reduce((sum, p) => sum + (parseInvoiceAmount(p.amount) ?? 0), 0)
+  const partsTotal = parts.reduce((sum, p) => sum + (parseSignedInvoiceAmount(p.amount) ?? 0), 0)
   const remaining = net === null ? null : net - partsTotal
   function requestClose() {
     if (busy) return
@@ -135,9 +133,9 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
   function editParts(rows: Part[]) {
     setParts(rows)
     const draft = rows.map(({ project, amount }) => ({ project, amount }))
-    const shares = rows.map(p => ({ caseId: p.project === 'outside' ? null : p.project, amountOre: parseInvoiceAmount(p.amount) ?? 0 }))
+    const shares = rows.map(p => ({ caseId: p.project === 'outside' ? null : p.project, amountOre: parseSignedInvoiceAmount(p.amount) ?? 0 }))
     const first = shares.find(p => p.caseId)
-    if (first?.caseId && net !== null && shares.every(p => p.amountOre > 0 && (p.caseId === null || active.some(c => c.id === p.caseId))) &&
+    if (first?.caseId && net !== null && shares.every(p => p.amountOre !== 0 && (p.caseId === null || active.some(c => c.id === p.caseId))) &&
         new Set(shares.map(p => p.caseId)).size === rows.length && shares.reduce((sum, p) => sum + p.amountOre, 0) === net) {
       queue({ caseId: first.caseId, confirmReview: true, parts: [first, ...shares.filter(p => p !== first)] })
     } else queue({ reviewed: false, draft })
@@ -227,8 +225,8 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
                     </select>
                   </label>
                   <label>Belopp (kr)
-                    <input aria-label={'Belopp rad ' + (index + 1)} required inputMode="decimal" value={p.amount}
-                      maxLength={24} onChange={e => update({ amount: e.target.value.replace(/\s/g, ' ') })} placeholder="0,00" />
+                    <input aria-label={'Belopp rad ' + (index + 1)} required inputMode="text" value={p.amount}
+                      maxLength={24} onChange={e => update({ amount: e.target.value.replace(/\s/g, ' ').replace(/\u2212/g, '-') })} placeholder="0,00" />
                   </label>
                   <button disabled={parts.length <= 2} type="button" aria-label={'Ta bort rad ' + (index + 1)} title="Ta bort rad"
                     onClick={() => editParts(parts.filter(row => row.key !== p.key))}><Trash2 size={16} /></button>
@@ -239,10 +237,10 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
                   const part = { key: nextId.current++, project: '', amount: '' }
                   editParts([...parts, part])
                 }}><Plus size={16} /> Lägg till rad</button>
-                {remaining !== null && remaining > 0 && parts.filter(p => !p.amount).length === 1 &&
+                {remaining !== null && remaining !== 0 && parts.filter(p => !p.amount).length === 1 &&
                   <button type="button" onClick={() => editParts(parts.map(p => p.amount ? p : { ...p, amount: inputAmount(remaining) }))}>Fyll i resterande</button>}
               </div>
-              <p className="sir-balance" role="status">Fördelat {money(partsTotal)} <strong>{remaining! < 0 ? 'För mycket' : 'Kvar'} {money(Math.abs(remaining!))}</strong></p>
+              <p className="sir-balance" role="status">Fördelat {money(partsTotal)} <strong>Kvar {money(remaining)}</strong></p>
             </>)}
           </fieldset>
           {error ? <div role="alert" className="sir-actions">{error}

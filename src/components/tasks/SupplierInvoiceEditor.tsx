@@ -7,7 +7,7 @@ import { useToast } from '@/components/ui/AppToastProvider'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import type { InvoiceCostCategory, SupplierInvoice, SupplierInvoiceAllocation, SupplierInvoiceDraft, SupplierInvoiceSaveResult, SupplierInvoiceWorkspace } from '@/lib/supplier-invoices/contracts'
-import { extractInvoiceText, formatInvoiceAmount, normalizeSupplierInvoiceDraft, parseInvoiceAmount } from '@/lib/supplier-invoices/domain'
+import { extractInvoiceText, formatInvoiceAmount, normalizeSupplierInvoiceDraft, parseInvoiceAmount, parseSignedInvoiceAmount, invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
 import type { FortnoxSupplierInvoiceInboxEntry } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import FortnoxSupplierInvoiceOriginals from './FortnoxSupplierInvoiceOriginals'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
@@ -85,7 +85,7 @@ export default function SupplierInvoiceEditor({ initial, entry, invoices, cases,
   const [revision, setRevision] = useState(initial?.revision ?? 0)
   const [net, setNet] = useState(initial ? inputAmount(initial.netAmountOre) : '')
   const [vat, setVat] = useState(initial ? inputAmount(initial.vatAmountOre) : '0,00')
-  const [allocations, setAllocations] = useState<AllocationForm[]>(() => initial?.allocations.map((a) => ({ ...a, key: crypto.randomUUID(), amount: inputAmount(a.amountOre) })) ?? (defaultCaseId ? [{ key: crypto.randomUUID(), caseId: defaultCaseId, itemId: null, category: 'other', description: '', amount: '' }] : []))
+  const [allocations, setAllocations] = useState<AllocationForm[]>(() => initial?.allocations.map((a) => ({ ...a, key: crypto.randomUUID(), amount: inputAmount(invoiceSignedAmount(initial, a.amountOre)) })) ?? (defaultCaseId ? [{ key: crypto.randomUUID(), caseId: defaultCaseId, itemId: null, category: 'other', description: '', amount: '' }] : []))
   const [originalAllocations] = useState(allocations)
   const [files, setFiles] = useState<File[]>([])
   const [savedAttachments, setSavedAttachments] = useState(initial?.attachments ?? [])
@@ -121,11 +121,11 @@ export default function SupplierInvoiceEditor({ initial, entry, invoices, cases,
   const updateAllocation = (key: string, patch: Partial<AllocationForm>) => setAllocations((current) => current.map((row) => row.key === key ? { ...row, ...patch } : row))
   const netOre = parseInvoiceAmount(net)
   const vatOre = parseInvoiceAmount(vat)
-  const allocatedOre = allocations.reduce((total, row) => total + (parseInvoiceAmount(row.amount) ?? 0), 0)
-  const remainingOre = (netOre ?? 0) - allocatedOre - (draft.projectExclusions ?? []).reduce((sum, e) => sum + e.amountOre, 0)
+  const allocatedOre = allocations.reduce((total, row) => total + (parseSignedInvoiceAmount(row.amount) ?? 0), 0)
+  const remainingOre = invoiceSignedAmount(draft, netOre ?? 0) - allocatedOre - (draft.projectExclusions ?? []).reduce((sum, e) => sum + invoiceSignedAmount(draft, e.amountOre), 0)
   let normalized: SupplierInvoiceDraft | null = null
   try {
-    normalized = normalizeSupplierInvoiceDraft({ ...draft, netAmountOre: netOre, vatAmountOre: vatOre, allocations: allocations.map(({ key, amount, ...row }) => ({ ...row, id: row.id ?? key, amountOre: parseInvoiceAmount(amount) })) })
+    normalized = normalizeSupplierInvoiceDraft({ ...draft, netAmountOre: netOre, vatAmountOre: vatOre, allocations: allocations.map(({ key, amount, ...row }) => ({ ...row, id: row.id ?? key, amountOre: invoiceSignedAmount(draft, parseSignedInvoiceAmount(amount) ?? 0) })) })
   } catch { /* Native fields and the form explanation guide completion. Never submit partial amounts. */ }
   const canSave = isFortnox ? files.length > 0 : Boolean(normalized) && (!draft.sourceText.trim() || reviewed)
 
@@ -212,7 +212,7 @@ export default function SupplierInvoiceEditor({ initial, entry, invoices, cases,
               </div>
             </section>
 
-            <section><h3 className="text-base font-semibold text-slate-950">Belopp</h3><p className="mt-1 text-xs leading-5 text-slate-500">Ange beloppen i kronor. {draft.documentKind === 'credit' ? 'Ange kreditbelopp utan minustecken. Krediten dras av från kostnaderna.' : 'Momsen anges som belopp, så även fakturor med flera momssatser kan registreras.'}</p>
+            <section><h3 className="text-base font-semibold text-slate-950">Belopp</h3><p className="mt-1 text-xs leading-5 text-slate-500">Ange beloppen i kronor. {draft.documentKind === 'credit' ? 'Ange fakturans totalbelopp utan minustecken. Använd minus för returer i fördelningen.' : 'Momsen anges som belopp, så även fakturor med flera momssatser kan registreras.'}</p>
               <div className="mt-3 grid gap-4 sm:grid-cols-3">
                 <label className="text-sm font-semibold text-slate-700">Exklusive moms<input required inputMode="decimal" value={net} onChange={(e) => setNet(e.target.value)} placeholder="0,00" aria-invalid={net.trim() && (netOre === null || netOre <= 0) ? true : undefined} className={`${field} tabular-nums`} />{net.trim() && (netOre === null || netOre <= 0) ? <span className="mt-1 block text-xs font-normal text-rose-700">Ange ett positivt belopp med högst två decimaler.</span> : null}</label>
                 <label className="text-sm font-semibold text-slate-700">Moms<input required inputMode="decimal" value={vat} onChange={(e) => setVat(e.target.value)} placeholder="0,00" aria-invalid={vat.trim() && vatOre === null ? true : undefined} className={`${field} tabular-nums`} />{vat.trim() && vatOre === null ? <span className="mt-1 block text-xs font-normal text-rose-700">Ange momsbeloppet med högst två decimaler, eller 0.</span> : null}</label>
@@ -220,7 +220,7 @@ export default function SupplierInvoiceEditor({ initial, entry, invoices, cases,
               </div>
             </section>
 
-            <section><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-base font-semibold text-slate-950">Fördela nettokostnaden</h3><p className="mt-1 text-xs leading-5 text-slate-500">En faktura kan delas mellan flera projekt och åtgärder.</p></div><button type="button" disabled={!cases.length || allocations.length >= 100} className={secondary} onClick={() => setAllocations((rows) => [...rows, { key: crypto.randomUUID(), caseId: defaultCaseId ?? cases[0]?.id ?? '', itemId: null, category: 'other', description: '', amount: remainingOre > 0 ? inputAmount(remainingOre) : '' }])}><Plus size={17} /> Lägg till fördelning</button></div>
+            <section><div className="flex flex-wrap items-center justify-between gap-3"><div><h3 className="text-base font-semibold text-slate-950">Fördela nettokostnaden</h3><p className="mt-1 text-xs leading-5 text-slate-500">En faktura kan delas mellan flera projekt och åtgärder.</p></div><button type="button" disabled={!cases.length || allocations.length >= 100} className={secondary} onClick={() => setAllocations((rows) => [...rows, { key: crypto.randomUUID(), caseId: defaultCaseId ?? cases[0]?.id ?? '', itemId: null, category: 'other', description: '', amount: remainingOre !== 0 ? inputAmount(remainingOre) : '' }])}><Plus size={17} /> Lägg till fördelning</button></div>
               {!cases.length ? <p className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Det finns inga åtgärdsärenden att fördela på ännu. Fakturan kan sparas och fördelas senare.</p> : null}
               <div className="mt-3 space-y-3">{allocations.map((row, index) => {
                 const project = cases.find((c) => c.id === row.caseId)
@@ -228,13 +228,13 @@ export default function SupplierInvoiceEditor({ initial, entry, invoices, cases,
                   <div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-slate-600">Projekt<select required value={row.caseId} onChange={(e) => updateAllocation(row.key, { caseId: e.target.value, itemId: null })} className={field}>{!project ? <option value={row.caseId}>{row.caseId ? 'Projektet är inte tillgängligt' : 'Välj projekt'}</option> : null}{cases.map((c) => <option key={c.id} value={c.id}>{projectLabel(c)}</option>)}</select></label>
                     {(project?.isBuildingProject !== false || row.itemId) && <label className="text-xs font-semibold text-slate-600">Åtgärd<select value={row.itemId ?? ''} onChange={(e) => updateAllocation(row.key, { itemId: e.target.value || null })} className={field}><option value="">Hela projektet</option>{row.itemId && !project?.items.some((item) => item.id === row.itemId) ? <option value={row.itemId}>Åtgärden är inte tillgänglig</option> : null}{project?.items.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
                     <label className="text-xs font-semibold text-slate-600">Kostnadsslag<select value={row.category} onChange={(e) => updateAllocation(row.key, { category: e.target.value as InvoiceCostCategory })} className={field}>{Object.entries(INVOICE_CATEGORIES).map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>
-                    <label className="text-xs font-semibold text-slate-600">Belopp exkl. moms<input required inputMode="decimal" value={row.amount} onChange={(e) => updateAllocation(row.key, { amount: e.target.value })} className={`${field} tabular-nums`} /></label>
+                    <label className="text-xs font-semibold text-slate-600">Belopp exkl. moms<input required inputMode="text" value={row.amount} onChange={(e) => updateAllocation(row.key, { amount: e.target.value })} className={`${field} tabular-nums`} /></label>
                     <label className="text-xs font-semibold text-slate-600 sm:col-span-2">Beskrivning <span className="font-normal">(valfritt)</span><input maxLength={500} value={row.description} onChange={(e) => updateAllocation(row.key, { description: e.target.value })} className={field} /></label>
                   </div></div>
               })}</div>
-              <div className={`mt-3 flex flex-wrap justify-between gap-2 rounded-lg px-3 py-3 text-sm ${remainingOre < 0 ? 'bg-rose-50 text-rose-800' : remainingOre > 0 ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-800'}`}><span>Fördelat: <strong className="tabular-nums">{formatInvoiceAmount(allocatedOre)}</strong></span><span>{remainingOre < 0 ? 'För mycket fördelat' : 'Kvar att fördela'}: <strong className="tabular-nums">{formatInvoiceAmount(Math.abs(remainingOre))}</strong></span></div>
-              {draft.projectExclusions?.map(e => <p key={e.caseId} className="mt-2 text-sm">Utanför projekt · {cases.find(c => c.id === e.caseId)?.title || 'Tidigare projekt'}: {formatInvoiceAmount(e.amountOre)} exkl. moms · {e.description}</p>)}
-              {remainingOre > 0 ? <p className="mt-2 text-xs leading-5 text-slate-500">Ofördelade belopp syns i fakturaregistret men räknas inte som kostnad i något projekt.</p> : null}
+              <div className={`mt-3 flex flex-wrap justify-between gap-2 rounded-lg px-3 py-3 text-sm ${remainingOre !== 0 ? 'bg-amber-50 text-amber-900' : 'bg-emerald-50 text-emerald-800'}`}><span>Fördelat: <strong className="tabular-nums">{formatInvoiceAmount(allocatedOre)}</strong></span><span>Kvar att fördela: <strong className="tabular-nums">{formatInvoiceAmount(remainingOre)}</strong></span></div>
+              {draft.projectExclusions?.map(e => <p key={e.caseId} className="mt-2 text-sm">Utanför projekt · {cases.find(c => c.id === e.caseId)?.title || 'Tidigare projekt'}: {formatInvoiceAmount(invoiceSignedAmount(draft, e.amountOre))} exkl. moms · {e.description}</p>)}
+              {remainingOre !== 0 ? <p className="mt-2 text-xs leading-5 text-slate-500">Ofördelade belopp syns i fakturaregistret men räknas inte som kostnad i något projekt.</p> : null}
             </section>
 
             {!isFortnox && <section><h3 className="text-base font-semibold text-slate-950">Granskning och betalning</h3><div className="mt-3 grid gap-4 sm:grid-cols-2">

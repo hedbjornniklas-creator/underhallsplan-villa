@@ -51,6 +51,7 @@ const listScenario = { ...initial, invoices: Array.from({ length: 107 }, (_, ind
 const fortnoxInvoice = (n: number, title: string): SupplierInvoice => ({ ...sample(n, title), source: 'fortnox' })
 const fortnoxScenario = params.get('scenario') === 'fortnox'
 const fortnoxWorkspace: ProjectInvoiceWorkspace = {
+  ...(params.has('signed') && { invoiceImports: { [id(340)]: { id: id(440), givenNumber: '340', grossOre: 1250000, original: true } } }),
   ...initial,
   invoices: [fortnoxInvoice(340, 'Kopplad från Fortnox'), fortnoxInvoice(341, 'Skyddad Fortnox-faktura')],
   links: [{ invoiceId: id(341), allocationId: id(441), basisId: id(800), lineId: id(801), customerNetOre: 1100000, agreement: 'Fiktivt avtal' }],
@@ -111,6 +112,8 @@ window.fetch = async (url, options) => {
   const path = String(url)
   if (new URL(path, location.href).origin === location.origin && new URL(path, location.href).pathname.startsWith('/vendor/pdfjs/')) return nativeFetch(url, options)
   if (!path.startsWith('/api/')) throw Error('Only synthetic APIs are permitted')
+  if (path === FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT + '/' + id(440) + '/originals') return response({ files: [{ id: 'pdf', name: 'Test.pdf', archived: true }] })
+  if (path.endsWith('/originals/pdf')) return nativeFetch('/original.pdf')
   if (new URL(path, location.href).pathname === FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT) {
     if (options?.method !== 'PATCH') {
       if (fail === 'fortnox_read') { fail = ''; return response({ error: 'Syntetiskt fel vid hämtning av Fortnox-kopplingar.' }, 502) }
@@ -171,7 +174,7 @@ window.fetch = async (url, options) => {
     const old = data.invoices.find((i: SupplierInvoice) => i.id === request.id)
     if (old?.revision === request.expectedRevision + 1 && JSON.stringify(request.invoice) === JSON.stringify(Object.fromEntries(Object.entries(old).filter(([k]) => !['id', 'revision', 'attachments', 'source', 'externalId', 'createdAt', 'updatedAt'].includes(k))))) return response({ ...data, saved: { id: old.id, revision: old.revision } })
     if ((old?.revision ?? 0) !== request.expectedRevision) return response({ error: 'Fakturan har ändrats i en annan flik.' }, 409)
-    const invoice = { ...request.invoice, id: request.id, revision: request.expectedRevision + 1, source: 'manual', externalId: null, attachments: old?.attachments ?? [], createdAt: old?.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString() }
+    const invoice = { ...request.invoice, id: request.id, revision: request.expectedRevision + 1, source: old?.source ?? 'manual', externalId: null, attachments: old?.attachments ?? [], createdAt: old?.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString() }
     data.invoices = [invoice, ...data.invoices.filter((i: SupplierInvoice) => i.id !== request.id)]; persist()
     return response({ ...data, saved: { id: invoice.id, revision: invoice.revision } })
   }

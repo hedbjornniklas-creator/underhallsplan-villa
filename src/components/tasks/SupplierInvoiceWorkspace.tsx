@@ -101,7 +101,7 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
         <td>{row.date || '–'}</td>
         <td><button type="button" disabled={busy} aria-label={'Öppna faktura ' + (row.number || row.given) + ' från ' + row.supplier}
           title={row.supplier} onClick={event => { event.stopPropagation(); onOpen(row) }}>{row.supplier}</button></td>
-        <td title={row.number}>{row.credit && 'K '}{row.number || '–'}</td>
+        <td title={row.number}>{row.number || '–'}</td>
         <td title={row.project}>{row.project || '–'}</td>
         <td title={row.amount == null ? 'Nettobelopp saknas' : undefined}>
           {row.amount == null ? '–' : money.format(row.amount / 100) + (row.currency !== 'SEK' ? ' ' + row.currency : '')}

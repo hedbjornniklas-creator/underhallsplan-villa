@@ -1,7 +1,7 @@
 import type { SupplierInvoice } from './contracts'
 import type { FortnoxSupplierInvoiceInboxEntry as Entry } from './fortnoxImportContracts'
 // @ts-expect-error Shared Node strip-types tests require the extension.
-import { invoiceAllocatedOre, invoiceSignedAmount, invoiceUnallocatedOre, isLocallyUnpaid } from './domain.ts'
+import { invoiceAllocatedOre, invoiceSignedAmount, invoiceUnallocatedOre, isLocallyUnpaid, signedInvoiceNet } from './domain.ts'
 // @ts-expect-error Shared Node strip-types tests require the extension.
 import { projectInvoiceDistribution } from './listView.ts'
 
@@ -15,7 +15,7 @@ type Status = 'review' | 'allocate' | 'done' | 'outside' | 'attention' | 'void'
 export type RegisterRow = {
   key: string; invoice?: SupplierInvoice; entry?: Entry; status: Status; label: string
   given: string; date: string; supplier: string; number: string; project: string; amount: number | null
-  currency: string; credit: boolean
+  currency: string
 }
 
 function invoiceStatus(invoice: SupplierInvoice): Status {
@@ -31,15 +31,9 @@ function invoiceStatus(invoice: SupplierInvoice): Status {
 function statusOf(invoice?: SupplierInvoice, entry?: Entry): Status {
   if (entry?.status === 'review') {
     if (entry.reviewedAt) return 'outside'
-    return entry.cancelled || entry.needsAttention || entry.canMove === false ? 'attention' : 'review'
+    return entry.cancelled || entry.detailIssue || entry.needsAttention || entry.canMove === false ? 'attention' : 'review'
   }
   return !invoice || entry?.cancelled || entry?.needsAttention ? 'attention' : invoiceStatus(invoice)
-}
-
-function net(entry: Entry) {
-  const { amountOre, vatAmountOre } = entry
-  if (amountOre == null || vatAmountOre == null || Math.abs(vatAmountOre) > Math.abs(amountOre)) return null
-  return (entry.credit || amountOre < 0 ? -1 : 1) * (Math.abs(amountOre) - Math.abs(vatAmountOre)) - (entry.roundingOre ?? 0)
 }
 
 export function companyInvoiceRows(invoices: SupplierInvoice[], entries: Entry[], titles: ReadonlyMap<string, string>, selectedProject = '') {
@@ -63,9 +57,8 @@ export function companyInvoiceRows(invoices: SupplierInvoice[], entries: Entry[]
       number: invoice?.invoiceNumber || entry?.invoiceNumber || '',
       project: [...projects].map(id => titles.get(id) || 'Projekt').join(' · '),
       amount: invoice ? invoiceSignedAmount(invoice, selectedProject ? invoiceAllocatedOre(invoice, selectedProject) : invoice.netAmountOre)
-        : selectedProject ? null : net(entry!),
+        : selectedProject ? null : signedInvoiceNet(entry?.amountOre, entry?.vatAmountOre, entry?.roundingOre),
       currency: invoice?.currency || entry?.currency || '',
-      credit: invoice ? invoice.documentKind === 'credit' : Boolean(entry?.credit || (entry?.amountOre ?? 0) < 0),
     })
   }
   for (const entry of entries) {

@@ -18,7 +18,7 @@ export async function getProjectSupplierInvoiceContext(ctx: Context, caseId: str
   if (!administrationUuid(caseId)) throw new Error('INVOICE_INVALID')
   const result = await createSupabaseAdminClient().rpc('project_supplier_invoice_context', { p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId })
   checked(result.error)
-  return result.data as Pick<ProjectInvoiceWorkspace, 'userId' | 'status' | 'targets' | 'projectExclusionsAvailable' | 'rowBillingAvailable'>
+  return result.data as Pick<ProjectInvoiceWorkspace, 'invoiceImports' | 'userId' | 'status' | 'targets' | 'projectExclusionsAvailable' | 'rowBillingAvailable'>
 }
 export async function getProjectSupplierInvoices(ctx: Context, caseId: string): Promise<ProjectInvoiceWorkspace> {
   const project = await getProjectSupplierInvoiceContext(ctx, caseId), all = await getSupplierInvoiceWorkspace(ctx), db = createSupabaseAdminClient()

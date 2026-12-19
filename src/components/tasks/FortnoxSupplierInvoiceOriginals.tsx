@@ -11,7 +11,7 @@ const inlineImages = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const maxOriginalBytes = 20 * 1024 * 1024
 
 export default function FortnoxSupplierInvoiceOriginals({ entry }: {
-  entry: FortnoxSupplierInvoiceInboxEntry
+  entry: Pick<FortnoxSupplierInvoiceInboxEntry, 'id' | 'givenNumber'>
 }) {
   const [files, setFiles] = useState<OriginalFile[] | null>(null)
   const [pending, setPending] = useState(false)

@@ -34,6 +34,21 @@ test('invoice actuals respect credits, project shares, voids and unassigned/ÄTA
   assert.deepEqual(b.unassigned, [{ id: 'common', actualOre: 5000 }])
 })
 
+test('signed purchases and returns on one invoice hit the right items and never change budgeted prices', () => {
+  const items = [item('one'), item('two')]
+  const expected = projectBudget(items, fixed(), true, [], 'project')
+  for (const [kind, debit, refund] of [['invoice', 800000, -300000], ['credit', 300000, -800000]]) {
+    const sign = kind === 'credit' ? -1 : 1
+    const bill = invoice(debit * sign, kind, 'one')
+    bill.allocations.push({ caseId: 'project', itemId: 'two', amountOre: refund * sign })
+    const budget = projectBudget(items, fixed(), true, [bill], 'project')
+    assert.deepEqual(budget.rows.map(r => r.actualOre), [debit, refund])
+    assert.equal(budget.actualOre, debit + refund)
+    assert.equal(budget.priceOre, expected.priceOre)
+    assert.equal(budget.resultOre, expected.resultOre)
+  }
+})
+
 test('known lines and moments remain in sums when other prices or quantities are missing', () => {
   const incomplete = item('two'); incomplete.costLines.push({ ...incomplete.costLines[0], unitCost: null })
   const missing = item('three'); missing.costLines[0].quantity = null
