@@ -1,17 +1,17 @@
 .uppdrag-scope .gizmo-invoice-index .gizmo-index-inner { max-width: none; width: 100%; padding: 0 3% 16px; }
 .uppdrag-scope .gizmo-invoice-index { background: #f5f5f5; }
 .gizmo-invoice-index .sir { background: transparent; }
-.gizmo-invoice-index .sir-scroll {
+:is(.gizmo-invoice-index, .psi.sir) .sir-scroll {
   background: #fff;
   border-inline: var(--sir-line);
   border-radius: 7px 7px 0 0;
 }
-.gizmo-invoice-index .sir-footer {
+:is(.gizmo-invoice-index, .psi.sir) .sir-footer {
   border: var(--sir-line);
   border-radius: 7px;
   padding-inline: 8px;
 }
-.gizmo-invoice-index .sir-scroll + .sir-footer {
+:is(.gizmo-invoice-index, .psi.sir) .sir-scroll + .sir-footer {
   border-top: 0;
   border-radius: 0 0 7px 7px;
 }
@@ -34,17 +34,17 @@
 }
 .sir-bar, .sir-tools, .sir-footer { flex-wrap: wrap; }
 .sir-bar { min-height: 50px; gap: 8px 14px; padding-block: 9px; }
-#supplier-register .sir-bar h1 { font-size: 16px; line-height: 30px; font-weight: 700; color: #3b3b3b; margin: 0 12px 0 0; }
+:is(#supplier-register, .psi.sir) .sir-bar :is(h1,h3) { font-size: 16px; line-height: 30px; font-weight: 700; color: #3b3b3b; margin: 0 12px 0 0; }
 .sir-search { position: relative; display: flex; align-items: center; width: 286px; color: #67717e; }
 .sir-search > svg { position: absolute; left: 9px; pointer-events: none; }
 .sir-project { width: 190px; }
-#supplier-register .sir-bar .sir-search input,
-#supplier-register .sir-bar .sir-project select,
-#supplier-register .sir-footer label select {
+:is(#supplier-register, .psi.sir) .sir-bar .sir-search input,
+:is(#supplier-register, .psi.sir) .sir-bar .sir-project select,
+:is(#supplier-register, .psi.sir) .sir-footer label select {
   width: 100%; height: 30px; min-height: 30px; padding: 0 9px; border: 1px solid #bfc5cb;
   border-radius: 3px; background-color: white; font-size: 13px; line-height: 1; color: #363b40;
 }
-#supplier-register .sir-bar .sir-search input { padding-inline: 32px; }
+:is(#supplier-register, .psi.sir) .sir-bar .sir-search input { padding-inline: 32px; }
 #supplier-register .sir-bar .sir-search button { position: absolute; right: 0; width: 30px; display: grid; place-items: center; min-height: 30px; }
 .sir-sync { margin-left: auto; gap: 6px; white-space: nowrap; }
 .sir-more { position: relative; margin-left: auto; }
@@ -69,15 +69,15 @@
   display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px; cursor: pointer; font-size: 13px;
 }
 #supplier-register .sir-show-outside input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: #16416f; }
-#supplier-register .sir-tools div button {
+:is(#supplier-register, .psi.sir) .sir-tools div button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-height: 28px; min-width: 80px; padding: 0 15px; border-radius: 3px;
   background: var(--row, #e7e7e7); border: 1px solid #0002; color: #272727; font-size: 12px; line-height: 1.2; font-weight: 500;
 }
-#supplier-register .sir-tools div button:is(:hover,[aria-pressed=true]) { background: var(--hover, #e9e9e9); }
-#supplier-register .sir-tools div button[aria-pressed=true] { border-color: #777; box-shadow: inset 0 -2px #4d4d4d; }
+:is(#supplier-register, .psi.sir) .sir-tools div button:is(:hover,[aria-pressed=true]) { background: var(--hover, #e9e9e9); }
+:is(#supplier-register, .psi.sir) .sir-tools div button[aria-pressed=true] { border-color: #777; box-shadow: inset 0 -2px #4d4d4d; }
 .sir-pages { gap: 4px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
-#supplier-register nav.sir-pages button { display: grid; place-items: center; width: 30px; min-height: 28px; border-radius: 3px; padding: 0; }
+:is(#supplier-register, .psi.sir) nav.sir-pages button { display: grid; place-items: center; width: 30px; min-height: 28px; border-radius: 3px; padding: 0; }
 .sir :is(.sir-pages,.sir-more,.sir-review) button:disabled { opacity: .4; }
 .sir-scroll { overflow: clip; border-block: var(--sir-line); }
 .sir { container-type: inline-size; }
@@ -117,26 +117,26 @@
 .sir-table :is(td,th) { border-bottom: var(--sir-line); border-right: var(--sir-line); }
 .sir-table :is(td,th):last-child { border-right: 0; }
 .sir-table tr:last-child td { border-bottom-color: transparent; }
-#supplier-register .sir-table :is(th,td) button {
+:is(#supplier-register, .psi.sir) .sir-table :is(th,td) button {
   display: block; min-height: 0; width: 100%; padding: 0; text-align: inherit; letter-spacing: 0;
   color: inherit; font: inherit; border-radius: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
 }
-#supplier-register .sir-table th button {
+:is(#supplier-register, .psi.sir) .sir-table th button {
   height: 38px; display: flex; align-items: center; gap: 4px; text-transform: uppercase;
   padding: 8px; font-size: 12px; font-weight: 700; line-height: 20px; justify-content: flex-start;
 }
-#supplier-register .sir-table th[data-column="amount"] button { justify-content: flex-end; }
+:is(#supplier-register, .psi.sir) .sir-table th:is([data-column="amount"],[data-field="amount"]) button { justify-content: flex-end; }
 .sir-table tbody tr { background: var(--row); cursor: pointer; }
 .sir-table tbody tr:is(:hover,:focus-within) { background: var(--hover); }
 .sir-table td {
   height: 37px; padding: 5px 8px; line-height: 26px; font-weight: 500;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
 }
-.sir-table td:nth-last-child(2) { text-align: right; }
-#supplier-register .sir-table button:focus-visible { outline-offset: -2px; outline: 2px solid #16416f; }
+#supplier-register .sir-table td:nth-last-child(2) { text-align: right; }
+:is(#supplier-register, .psi.sir) .sir-table button:focus-visible { outline-offset: -2px; outline: 2px solid #16416f; }
 .sir-footer { min-height: 43px; padding-inline: 8px; background: #fafafa; border-bottom: var(--sir-line); }
 .sir-footer label { margin-left: auto; display: flex; gap: 8px; align-items: center; }
-#supplier-register .sir-footer label select { width: 66px; }
+:is(#supplier-register, .psi.sir) .sir-footer label select { width: 66px; }
 .sir-totals { margin: 10px 16px; }
 .sir-totals summary { width: fit-content; color: #49586a; }
 .sir-totals > dl, .sir-review-body > dl { display: flex; flex-wrap: wrap; gap: 12px 24px; padding: 12px 0; }
@@ -277,13 +277,13 @@
   .sir-project, .sir-search, .sir-sync { width: 100%; grid-column: 1 / -1; margin: 0; }
   .sir-tools, .sir-footer { padding: 6px 0; gap: 6px; }
   .sir-tools .sir-pages, .sir-footer .sir-pages { margin-left: auto; }
-  #supplier-register .sir-tools div button { min-width: 0; padding: 0 8px; min-height: 34px; }
-  #supplier-register nav.sir-pages button { min-height: 34px; width: 34px; }
+  :is(#supplier-register, .psi.sir) .sir-tools div button { min-width: 0; padding: 0 8px; min-height: 34px; }
+  :is(#supplier-register, .psi.sir) nav.sir-pages button { min-height: 34px; width: 34px; }
   .sir-table { min-width: 0; }
-  .sir-table tr > :is(:nth-last-child(7),:nth-last-child(6),:nth-last-child(4),:nth-last-child(3)) { display: none; }
+  #supplier-register .sir-table tr > :is(:nth-last-child(7),:nth-last-child(6),:nth-last-child(4),:nth-last-child(3)) { display: none; }
   #supplier-register .sir-table .sir-pick { width: 28px; }
   .sir-table th[data-column="label"] { width: 105px; }
-  #supplier-register .sir-table th button { white-space: normal; line-height: 13px; padding: 3px 6px; }
+  :is(#supplier-register, .psi.sir) .sir-table th button { white-space: normal; line-height: 13px; padding: 3px 6px; }
   .sir-table td { padding-inline: 6px; font-size: 12px; }
   .sir-table th[data-column="amount"] { width: 112px; }
   .sir-tools .sir-pages:has(button:first-child:disabled):has(button:last-child:disabled) { display:none; }

@@ -13,8 +13,7 @@ export default function DashboardLayoutShell({ children }: { children: React.Rea
   const isEmbed = embed === '1' || embed === 'true'
 
   const isLandingPage = pathname === '/'
-  const isGizmoLobby = pathname === '/uppdrag'
-  const isUppdrag = isGizmoLobby || pathname.startsWith('/uppdrag/')
+  const isUppdrag = pathname === '/uppdrag' || pathname.startsWith('/uppdrag/')
 
   if (isLandingPage) return <OrganizationContextProvider><main className="min-h-screen bg-white">{children}</main></OrganizationContextProvider>
 
@@ -25,7 +24,7 @@ export default function DashboardLayoutShell({ children }: { children: React.Rea
   return (
     <OrganizationContextProvider><div className="flex min-h-screen bg-gray-50 print:block print:min-h-0 print:bg-white">
       <div className={`flex min-h-0 flex-1 flex-col print:block print:min-h-0${isUppdrag ? ' min-w-0' : ''}`}>
-        {!isGizmoLobby && <div className="print:hidden">
+        {!isUppdrag && <div className="print:hidden">
           <Topbar />
         </div>}
         <main className="min-h-0 flex-1 overflow-auto print:block print:min-h-0 print:overflow-visible">

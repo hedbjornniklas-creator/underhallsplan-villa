@@ -53,7 +53,8 @@ const fortnoxScenario = params.get('scenario') === 'fortnox'
 const fortnoxWorkspace: ProjectInvoiceWorkspace = {
   ...(params.has('signed') && { invoiceImports: { [id(340)]: { id: id(440), givenNumber: '340', grossOre: 1250000, original: true } } }),
   ...initial,
-  invoices: [fortnoxInvoice(340, 'Kopplad från Fortnox'), fortnoxInvoice(341, 'Skyddad Fortnox-faktura')],
+  invoices: [fortnoxInvoice(340, 'Kopplad från Fortnox'), fortnoxInvoice(341, 'Skyddad Fortnox-faktura')]
+    .map(invoice => params.has('signed') ? { ...invoice, attachments: [] } : invoice),
   links: [{ invoiceId: id(341), allocationId: id(441), basisId: id(800), lineId: id(801), customerNetOre: 1100000, agreement: 'Fiktivt avtal' }],
 }
 const fortnoxInbox: FortnoxSupplierInvoiceInboxWorkspace = {

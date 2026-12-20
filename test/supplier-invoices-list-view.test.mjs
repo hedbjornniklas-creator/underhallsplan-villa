@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { DEFAULT_INVOICE_LIST_VIEW, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices } from '../src/lib/supplier-invoices/listView.ts'
+import { DEFAULT_INVOICE_LIST_VIEW, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceGivenNumber, projectInvoiceHasOriginal, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices } from '../src/lib/supplier-invoices/listView.ts'
 
 const allocation = (amountOre, itemId = null, changeId = null, caseId = 'project') => ({ caseId, amountOre, itemId, changeId })
 const invoice = (id, patch = {}) => ({ id, supplierName: 'Leverantör', invoiceNumber: id, invoiceDate: '2026-11-30', createdAt: '2026-11-30T08:00:00Z', updatedAt: '2026-11-30T08:00:00Z', approvalStatus: 'registered', documentKind: 'invoice', allocations: [allocation(10000)], ...patch })
@@ -56,9 +56,22 @@ test('preferences are presentation-only, validated, and navigation and paging fo
   assert.match(component, /sortProjectInvoices/); assert.match(component, /aria-sort=/)
   assert.match(component, /listView.pageSize/); assert.match(component, /previous: list\[invoiceIndex - 1\]/)
   assert.match(component, /Kvar att fördela/); assert.match(component, /Granskning/)
-  const css = readFileSync('src/components/tasks/project-supplier-invoices.css', 'utf8')
-  assert.match(css, /\.psi-invoice-list th,.psi-invoice-list td \{[^}]*height: 32px/)
-  assert.match(css, /@media\(pointer:coarse\)/)
+  const css = readFileSync('src/components/tasks/supplier-invoice-register.css', 'utf8')
+  assert.match(component, /className="sir-table"/)
+  assert.match(css, /\.sir-table td \{[^}]*height: 37px/)
+})
+
+test('only an attached file or a completed archive for the same invoice counts as original', () => {
+  const imports = { a: { givenNumber: '1731', original: true }, b: { givenNumber: '1720', original: false } }
+  const first = invoice('a', { source: 'fortnox', attachments: [] })
+  const second = invoice('b', { source: 'fortnox', attachments: [] })
+  assert.equal(projectInvoiceHasOriginal(first, imports), true)
+  assert.equal(projectInvoiceHasOriginal(second, imports), false)
+  assert.equal(projectInvoiceHasOriginal(first, undefined), false)
+  assert.equal(projectInvoiceHasOriginal(invoice('c', { attachments: [{}] }), imports), true)
+  assert.equal(projectInvoiceGivenNumber(first, imports), '1731')
+  assert.equal(projectInvoiceGivenNumber(invoice('c'), imports), '')
+  assert.deepEqual(sortProjectInvoices([first, second], { field: 'given', direction: 'asc' }, 'project', [], undefined, imports), [second, first])
 })
 test('customer billing sorts by handling state without changing the invoices or saved amounts', () => {
   const invoices = [invoice('3'), invoice('1'), invoice('2')], before = structuredClone(invoices)

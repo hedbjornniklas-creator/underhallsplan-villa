@@ -1,6 +1,6 @@
 'use client'
 
-import { useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   ArrowRight, BarChart3, Bell, CalendarClock, ChevronDown, ChevronRight, ChevronUp,
   ClipboardCheck, ClipboardList, Folder, House, Menu, MessageCircle, Plus, ReceiptText,
@@ -31,19 +31,40 @@ function subscribeToDesktop(callback: () => void) {
 }
 const isDesktop = () => window.matchMedia(desktopQuery).matches
 
-export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, accountControls, children }: {
+export const GizmoUnreadKey = createContext<string | null>(null)
+
+export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, accountControls, navigationOnly, children }: {
   view: LobbyView
   onView: (view: LobbyView) => void
   onTodo: (filter: LobbyTaskFilter) => void
   user?: string
-  unread: number
+  unread?: number
   preview: boolean
   accountControls?: ReactNode
-  children: ReactNode
+  navigationOnly?: boolean
+  children?: ReactNode
 }) {
   const desktop = useSyncExternalStore(subscribeToDesktop, isDesktop, () => true)
   const [menuOverride, setMenuOverride] = useState<boolean | null>(null)
-  const menuOpen = menuOverride ?? desktop
+  const menuOpen = menuOverride ?? (!navigationOnly && desktop)
+  const shell = useRef<HTMLDivElement>(null)
+  const unreadKey = useContext(GizmoUnreadKey)
+  useEffect(() => {
+    if (!unreadKey || navigationOnly || !user || unread === undefined) return
+    try { sessionStorage.setItem(unreadKey, String(unread)) } catch { /* Optional, per-tab badge. */ }
+  }, [unreadKey, navigationOnly, user, unread])
+  useEffect(() => {
+    if (!navigationOnly || !menuOpen) return
+    const dismiss = (event: Event) => {
+      if (event.target instanceof Node && !shell.current?.contains(event.target)) setMenuOverride(false)
+    }
+    document.addEventListener('pointerdown', dismiss)
+    document.addEventListener('focusin', dismiss)
+    return () => {
+      document.removeEventListener('pointerdown', dismiss)
+      document.removeEventListener('focusin', dismiss)
+    }
+  }, [navigationOnly, menuOpen])
   const menuButton = useRef<HTMLButtonElement>(null)
   const menuId = useId()
   const currentLabel = views.find(({ id }) => id === view)?.label
@@ -54,7 +75,7 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
     menuButton.current?.focus()
   }
 
-  return <div className="gizmo-lobby" onKeyDown={event => {
+  return <div ref={shell} className={navigationOnly ? 'gizmo-lobby gizmo-navigation-only' : 'gizmo-lobby'} onKeyDown={event => {
     if (event.key === 'Escape' && menuOpen
       && (event.target === menuButton.current || (event.target instanceof Element && event.target.closest('.gizmo-lobby-nav')))) {
       closeMenu()
@@ -69,9 +90,9 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
       <div className="gizmo-lobby-topbar-actions">
         {preview && <span className="gizmo-lobby-test-label">Lokalt test</span>}
         <button type="button" className="gizmo-lobby-notifications" title="Olästa meddelanden"
-          aria-label={`Olästa meddelanden: ${unread}`} onClick={() => onTodo('unread')} disabled={!user}>
+          aria-label={unread === undefined ? 'Olästa meddelanden' : `Olästa meddelanden: ${unread}`} onClick={() => onTodo('unread')} disabled={!user}>
           <Bell size={20} aria-hidden />
-          {unread > 0 && <span className="gizmo-lobby-nav-count" aria-hidden>{unread}</span>}
+          {!!unread && <span className="gizmo-lobby-nav-count" aria-hidden>{unread}</span>}
         </button>
         {user && <span className="gizmo-lobby-user" title={user}><span className="gizmo-lobby-avatar" aria-hidden>{initials}</span><span>{user}</span></span>}
         {accountControls}
@@ -82,17 +103,17 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
         {views.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={id === view ? 'page' : undefined}
           className="gizmo-lobby-nav-link" onClick={() => { closeMenu(); onView(id) }}>
           <Icon size={18} strokeWidth={1.8} aria-hidden /><span>{label}</span>
-          {id === 'current' && unread > 0 && <span className="gizmo-lobby-nav-count" aria-label={`${unread} olästa meddelanden`}
+          {id === 'current' && !!unread && <span className="gizmo-lobby-nav-count" aria-label={`${unread} olästa meddelanden`}
             title="Visa olästa meddelanden" onClick={event => { event.stopPropagation(); closeMenu(); onTodo('unread') }}>{unread}</span>}
         </button>)}
       </nav>
-      <div className="gizmo-lobby-main">
+      {!navigationOnly && <div className="gizmo-lobby-main">
         <div className="gizmo-lobby-subbar">
           <span><span>Gizmo</span><ChevronRight size={13} aria-hidden /><span aria-current="page">{currentLabel}</span></span>
           {view === 'overview' && <button type="button" onClick={() => onView('statistics')}>Statistik <ArrowRight size={14} aria-hidden /></button>}
         </div>
         {children}
-      </div>
+      </div>}
     </div>
   </div>
 }

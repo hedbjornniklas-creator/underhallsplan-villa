@@ -95,6 +95,47 @@ export async function testProjectSupplierInvoices(base, output, original) {
   } finally { await browser.close() }
 }
 
+export async function testProjectInvoiceList(base, output) {
+  const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
+  const page = await browser.newPage()
+  try {
+    await page.goto(base + '?scenario=fortnox&signed', { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.psi-open')
+    assert.equal(await page.$eval('.psi-summary div:last-child dd', el => el.textContent), '1 faktura')
+    assert.equal(await page.$$eval('.psi-invoice-list [aria-label="Original finns"]', els => els.length), 1)
+    await page.click('.sir-tools button[data-status="all"]:nth-child(5)')
+    await page.waitForFunction(() => document.querySelectorAll('.psi-open').length === 1)
+    assert.equal(await page.$eval('.psi-open', el => el.textContent), 'Skyddad Fortnox-faktura')
+    await page.click('.sir-tools button:first-child')
+    await page.type('.sir-search input', '340')
+    assert.deepEqual(await page.$$eval('.psi-open', els => els.map(el => el.textContent)), ['Kopplad från Fortnox'])
+    await page.goto(base + '?scenario=list', { waitUntil: 'networkidle0' })
+    await page.select('.sir-footer select', '100')
+    await page.waitForFunction(() => document.querySelectorAll('.psi-open').length === 100)
+    for (const width of [1440, 1100, 768, 390, 320]) {
+      await page.setViewport({ width, height: 780 })
+      await page.evaluate(() => document.fonts.ready)
+      const state = await page.evaluate(() => {
+        const list = document.querySelector('.psi-invoice-list')
+        return {
+          overflow: document.documentElement.scrollWidth > innerWidth || list.scrollWidth > list.clientWidth + 1,
+          scrollBox: list.scrollHeight > list.clientHeight + 1,
+          heights: [...new Set([...list.querySelectorAll('tbody tr')].map(r => r.offsetHeight))],
+          cursor: getComputedStyle(document.querySelector('[role=tab]')).cursor,
+          colors: [...new Set([...list.querySelectorAll('tbody tr')].map(r => getComputedStyle(r).backgroundColor))],
+        }
+      })
+      await page.screenshot({ path: resolve(output, 'list-' + width + '.png') })
+      assert.equal(state.overflow, false, 'width ' + width)
+      assert.equal(state.scrollBox, false)
+      assert.deepEqual(state.heights, [37])
+      assert.equal(state.cursor, 'pointer')
+      assert.ok(state.colors.includes('rgb(188, 234, 251)') && state.colors.includes('rgb(212, 243, 184)'))
+    }
+    console.log('Project register: archived originals, missing filter, search, 100 rows, status colors and compact layout OK')
+  } finally { await browser.close() }
+}
+
 export async function testFortnoxProjectSupplierInvoices(base, output) {
   const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true })
   const page = await browser.newPage(), errors = []

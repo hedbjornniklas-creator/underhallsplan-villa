@@ -403,6 +403,15 @@ export default function TaskDashboardClient({
     } catch {
       // A corrupt local preference must never block the task list.
     } finally {
+      const url = new URL(window.location.href)
+      if (url.searchParams.get('view') === 'current' && url.searchParams.get('filter') === 'unread') {
+        setFilter('unread')
+        setSearch('')
+        setFacets(readTaskFacets(undefined))
+        setListMode('all')
+        url.searchParams.delete('filter')
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
+      }
       setListPreferencesLoaded(true)
     }
   }, [])

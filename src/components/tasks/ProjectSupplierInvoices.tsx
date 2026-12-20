@@ -14,7 +14,8 @@ import { useQuestionAutosave } from './useQuestionAutosave'
 import { supplierCustomerBillingIssues, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
 import { SupplierRowBillingSelect, SupplierRowBillingDetails } from './SupplierAllocationBilling'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
-import { DEFAULT_INVOICE_LIST_VIEW, distributionLabels, invoiceApprovalLabels, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
+import { DEFAULT_INVOICE_LIST_VIEW, distributionLabels, invoiceApprovalLabels, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceGivenNumber, projectInvoiceHasOriginal, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
+import './supplier-invoice-register.css'
 import './project-supplier-invoices.css'
 
 const field = 'psi-field'
@@ -56,11 +57,16 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     setListView(next); setPage(0)
     if (listKey) try { localStorage.setItem(listKey, JSON.stringify(next)) } catch { /* Sorting remains usable without local preferences. */ }
   }
-  function sortBy(field: InvoiceSortField) { changeView({ ...listView, field, direction: listView.field === field ? listView.direction === 'asc' ? 'desc' : 'asc' : ['date', 'amount'].includes(field) ? 'desc' : 'asc' }) }
+  function sortBy(field: InvoiceSortField) { changeView({ ...listView, field, direction: listView.field === field ? listView.direction === 'asc' ? 'desc' : 'asc' : ['given', 'date', 'amount'].includes(field) ? 'desc' : 'asc' }) }
   function sortHeading(key: InvoiceSortField, label: string) {
     const sorted = listView.field === key
     const Icon = sorted ? listView.direction === 'asc' ? ArrowUp : ArrowDown : ArrowUpDown
-    return <th scope="col" aria-sort={sorted ? listView.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="psi-sort" onClick={() => sortBy(key)} title={`Sortera efter ${label.toLocaleLowerCase('sv')}`}><span>{label}</span><Icon size={13} aria-hidden="true" /></button></th>
+    const short = key === 'distribution' ? 'Status' : key === 'supplier' ? 'Lev.' : key === 'amount' ? 'Exkl. moms' : null
+    return <th data-field={key} scope="col" aria-sort={sorted ? listView.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
+      <button type="button" className="psi-sort" onClick={() => sortBy(key)} aria-label={label} title={`Sortera efter ${label.toLocaleLowerCase('sv')}`}>
+        <span>{label}</span>{short && <span className="psi-short">{short}</span>}<Icon size={13} aria-hidden="true" />
+      </button>
+    </th>
   }
   const [recovery, setRecovery] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ id: string; invoice: SupplierInvoice | null; file: File | null } | null>(null), [queued, setQueued] = useState<File[]>([])
@@ -122,13 +128,24 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId).reduce((s, a) => s + a.amountOre, 0)), 0)
   const pendingDistribution = live.filter(i => ['unassigned', 'partial'].includes(projectInvoiceDistribution(i, caseId).status)).length
   const pendingBilling = live.filter(i => data?.billingProgress?.[i.id]?.needsHandling).length
+  const hasOriginal = (invoice: SupplierInvoice) => projectInvoiceHasOriginal(invoice, data?.invoiceImports)
+  const givenNumber = (invoice: SupplierInvoice) => projectInvoiceGivenNumber(invoice, data?.invoiceImports)
+  const missingCount = live.filter(i => !hasOriginal(i)).length
+  const filterOptions = [
+    { key: 'all', label: 'Alla', status: 'all' },
+    { key: 'unassigned', label: 'Kvar att fördela', status: 'allocate' },
+    { key: 'assigned', label: 'Fördelade', status: 'done' },
+    { key: 'partial', label: 'Delvis fördelade', status: 'allocate' },
+    { key: 'missing', label: 'Original saknas', status: 'all' },
+    { key: 'credit', label: 'Kreditfakturor', status: 'all' },
+  ]
   const list = sortProjectInvoices(data?.invoices.filter(i => {
     const distribution = projectInvoiceDistribution(i, caseId).status
     const billing = data?.billingProgress?.[i.id]
-    return (billingFilter === 'all' || billingFilter === 'todo' && billing?.needsHandling || billingFilter === 'reserved' && billing?.hasReserved || billingFilter === 'invoiced' && (billing?.status === 'invoiced' || billing?.status === 'finished')) && `${i.supplierName} ${i.invoiceNumber}`.toLocaleLowerCase('sv').includes(search.trim().toLocaleLowerCase('sv')) &&
+    return (billingFilter === 'all' || billingFilter === 'todo' && billing?.needsHandling || billingFilter === 'reserved' && billing?.hasReserved || billingFilter === 'invoiced' && (billing?.status === 'invoiced' || billing?.status === 'finished')) && `${i.supplierName} ${i.invoiceNumber} ${givenNumber(i)}`.toLocaleLowerCase('sv').includes(search.trim().toLocaleLowerCase('sv')) &&
       (filter === 'all' || filter === 'unassigned' && i.approvalStatus !== 'void' && ['unassigned', 'partial'].includes(distribution) || filter === 'partial' && i.approvalStatus !== 'void' && distribution === 'partial'
-        || filter === 'assigned' && i.approvalStatus !== 'void' && distribution === 'assigned' || filter === 'missing' && !i.attachments.length && !data?.invoiceImports?.[i.id]?.original || filter === 'credit' && i.documentKind === 'credit')
-  }) ?? [], listView, caseId, targets, data?.billingProgress)
+        || filter === 'assigned' && i.approvalStatus !== 'void' && distribution === 'assigned' || filter === 'missing' && i.approvalStatus !== 'void' && !hasOriginal(i) || filter === 'credit' && i.documentKind === 'credit')
+  }) ?? [], listView, caseId, targets, data?.billingProgress, data?.invoiceImports)
   const lastPage = Math.max(0, Math.ceil(list.length / listView.pageSize) - 1), currentPage = Math.min(page, lastPage)
   const closed = data?.status === 'completed' || data?.status === 'cancelled'
   const routed = fortnox?.entries.filter(entry => entry.status === 'project' && entry.projectCaseId === caseId) ?? []
@@ -182,8 +199,26 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       setEditor({ id, invoice, file: null })
     },
   }
-  return <section className="psi" aria-label="Leverantörsfakturor" onDragOver={e => { if (!closed && !editor) e.preventDefault() }} onDrop={e => { e.preventDefault(); if (!closed) begin(Array.from(e.dataTransfer.files)) }}>
-    <header className="psi-toolbar"><h3>Leverantörsfakturor</h3><div><button type="button" className="gizmo-text-button" aria-label="Uppdatera leverantörsfakturor" title="Uppdatera" disabled={loading || detaching || !!editor} onClick={refresh}><RefreshCw size={17} /></button><button type="button" className="gizmo-button" disabled={!data || !!editor || closed || detaching} onClick={() => input.current?.click()}><Upload size={17} />Lägg till fakturor</button><button type="button" className="gizmo-text-button" disabled={!data || !!editor || closed || detaching} onClick={() => begin()}><Plus size={17} />Registrera</button></div></header>
+  return <section className="psi sir" aria-label="Leverantörsfakturor" onDragOver={e => { if (!closed && !editor) e.preventDefault() }} onDrop={e => { e.preventDefault(); if (!closed) begin(Array.from(e.dataTransfer.files)) }}>
+    <header className="psi-toolbar sir-bar">
+      <h3>Leverantörsfakturor</h3>
+      <label className="sir-search"><Search size={16} aria-hidden />
+        <input type="search" aria-label="Sök leverantör, löpnummer eller fakturanummer" placeholder="Leverantör, löpnr eller fakturanr" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} />
+      </label>
+      <label className="sir-project">
+        <select aria-label="Filtrera kundfakturering" disabled={!data?.billingProgress} value={billingFilter} onChange={e => { setBillingFilter(e.target.value); setPage(0) }}>
+          <option value="all">All kundfakturering</option>
+          <option value="todo">Kvar att hantera ({pendingBilling})</option>
+          <option value="reserved">Belopp i underlag</option>
+          <option value="invoiced">Färdigfakturerade</option>
+        </select>
+      </label>
+      <div className="psi-list-actions">
+        <button type="button" className="gizmo-text-button" aria-label="Uppdatera leverantörsfakturor" title="Uppdatera" disabled={loading || detaching || !!editor} onClick={refresh}><RefreshCw size={16} /></button>
+        <button type="button" className="gizmo-button" disabled={!data || !!editor || closed || detaching} onClick={() => input.current?.click()}><Upload size={16} />Lägg till fakturor</button>
+        <button type="button" className="gizmo-text-button" disabled={!data || !!editor || closed || detaching} onClick={() => begin()}><Plus size={16} />Registrera</button>
+      </div>
+    </header>
     <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" multiple hidden onChange={e => { begin(Array.from(e.target.files ?? [])); e.target.value = '' }} />
     {recovery && data && !editor && <button type="button" className="gizmo-button" disabled={detaching} onClick={() => { setEditor({ id: recovery, invoice: data.invoices.find(i => i.id === recovery) ?? null, file: null }); setRecovery(null); setError('') }}>Öppna osparat fakturautkast</button>}
     {error && <p role="alert" className="psi-error">{error}<button type="button" className="gizmo-text-button" onClick={() => void load()}>Försök igen</button></p>}
@@ -208,29 +243,59 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         </table></div>
     </section>}
     {data && <>
-      <dl className="psi-summary"><div><dt>Leverantörskostnad exkl. moms</dt><dd>{money(total)}</dd></div><div><dt>Gemensamt / ej momentfördelat</dt><dd>{money(common)}</dd></div><div><dt>Original saknas</dt><dd>{live.filter(i => !i.attachments.length).length} fakturor</dd></div></dl>
-      <div className="psi-filters"><label><Search size={17} /><input aria-label="Sök leverantör eller fakturanummer" placeholder="Leverantör eller fakturanummer" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} /></label><select aria-label="Filtrera fakturor" className={field} value={filter} onChange={e => { setFilter(e.target.value); setPage(0) }}><option value="all">Alla fakturor</option><option value="unassigned">Kvar att fördela ({pendingDistribution})</option><option value="partial">Delvis fördelade</option><option value="assigned">Fördelade</option><option value="missing">Original saknas</option><option value="credit">Kreditfakturor</option></select></div>
-      <div className="psi-billing-filter"><label>Kundfakturering<select className={field} aria-label="Filtrera kundfakturering" disabled={!data.billingProgress} value={billingFilter} onChange={e => { setBillingFilter(e.target.value); setPage(0) }}><option value="all">Alla</option><option value="todo">Kvar att hantera ({pendingBilling})</option><option value="reserved">Belopp i underlag</option><option value="invoiced">Färdigfakturerade</option></select></label>{!data.billingProgress && <span role="status">Kundfaktureringsstatus är inte tillgänglig. Öppna Fakturering för kontroll.</span>}</div>
-      <div className="psi-list-meta"><span role="status">{list.length} fakturor · {pendingDistribution} kvar att fördela</span><label>Rader per sida<select className={field} aria-label="Fakturor per sida" value={listView.pageSize} onChange={e => changeView({ ...listView, pageSize: Number(e.target.value) as InvoiceListView['pageSize'] })}>{[25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}</select></label></div>
-      <div className="psi-table-wrap psi-invoice-list" role="region" aria-label="Projektets fakturalista" tabIndex={0}><table>
+      {!data.billingProgress && <span role="status">Kundfaktureringsstatus är inte tillgänglig. Öppna Fakturering för kontroll.</span>}
+      <div className="sir-tools">
+        <div role="group" aria-label="Filtrera fakturor">
+          {filterOptions.map(option => <button key={option.key} type="button" data-status={option.status} aria-pressed={filter === option.key}
+            onClick={() => { setFilter(option.key); setPage(0) }}>{option.label}</button>)}
+        </div>
+        {list.length > listView.pageSize && <nav className="sir-pages" aria-label="Sidindelning för projektets fakturor">
+          <button type="button" title="Föregående sida" aria-label="Föregående sida" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} /></button>
+          <span>{currentPage + 1} / {lastPage + 1}</span>
+          <button type="button" title="Nästa sida" aria-label="Nästa sida" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} /></button>
+        </nav>}
+      </div>
+      <div className="sir-scroll psi-invoice-list" role="region" aria-label="Projektets fakturalista" tabIndex={0}><table className="sir-table">
         <caption className="sr-only">Projektets leverantörsfakturor, belopp exklusive moms</caption>
-        <colgroup><col className="psi-list-supplier" /><col className="psi-list-number" /><col className="psi-list-date" /><col className="psi-list-amount" /><col className="psi-list-status" /><col /><col className="psi-list-review" /><col className="psi-list-billing" /><col className="psi-list-original" /></colgroup>
-        <thead><tr>{sortHeading('supplier', 'Leverantör')}{sortHeading('number', 'Fakturanr')}{sortHeading('date', 'Fakturadatum')}{sortHeading('amount', 'Projektkostnad exkl. moms')}{sortHeading('distribution', 'Fördelning')}{sortHeading('target', 'Moment / val / ÄTA')}{sortHeading('review', 'Granskning')}{sortHeading('billing', 'Kundfakturering')}<th scope="col" title="Fakturans original"><FileText size={15} aria-hidden="true" /><span className="sr-only">Original</span></th></tr></thead>
+        <thead><tr>
+          {sortHeading('given', 'Löpnr')}{sortHeading('supplier', 'Leverantör')}{sortHeading('number', 'Fakturanr')}{sortHeading('date', 'Fakturadatum')}
+          {sortHeading('target', 'Moment / val / ÄTA')}{sortHeading('review', 'Granskning')}{sortHeading('billing', 'Kundfakturering')}
+          {sortHeading('amount', 'Kostnad exkl. moms')}{sortHeading('distribution', 'Fördelning')}
+          <th scope="col" title="Fakturans original"><FileText size={15} aria-hidden="true" /><span className="sr-only">Original</span></th>
+        </tr></thead>
         <tbody>{list.slice(currentPage * listView.pageSize, (currentPage + 1) * listView.pageSize).map(i => {
         const distribution = projectInvoiceDistribution(i, caseId), targetLabel = projectInvoiceTargetLabel(i, caseId, targets)
-        return <tr key={i.id} data-invoice-id={i.id} onClick={() => { if (!detaching) { setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) } }}>
+        const status = i.approvalStatus === 'void' ? 'void' : i.approvalStatus === 'disputed' ? 'attention'
+          : distribution.status === 'assigned' ? 'done' : distribution.status === 'excluded' ? 'outside' : 'allocate'
+        const original = hasOriginal(i)
+        return <tr key={i.id} data-status={status} data-invoice-id={i.id} onClick={() => { if (!detaching) { setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) } }}>
+          <td>{givenNumber(i) || '–'}</td>
           <td><button type="button" className="psi-open" title={i.supplierName} aria-label={`Öppna faktura ${i.invoiceNumber} från ${i.supplierName}`} disabled={detaching} onClick={e => { e.stopPropagation(); setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) }}>{i.supplierName}</button></td>
           <td title={`${i.documentKind === 'credit' ? 'Kreditfaktura ' : ''}${i.invoiceNumber}`}><span className="psi-list-truncate">{i.invoiceNumber}</span></td>
-          <td>{i.invoiceDate}</td><td className="psi-money">{money(cost(i))}</td>
-          <td><span className={`psi-distribution psi-distribution-${distribution.status}`} title={`${money(invoiceSignedAmount(i, distribution.remainingOre))} exkl. moms saknar moment, val/tillval eller ÄTA i detta projekt. Fördelning är inte granskning eller kunddebitering.`}>{distributionLabels[distribution.status]}</span></td>
+          <td>{i.invoiceDate}</td>
           <td title={targetLabel}><span className="psi-list-truncate">{targetLabel}</span></td>
           <td className={`psi-review-${i.approvalStatus}`}>{invoiceApprovalLabels[i.approvalStatus]}</td>
           <td><SupplierBillingStatus value={data.billingProgress?.[i.id]} /></td>
-          <td title={i.attachments.length ? 'Original finns' : 'Original saknas'}>{i.attachments.length ? <FileText size={15} aria-label="Original finns" /> : <span aria-label="Original saknas">–</span>}</td>
+          <td className="psi-money" title={money(cost(i))}>{money(cost(i))}</td>
+          <td title={`${money(invoiceSignedAmount(i, distribution.remainingOre))} exkl. moms saknar moment, val/tillval eller ÄTA i detta projekt. Fördelning är inte granskning eller kunddebitering.`}>
+            <span>{distributionLabels[distribution.status]}</span>
+            <span className="psi-short">{{ assigned: 'Fördelad', partial: 'Delvis', unassigned: 'Kvar', excluded: 'Ej projekt' }[distribution.status]}</span>
+          </td>
+          <td title={original ? 'Original finns' : 'Original saknas'}>{original ? <FileText size={15} aria-label="Original finns" /> : <span aria-label="Original saknas">–</span>}</td>
         </tr>
       })}</tbody></table></div>
+      <footer className="sir-footer">
+        <span role="status">{list.length} fakturor · {pendingDistribution} kvar att fördela</span>
+        <label>Rader per sida<select aria-label="Fakturor per sida" value={listView.pageSize} onChange={e => changeView({ ...listView, pageSize: Number(e.target.value) as InvoiceListView['pageSize'] })}>
+          {[25, 50, 100].map(n => <option key={n} value={n}>{n}</option>)}
+        </select></label>
+      </footer>
       {!list.length && <p className="psi-empty">{search || filter !== 'all' || billingFilter !== 'all' ? 'Inga fakturor matchar urvalet.' : pendingFortnox.length ? 'Inga leverantörsfakturor att räkna in i projektkostnaden ännu.' : 'Inga leverantörsfakturor registrerade.'}</p>}
-      {list.length > listView.pageSize && <nav className="psi-pagination" aria-label="Sidindelning för projektets fakturor"><span>{currentPage * listView.pageSize + 1}–{Math.min((currentPage + 1) * listView.pageSize, list.length)} av {list.length}</span><div><button type="button" className="gizmo-text-button" title="Föregående sida" aria-label="Föregående sida" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} /></button><span>{currentPage + 1} / {lastPage + 1}</span><button type="button" className="gizmo-text-button" title="Nästa sida" aria-label="Nästa sida" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} /></button></div></nav>}
+      <dl className="psi-summary">
+        <div><dt>Leverantörskostnad exkl. moms</dt><dd>{money(total)}</dd></div>
+        <div><dt>Gemensamt / ej momentfördelat</dt><dd>{money(common)}</dd></div>
+        <div><dt>Original saknas</dt><dd>{missingCount} {missingCount === 1 ? 'faktura' : 'fakturor'}</dd></div>
+      </dl>
       <details className="psi-economy"><summary>Kostnader per moment och ÄTA</summary><div className="psi-table-wrap"><table><thead><tr><th>Moment / val / ÄTA</th><th>Intern kalkyl exkl. moms</th><th>Kundpris exkl. moms</th><th>Leverantörskostnad exkl. moms</th><th>Skillnad kalkyl/utfall</th><th>Bidrag hittills exkl. moms</th><th>Marginal hittills</th></tr></thead><tbody>{targets.map(t => {
         const estimate = items.find(i => i.id === t.id)?.estimatedCost, estimateOre = estimate == null ? null : Math.round(estimate * 100)
         const actual = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => (a.changeId || a.itemId) === t.id).reduce((s, a) => s + a.amountOre, 0)), 0)

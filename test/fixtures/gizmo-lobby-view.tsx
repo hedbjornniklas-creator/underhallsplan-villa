@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import Link from 'next/link'
 import Topbar from '@/components/Topbar'
+import GizmoNavigation from '@/components/tasks/GizmoNavigation'
 import ActionCaseWorkspace from '@/components/tasks/ActionCaseWorkspace'
 import ProjectQuestions from '@/components/tasks/ProjectQuestions'
 import StandaloneQuestion from '@/components/tasks/StandaloneQuestion'
@@ -246,4 +247,4 @@ function View() {
     accountControls={query.get('account') === 'test' ? <Topbar layout="gizmo-actions" /> : undefined} /></main>
 }
 
-createRoot(document.getElementById('root')!).render(<AppToastProvider><View /></AppToastProvider>)
+createRoot(document.getElementById('root')!).render(<AppToastProvider><GizmoNavigation unreadKey="fixture-unread"><View /></GizmoNavigation></AppToastProvider>)

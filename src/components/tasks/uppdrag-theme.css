@@ -296,6 +296,7 @@
 .gizmo-back { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; color: var(--uppdrag-link); }
 .gizmo-project-menu-toggle { grid-column: 1; display: grid; place-items: center; width: 44px; min-height: 44px; border: 1px solid var(--uppdrag-line); border-radius: 6px; color: var(--uppdrag-link); }
 .gizmo-project-menu-toggle:hover, .gizmo-project-menu-toggle[aria-expanded='true'] { background: var(--uppdrag-row-hover); }
+.gizmo-project-header { scroll-margin-block-start: 100px; }
 .gizmo-project-header > .gizmo-back { grid-column: 2; white-space: nowrap; }
 .gizmo-project-switcher { display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0;max-width:100%; }
 .gizmo-project-switcher>label { flex-shrink:0;font-size:13px;color:var(--uppdrag-muted); }
@@ -578,6 +579,7 @@
 .uppdrag-scope .gizmo-register-tab[aria-selected='true']::before {
   background: #fff; border-bottom-color: #fff; box-shadow: inset 0 3px 0 #aaa35c;
 }
+.uppdrag-scope .gizmo-register-tab[role='tab']:not(:disabled) { cursor: pointer; }
 .uppdrag-scope .gizmo-register-tab:disabled { opacity: .45; cursor: not-allowed; }
 .uppdrag-scope .gizmo-register-tab svg { flex-shrink: 0; }
 .uppdrag-scope .gizmo-payment-tabs[role='tablist'] { overflow-x: auto; overflow-y: hidden; }

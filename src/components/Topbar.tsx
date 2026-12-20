@@ -2,19 +2,22 @@
 
 import Link from 'next/link'
 import Image from 'next/image'
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { LayoutGrid, Power, UserRound } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import { useProfile } from '@/hooks/useProfile'
 import ActiveOrganizationSwitcher from '@/components/organizations/ActiveOrganizationSwitcher'
 
-type TopbarLayout = 'full' | 'gizmo-actions'
+type TopbarProps = {
+  layout?: 'full' | 'gizmo-actions'
+  renderGizmo?: (user: string | undefined, controls: ReactNode) => ReactNode
+}
 
-export default function Topbar({ layout = 'full' }: { layout?: TopbarLayout }) {
+export default function Topbar({ layout = 'full', renderGizmo }: TopbarProps) {
   return (
     <Suspense fallback={layout === 'full' ? <TopbarFallback /> : null}>
-      <TopbarContent layout={layout} />
+      <TopbarContent layout={layout} renderGizmo={renderGizmo} />
     </Suspense>
   )
 }
@@ -29,7 +32,7 @@ function TopbarFallback() {
   )
 }
 
-function TopbarContent({ layout }: { layout: TopbarLayout }) {
+function TopbarContent({ layout, renderGizmo }: TopbarProps) {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
@@ -310,6 +313,7 @@ function TopbarContent({ layout }: { layout: TopbarLayout }) {
         </div>
   )
 
+  if (gizmoActions && renderGizmo) return renderGizmo(displayName || email || undefined, hasUser ? actions : null)
   if (gizmoActions) return hasUser ? actions : null
   return (
     <header
