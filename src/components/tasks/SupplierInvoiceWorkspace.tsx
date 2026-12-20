@@ -7,7 +7,8 @@ import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount, getProjectInvoiceEconomy, summarizeSupplierInvoices } from '@/lib/supplier-invoices/domain'
 import { companyInvoiceRows, registerFilters, selectCompanyInvoices, type RegisterRow, type RegisterFilter, type RegisterSort } from '@/lib/supplier-invoices/companyRegister'
-import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as inboxUrl, type FortnoxCompanySyncWorkspace as Sync, type FortnoxSupplierInvoiceInboxWorkspace as Inbox } from '@/lib/supplier-invoices/fortnoxImportContracts'
+import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as inboxUrl, type FortnoxCompanySyncWorkspace as Sync, type FortnoxSupplierInvoiceInboxWorkspace as Inbox, type FortnoxProjectPart } from '@/lib/supplier-invoices/fortnoxImportContracts'
+import { useToast } from '@/components/ui/AppToastProvider'
 import SupplierInvoiceEditor, { invoiceToday } from './SupplierInvoiceEditor'
 import FortnoxSupplierInvoiceImport from './FortnoxSupplierInvoiceImport'
 import FortnoxSupplierInvoiceReview from './FortnoxSupplierInvoiceReview'
@@ -42,6 +43,13 @@ function SyncSummary({ reload }: { reload: number }) {
     Fortnox · {!sync.enabled ? 'Automatik av' : sync.lastError ? 'Hämtning misslyckades' : last || 'Första körning inväntas'}
     {sync.enabled && !sync.lastError && last && sync.lastNewCount != null && ' · ' + sync.lastNewCount + ' nya'}
   </span>
+}
+
+function selectionHint(row: RegisterRow) {
+  if (row.status === 'outside') return 'Redan markerad som Ej projekt. Öppna fakturan för att ändra valet.'
+  if (row.entry?.reviewDraft) return 'Fördelningen är påbörjad. Öppna fakturan för att fortsätta.'
+  if (row.project) return 'Fakturan är redan kopplad till projekt.'
+  return 'Endast obehandlade fakturor utan projekt kan markeras som Ej projekt.'
 }
 
 function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
@@ -90,13 +98,14 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
       <tbody>{rows.map(row => <tr key={row.key} data-invoice-id={row.invoice?.id} data-inbox-id={row.entry?.id} data-status={row.status}
         onClick={() => { if (!busy) onOpen(row) }}>
         {onExclude && <td className="sir-pick" onClick={event => event.stopPropagation()}>
-          {row.entry && selectable.includes(row.entry) && <input type="checkbox" disabled={busy}
+          {row.entry && selectable.includes(row.entry) ? <input type="checkbox" disabled={busy}
             aria-label={'Markera faktura ' + row.given + ' från ' + row.supplier} checked={picked.includes(row.entry.id)}
             onChange={event => {
               const id = row.entry!.id
               setError('')
               setPicked(event.target.checked ? [...picked, id] : picked.filter(value => value !== id))
-            }} />}
+            }} /> : <input type="checkbox" disabled checked={false} title={selectionHint(row)}
+              aria-label={'Markera faktura ' + (row.given || row.number) + ' från ' + row.supplier} />}
         </td>}
         <td>{row.given || '–'}</td>
         <td>{row.date || '–'}</td>
@@ -133,6 +142,7 @@ export function SupplierInvoiceProjectEconomy({ actionCase, invoices }: { action
 }
 
 export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoices, canImportFortnox }: Props) {
+  const toast = useToast()
   const withInbox = Boolean(canImportFortnox && !caseId)
   const [invoices, setInvoices] = useState(initialInvoices ?? [])
   const [projectCases, setProjectCases] = useState<readonly ActionCaseView[]>(cases)
@@ -147,7 +157,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const [sort, setSort] = useState<RegisterSort>({ field: 'date', descending: true })
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
-  const [detail, setDetail] = useState<{ key: string; order: string[]; registered?: boolean; refreshOnClose?: boolean } | null>(null)
+  const [detail, setDetail] = useState<{ key: string; order: string[]; registered?: boolean; refreshOnClose?: boolean; shares?: Record<string, FortnoxProjectPart[]> } | null>(null)
   const [panel, setPanel] = useState<'fetch' | 'projects' | null>(null)
   const menu = useRef<HTMLDetailsElement>(null)
   const today = invoiceToday()
@@ -208,9 +218,11 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     }
     const saved = new Map((data.entries as Inbox['entries']).map(e => [e.id, e]))
     setInbox(prev => prev && ({ ...prev, entries: prev.entries.map(e => saved.has(e.id) ? { ...e, ...saved.get(e.id) } : e) }))
-    setNotice(entries.length === 1 ? 'En faktura markerad som Ej projekt.' : entries.length + ' fakturor markerade som Ej projekt.')
+    toast.success(entries.length === 1 ? 'En faktura markerad som Ej projekt.' : entries.length + ' fakturor markerade som Ej projekt.')
   }
-  const registered = detail?.registered || (current?.invoice && current.entry?.status !== 'review')
+  const fortnoxDetail = current?.entry?.status === 'project' && current.invoice?.source === 'fortnox' &&
+    current.entry.invoiceId === current.invoice.id
+  const registered = detail?.registered || (current?.invoice && current.entry?.status !== 'review' && !fortnoxDetail)
   const closeMenu = () => { if (menu.current) menu.current.open = false }
   function changeFilter(value: RegisterFilter) { setFilter(value); setPage(0); closeMenu() }
   function openPanel(value: 'fetch' | 'projects') { setPanel(panel === value ? null : value); closeMenu() }
@@ -232,11 +244,11 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     const move = (offset: number) => {
       const key = detail.order[index + offset]
       if (!key || disabled) return
-      setDetail({ key, order: detail.order, refreshOnClose: detail.refreshOnClose })
+      setDetail({ ...detail, key, registered: false })
       const position = shown.findIndex(row => row.key === key)
       if (position >= 0) setPage(Math.floor(position / pageSize))
     }
-    const linked = current.invoice && registered ? new Set([
+    const linked = current.invoice && (registered || fortnoxDetail) ? new Set([
       ...current.invoice.allocations.map(a => a.caseId),
       ...(current.invoice.projectExclusions ?? []).map(a => a.caseId),
     ]) : new Set<string>()
@@ -305,7 +317,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     {loading ? <p className="sir-message" role="status">Läser leverantörsfakturor…</p> : <>
       {shown.length ? <InvoiceTable rows={shown.slice(start, start + pageSize)} scoped={Boolean(selectedProjectId)}
         key={JSON.stringify([search, filter, selectedProjectId, sort, pageSize, currentPage])}
-        onExclude={withInbox && inbox?.canManage && !selectedProjectId && ['review','all'].includes(filter) && !error ? excludeSelected : undefined}
+        onExclude={withInbox && inbox?.canManage && !error ? excludeSelected : undefined}
         sort={sort} onSort={sortBy} onOpen={row => { setNotice(''); setDetail({ key: row.key, order: shown.map(r => r.key) }) }} />
         : !error && <p className="sir-message">{rows.length || search || filter !== 'all' || selectedProjectId ? 'Inga fakturor matchar urvalet' : 'Inga leverantörsfakturor'}</p>}
       <footer className="sir-footer">
@@ -328,11 +340,14 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
       invoices={invoices} cases={availableCases} defaultCaseId={selectedProjectId || undefined} navigate={current ? navigate : undefined}
       onClose={closeDetail} onSaved={workspace => setInvoices(workspace.invoices)} />
       : detail && current?.entry && inbox && <FortnoxSupplierInvoiceReview key={detail.key} cases={availableCases} workspace={inbox} entry={current.entry}
-        onClose={closeDetail} navigate={navigate}
+        onClose={closeDetail} navigate={navigate} invoice={fortnoxDetail ? current.invoice : undefined}
+        onMomentSaved={saved => setInvoices(previous => previous.map(invoice => invoice.id === saved.id ? saved : invoice))}
         openRegistered={current.invoice ? () => setDetail({ ...detail, registered: true }) : undefined}
         onConflict={message => { setDetail(null); setNotice(message); refresh() }}
-        onChange={entry => {
-          if (entry.status === 'project') setDetail({ ...detail, refreshOnClose: true })
+        sessionParts={detail.shares?.[current.entry.id]}
+        onChange={(entry, parts) => {
+          if (entry.status === 'project') setDetail({ ...detail, refreshOnClose: true,
+            shares: parts ? { ...detail.shares, [entry.id]: parts } : detail.shares })
           setInbox(current => current && ({ ...current, entries: current.entries.map(e => e.id === entry.id ? entry : e) }))
         }} />}
   </section>

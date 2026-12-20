@@ -85,7 +85,7 @@ window.fetch = async (input, init) => {
     const givenNumber = secondPage ? '1702' : '1701'
     const exists = inbox.some((row) => row.givenNumber === givenNumber)
     if (!exists) inbox = [...inbox, { id: id(Number(givenNumber)), givenNumber, projectCaseId: null, invoiceId: null, status: 'review', revision: 1,
-      reason: null, supplierName: secondPage ? 'Projektlös Test AB' : 'Kontrollerad Test AB', invoiceNumber: `TEST-${givenNumber}`, invoiceDate: body.fromDate,
+      reason: 'Ny faktura från Fortnox.', supplierName: secondPage ? 'Projektlös Test AB' : 'Kontrollerad Test AB', invoiceNumber: `TEST-${givenNumber}`, invoiceDate: body.fromDate,
       projectNumber: secondPage ? null : '3111', amountOre: secondPage ? 125000 : 87500, currency: 'SEK', updatedAt: new Date().toISOString(), companyIntake: true,
       dueDate: '2026-12-31', vatAmountOre: secondPage ? 25000 : 17500, booked: true, cancelled: false, credit: false }]
     return Response.json({ scanned: secondPage ? 1 : 2, savedForReview: Number(!exists), existing: Number(exists), updated: 0, nextCursor: secondPage ? null : 'test-page-2' })
@@ -107,8 +107,20 @@ window.fetch = async (input, init) => {
         return Response.json({ entry: updated })
       }
       fixture.routes.push(body)
-      inbox = inbox.filter((row) => row.id !== entry.id)
-      return Response.json({ entry: { ...entry, status: 'project', invoiceId: id(89), revision: entry.revision + 1, projectCaseId: body.caseId } })
+      const invoiceId = id(Number(entry.givenNumber) + 10000)
+      const vatAmountOre = entry.vatAmountOre ?? 25000
+      const netAmountOre = entry.amountOre! - vatAmountOre
+      const shares: { caseId: string | null; amountOre: number }[] = body.parts ?? [{ caseId: body.caseId, amountOre: netAmountOre }]
+      const routed = { ...entry, status: 'project' as const, reason: null, reviewDraft: null, invoiceId, vatAmountOre,
+        revision: entry.revision + 1, projectCaseId: body.caseId }
+      inbox = inbox.map(row => row.id === entry.id ? routed : row)
+      invoices.push({ ...base, id: invoiceId, externalId: '51:' + entry.givenNumber, source: 'fortnox',
+        invoiceNumber: entry.invoiceNumber!, supplierName: entry.supplierName!, netAmountOre, vatAmountOre,
+        allocations: shares.flatMap((p, index) => p.caseId ? [{ id: id(100000 + Number(entry.givenNumber) * 10 + index),
+          caseId: p.caseId, itemId: null, category: 'other', description: '', amountOre: p.amountOre }] : []),
+        projectExclusions: shares.filter(p => !p.caseId).map(p => ({ caseId: body.caseId, description: '', amountOre: p.amountOre })),
+      } as SupplierInvoice)
+      return Response.json({ entry: routed })
     }
     return Response.json({ organizationId: fortnoxWorkspace.organizationId, canManage: true, entries: inbox })
   }
@@ -146,6 +158,12 @@ window.fetch = async (input, init) => {
       rows: selected.map((candidate) => ({ ...candidate, canSave: false })) })
   }
   if (path === '/api/action-cases' && method === 'GET') return Response.json({ workspace: { cases } })
+  const project = cases.find(c => path === '/api/action-cases/' + c.id + '/supplier-invoices')
+  if (state === 'fortnox' && project && method === 'GET') {
+    return Response.json({ userId: id(555), status: project.status, invoices, links: [], billingClaims: [],
+      targets: [...project.items.map(i => ({ kind: 'item', id: i.id, title: i.title })), { kind: 'change', id: id(5555), title: 'Tillägg' }],
+      invoiceImports: Object.fromEntries(inbox.filter(e => e.invoiceId).map(e => [e.invoiceId, { id: e.id, givenNumber: e.givenNumber }])) })
+  }
   if (path === '/api/supplier-invoices' && method === 'GET') return fixture.failLoad ? Response.json({ error: 'Fakturor kunde inte hämtas · syntetiskt testfel' }, { status: 503 }) : Response.json({ invoices })
   if (path === '/api/supplier-invoices' && method === 'POST') {
     if (fixture.failSave) return Response.json({ error: 'En faktura med samma leverantör och fakturanummer finns redan.' }, { status: 409 })
@@ -154,7 +172,7 @@ window.fetch = async (input, init) => {
     const existing = invoices.find((invoice) => invoice.id === payload.id)
     if (existing && existing.revision !== payload.expectedRevision) return Response.json({ error: 'Fakturan har ändrats sedan du öppnade den.' }, { status: 409 })
     fixture.saves.push(payload)
-    const saved = { ...body, id: payload.id, revision: (existing?.revision ?? 0) + 1, source: 'manual' as const, externalId: null, createdAt: existing?.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString(), attachments: existing?.attachments ?? [] }
+    const saved = { ...body, id: payload.id, revision: (existing?.revision ?? 0) + 1, source: existing?.source ?? 'manual' as const, externalId: existing?.externalId ?? null, createdAt: existing?.createdAt ?? new Date().toISOString(), updatedAt: new Date().toISOString(), attachments: existing?.attachments ?? [] }
     invoices = [...invoices.filter((invoice) => invoice.id !== payload.id), saved]
     if (fixture.concurrentAfterSave) {
       fixture.concurrentAfterSave = false
