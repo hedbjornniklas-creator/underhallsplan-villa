@@ -82,8 +82,20 @@
 #supplier-register .sir-table .sir-pick { width: 35px; text-align: center; padding: 0; cursor: default; }
 #supplier-register .sir-table .sir-pick input { width: 16px; height: 16px; min-height: 0; margin: 0; vertical-align: middle; accent-color: #16416f; cursor: pointer; }
 .sir-table tr:has(.sir-pick input:checked) { box-shadow: inset 3px 0 #16416f; }
-.sir-batch { padding: 0 0 10px; gap: 6px; }
-.sir-batch strong { margin-right: 4px; }
+.sir-table th.sir-pick { left: 0; z-index: 2; overflow: visible; }
+.sir-table th:has(.sir-batch) ~ th[aria-sort]:nth-child(-n+4) { background: white; }
+.sir-table th:has(.sir-batch) ~ th:nth-child(-n+4) button { visibility: hidden; }
+@media (max-width: 760px) {
+  .sir-table th:has(.sir-batch) ~ th[aria-sort] { background: white; }
+  .sir-table th:has(.sir-batch) ~ th button { visibility: hidden; }
+}
+.sir-batch {
+  position: absolute; inset: 0 auto 0 100%; width: max-content; display: flex; align-items: center;
+  background: white; gap: 6px; padding-inline: 5px; font-size: 12px; white-space: nowrap;
+}
+@media (max-width: 430px) {
+  .sir-batch strong span { display: none; }
+}
 .sir-table th[data-column="given"] { width: max(82px, 8%); }
 .sir-table th[data-column="date"] { width: max(135px, 13%); }
 .sir-table th[data-column="number"] { width: max(117px, 13%); }
@@ -143,12 +155,42 @@
   background: white; border: 1px solid #b9c3cf; font-weight: 400;
 }
 .sir-review-body .sir-actions { margin-block: 12px; gap: 6px; }
-#supplier-register .sir-review .sir-modes button[aria-pressed=true] { border-color: #19588c; color: #154e7e; background: #e8f4ff; font-weight: 700; }
-.sir-part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(114px, 30%) 36px; align-items: end; gap: 8px; margin-top: 10px; }
-.sir-part input { text-align: right; font-variant-numeric: tabular-nums; }
-.sir-part button { display: grid; place-items: center; color: #9c2525; }
+.sir-review .sir-distribution-heading { justify-content: space-between; }
+#supplier-register .sir-review .sir-actions .sir-outside[aria-pressed=true] {
+  border-color: #19588c; color: #154e7e; background: #e8f4ff; font-weight: 700;
+}
+.sir-distribution { margin-block: 10px; border: 1px solid #d5dadf; border-radius: 7px; overflow: hidden; }
+.sir-distribution table {
+  width: 100%; table-layout: fixed; border-collapse: collapse; background: #fff;
+  font-size: 13px; font-variant-numeric: tabular-nums; color: #263d52;
+}
+.sir-distribution col:nth-child(2) { width: 165px; }
+@media (max-width: 490px), (min-width: 901px) and (max-width: 1050px) {
+  .sir-distribution col:nth-child(2) { width: 119px; }
+}
+.sir-distribution col:last-child { width: 36px; }
+.sir-distribution :is(th,td) {
+  height: 37px; padding: 0 10px; text-align: left; vertical-align: middle; overflow-wrap: anywhere;
+}
+.sir-distribution tr > :not(:first-child) { border-left: 1px solid #dce0e3; }
+.sir-distribution tr > :nth-child(2), .sir-distribution tfoot th { text-align: right; }
+.sir-distribution thead { text-transform: uppercase; font-size: 12px; border-bottom: 2px solid #b6bec5; }
+.sir-distribution tr + tr { border-top: 1px solid #dce0e3; }
+.sir-distribution tfoot { border-top: 2px solid #b6bec5; font-weight: 700; background: #f7f9fa; }
+.sir-distribution .sir-difference[data-remainder=true] { color: #984109; }
+.sir-distribution .sir-part td { padding: 0; position: relative; }
+#supplier-register .sir-part :is(select,input,button) {
+  min-height: 36px; height: 36px; border: none; border-radius: 0; background: transparent;
+  padding: 0 9px; font: inherit; letter-spacing: 0; color: inherit;
+}
+#supplier-register .sir-part select { text-overflow: ellipsis; }
+#supplier-register .sir-part input { text-align: right; font-variant-numeric: tabular-nums; }
+#supplier-register .sir-part button { display: grid; place-items: center; width: 100%; color: #9c2525; }
+#supplier-register .sir-part .sir-fill { position: absolute; top: 0; left: 0; width: 32px; color: #165c85; }
+#supplier-register .sir-part button:hover { background: #eef4f7; }
+#supplier-register .sir-part [aria-invalid=true] { background: #fff0ef; }
+#supplier-register .sir-part :focus-visible { outline: 2px solid #165c85; outline-offset: -2px; }
 .sir-review button:disabled { opacity: .5; cursor: not-allowed; }
-.sir-balance { display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; background: #f3f6f7; border-block: var(--sir-line); padding: 10px; font-variant-numeric: tabular-nums; }
 .sir-original { background: #edf1f3; border-left: var(--sir-line); min-width: 0; padding: 12px; overflow: auto; }
 .sir-original, .sir-original-content { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
 .sir-original-content, .sir-original .supplier-pdf-preview, .sir-original .sir-original { flex: 1; }
@@ -158,13 +200,15 @@
 .sir-original .supplier-pdf-preview { min-height: 300px; }
 .sir-review .sir-discard { background: #fff7dd; padding: 12px 18px; border-top: var(--sir-line); }
 .sir-actions { flex-wrap: wrap; }
-#supplier-register .sir-batch button,
+#supplier-register .sir-table .sir-batch button,
 #supplier-register .sir-review .sir-actions :is(button,select) {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b9c3cf; max-width: 100%;
   min-height: 36px; border-radius: 4px; padding: 4px 12px; background: white;
 }
-#supplier-register .sir-batch button { min-height: 32px; padding-inline: 8px; }
-#supplier-register .sir-batch .sir-primary,
+#supplier-register .sir-table .sir-batch button {
+  min-height: 32px; height: 32px; width: auto; padding: 0 8px; text-transform: none; white-space: nowrap;
+}
+#supplier-register .sir-table .sir-batch .sir-primary,
 #supplier-register .sir-review .sir-actions .sir-primary { background: #165c85; border-color: #165c85; color: #fff; }
 #supplier-register .sir-batch button:enabled:hover { filter: brightness(.94); }
 @media (max-width: 900px) {

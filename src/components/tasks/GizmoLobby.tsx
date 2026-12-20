@@ -49,19 +49,15 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
   const currentLabel = views.find(({ id }) => id === view)?.label
   const initials = user?.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toLocaleUpperCase('sv-SE')
 
-  function navigate(next: LobbyView, fromMenu = false) {
-    onView(next)
-    if (!desktop && fromMenu) {
-      setMenuOverride(null)
-      menuButton.current?.focus()
-    }
+  function closeMenu() {
+    setMenuOverride(false)
+    menuButton.current?.focus()
   }
 
   return <div className="gizmo-lobby" onKeyDown={event => {
-    if (event.key === 'Escape' && !desktop && menuOpen
+    if (event.key === 'Escape' && menuOpen
       && (event.target === menuButton.current || (event.target instanceof Element && event.target.closest('.gizmo-lobby-nav')))) {
-      setMenuOverride(null)
-      menuButton.current?.focus()
+      closeMenu()
     }
   }}>
     <header className={`gizmo-lobby-topbar${accountControls ? ' gizmo-lobby-topbar-live' : ''}`} data-app-topbar="true">
@@ -69,7 +65,7 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
         aria-controls={menuId} onClick={() => setMenuOverride(!menuOpen)}>
         {menuOpen ? <X size={19} aria-hidden /> : <Menu size={19} aria-hidden />} <span>Meny</span>
       </button>
-      <button type="button" className="gizmo-lobby-brand" onClick={() => navigate('overview')} aria-label="Gizmo startsida"><UppdragBrand /></button>
+      <button type="button" className="gizmo-lobby-brand" onClick={() => onView('overview')} aria-label="Gizmo startsida"><UppdragBrand /></button>
       <div className="gizmo-lobby-topbar-actions">
         {preview && <span className="gizmo-lobby-test-label">Lokalt test</span>}
         <button type="button" className="gizmo-lobby-notifications" title="Olästa meddelanden"
@@ -84,16 +80,16 @@ export function GizmoLobbyShell({ view, onView, onTodo, user, unread, preview, a
     <div className="gizmo-lobby-body" data-menu-open={menuOpen}>
       <nav id={menuId} className="gizmo-lobby-nav" aria-label="Gizmo huvudmeny" hidden={!menuOpen}>
         {views.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={id === view ? 'page' : undefined}
-          className="gizmo-lobby-nav-link" onClick={() => navigate(id, true)}>
+          className="gizmo-lobby-nav-link" onClick={() => { closeMenu(); onView(id) }}>
           <Icon size={18} strokeWidth={1.8} aria-hidden /><span>{label}</span>
           {id === 'current' && unread > 0 && <span className="gizmo-lobby-nav-count" aria-label={`${unread} olästa meddelanden`}
-            title="Visa olästa meddelanden" onClick={event => { event.stopPropagation(); onTodo('unread') }}>{unread}</span>}
+            title="Visa olästa meddelanden" onClick={event => { event.stopPropagation(); closeMenu(); onTodo('unread') }}>{unread}</span>}
         </button>)}
       </nav>
       <div className="gizmo-lobby-main">
         <div className="gizmo-lobby-subbar">
           <span><span>Gizmo</span><ChevronRight size={13} aria-hidden /><span aria-current="page">{currentLabel}</span></span>
-          {view === 'overview' && <button type="button" onClick={() => navigate('statistics')}>Statistik <ArrowRight size={14} aria-hidden /></button>}
+          {view === 'overview' && <button type="button" onClick={() => onView('statistics')}>Statistik <ArrowRight size={14} aria-hidden /></button>}
         </div>
         {children}
       </div>

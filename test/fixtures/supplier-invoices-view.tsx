@@ -86,8 +86,8 @@ window.fetch = async (input, init) => {
     const exists = inbox.some((row) => row.givenNumber === givenNumber)
     if (!exists) inbox = [...inbox, { id: id(Number(givenNumber)), givenNumber, projectCaseId: null, invoiceId: null, status: 'review', revision: 1,
       reason: null, supplierName: secondPage ? 'Projektlös Test AB' : 'Kontrollerad Test AB', invoiceNumber: `TEST-${givenNumber}`, invoiceDate: body.fromDate,
-      projectNumber: secondPage ? null : '3111', amountOre: 125000, currency: 'SEK', updatedAt: new Date().toISOString(), companyIntake: true,
-      dueDate: '2026-12-31', vatAmountOre: 25000, booked: true, cancelled: false, credit: false }]
+      projectNumber: secondPage ? null : '3111', amountOre: secondPage ? 125000 : 87500, currency: 'SEK', updatedAt: new Date().toISOString(), companyIntake: true,
+      dueDate: '2026-12-31', vatAmountOre: secondPage ? 25000 : 17500, booked: true, cancelled: false, credit: false }]
     return Response.json({ scanned: secondPage ? 1 : 2, savedForReview: Number(!exists), existing: Number(exists), updated: 0, nextCursor: secondPage ? null : 'test-page-2' })
   }
   if (state === 'fortnox' && path === '/api/supplier-invoices/fortnox/inbox') {

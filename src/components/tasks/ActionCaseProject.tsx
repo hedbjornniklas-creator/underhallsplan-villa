@@ -284,18 +284,19 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
     } catch (error) { setRenameError(error instanceof Error ? error.message : 'Projektnamnet kunde inte sparas.') }
     finally { renameRunning.current = false; setRenameBusy(false) }
   }
-  const navigate = useCallback((next: ProjectView, keepMenuFocus = false) => {
+  const navigate = useCallback((next: ProjectView, source?: 'arrows' | 'menu') => {
     if (senderPending || customerSelectionPending) return
     next = availableProjectView(next, fileLibraryPilot, isBuildingProject)
     const change = () => {
-      keyboardTabChange.current = keepMenuFocus && next !== displayedView.current
+      keyboardTabChange.current = source === 'arrows' && next !== displayedView.current
       setView(next)
+      if (source === 'menu' && !compactViewport) setDesktopMenuOpen(false)
       setMobileMenuOpen(false)
       if (mobileMenuOpen && next === displayedView.current) menuToggle.current?.focus()
       if (new URLSearchParams(window.location.search).get('view') !== next) window.history.pushState(null, '', projectUrl(caseId, next))
     }
     if (protectNavigation) void protectNavigation(change); else change()
-  }, [caseId, senderPending, customerSelectionPending, protectNavigation, mobileMenuOpen, fileLibraryPilot, isBuildingProject])
+  }, [caseId, senderPending, customerSelectionPending, protectNavigation, mobileMenuOpen, compactViewport, fileLibraryPilot, isBuildingProject])
   locate.current = next => {
     const available = availableProjectView(next, fileLibraryPilot, isBuildingProject)
     setView(available); window.history.pushState(null, '', projectUrl(caseId, available))
@@ -386,13 +387,13 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
         const index = Math.max(0, visibleSections.findIndex(section => section.key === (focused ?? selectedTab)))
         const step = event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 1
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? visibleSections.length - 1 : (index + step + visibleSections.length) % visibleSections.length
-        if (!compactViewport) navigate(visibleSections[next].key, true)
+        if (!compactViewport) navigate(visibleSections[next].key, 'arrows')
         event.currentTarget.querySelector<HTMLElement>(`[data-project-tab="${visibleSections[next].key}"]`)?.focus()
       }}>
         {visibleSections.map(({ key, label, icon: Icon }) => <a role="tab" data-project-tab={key} key={key} href={projectUrl(caseId, key)} aria-label={label} title={desktopMenuOpen ? undefined : label} aria-selected={currentSection === key} tabIndex={selectedTab === key ? 0 : -1}
           id={`project-tab-${key}`} aria-controls={`project-content-${caseId}`} aria-current={currentSection === key ? 'page' : undefined}
           onPointerEnter={() => warmEditor(key)} onFocus={() => warmEditor(key)}
-          onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key) } }}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
+          onClick={(event) => { if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) { event.preventDefault(); navigate(key, 'menu') } }}><Icon size={17} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
         {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} initialSchedule={initialSchedule} loadQuestionList={loadQuestionList} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}

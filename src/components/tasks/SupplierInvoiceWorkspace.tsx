@@ -67,19 +67,19 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
     } finally { setBusy(false) }
   }
   return <>
-    {onExclude && selected.length > 0 && <div className="sir-actions sir-batch">
-      <strong>{selected.length} markerade</strong>
-      <button type="button" className="sir-primary" disabled={busy} onClick={() => void exclude()}>{busy ? 'Sparar…' : 'Markera som Ej projekt'}</button>
-      <button type="button" disabled={busy} onClick={() => { setPicked([]); setError('') }}>Avmarkera</button>
-      {error && <span role="alert">{error}</span>}
-    </div>}
+    {error && selected.length > 0 && <p className="sir-message" role="alert">{error}</p>}
     <div className="sir-scroll" role="region" aria-label="Fakturaregister" tabIndex={0}>
     <table className="sir-table">
       <caption className="sr-only">Leverantörsfakturor. Belopp i SEK om inget annat anges.</caption>
       <thead><tr>{onExclude && <th className="sir-pick" scope="col">
         <input type="checkbox" aria-label="Markera valbara fakturor på sidan" title="Markera valbara fakturor på sidan"
           checked={all} disabled={busy || !selectable.length} ref={el => { if (el) el.indeterminate = !all && selected.length > 0 }}
-          onChange={() => setPicked(all ? [] : selectable.map(entry => entry.id))} />
+          onChange={() => { setError(''); setPicked(all ? [] : selectable.map(entry => entry.id)) }} />
+        {selected.length > 0 && <div className="sir-batch" role="group" aria-label="Masshantering">
+          <strong aria-live="polite">{selected.length} <span>{selected.length === 1 ? 'markerad' : 'markerade'}</span></strong>
+          <button type="button" className="sir-primary" disabled={busy} onClick={() => void exclude()}>{busy ? 'Sparar…' : 'Markera som Ej projekt'}</button>
+          <button type="button" aria-label="Avmarkera" title="Avmarkera" disabled={busy} onClick={() => { setPicked([]); setError('') }}><X size={15} aria-hidden /></button>
+        </div>}
       </th>}{headings.map(([field, label]) => {
         const sorted = sort.field === field
         const Icon = sort.descending ? ArrowDown : ArrowUp
@@ -94,6 +94,7 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
             aria-label={'Markera faktura ' + row.given + ' från ' + row.supplier} checked={picked.includes(row.entry.id)}
             onChange={event => {
               const id = row.entry!.id
+              setError('')
               setPicked(event.target.checked ? [...picked, id] : picked.filter(value => value !== id))
             }} />}
         </td>}
