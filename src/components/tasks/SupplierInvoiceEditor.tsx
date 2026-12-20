@@ -46,7 +46,7 @@ async function readResponse(response: Response): Promise<InvoiceResponse> {
   return result
 }
 
-function RegisteredPreview({ id, attachments, entry, files }: {
+export function RegisteredPreview({ id, attachments, entry, files }: {
   id: string; attachments: SupplierInvoice['attachments']; entry?: FortnoxSupplierInvoiceInboxEntry; files: File[]
 }) {
   const [selected, setSelected] = useState('')

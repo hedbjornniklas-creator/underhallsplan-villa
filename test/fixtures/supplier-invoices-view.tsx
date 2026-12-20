@@ -113,6 +113,8 @@ window.fetch = async (input, init) => {
       if (body.invoiceRevision) {
         const ledger = invoices.find(i => i.id === entry.invoiceId)
         if (!ledger || ledger.revision !== body.invoiceRevision) return Response.json({ error: 'Ändrad' }, { status: 409 })
+        if (ledger.allocations.some(a => a.itemId || a.changeId) && !body.unlock)
+          return Response.json({ error: 'Momentfördelningen är låst.' }, { status: 409 })
         const shares: { caseId: string | null; amountOre: number }[] = body.parts ?? []
         ledger.revision++
         ledger.allocations = shares.flatMap(p => p.caseId ? [{ id: crypto.randomUUID(), caseId: p.caseId, amountOre: p.amountOre,
@@ -134,7 +136,7 @@ window.fetch = async (input, init) => {
       const vatAmountOre = entry.vatAmountOre ?? 25000
       const netAmountOre = entry.amountOre! - vatAmountOre
       const shares: { caseId: string | null; amountOre: number }[] = body.parts ?? [{ caseId: body.caseId, amountOre: netAmountOre }]
-      const routed = { ...entry, status: 'project' as const, reason: null, reviewDraft: null, invoiceId, invoiceRevision: 1, reviewedAt: new Date().toISOString(), vatAmountOre,
+      const routed = { ...entry, status: 'project' as const, reason: null, reviewDraft: null, invoiceId, invoiceRevision: 1, detailStatus: 'stored' as const, booked: true, reviewedAt: new Date().toISOString(), vatAmountOre,
         revision: entry.revision + 1, projectCaseId: body.caseId }
       inbox = inbox.map(row => row.id === entry.id ? routed : row)
       invoices.push({ ...base, id: invoiceId, externalId: '51:' + entry.givenNumber, source: 'fortnox',
@@ -146,7 +148,7 @@ window.fetch = async (input, init) => {
       return Response.json({ entry: routed })
     }
     return Response.json({ organizationId: fortnoxWorkspace.organizationId, canManage: true,
-      entries: inbox.map(row => ({ ...row, invoiceRevision: undefined })) })
+      entries: inbox })
   }
   if (state === 'fortnox' && path === `/api/supplier-invoices/fortnox/inbox/${id(1701)}/originals`) {
     return Response.json({ files: [{ id: 'test-original', name: 'Faktura-1701.tiff' }] })
@@ -183,7 +185,7 @@ window.fetch = async (input, init) => {
   }
   if (path === '/api/action-cases' && method === 'GET') return Response.json({ workspace: { cases } })
   const project = cases.find(c => path === '/api/action-cases/' + c.id + '/supplier-invoices')
-  if (state === 'fortnox' && project && method === 'GET') {
+  if (project && method === 'GET') {
     return Response.json({ userId: id(555), status: project.status, invoices, links: [], billingClaims: [],
       targets: [...project.items.map(i => ({ kind: 'item', id: i.id, title: i.title })), { kind: 'change', id: id(5555), title: 'Tillägg' }],
       invoiceImports: Object.fromEntries(inbox.filter(e => e.invoiceId).map(e => [e.invoiceId, { id: e.id, givenNumber: e.givenNumber }])) })

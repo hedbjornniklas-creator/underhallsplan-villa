@@ -778,6 +778,7 @@ test('batch and saved project changes bind both revisions and admin scope, witho
       },
       rpc(name,payload) {
         calls.push({name,payload})
+        if (name === 'unlock_fortnox_invoice_distribution') return {data:saved}
         return {data: payload.p_entries ? [saved] : {...saved,status:'project',project_case_id:id(3)}}
       },
     }) },
@@ -801,6 +802,14 @@ test('batch and saved project changes bind both revisions and admin scope, witho
   assert.equal(calls[1].name,'revise_fortnox_project_choice')
   assert.deepEqual(calls[1].payload,{p_org_id:context.orgId,p_user_id:context.userId,p_tenant_id:'89',p_connection_version:4,
     p_inbox_id:item.id,p_expected_revision:3,p_invoice_revision:1,p_parts:parts,p_draft:null,p_reviewed:false})
+  const unlock = {id:item.id,expectedRevision:3,invoiceRevision:1,unlock:true,reviewed:false}
+  await assert.rejects(post(unlock,{...admin,isAdmin:false}), /ADMIN_REQUIRED/)
+  for (const patch of [{unlock:false},{reviewed:true},{draft:null},{parts},{batch:[item]},{invoiceRevision:0}])
+    await assert.rejects(post({...unlock,...patch}), /INVOICE_INVALID/)
+  assert.equal((await post(unlock)).entry.status, 'review')
+  assert.equal(calls[2].name, 'unlock_fortnox_invoice_distribution')
+  assert.deepEqual(calls[2].payload,{p_org_id:context.orgId,p_user_id:context.userId,p_tenant_id:'89',p_connection_version:4,
+    p_inbox_id:item.id,p_expected_revision:3,p_invoice_revision:1})
 })
 
 test('changed detail, stale query, changed mapping and changed consent cannot bypass preview', async () => {

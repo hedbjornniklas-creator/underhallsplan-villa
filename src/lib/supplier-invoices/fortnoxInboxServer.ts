@@ -25,7 +25,7 @@ export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: strin
   const pageSize = 250
   for (let offset = 0; ; offset += pageSize) {
     const table = db.from('fortnox_supplier_invoice_inbox')
-    const query = companyRegister ? table.select(`${fortnoxInboxColumns},review_draft,import_detail` as const) : table.select(fortnoxInboxColumns)
+    const query = companyRegister ? table.select(`${fortnoxInboxColumns},review_draft,import_detail,supplier_invoice_revision` as const) : table.select(fortnoxInboxColumns)
     query.eq('org_id', ctx.orgId)
     if (!companyRegister) query.eq('status', caseId === null ? 'review' : 'project')
     if (caseId !== null) query.eq('project_case_id', caseId)
@@ -208,8 +208,13 @@ export async function reviewFortnoxSupplierInvoice(ctx: Context, input: Record<s
     return { entries: data.map(fortnoxInboxEntry) }
   }
   const revise = 'invoiceRevision' in input
+  const unlock = 'unlock' in input
   const allowed = ['organizationId', 'id', 'expectedRevision', 'reviewed', 'draft']
   if (revise) allowed.push('invoiceRevision', 'parts')
+  if (unlock) {
+    if (!revise || input.unlock !== true || reviewed !== false || 'draft' in input || 'parts' in input) throw new Error('INVOICE_INVALID')
+    allowed.push('unlock')
+  }
   if (Object.keys(input).some((key) => !allowed.includes(key)) ||
       typeof id !== 'string' || !administrationUuid(id) ||
       typeof expectedRevision !== 'number' || !Number.isInteger(expectedRevision) || expectedRevision < 1 || expectedRevision > 2147483647 ||
@@ -228,11 +233,13 @@ export async function reviewFortnoxSupplierInvoice(ctx: Context, input: Record<s
   const db = createSupabaseAdminClient()
   const connection = await currentConnection(db, ctx.orgId)
   if (!connection) throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
-  const operation = revise ? 'revise_fortnox_project_choice' : hasDraft ? 'save_fortnox_review_draft' : 'review_fortnox_supplier_invoice'
+  const operation = unlock ? 'unlock_fortnox_invoice_distribution'
+    : revise ? 'revise_fortnox_project_choice' : hasDraft ? 'save_fortnox_review_draft' : 'review_fortnox_supplier_invoice'
   const { data, error } = await db.rpc(operation, {
     p_org_id: ctx.orgId, p_user_id: ctx.userId, p_tenant_id: connection.tenantId, p_connection_version: connection.connectionVersion,
     p_inbox_id: id, p_expected_revision: expectedRevision,
-    ...(revise ? { p_invoice_revision: invoiceRevision, p_parts: shares, p_draft: draft ?? null, p_reviewed: reviewed }
+    ...(unlock ? { p_invoice_revision: invoiceRevision }
+      : revise ? { p_invoice_revision: invoiceRevision, p_parts: shares, p_draft: draft ?? null, p_reviewed: reviewed }
       : hasDraft ? { p_draft: draft } : { p_reviewed: reviewed }),
   })
   if (error) throw new Error(fortnoxInboxDbError(error))

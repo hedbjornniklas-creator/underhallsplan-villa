@@ -21,11 +21,12 @@ export type RegisterRow = {
 function invoiceStatus(invoice: SupplierInvoice): Status {
   if (invoice.approvalStatus === 'void') return 'void'
   if (invoice.approvalStatus === 'disputed') return 'attention'
-  if (invoiceUnallocatedOre(invoice) > 0) return 'allocate'
+  if (invoiceUnallocatedOre(invoice) !== 0) return 'allocate'
   if (!invoice.allocations.length) return invoice.projectExclusions?.length ? 'outside' : 'allocate'
   const projects = new Set(invoice.allocations.map(a => a.caseId))
   if ([...projects].some(id => projectInvoiceDistribution(invoice, id).status !== 'assigned')) return 'allocate'
-  return invoice.approvalStatus === 'approved' ? 'done' : 'review'
+  // Register completion is independent of the project's approval for billing.
+  return 'done'
 }
 
 function statusOf(invoice?: SupplierInvoice, entry?: Entry): Status {

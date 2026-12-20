@@ -25,7 +25,7 @@ type Props = {
   caseId: string
   share: number
   invoiceId: string
-  entryId: string
+  entryId?: string
   onBlocked: (blocked: boolean) => void
   onSaved: (invoice: SupplierInvoice) => void
 }
@@ -44,7 +44,8 @@ export default function InvoiceMomentDistribution(props: Props) {
       if (!response.ok) throw new Error()
       const workspace: ProjectInvoiceWorkspace = await response.json()
       const invoice = workspace.invoices.find(i => i.id === invoiceId)
-      if (!invoice || invoice.source !== 'fortnox' || workspace.invoiceImports?.[invoiceId]?.id !== entryId ||
+      if (!invoice || (entryId ? invoice.source !== 'fortnox' || workspace.invoiceImports?.[invoiceId]?.id !== entryId
+          : invoice.source !== 'manual') ||
           invoiceProjectShares(invoice).find(p => p.caseId === caseId)?.amountOre !== share) {
         throw new Error('INVOICE_MISMATCH')
       }

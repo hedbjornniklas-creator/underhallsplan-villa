@@ -32,13 +32,32 @@ test('local payment filters never mistake a Fortnox invoice for a local liabilit
 test('approval, exclusion and actual moment distribution are distinct', () => {
   const status = patch => companyInvoiceRows([{ ...invoice, ...patch }], [], project)[0].status
   assert.equal(status({}), 'done')
-  assert.equal(status({ approvalStatus: 'registered' }), 'review')
+  assert.equal(status({ approvalStatus: 'registered' }), 'done')
+  assert.equal(status({ approvalStatus: 'void' }), 'void')
   assert.equal(status({ approvalStatus: 'disputed' }), 'attention')
   assert.equal(status({ allocations: [{ ...allocation, itemId: null }] }), 'allocate')
   assert.equal(status({ allocations: [{ ...allocation, itemId: null, changeId: 'b' }] }), 'done')
   assert.equal(status({ netAmountOre: 12000 }), 'allocate')
+  assert.equal(status({ netAmountOre: 9999 }), 'allocate')
   assert.equal(status({ allocations: [], projectExclusions: [allocation] }), 'outside')
   assert.equal(status({ allocations: [] }), 'allocate')
+})
+
+test('only fully assigned invoices are done across all projects, without granting billing approval', () => {
+  const saved = { ...invoice, approvalStatus: 'registered' }
+  const linked = { ...entry, status: 'project', invoiceId: invoice.id, projectCaseId: 'p' }
+  const rows = companyInvoiceRows([saved], [linked], project)
+  assert.equal(select(rows, 'done')[0].label, 'Klar')
+  assert.equal(select(rows, 'review').length, 0)
+  assert.equal(saved.approvalStatus, 'registered')
+  assert.equal(companyInvoiceRows([saved], [{ ...linked, needsAttention: true }], project)[0].status, 'attention')
+  assert.equal(companyInvoiceRows([saved], [entry], project)[0].status, 'review')
+  const mixed = { ...saved, allocations: [{ ...allocation, amountOre: 12000 },
+    { caseId: 'q', amountOre: -3000, changeId: null }], projectExclusions: [{ caseId: 'p', amountOre: 1000 }] }
+  assert.equal(companyInvoiceRows([mixed], [linked], project, 'p')[0].status, 'allocate')
+  mixed.allocations[1].changeId = 'return'
+  assert.equal(companyInvoiceRows([mixed], [linked], project, 'p')[0].status, 'done')
+  assert.equal(companyInvoiceRows([{ ...mixed, source: 'manual' }], [], project)[0].status, 'done')
 })
 
 test('a pending project invoice is visible, without inventing a registered project cost', () => {

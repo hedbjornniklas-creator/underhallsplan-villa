@@ -10,6 +10,7 @@ import { batchLockReason, companyInvoiceRows, registerFilters, selectCompanyInvo
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as inboxUrl, type FortnoxCompanySyncWorkspace as Sync, type FortnoxSupplierInvoiceInboxWorkspace as Inbox, type FortnoxProjectPart } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import { useToast } from '@/components/ui/AppToastProvider'
 import SupplierInvoiceEditor, { invoiceToday } from './SupplierInvoiceEditor'
+import RegisteredInvoiceReview from './RegisteredInvoiceReview'
 import FortnoxSupplierInvoiceImport from './FortnoxSupplierInvoiceImport'
 import FortnoxSupplierInvoiceReview from './FortnoxSupplierInvoiceReview'
 import FortnoxSupplierInvoiceProjects from './FortnoxSupplierInvoiceProjects'
@@ -353,7 +354,11 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
           }).map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{formatInvoiceAmount(amount)}</dd></div>)}</dl>}
       </details>}
     </>}
-    {detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={currentInvoice ?? null} entry={current?.entry}
+    {detail && registered && currentInvoice && !detail.registered ? <RegisteredInvoiceReview key={detail.key}
+      invoice={currentInvoice} entry={current?.entry} cases={availableCases} onClose={closeDetail} navigate={navigate}
+      edit={() => setDetail({ ...detail, registered: true })}
+      onSaved={saved => setInvoices(previous => previous.map(invoice => invoice.id === saved.id ? saved : invoice))} />
+      : detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={currentInvoice ?? null} entry={current?.entry}
       invoices={invoices} cases={availableCases} defaultCaseId={selectedProjectId || undefined} navigate={current ? navigate : undefined}
       onClose={closeDetail} onSaved={workspace => setInvoices(workspace.invoices)} />
       : detail && current?.entry && inbox && <FortnoxSupplierInvoiceReview key={detail.key} cases={availableCases} workspace={inbox} entry={current.entry}
