@@ -71,7 +71,10 @@ export default function InvoiceProjectPicker({ label, projects, value, allowOuts
   function choose(project: string, enter: boolean) {
     search(null)
     onPick(project, enter)
-    input.current?.closest('tr')?.querySelector<HTMLInputElement>('.sir-amount')?.select()
+    const amount = input.current?.closest('tr')?.querySelector<HTMLInputElement>('.sir-amount')
+    amount?.focus()
+    // React sets the suggested value after onPick returns. Select the new value for immediate replacement.
+    requestAnimationFrame(() => { if (amount && document.activeElement === amount) amount.select() })
   }
   return <div className="sir-project-picker">
     <input ref={input} role="combobox" aria-label={label} aria-autocomplete="list" aria-expanded={open}

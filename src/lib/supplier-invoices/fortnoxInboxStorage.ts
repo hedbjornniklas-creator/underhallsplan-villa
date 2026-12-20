@@ -10,6 +10,7 @@ export type FortnoxInboxRow = {
   status: 'project' | 'review'
   project_case_id: string | null
   supplier_invoice_id: string | null
+  supplier_invoice_revision?: number | null
   revision: number
   reason: string | null
   manually_routed: boolean
@@ -43,6 +44,7 @@ export function fortnoxInboxEntry(row: FortnoxInboxRow): FortnoxSupplierInvoiceI
   return {
     id: row.id, givenNumber: row.given_number, status: row.status, projectCaseId: row.project_case_id,
     invoiceId: row.supplier_invoice_id, revision: row.revision,
+    ...(row.supplier_invoice_revision && { invoiceRevision: row.supplier_invoice_revision }),
     reason: reason === 'Kontrollera i Fortnox: kreditstatus.' || reason === IMPORT_REVIEW.credit
       ? detail ? issue : 'Kontrollera beloppen i fakturaregistret.' : reason && (storedReasons[reason] ?? reason),
     supplierName: snapshot.supplierName, invoiceNumber: snapshot.invoiceNumber, invoiceDate: snapshot.invoiceDate,

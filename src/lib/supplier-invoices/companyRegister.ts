@@ -70,11 +70,34 @@ export function companyInvoiceRows(invoices: SupplierInvoice[], entries: Entry[]
   return rows
 }
 
+// Only untouched project shares may be replaced. The database also checks billing claims and revisions.
+export function editableProjectShares(invoice: SupplierInvoice, projectId: string | null) {
+  const parts = invoice.allocations
+  return invoice.source === 'fortnox' && invoice.approvalStatus === 'registered' &&
+    (projectId ? parts[0]?.caseId === projectId : parts.length === 0) &&
+    new Set(parts.map(p => p.caseId)).size === parts.length &&
+    parts.every(p => !p.itemId && !p.changeId && !p.customerBilling && p.category === 'other' &&
+      (!p.description || p.description === 'Leverantörsfaktura från Fortnox')) &&
+    (invoice.projectExclusions ?? []).every(e => e.caseId === projectId && e.description === 'Ej projekt · Fortnox')
+}
+
+export function batchLockReason({ entry, invoice, status }: RegisterRow) {
+  if (!entry || entry.canMove === false) return 'Kräver en faktura från den aktiva Fortnox-anslutningen.'
+  if (entry.reviewDraft) return 'Påbörjad fördelning. Öppna fakturan för att fortsätta.'
+  if (entry.cancelled || entry.needsAttention || entry.detailIssue || status === 'void') return 'Kontrollera fakturan separat.'
+  if ((entry.status === 'project') !== Boolean(entry.projectCaseId) ||
+      (entry.invoiceId ?? null) !== (invoice?.id ?? null)) return 'Kontrollera projektkopplingen på fakturan.'
+  if (!invoice) return null
+  if (!editableProjectShares(invoice, entry.projectCaseId)) return 'Fakturan har en sparad momentfördelning eller är låst.'
+  return null
+}
+
 const collator = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
-export function selectCompanyInvoices(rows: RegisterRow[], filter: RegisterFilter, search: string, sort: RegisterSort, today: string) {
+export function selectCompanyInvoices(rows: RegisterRow[], filter: RegisterFilter, search: string, sort: RegisterSort, today: string, includeOutside = false) {
   const term = search.trim().toLocaleLowerCase('sv-SE')
   return rows.filter(row => {
     const { invoice, entry, status } = row
+    if (!includeOutside && status === 'outside' && filter !== 'outside') return false
     if (filter === 'void' ? status !== 'void' : status === 'void') return false
     if (filter === 'unpaid' || filter === 'overdue') {
       if (!invoice || !isLocallyUnpaid(invoice)) return false

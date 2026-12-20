@@ -1038,3 +1038,62 @@ test('signed Fortnox purchases and returns balance per project without rewriting
   assert.equal(updated.body.netAmountOre,500000)
   assert.equal(updated.events,2)
 })
+
+test('reassign, split and bulk review keep one original and protect allocations, drafts and stale choices', async () => {
+  const migration = sql('2026-12-20_01_fortnox_batch_review_choices')
+  await db.exec(migration)
+  await db.exec(migration)
+  const inbox = async n => (await db.query("select * from fortnox_supplier_invoice_inbox where tenant_id='45001' and given_number=$1",[n])).rows[0]
+  const read = async e => (await ledger()).find(r => r.id === e.supplier_invoice_id)
+  const batch = (rows, outside, user = admin) => db.query('select review_fortnox_invoice_batch($1,$2,$3,3,$4,$5) result',
+    [org,user,'45001',JSON.stringify(rows.map(e => ({ id:e.id, revision:e.revision,
+      projectCaseId:e.project_case_id, invoiceRevision:e.supplier_invoice_revision }))),outside]).then(r=>r.rows[0].result)
+  const edit = (e, parts, draft = null, user = admin) => db.query(
+    'select revise_fortnox_project_choice($1,$2,$3,3,$4,$5,$6,$7,$8,false) result', [org,user,'45001',
+      e.id,e.revision,e.supplier_invoice_revision,parts && JSON.stringify(parts),draft && JSON.stringify(draft)]).then(r=>r.rows[0].result)
+  const simple = await inbox('4503')
+  const original = await read(simple)
+  const other = await inbox('4504')
+  const sorted = [simple, other].sort((a,b) => a.id.localeCompare(b.id))
+  const before = await read(sorted[0])
+  await assert.rejects(batch(sorted, true, member), /ADMIN_REQUIRED|FORBIDDEN/)
+  await assert.rejects(batch([sorted[0],{...sorted[1],revision:99}],true),/INBOX_STALE/)
+  assert.deepEqual(await read(sorted[0]), before)
+  assert.equal((await inbox(sorted[0].given_number)).revision,sorted[0].revision)
+  const partial = [{project,amount:'-700'},{project:'',amount:''}]
+  const changed = [{caseId:alternateProject,amountOre:-100000}]
+  await assert.rejects(edit(simple,changed,null,member), /ADMIN_REQUIRED|FORBIDDEN/)
+  await assert.rejects(edit(simple,[{caseId:foreignProject,amountOre:-100000}]), /PROJECT_UNAVAILABLE/)
+  await assert.rejects(edit(simple,[{caseId:project,amountOre:-99999}]), /ALLOCATION_INVALID/)
+  const moved = await edit(simple,changed)
+  assert.equal(moved.project_case_id,alternateProject)
+  assert.equal((await read(moved)).body.allocations[0].caseId,alternateProject)
+  const unfinished = await edit(moved,null,partial)
+  assert.equal(unfinished.status,'review')
+  assert.equal(unfinished.reviewed_at,null)
+  assert.deepEqual(unfinished.review_draft,partial)
+  assert.deepEqual((await read(unfinished)).body.allocations,[])
+  await assert.rejects(batch([unfinished],true),/INBOX_STALE/)
+  await assert.rejects(edit(unfinished,[{caseId:project,amountOre:-70000},{caseId:alternateProject,amountOre:-29999}]), /ALLOCATION_INVALID/)
+  const split = await edit(unfinished,[{caseId:project,amountOre:-70000},{caseId:alternateProject,amountOre:-30000}])
+  assert.equal(split.review_draft,null)
+  assert.equal(split.supplier_invoice_id,original.id)
+  assert.deepEqual((await read(split)).body.allocations.map(r=>r.amountOre),[70000,30000])
+  const marked = await batch([split,other],true)
+  assert.ok(marked.every(r=>r.status==='review' && r.reviewed_at && !r.project_case_id))
+  assert.deepEqual((await read(split)).body,{...original.body,allocations:[]})
+  const returned = await batch(marked,false)
+  assert.ok(returned.every(r=>!r.reviewed_at && !r.project_case_id && r.status==='review'))
+  const again = await edit(returned.find(e=>e.id===split.id),changed)
+  assert.equal(again.supplier_invoice_id,original.id)
+  assert.equal((await read(again)).body.allocations[0].amountOre,100000)
+  const allocated = await inbox('4501')
+  await assert.rejects(batch([allocated],true),/SOURCE_MISMATCH/)
+  await assert.rejects(edit({...allocated,supplier_invoice_revision:(await read(allocated)).revision},changed),/SOURCE_MISMATCH/)
+  const pair = await queue(['4701','4702'].map(givenNumber => ({
+    givenNumber, snapshot: { ...snapshot(draft({ invoiceDate:'2027-01-08' })), booked:true },
+  })))
+  const fresh = await batch(pair.map(({entry})=>entry),true)
+  assert.ok(fresh.every(r=>r.reviewed_at && !r.supplier_invoice_id))
+  assert.ok((await batch(fresh,false)).every(r=>!r.reviewed_at))
+})

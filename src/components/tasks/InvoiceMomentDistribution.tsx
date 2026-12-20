@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Plus, Trash2 } from 'lucide-react'
+import { ArrowDownToLine, Trash2 } from 'lucide-react'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount, invoiceSignedAmount, parseSignedInvoiceAmount } from '@/lib/supplier-invoices/domain'
 import { parseProjectInvoice, projectInvoiceForm, type ProjectInvoiceForm, type ProjectInvoiceRow } from '@/lib/supplier-invoices/projectDistribution'
@@ -67,6 +67,7 @@ function MomentRows({ workspace, invoice, caseId, share, onSaved, onBlocked }: P
   workspace: ProjectInvoiceWorkspace; invoice: SupplierInvoice
 }) {
   const [form, setForm] = useState(() => projectInvoiceForm(invoice, caseId))
+  const [emptyId, setEmptyId] = useState(() => crypto.randomUUID())
   const saved = useRef({ form, revision: invoice.revision })
   const readOnly = ['completed', 'cancelled'].includes(workspace.status) || ['disputed', 'void'].includes(invoice.approvalStatus)
   const locked = new Set([
@@ -117,17 +118,26 @@ function MomentRows({ workspace, invoice, caseId, share, onSaved, onBlocked }: P
     setForm(value)
     autosave.change(value)
   }
-  function add() {
-    edit([...form.rows, { id: crypto.randomUUID(), caseId, itemId: null, changeId: null, category: 'other', description: '', amount: '' }])
-  }
+  // Keep the trailing row out of totals, validation and drafts. Retain its key on first edit so focus stays put.
+  const empty: ProjectInvoiceRow = { id: emptyId, caseId, itemId: null, changeId: null, category: 'other', description: '', amount: '' }
+  const visibleRows = readOnly || form.rows.length >= 100 ? rows : [...rows, empty]
 
   return <>
     <InvoiceDistributionTable moments net={share} total={validAmounts ? total : null}>
-      {rows.map((row, i) => {
+      {visibleRows.map((row, i) => {
+        const placeholder = row === empty
         const protectedRow = locked.has(row.id) || row.customerBilling?.mode === 'separate' ||
           (row.customerBilling?.mode === 'agreement' && row.customerBilling.version === 2)
         const disabled = readOnly || protectedRow
-        const update = (patch: Partial<ProjectInvoiceRow>) => edit(form.rows.map(r => r.id === row.id ? { ...r, ...patch } : r))
+        const update = (patch: Partial<ProjectInvoiceRow>) => {
+          if (placeholder) {
+            if (patch.amount !== undefined && !patch.amount.trim()) return
+            setEmptyId(crypto.randomUUID())
+            edit([...form.rows, { ...row, ...patch }])
+          } else {
+            edit(form.rows.map(r => r.id === row.id ? { ...r, ...patch } : r))
+          }
+        }
         const target = row.itemId || row.changeId
         const fill = !row.amount.trim() && remaining !== 0 && rows.every(r => r === row || parseSignedInvoiceAmount(r.amount) !== null)
         const fillBalance = () => update({ amount: (remaining / 100).toFixed(2).replace('.', ',') })
@@ -137,19 +147,20 @@ function MomentRows({ workspace, invoice, caseId, share, onSaved, onBlocked }: P
               const selected = workspace.targets.find(t => t.id === event.target.value)
               update({ itemId: selected?.kind === 'item' ? selected.id : null, changeId: selected && selected.kind !== 'item' ? selected.id : null })
             }}>
-              <option value="">Ej momentfördelat</option>
+              <option value="">{placeholder ? '' : 'Ej momentfördelat'}</option>
               {target && !workspace.targets.some(t => t.id === target) && <option value={target} disabled>Tidigare moment eller ÄTA</option>}
               {([['item', 'Moment'], ['choice', 'Val och tillval'], ['change', 'ÄTA-arbeten']] as const).map(([kind, label]) =>
                 workspace.targets.some(t => t.kind === kind) && <optgroup key={kind} label={label}>
                   {workspace.targets.filter(t => t.kind === kind).map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
                 </optgroup>)}
             </select>
-            <select aria-label={'Kostnadsslag rad ' + (i + 1)} disabled={disabled} value={row.category}
+            <select aria-label={'Kostnadsslag rad ' + (i + 1)} disabled={disabled} value={placeholder ? '' : row.category}
               onChange={event => update({ category: event.target.value as ProjectInvoiceRow['category'] })}>
+              {placeholder && <option value="" disabled />}
               {Object.entries(categories).map(([key, text]) => <option key={key} value={key}>{text}</option>)}
             </select>
           </div></td>
-          <td><input aria-label={'Momentbelopp rad ' + (i + 1)} className="sir-amount" value={row.amount} disabled={disabled} placeholder="0,00"
+          <td><input aria-label={'Momentbelopp rad ' + (i + 1)} className="sir-amount" value={row.amount} disabled={disabled} placeholder={placeholder ? '' : '0,00'}
             onChange={event => update({ amount: event.target.value })} onKeyDown={e => {
               if (e.key !== 'Enter' || e.nativeEvent.isComposing) return
               e.preventDefault()
@@ -160,13 +171,12 @@ function MomentRows({ workspace, invoice, caseId, share, onSaved, onBlocked }: P
               title={'Fyll i resterande ' + formatInvoiceAmount(remaining)} aria-label={'Fyll i resterande momentbelopp rad ' + (i + 1)}>
               <ArrowDownToLine size={15} />
             </button>}</td>
-          <td>{!disabled && rows.length > 1 && <button type="button" title="Ta bort momentrad" aria-label={'Ta bort momentrad ' + (i + 1)}
+          <td>{!placeholder && !disabled && rows.length > 1 && <button type="button" title="Ta bort momentrad" aria-label={'Ta bort momentrad ' + (i + 1)}
             onClick={() => edit(form.rows.filter(r => r.id !== row.id))}><Trash2 size={15} /></button>}</td>
         </tr>
       })}
     </InvoiceDistributionTable>
     <div className="sir-actions">
-      {!readOnly && <button type="button" onClick={add}><Plus size={15} />Lägg till rad</button>}
       {autosave.error ? <span role="alert">{autosave.error}</span> : <span role="status">{readOnly ? 'Skrivskyddad'
         : blocked ? autosave.busy || valid(form) ? 'Sparar…' : 'Ofullständig fördelning'
         : rows.some(r => !r.itemId && !r.changeId) ? 'Att fördela' : 'Fördelad'}</span>}

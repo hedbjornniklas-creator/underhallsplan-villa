@@ -6,7 +6,7 @@ import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount, getProjectInvoiceEconomy, summarizeSupplierInvoices } from '@/lib/supplier-invoices/domain'
-import { companyInvoiceRows, registerFilters, selectCompanyInvoices, type RegisterRow, type RegisterFilter, type RegisterSort } from '@/lib/supplier-invoices/companyRegister'
+import { batchLockReason, companyInvoiceRows, registerFilters, selectCompanyInvoices, type RegisterRow, type RegisterFilter, type RegisterSort } from '@/lib/supplier-invoices/companyRegister'
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as inboxUrl, type FortnoxCompanySyncWorkspace as Sync, type FortnoxSupplierInvoiceInboxWorkspace as Inbox, type FortnoxProjectPart } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import { useToast } from '@/components/ui/AppToastProvider'
 import SupplierInvoiceEditor, { invoiceToday } from './SupplierInvoiceEditor'
@@ -45,30 +45,31 @@ function SyncSummary({ reload }: { reload: number }) {
   </span>
 }
 
-function selectionHint(row: RegisterRow) {
-  if (row.status === 'outside') return 'Redan markerad som Ej projekt. Öppna fakturan för att ändra valet.'
-  if (row.entry?.reviewDraft) return 'Fördelningen är påbörjad. Öppna fakturan för att fortsätta.'
-  if (row.project) return 'Fakturan är redan kopplad till projekt.'
-  return 'Endast obehandlade fakturor utan projekt kan markeras som Ej projekt.'
-}
-
-function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
+function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onBatch }: {
   rows: RegisterRow[]; scoped: boolean; sort: RegisterSort; onSort: (field: RegisterSort['field']) => void; onOpen: (row: RegisterRow) => void
-  onExclude?: (entries: Inbox['entries']) => Promise<void>
+  onBatch?: (rows: RegisterRow[], reviewed: boolean) => Promise<void>
 }) {
   const [picked, setPicked] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const selectable = rows.flatMap(({ entry, invoice, status }) => entry && !invoice && entry.status === 'review' && status === 'review' &&
-    !entry.invoiceId && !entry.projectCaseId && !entry.reviewDraft && !entry.reviewedAt && entry.canMove !== false ? [entry] : [])
-  const selected = selectable.filter(entry => picked.includes(entry.id))
+  const selectable = rows.filter(row => !batchLockReason(row))
+  const selected = selectable.filter(row => picked.includes(row.key))
   const all = !!selectable.length && selected.length === selectable.length
-  async function exclude() {
-    if (!selected.length || busy || !onExclude) return
+  const canExclude = selected.some(row => row.status !== 'outside')
+  const canReview = selected.some(row => row.status === 'outside' || row.entry?.status === 'project')
+  async function apply(reviewed: boolean) {
+    if (!selected.length || busy || !onBatch) return
+    const changes = selected.filter(row => row.entry?.status === 'project' || Boolean(row.entry?.reviewedAt) !== reviewed)
+    const linked = changes.filter(row => row.entry?.status === 'project')
+    if (!changes.length || (linked.length && !window.confirm(
+      'Ta bort samtliga projektkopplingar för ' + linked.length + (linked.length === 1 ? ' faktura' : ' fakturor') +
+      ' och markera ' + changes.length + (changes.length === 1 ? ' faktura' : ' fakturor') +
+      ' som ”' + (reviewed ? 'Ej projekt' : 'Att granska') + '”? Kostnaden tas bort från respektive projekt.'
+    ))) return
     setBusy(true)
     setError('')
     try {
-      await onExclude(selected)
+      await onBatch(changes, reviewed)
       setPicked([])
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Ändringen kunde inte bekräftas. Läs om listan.')
@@ -79,13 +80,16 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
     <div className="sir-scroll" role="region" aria-label="Fakturaregister" tabIndex={0}>
     <table className="sir-table">
       <caption className="sr-only">Leverantörsfakturor. Belopp i SEK om inget annat anges.</caption>
-      <thead><tr>{onExclude && <th className="sir-pick" scope="col">
+      <thead><tr>{onBatch && <th className="sir-pick" scope="col">
         <input type="checkbox" aria-label="Markera valbara fakturor på sidan" title="Markera valbara fakturor på sidan"
           checked={all} disabled={busy || !selectable.length} ref={el => { if (el) el.indeterminate = !all && selected.length > 0 }}
-          onChange={() => { setError(''); setPicked(all ? [] : selectable.map(entry => entry.id)) }} />
+          onChange={() => { setError(''); setPicked(all ? [] : selectable.map(row => row.key)) }} />
         {selected.length > 0 && <div className="sir-batch" role="group" aria-label="Masshantering">
           <strong aria-live="polite">{selected.length} <span>{selected.length === 1 ? 'markerad' : 'markerade'}</span></strong>
-          <button type="button" className="sir-primary" disabled={busy} onClick={() => void exclude()}>{busy ? 'Sparar…' : 'Markera som Ej projekt'}</button>
+          {canExclude && <button type="button" className="sir-primary" aria-label="Markera som Ej projekt" disabled={busy}
+            onClick={() => void apply(true)}>{canReview ? 'Ej projekt' : 'Markera som Ej projekt'}</button>}
+          {canReview && <button type="button" className={canExclude ? undefined : 'sir-primary'} disabled={busy}
+            aria-label="Flytta till Att granska" onClick={() => void apply(false)}>Att granska</button>}
           <button type="button" aria-label="Avmarkera" title="Avmarkera" disabled={busy} onClick={() => { setPicked([]); setError('') }}><X size={15} aria-hidden /></button>
         </div>}
       </th>}{headings.map(([field, label]) => {
@@ -97,15 +101,13 @@ function InvoiceTable({ rows, scoped, sort, onSort, onOpen, onExclude }: {
       })}</tr></thead>
       <tbody>{rows.map(row => <tr key={row.key} data-invoice-id={row.invoice?.id} data-inbox-id={row.entry?.id} data-status={row.status}
         onClick={() => { if (!busy) onOpen(row) }}>
-        {onExclude && <td className="sir-pick" onClick={event => event.stopPropagation()}>
-          {row.entry && selectable.includes(row.entry) ? <input type="checkbox" disabled={busy}
-            aria-label={'Markera faktura ' + row.given + ' från ' + row.supplier} checked={picked.includes(row.entry.id)}
+        {onBatch && <td className="sir-pick" onClick={event => event.stopPropagation()}>
+          <input type="checkbox" disabled={busy || !selectable.includes(row)} title={batchLockReason(row) ?? undefined}
+            aria-label={'Markera faktura ' + (row.given || row.number) + ' från ' + row.supplier} checked={picked.includes(row.key)}
             onChange={event => {
-              const id = row.entry!.id
               setError('')
-              setPicked(event.target.checked ? [...picked, id] : picked.filter(value => value !== id))
-            }} /> : <input type="checkbox" disabled checked={false} title={selectionHint(row)}
-              aria-label={'Markera faktura ' + (row.given || row.number) + ' från ' + row.supplier} />}
+              setPicked(event.target.checked ? [...picked, row.key] : picked.filter(value => value !== row.key))
+            }} />
         </td>}
         <td>{row.given || '–'}</td>
         <td>{row.date || '–'}</td>
@@ -154,10 +156,11 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const [search, setSearch] = useState('')
   const [projectFilter, setProjectFilter] = useState(caseId ?? '')
   const [filter, setFilter] = useState<RegisterFilter>('all')
+  const [showOutside, setShowOutside] = useState(false)
   const [sort, setSort] = useState<RegisterSort>({ field: 'date', descending: true })
   const [pageSize, setPageSize] = useState(50)
   const [page, setPage] = useState(0)
-  const [detail, setDetail] = useState<{ key: string; order: string[]; registered?: boolean; refreshOnClose?: boolean; shares?: Record<string, FortnoxProjectPart[]> } | null>(null)
+  const [detail, setDetail] = useState<{ key: string; order: string[]; registered?: boolean; refreshOnClose?: boolean; shares?: Record<string, FortnoxProjectPart[]>; updated?: Record<string, SupplierInvoice> } | null>(null)
   const [panel, setPanel] = useState<'fetch' | 'projects' | null>(null)
   const menu = useRef<HTMLDetailsElement>(null)
   const today = invoiceToday()
@@ -201,27 +204,36 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const summary = useMemo(() => summarizeSupplierInvoices(invoices, today), [invoices, today])
   const rows = useMemo(() => companyInvoiceRows(invoices, withInbox ? inbox?.entries ?? [] : [],
     new Map(availableCases.map(p => [p.id, p.title])), selectedProjectId), [invoices, withInbox, inbox, availableCases, selectedProjectId])
-  const shown = useMemo(() => selectCompanyInvoices(rows, filter, search, sort, today), [rows, filter, search, sort, today])
+  const shown = useMemo(() => selectCompanyInvoices(rows, filter, search, sort, today, showOutside || !!caseId),
+    [rows, filter, search, sort, today, showOutside, caseId])
   const lastPage = Math.max(0, Math.ceil(shown.length / pageSize) - 1)
   const currentPage = Math.min(page, lastPage)
   const start = currentPage * pageSize
   const current = rows.find(row => row.key === detail?.key)
-  async function excludeSelected(entries: Inbox['entries']) {
+  async function applyBatch(changes: RegisterRow[], reviewed: boolean) {
     if (!inbox?.canManage) return
+    const batch = changes.map(({ entry, invoice }) => ({
+      id: entry!.id, revision: entry!.revision, projectCaseId: entry!.projectCaseId, invoiceRevision: invoice?.revision ?? null,
+    }))
     const response = await fetch(inboxUrl, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ organizationId: inbox.organizationId, exclude: entries.map(({ id, revision }) => ({ id, revision })) }),
+      body: JSON.stringify({ organizationId: inbox.organizationId, batch, reviewed }),
     })
     const data = await response.json().catch(() => null)
-    if (!response.ok || data?.entries?.length !== entries.length) {
+    const saved = new Map<string, Inbox['entries'][number]>(Array.isArray(data?.entries) ? data.entries.map((e: Inbox['entries'][number]) => [e.id, e]) : [])
+    if (!response.ok || saved.size !== batch.length || batch.some(({ id }) =>
+      saved.get(id)?.status !== 'review' || Boolean(saved.get(id)?.reviewedAt) !== reviewed)) {
       throw new Error(data?.error || 'Ingen bekräftelse från servern. Läs om listan.')
     }
-    const saved = new Map((data.entries as Inbox['entries']).map(e => [e.id, e]))
-    setInbox(prev => prev && ({ ...prev, entries: prev.entries.map(e => saved.has(e.id) ? { ...e, ...saved.get(e.id) } : e) }))
-    toast.success(entries.length === 1 ? 'En faktura markerad som Ej projekt.' : entries.length + ' fakturor markerade som Ej projekt.')
+    if (changes.some(row => row.entry?.projectCaseId)) refresh()
+    else setInbox(prev => prev && ({ ...prev, entries: prev.entries.map(e => saved.has(e.id) ? { ...e, ...saved.get(e.id) } : e) }))
+    toast.success((changes.length === 1 ? 'En faktura markerad' : changes.length + ' fakturor markerade') +
+      ' som ' + (reviewed ? 'Ej projekt.' : 'Att granska.'))
   }
-  const fortnoxDetail = current?.entry?.status === 'project' && current.invoice?.source === 'fortnox' &&
-    current.entry.invoiceId === current.invoice.id
+  const freshInvoice = current?.entry && detail?.updated?.[current.entry.id]
+  const currentInvoice = freshInvoice ?? current?.invoice
+  const fortnoxDetail = current?.entry?.status === 'project' && currentInvoice?.source === 'fortnox' &&
+    current.entry.invoiceId === currentInvoice.id
   const registered = detail?.registered || (current?.invoice && current.entry?.status !== 'review' && !fortnoxDetail)
   const closeMenu = () => { if (menu.current) menu.current.open = false }
   function changeFilter(value: RegisterFilter) { setFilter(value); setPage(0); closeMenu() }
@@ -248,13 +260,14 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
       const position = shown.findIndex(row => row.key === key)
       if (position >= 0) setPage(Math.floor(position / pageSize))
     }
-    const linked = current.invoice && (registered || fortnoxDetail) ? new Set([
-      ...current.invoice.allocations.map(a => a.caseId),
-      ...(current.invoice.projectExclusions ?? []).map(a => a.caseId),
+    const shares = current.entry && detail.shares?.[current.entry.id]
+    const linked = currentInvoice && !shares && (registered || fortnoxDetail) ? new Set([
+      ...currentInvoice.allocations.map(a => a.caseId),
+      ...(currentInvoice.projectExclusions ?? []).map(a => a.caseId),
     ]) : new Set<string>()
     return <>
     {!disabled && availableCases.filter(p => linked.has(p.id)).map(project =>
-      <a key={project.id} className="sir-project-link" href={'/uppdrag/' + project.id + '?view=payments&supplierInvoice=' + encodeURIComponent(current.invoice!.id)}>
+      <a key={project.id} className="sir-project-link" href={'/uppdrag/' + project.id + '?view=payments&supplierInvoice=' + encodeURIComponent(current.entry?.invoiceId ?? currentInvoice!.id)}>
         Öppna i {project.title}
       </a>)}
     <nav className="sir-pages" aria-label="Bläddra mellan fakturor">
@@ -309,6 +322,10 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
           title={value === 'review' ? 'Inkluderar fakturor som kräver åtgärd' : undefined}
           onClick={() => changeFilter(value)}>{registerFilters[value]}</button>)}
         {secondary.map(value => value === filter && <button key={value} type="button" data-status={value} aria-pressed onClick={() => changeFilter('all')}>{registerFilters[value]} <X size={12} /></button>)}
+        {!caseId && !selectedProjectId && filter === 'all' && <label className="sir-show-outside">
+          <input type="checkbox" checked={showOutside} onChange={event => { setShowOutside(event.target.checked); setPage(0) }} />
+          Visa även Ej projekt
+        </label>}
       </div>
       {pager}
     </div>
@@ -316,8 +333,8 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     {error && <p className="sir-message" role="alert">{error} <button type="button" onClick={refresh}>Försök igen</button></p>}
     {loading ? <p className="sir-message" role="status">Läser leverantörsfakturor…</p> : <>
       {shown.length ? <InvoiceTable rows={shown.slice(start, start + pageSize)} scoped={Boolean(selectedProjectId)}
-        key={JSON.stringify([search, filter, selectedProjectId, sort, pageSize, currentPage])}
-        onExclude={withInbox && inbox?.canManage && !error ? excludeSelected : undefined}
+        key={JSON.stringify([search, filter, showOutside, selectedProjectId, sort, pageSize, currentPage])}
+        onBatch={withInbox && inbox?.canManage && !error ? applyBatch : undefined}
         sort={sort} onSort={sortBy} onOpen={row => { setNotice(''); setDetail({ key: row.key, order: shown.map(r => r.key) }) }} />
         : !error && <p className="sir-message">{rows.length || search || filter !== 'all' || selectedProjectId ? 'Inga fakturor matchar urvalet' : 'Inga leverantörsfakturor'}</p>}
       <footer className="sir-footer">
@@ -336,18 +353,28 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
           }).map(([label, amount]) => <div key={label}><dt>{label}</dt><dd>{formatInvoiceAmount(amount)}</dd></div>)}</dl>}
       </details>}
     </>}
-    {detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={current?.invoice ?? null} entry={current?.entry}
+    {detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={currentInvoice ?? null} entry={current?.entry}
       invoices={invoices} cases={availableCases} defaultCaseId={selectedProjectId || undefined} navigate={current ? navigate : undefined}
       onClose={closeDetail} onSaved={workspace => setInvoices(workspace.invoices)} />
       : detail && current?.entry && inbox && <FortnoxSupplierInvoiceReview key={detail.key} cases={availableCases} workspace={inbox} entry={current.entry}
-        onClose={closeDetail} navigate={navigate} invoice={fortnoxDetail ? current.invoice : undefined}
-        onMomentSaved={saved => setInvoices(previous => previous.map(invoice => invoice.id === saved.id ? saved : invoice))}
-        openRegistered={current.invoice ? () => setDetail({ ...detail, registered: true }) : undefined}
+        onClose={closeDetail} navigate={navigate} invoice={currentInvoice}
+        onMomentSaved={saved => {
+          const id = current.entry!.id
+          const shares = { ...detail.shares }
+          delete shares[id]
+          setDetail({ ...detail, shares, updated: { ...detail.updated, [id]: saved } })
+          setInvoices(previous => previous.map(invoice => invoice.id === saved.id ? saved : invoice))
+        }}
+        openRegistered={currentInvoice && (!current.entry.invoiceRevision || current.entry.invoiceRevision <= currentInvoice.revision) ? () => setDetail({ ...detail, registered: true }) : undefined}
         onConflict={message => { setDetail(null); setNotice(message); refresh() }}
         sessionParts={detail.shares?.[current.entry.id]}
         onChange={(entry, parts) => {
-          if (entry.status === 'project') setDetail({ ...detail, refreshOnClose: true,
-            shares: parts ? { ...detail.shares, [entry.id]: parts } : detail.shares })
+          if (entry.status === 'project' || entry.invoiceId) {
+            const shares = { ...detail.shares }
+            if (parts) shares[entry.id] = parts
+            else delete shares[entry.id]
+            setDetail({ ...detail, refreshOnClose: true, shares })
+          }
           setInbox(current => current && ({ ...current, entries: current.entries.map(e => e.id === entry.id ? entry : e) }))
         }} />}
   </section>

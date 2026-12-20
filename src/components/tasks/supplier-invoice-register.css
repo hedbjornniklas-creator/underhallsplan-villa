@@ -65,6 +65,10 @@
 .sir-more button:is(:hover,[aria-pressed=true]), .sir-more summary:hover, .sir-pages button:not(:disabled):hover { background: #edf5fa; }
 .sir-tools { justify-content: space-between; padding-block: 2px 12px; }
 .sir-tools > div { display: flex; flex-wrap: wrap; gap: 4px; }
+#supplier-register .sir-show-outside {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px; cursor: pointer; font-size: 13px;
+}
+#supplier-register .sir-show-outside input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: #16416f; }
 #supplier-register .sir-tools div button {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   min-height: 28px; min-width: 80px; padding: 0 15px; border-radius: 3px;
@@ -75,7 +79,13 @@
 .sir-pages { gap: 4px; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums; }
 #supplier-register nav.sir-pages button { display: grid; place-items: center; width: 30px; min-height: 28px; border-radius: 3px; padding: 0; }
 .sir :is(.sir-pages,.sir-more,.sir-review) button:disabled { opacity: .4; }
-.sir-scroll { overflow: auto; max-height: max(360px, calc(100dvh - 219px)); border-block: var(--sir-line); }
+.sir-scroll { overflow: clip; border-block: var(--sir-line); }
+.sir { container-type: inline-size; }
+@media (min-width: 761px) {
+  @container (max-width: 832px) {
+    .sir-scroll { overflow-x: auto; }
+  }
+}
 .sir-table { width: 100%; min-width: 830px; border-spacing: 0; table-layout: fixed; border-collapse: separate; text-align: left; }
 .sir-table th { position: sticky; top: 0; z-index: 1; background: #fff; height: 39px; padding: 0; }
 .sir-table th[aria-sort]:not([aria-sort="none"]) { background: #b8b8b8; color: #fff; }
@@ -96,6 +106,8 @@
 }
 @media (max-width: 430px) {
   .sir-batch strong span { display: none; }
+  .sir-batch { gap: 3px; padding-inline: 3px; }
+  #supplier-register .sir-table .sir-batch button:is([aria-label]) { padding-inline: 5px; }
 }
 .sir-table th[data-column="given"] { width: max(82px, 8%); }
 .sir-table th[data-column="date"] { width: max(135px, 13%); }
@@ -276,7 +288,6 @@
   .sir-table th[data-column="amount"] { width: 112px; }
   .sir-tools .sir-pages:has(button:first-child:disabled):has(button:last-child:disabled) { display:none; }
 
-  .sir-scroll { max-height: 65dvh; }
   .sir-review > header > div { flex-basis: 100%; }
   .sir-review > header > button { margin-left: auto; }
 }

@@ -1,7 +1,8 @@
 'use client'
 
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
-import { ArrowDownToLine, Check, Trash2, X } from 'lucide-react'
+import { ArrowDownToLine, Check, LockKeyhole, Trash2, X } from 'lucide-react'
+import { editableProjectShares } from '@/lib/supplier-invoices/companyRegister'
 import { parseSignedInvoiceAmount, signedInvoiceNet } from '@/lib/supplier-invoices/domain'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import InvoiceProjectPicker from './InvoiceProjectPicker'
@@ -45,8 +46,10 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
   const [error, setError] = useState('')
   const active = cases.filter(p => p.status !== 'completed' && p.status !== 'cancelled')
   const rowLimit = Math.min(100, active.length + 1)
+  const savedParts = entry.status === 'project' ? sessionParts ?? (invoice ? invoiceProjectShares(invoice) : []) : []
   const [parts, setParts] = useState<Part[]>(() => {
-    const rows = entry.reviewDraft?.map((p, key) => ({ ...p, key })) ?? []
+    const rows = entry.reviewDraft?.map((p, key) => ({ ...p, key })) ??
+      savedParts.map((p, key) => ({ key, project: p.caseId ?? 'outside', amount: inputAmount(p.amountOre) }))
     if (rows.length < rowLimit && rows.every(hasInput)) rows.push(blankPart(rows.length))
     return rows
   })
@@ -58,24 +61,31 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
   const [amountError, setAmountError] = useState(false)
   const [discard, setDiscard] = useState(false)
   const [retry, setRetry] = useState(0)
-  const canManage = workspace.canManage && entry.canMove !== false && entry.status === 'review'
+  const invoiceRevision = Math.max(entry.invoiceRevision ?? 0, invoice?.revision ?? 0)
+  const routed = invoice && !sessionParts && entry.status === 'project'
+  const lockedByDistribution = routed && !editableProjectShares(invoice, entry.projectCaseId)
+  const canRevise = Boolean(entry.invoiceId && invoiceRevision && !entry.needsAttention && !entry.detailIssue &&
+    !entry.cancelled && entry.booked !== false && entry.currency === 'SEK' && entry.detailStatus !== 'pending' &&
+    (sessionParts || (entry.status === 'review' && entry.invoiceRevision) || (invoice && editableProjectShares(invoice, entry.projectCaseId))) &&
+    savedParts.every(p => !p.caseId || active.some(c => c.id === p.caseId)))
+  const canManage = workspace.canManage && entry.canMove !== false && (entry.status === 'review' || canRevise)
   const canAssign = canManage && !entry.cancelled && entry.booked !== false && entry.detailStatus !== 'pending'
   const retryCost = workspace.canManage && entry.canMove && entry.status === 'project' && !entry.invoiceId &&
     !openRegistered && entry.projectCaseId && entry.detailStatus === 'stored' && !entry.detailIssue && !entry.cancelled
-  const canSplit = canAssign && !entry.invoiceId && entry.currency === 'SEK'
+  const canSplit = canAssign && (!entry.invoiceId || canRevise) && entry.currency === 'SEK'
   const needDetail = canSplit && !entry.detailStatus && (entry.amountOre == null || entry.vatAmountOre == null)
   const totals = detail ?? entry
   const net = totals.currency === 'SEK' ? signedInvoiceNet(totals.amountOre, totals.vatAmountOre, entry.roundingOre) : null
   const dirty = pending !== null || momentBlocked
-  const committing = busy && pending && !('draft' in pending)
-  const outside = pending ? 'reviewed' in pending && pending.reviewed : Boolean(entry.reviewedAt)
+  const committing = busy && pending && (!('draft' in pending) || canRevise)
+  const outside = pending ? 'reviewed' in pending && pending.reviewed : entry.status === 'review' && Boolean(entry.reviewedAt)
   const rows = outside ? [{ key: -1, project: 'outside', amount: net === null ? '' : inputAmount(net) }] : parts
   const amountsValid = rows.every(p => !p.amount.trim() || parseSignedInvoiceAmount(p.amount) !== null)
   const partsTotal = amountsValid ? rows.reduce((sum, p) => sum + (parseSignedInvoiceAmount(p.amount) ?? 0), 0) : null
   const remaining = net === null || partsTotal === null ? null : net - partsTotal
-  const savedParts = invoice && entry.status === 'project' ? invoiceProjectShares(invoice) : sessionParts ?? []
   const reviewNote = !entry.cancelled && entry.detailStatus !== 'pending' && !entry.detailIssue && !entry.reviewedAt && entry.reason
   const showSaved = savedParts.length > 0 && Boolean(entry.invoiceId || openRegistered)
+  const editable = canManage && canSplit && net !== null && active.length > 0
   const projects = savedParts.filter(p => p.caseId)
   const project = projects.find(p => p.caseId === momentCase) ?? projects[0]
   function requestClose() {
@@ -117,10 +127,12 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
     setBusy(true)
     setError('')
     try {
+      const shares = assign ? change.parts ?? (net !== null ? [{ caseId: change.caseId, amountOre: net }] : undefined) : undefined
+      const request = canRevise ? { invoiceRevision, ...(assign ? { reviewed: false, parts: shares } : change) } : change
       const response = await fetch(endpoint, {
-        method: assign ? 'PATCH' : 'POST',
+        method: assign && !canRevise ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organizationId: workspace.organizationId, id: entry.id, expectedRevision: entry.revision, ...change }),
+        body: JSON.stringify({ organizationId: workspace.organizationId, id: entry.id, expectedRevision: entry.revision, ...request }),
       })
       const data = await response.json().catch(() => null)
       if (response.status === 409) {
@@ -132,7 +144,10 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
         throw new Error(data?.error || 'Ändringen kunde inte bekräftas. Läs om listan och försök igen.')
       }
       setPending(current => current === change ? null : current)
-      const shares = assign ? change.parts ?? (net !== null ? [{ caseId: change.caseId, amountOre: net }] : undefined) : undefined
+      if (assign && !parts.some(hasInput) && shares) {
+        setParts([...shares.map(p => ({ key: nextId.current++, project: p.caseId ?? 'outside', amount: inputAmount(p.amountOre) })),
+          blankPart(nextId.current++)])
+      }
       onChange({ ...entry, reviewDraft: null, ...data.entry }, shares)
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Ändringen kunde inte sparas.')
@@ -219,17 +234,19 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
           {error && <span role="alert">{error}</span>}
         </div>}
         {(canManage || showSaved) && <form onSubmit={event => event.preventDefault()}>
-          <fieldset disabled={Boolean(committing) || discard}>
+          <fieldset disabled={Boolean(committing) || discard || momentBlocked}>
             <legend className="sr-only">Projektfördelning exkl. moms</legend>
             <div className="sir-actions sir-distribution-heading">
               <h3>Projektfördelning exkl. moms</h3>
-              {showSaved ? <span role="status"><Check size={15} aria-hidden /> Sparat</span>
+              {lockedByDistribution ? <span role="status" title="Projektvalet är låst av en sparad fördelning, granskning eller kunddebitering.">
+                <LockKeyhole size={15} aria-hidden /> Låst
+              </span> : showSaved && !editable ? <span role="status"><Check size={15} aria-hidden /> Sparat</span>
                 : <button type="button" className="sir-outside" aria-pressed={outside} onClick={toggleOutside}>
                   {outside && <Check size={15} aria-hidden />}Ej projekt
                 </button>}
             </div>
             {canAssign && !active.length && <p>Det finns inga aktiva projekt att välja.</p>}
-            {showSaved ? <InvoiceDistributionTable net={net} total={savedParts.reduce((sum, p) => sum + p.amountOre, 0)}>
+            {showSaved && !editable ? <InvoiceDistributionTable net={net} total={savedParts.reduce((sum, p) => sum + p.amountOre, 0)}>
               {savedParts.map(p => <tr key={p.caseId ?? 'outside'}>
                 <td>{p.caseId ? cases.find(c => c.id === p.caseId)?.title || 'Projekt' : 'Ej projekt'}</td>
                 <td>{amounts.format(p.amountOre / 100)}</td><td />
@@ -252,7 +269,8 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
                     <InvoiceProjectPicker label={'Projekt rad ' + (index + 1)} value={p.project}
                       projects={active.filter(c => !taken(c.id))} allowOutside={!taken('outside')} onSearch={setSearching}
                       onPick={(project, enter) => {
-                        if (enter && index > 0 && !p.amount.trim() && remaining !== null && remaining !== 0) {
+                        const firstProject = index === 0 && !rows.slice(1).some(hasInput)
+                        if ((firstProject || enter) && !p.amount.trim() && remaining !== null && remaining !== 0) {
                           update({ project, amount: inputAmount(remaining) })
                         } else if (project !== p.project) update({ project })
                       }} />
@@ -281,12 +299,12 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
           {canManage && reviewNote && <p>{reviewNote}</p>}
           {error ? <div role="alert" className="sir-actions">{error}
             <button type="button" onClick={() => setError('')}>Försök igen</button>
-          </div> : !showSaved && <p role="status" className="sir-actions">
-            {dirty || busy ? 'Sparar…' : entry.reviewedAt ? <><Check size={16} /> Sparat</>
+          </div> : (!showSaved || editable) && <p role="status" className="sir-actions">
+            {pending || busy ? 'Sparar…' : showSaved || entry.reviewedAt ? <><Check size={16} /> Sparat</>
               : entry.reviewDraft ? 'Utkast sparat · Att granska' : 'Att granska'}
           </p>}
         </form>}
-        {showSaved && project?.caseId && entry.invoiceId && workspace.canManage && entry.canMove !== false &&
+        {showSaved && !pending && project?.caseId && entry.invoiceId && workspace.canManage && entry.canMove !== false &&
           !entry.cancelled && !entry.needsAttention && <section className="sir-moments" aria-label="Momentfördelning">
             <div className="sir-actions">
               <h3>Momentfördelning exkl. moms</h3>
@@ -295,7 +313,7 @@ export default function FortnoxSupplierInvoiceReview({ cases, workspace, entry, 
                 {projects.map(p => <option key={p.caseId} value={p.caseId!}>{cases.find(c => c.id === p.caseId)?.title || 'Projekt'}</option>)}
               </select>}
             </div>
-            <InvoiceMomentDistribution key={project.caseId} caseId={project.caseId} share={project.amountOre}
+            <InvoiceMomentDistribution key={project.caseId + ':' + entry.revision} caseId={project.caseId} share={project.amountOre}
               invoiceId={entry.invoiceId} entryId={entry.id} onSaved={onMomentSaved} onBlocked={setMomentBlocked} />
           </section>}
         {openRegistered && <div className="sir-actions"><button type="button" disabled={busy || dirty} onClick={openRegistered}>Öppna registrerad faktura</button></div>}

@@ -760,6 +760,49 @@ test('detaching a routed invoice checks organization and revision without contac
   assert.equal(calls[0].payload.p_body, null)
 })
 
+test('batch and saved project changes bind both revisions and admin scope, without a provider request', async () => {
+  const calls = []
+  const admin = { ...context, isAdmin: true }
+  const saved = { id: id(9), tenant_id:'89', given_number:'1725', status:'review', revision:4,
+    project_case_id:null, supplier_invoice_id:id(4), supplier_invoice_revision:2,
+    snapshot:inboxStorage.fortnoxInboxSnapshot(importDomain.readFortnoxInvoice(source())) }
+  const backend = load(`${path}/fortnoxInboxServer.ts`, {
+    'server-only': {}, '@/lib/fortnox/server': {}, '@/lib/fortnox/provider': {},
+    '@/lib/action-cases/projectCompletion': { administrationUuid: value => [id(3),id(5),id(9)].includes(value) },
+    './fortnoxImportDomain': importDomain, './fortnoxImportServer': {}, './fortnoxInboxStorage': inboxStorage, './projectServer': {},
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({
+      from(table) {
+        assert.equal(table, 'fortnox_connections')
+        return { select() {return this}, eq() {return this}, not() {return this}, contains() {return this},
+          maybeSingle: () => ({ data: { tenant_id:'89', connection_version:4 } }) }
+      },
+      rpc(name,payload) {
+        calls.push({name,payload})
+        return {data: payload.p_entries ? [saved] : {...saved,status:'project',project_case_id:id(3)}}
+      },
+    }) },
+  })
+  const post = (body, actor=admin) => backend.reviewFortnoxSupplierInvoice(actor,{ organizationId:context.orgId, ...body })
+  const item = {id:id(9),revision:3,projectCaseId:id(3),invoiceRevision:1}
+  const batch = {batch:[item],reviewed:false}
+  const parts = [{caseId:id(3),amountOre:70000},{caseId:id(5),amountOre:30000}]
+  const change = {id:item.id,expectedRevision:3,invoiceRevision:1,parts,reviewed:false}
+  await assert.rejects(post(batch,{...admin,isAdmin:false}), /ADMIN_REQUIRED/)
+  await assert.rejects(post({...batch,organizationId:id(99)}), /ORG_SELECTION_INVALID/)
+  for (const bad of [{...batch,batch:[item,item]},{...batch,batch:[{...item,invoiceRevision:-1}]},
+    {...batch,batch:[{...item,projectCaseId:'bad'}]}, {...change,reviewed:true},{...change,draft:null},
+    {...change,parts:[parts[0],parts[0]]},{...change,invoiceRevision:0}])
+    await assert.rejects(post(bad), /INVOICE_INVALID|ALLOCATION_INVALID/)
+  assert.equal(calls.length,0)
+  assert.equal((await post(batch)).entries[0].invoiceRevision,2)
+  assert.equal(calls[0].name,'review_fortnox_invoice_batch')
+  assert.deepEqual(calls[0].payload.p_entries,[item])
+  assert.equal((await post(change)).entry.invoiceRevision,2)
+  assert.equal(calls[1].name,'revise_fortnox_project_choice')
+  assert.deepEqual(calls[1].payload,{p_org_id:context.orgId,p_user_id:context.userId,p_tenant_id:'89',p_connection_version:4,
+    p_inbox_id:item.id,p_expected_revision:3,p_invoice_revision:1,p_parts:parts,p_draft:null,p_reviewed:false})
+})
+
 test('changed detail, stale query, changed mapping and changed consent cannot bypass preview', async () => {
   const h = harness({ detail: source({ Total: '1500', VAT: '300' }) })
   const preview = await h.preview()

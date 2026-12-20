@@ -71,6 +71,7 @@ export type FortnoxSupplierInvoiceInboxEntry = {
   status: 'project' | 'review'
   projectCaseId: string | null
   invoiceId: string | null
+  invoiceRevision?: number
   revision: number
   reason: string | null
   supplierName: string

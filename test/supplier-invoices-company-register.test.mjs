@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { companyInvoiceRows, selectCompanyInvoices } from '../src/lib/supplier-invoices/companyRegister.ts'
+import { batchLockReason, companyInvoiceRows, selectCompanyInvoices } from '../src/lib/supplier-invoices/companyRegister.ts'
 
 const project = new Map([['p', 'Testprojekt']])
 const allocation = { caseId: 'p', amountOre: 10000, itemId: 'a' }
@@ -56,6 +56,22 @@ test('review counts include warnings but not reviewed rows, never substitute gro
   assert.deepEqual(select(rows, 'review', '', 'amount').map(r => r.amount), [10000, -10000])
   assert.equal(select(rows, 'attention').length, 1)
   assert.equal(select(rows, 'outside')[0].amount, null)
+  assert.equal(select(rows, 'all').length, 2)
+  assert.equal(selectCompanyInvoices(rows, 'all', '', { field:'date', descending:true }, '2026-12-20', true).length, 3)
+})
+
+test('batch choices include project and outside decisions but preserve drafts, billing and moment allocations', () => {
+  const part = { ...allocation, itemId:null, category:'other', description:'Leverantörsfaktura från Fortnox' }
+  const link = { ...entry, invoiceId:invoice.id, projectCaseId:'p', status:'project', reviewedAt:'2026-12-19' }
+  const check = (e, saved) => batchLockReason(companyInvoiceRows(saved ? [saved] : [], [e], project)[0])
+  assert.equal(check(entry), null)
+  assert.equal(check({...entry,reviewedAt:'2026-12-19'}), null)
+  assert.equal(check(link, {...invoice, approvalStatus:'registered', allocations:[part]}), null)
+  for (const patch of [{reviewDraft:[{}]}, {needsAttention:true}, {canMove:false}, {cancelled:true}, {detailIssue:'missing'}])
+    assert.ok(check({...entry,...patch}))
+  for (const patch of [{itemId:'moment'}, {changeId:'change'}, {customerBilling:{mode:'none'}}, {category:'transport'}])
+    assert.ok(check(link,{...invoice, approvalStatus:'registered', allocations:[{...part,...patch}]}))
+  assert.ok(check(link, invoice))
 })
 
 test('one sorted selection covers registered and incoming rows, including OCR search and stable numeric order', () => {
