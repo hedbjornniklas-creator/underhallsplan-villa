@@ -75,8 +75,14 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
       reference: `ÄTA: ${str(item.title)}`, conditions: p.budget?.reviewTerms || offer.conditions }, { item })
   }
   const suppliers: BillingSupplierSource[] = []
+  const incompleteInvoices: NonNullable<BillingContext['incompleteInvoices']> = []
+  const targets = new Map<string, string>([...list(raw.items).map(i => ['base:' + i.id, str(i.title)] as const),
+    ...list(raw.choices).map(i => ['change:' + i.id, str(i.title)] as const)])
   for (const invoice of list(raw.invoices)) {
     const b = obj(invoice.body), legacy = Array.isArray(invoice.legacyAllocations) ? invoice.legacyAllocations : []
+    if (b.approvalStatus !== 'void' && list(b.allocations).some(a => a.caseId === raw.caseId && !a.id)) {
+      incompleteInvoices.push({ invoiceId: str(invoice.id), title: str(b.supplierName) + ' / ' + str(b.invoiceNumber) })
+    }
     for (const a of list(b.allocations)) {
       if (a.caseId !== raw.caseId || typeof a.id !== 'string' || b.approvalStatus === 'void') continue
       const customerBilling = a.customerBilling === undefined ? undefined : normalizeSupplierCustomerBilling(a.customerBilling)
@@ -86,7 +92,9 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
           fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null, markupPercent: customerBilling.markupPercent,
           reference: `Separat vidarefakturering: ${str(b.supplierName)} / ${str(b.invoiceNumber)}`, conditions: customerBilling.evidence }, { supplierKey, customerBilling })
       }
-      suppliers.push({ key: `${invoice.id}:${a.id}`, invoiceId: str(invoice.id), allocationId: a.id, revision: Number(invoice.revision), targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common',
+      const targetKey = a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common'
+      suppliers.push({ key: supplierKey, invoiceId: str(invoice.id), allocationId: a.id, revision: Number(invoice.revision), targetKey,
+        targetTitle: targets.get(targetKey),
         ...(customerBilling ? { customerBilling } : {}),
         title: `${str(b.supplierName)} / ${str(b.invoiceNumber)}${a.description ? ` / ${a.description}` : ''}`, date: str(b.invoiceDate), netOre: Number(a.amountOre) * (b.documentKind === 'credit' ? -1 : 1),
         reviewed: b.approvalStatus === 'approved', original: invoice.hasOriginal === true, legacy: legacy.includes(a.id),
@@ -98,6 +106,6 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
   const recipient = Object.keys(c).length ? c.invoiceSame === false
     ? lines([c.invoiceName || c.name, c.invoiceAddress, [c.invoicePostalCode, c.invoiceCity].filter(Boolean).join(' ')])
     : lines([c.name, c.address, [c.postalCode, c.city].filter(Boolean).join(' ')]) : str(raw.customerName)
-  return { candidates, suppliers, canManage: raw.manager === userId, cancelled: raw.status === 'cancelled', legacyCount: list(raw.legacy).length,
+  return { candidates, suppliers, incompleteInvoices, canManage: raw.manager === userId, cancelled: raw.status === 'cancelled', legacyCount: list(raw.legacy).length,
     openQuestions: Number(raw.openQuestions), baseFixedGrossOre, issuer, recipient, projectTitle: str(raw.title) }
 }

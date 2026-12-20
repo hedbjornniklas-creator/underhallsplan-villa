@@ -51,4 +51,26 @@
 .gbf-supplier-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; padding-block: 12px; }
 .gbf-supplier-row>div { min-width: 0; flex: 1 1 260px; overflow-wrap: anywhere; }
 .gbf-supplier-row span,.gbf-supplier-row small { display: block; margin-top: 4px; }
+.gbf-supplier-handoff summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
+.gbf-supplier-handoff details { border-top: 1px solid #d5dcdd; font-size: 13px; }
+.gbf-supplier-handoff .gbf-selection { align-items: center; font-size: 13px; font-variant-numeric: tabular-nums; }
+.gbf-ready { margin-bottom: 12px; }
+.gbf-ready th,.gbf-ready td { vertical-align: middle; padding: 5px 8px; height: 37px; }
+.gbf-ready tr[data-picked=true] { background: #e8f4ff; }
+.gbf-ready th:first-child,.gbf-ready td:first-child { width: 36px; text-align: center; }
+.gbf-ready input[type=checkbox],.gbf-review-check input { width: 17px; height: 17px; vertical-align: middle; cursor: pointer; flex: none; }
+.gbf-ready .gbf-number { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.uppdrag-scope .gbf .gbf-supplier-handoff button.gbf-source { display: inline-flex; gap: 5px; align-items: center; text-align: left; min-height: 26px; padding: 0; max-width: 100%; }
+.gbf-supplier-handoff .gbf-source span { margin: 0; overflow-wrap: anywhere; }
+.gbf-source svg { flex: none; }
+.gbf-review-selection,.gbf-review-source { display: grid; gap: 14px; font-size: 14px; overflow-wrap: anywhere; }
+.gbf-review-source { gap: 4px; border-bottom: 1px solid #d5dcdd; padding-bottom: 12px; }
+.gbf-review-selection label { display: grid; gap: 6px; }
+.gbf-review-selection label.gbf-review-check { display: flex; align-items: center; gap: 10px; }
+.gbf-review-selection input:not([type=checkbox]) { min-width: 0; width: 100%; border: 1px solid #899398; border-radius: 5px; padding: 9px; }
+@media(max-width:640px) {
+  .gbf-ready table { min-width: 0; }
+  .gbf-ready th:nth-child(n+3):nth-child(-n+5),.gbf-ready td:nth-child(n+3):nth-child(-n+5) { display:none; }
+  .gbf-ready th,.gbf-ready td { padding-inline: 5px; overflow-wrap: anywhere; }
+}
 .gbf-pending { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-block: 8px; border-block: 1px solid #D5DCDD; font-size: 13px; }

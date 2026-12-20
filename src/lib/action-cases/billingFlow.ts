@@ -1,5 +1,7 @@
 // @ts-expect-error Shared with Node strip-types tests.
 import { administrationUuid, invoiceBasisDate } from './projectCompletion.ts'
+// @ts-expect-error Shared with Node strip-types tests.
+import { supplierCustomerBillingIssues } from '../supplier-invoices/customerBilling.ts'
 
 export type BillingRate = 0 | 6 | 12 | 25
 export type BillingCandidate = {
@@ -12,7 +14,7 @@ export type BillingAgreement = BillingCandidate & {
   id: string; version: number; vatRate: BillingRate; evidence: string; approvedBy: string; approvedOn: string
 }
 export type BillingSupplierSource = {
-  key: string; invoiceId: string; allocationId: string; revision: number; targetKey: string
+  key: string; invoiceId: string; allocationId: string; revision: number; targetKey: string; targetTitle?: string
   title: string; date: string; netOre: number; reviewed: boolean; original: boolean; legacy: boolean; fingerprint?: string
   customerBilling?: import('../supplier-invoices/customerBilling').SupplierCustomerBilling
 }
@@ -37,11 +39,13 @@ export type BillingInvoice = {
 }
 export type BillingReview = { agreementKey: string; date: string; participants: string; decision: string; evidence: string; reviewedForecastOre: number; remainingOre: number }
 export type BillingFlow = {
+  supplierDefaults?: Record<string, string>
   version: 1; legacyConfirmed: boolean; legacyNote: string; economyClosed: boolean
   agreements: BillingAgreement[]; costs: BillingCost[]; entries: BillingEntry[]; bases: BillingBasis[]; invoices: BillingInvoice[]; reviews: BillingReview[]
   releases: { id: string; basisId: string; lineId: string; netOre: number; reason: string; date: string }[]
 }
 export type BillingContext = {
+  incompleteInvoices?: { invoiceId: string; title: string }[]
   candidates: BillingCandidate[]; suppliers: BillingSupplierSource[]; canManage: boolean; cancelled: boolean
   legacyCount: number; openQuestions: number; baseFixedGrossOre: number | null; issuer: string; recipient: string; projectTitle?: string
 }
@@ -161,9 +165,106 @@ function liveSeparateAgreement(a: BillingAgreement, ctx: BillingContext) {
   if (a.group === 'separate' && !ctx.candidates.some(c => c.key === a.key && c.fingerprint === a.fingerprint)) billingFail('SOURCE_CHANGED')
 }
 
+export function billingSupplierDefaults(flow: BillingFlow) {
+  const defaults = new Map<string, BillingAgreement>()
+  for (const [targetKey, agreementId] of Object.entries(flow.supplierDefaults ?? {})) {
+    const a = agreement(flow, agreementId)
+    if (a.group !== 'separate' || targetKey === 'base:common' ||
+      !flow.costs.some(c => c.agreementId === a.id && c.supplier?.targetKey === targetKey)) billingFail()
+    defaults.set(targetKey, a)
+  }
+  return defaults
+}
+
+// Only explicit billing decisions can enter a batch. A matching contract alone
+// does not imply that the customer should be charged for a purchase.
+export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext) {
+  const costs = new Map(flow.costs.map(c => [c.supplier?.key, c]))
+  const agreements = new Map(flow.agreements.map(a => [a.key, a]))
+  const candidates = new Map(ctx.candidates.map(c => [c.key, c]))
+  const defaults = billingSupplierDefaults(flow)
+  return ctx.suppliers.map(source => {
+    const choice = source.customerBilling, used = costs.get(source.key)
+    const separate = choice?.mode === 'separate'
+    const key = separate ? 'separate:' + source.key : choice?.mode === 'agreement' && choice.version === 2 ? choice.agreementKey : ''
+    const candidate = candidates.get(key), latest = agreements.get(key)
+    const registered = latest && latest.fingerprint === candidate?.fingerprint && billingMatchesTarget(source, latest) ? latest : undefined
+    const preset = defaults.get(source.targetKey)
+    const reuse = separate && preset && preset.evidence === choice.evidence && preset.vatRate === choice.vatRate &&
+      preset.markupPercent === choice.markupPercent ? preset : undefined
+    const issues = supplierCustomerBillingIssues(choice)
+    if (!source.reviewed) issues.push('Granska fakturauppgifter och fördelning.')
+    if (!source.original) issues.push('Original saknas.')
+    if (!invoiceBasisDate(source.date)) issues.push('Kontrollera fakturadatum.')
+    if (!source.netOre) issues.push('Beloppet är noll.')
+    if (choice?.mode === 'pending') issues.push('Bedöm kunddebitering.')
+    else if (!key) issues.push('Välj kunddebitering.')
+    else if (!separate && (!candidate || choice?.version !== 2 || choice.mode !== 'agreement' || candidate.fingerprint !== choice.fingerprint ||
+      !billingTargetCompatible(source.targetKey, candidate))) issues.push('Kontrollera vald prisgrund.')
+    else if (!separate && !registered) issues.push('Registrera överenskommelsen.')
+    else if (!candidate && !issues.length) issues.push('Kontrollera överenskommelsen.')
+    const markup = candidate?.markupPercent
+    if (candidate && (candidate.mode === 'fixed' || markup == null)) issues.push('Löpande pris saknas.')
+    let charge: number | null = null
+    if (markup != null) {
+      try { charge = billingRound(BigInt(source.netOre) * BigInt(10000 + Math.round(markup * 100)), BigInt(10000)) }
+      catch { issues.push('Kontrollera belopp och påslag.') }
+    }
+    const excluded = source.legacy || !!used || choice?.mode === 'none' || choice?.mode === 'fixed'
+    return { source, candidate, registered, reuse, used, issues, excluded, charge, ready: !excluded && !issues.length && !!charge }
+  })
+}
+
 export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: BillingContext, now: string): BillingFlow {
   if (!ctx.canManage || ctx.cancelled) billingFail('FORBIDDEN')
-  const flow = structuredClone(previous), cmd = object(input), op = text(cmd.operation, 40, true)
+  const flow = structuredClone(previous), cmd = object(input)
+  if (cmd.operation === 'review_suppliers') {
+    requireOpen(flow)
+    if (cmd.confirmed !== true) billingFail('CONFIRM_REQUIRED')
+    if (!Array.isArray(cmd.lines) || !cmd.lines.length || cmd.lines.length > 100) billingFail()
+    const queue = new Map(billingSupplierQueue(flow, ctx).map(r => [r.source.key, r]))
+    const remembered = new Set<string>()
+    let sign = 0
+    for (const raw of cmd.lines) {
+      const line = object(raw), key = text(line.key, 100, true)
+      const row = queue.get(key)
+      if (!row?.ready || !row.candidate || row.charge !== line.charge || row.source.revision !== line.revision) billingFail('SOURCE_CHANGED')
+      queue.delete(key)
+      const { source, candidate, registered, reuse } = row
+      if (sign && sign !== Math.sign(source.netOre)) billingFail('CREDIT_SEPARATE')
+      sign = Math.sign(source.netOre)
+      let a = registered
+      if (!a) {
+        if (candidate.group !== 'separate') billingFail('AGREEMENT_REQUIRED')
+        applyStep(flow, { operation: 'register_agreement', id: line.agreementId, key: candidate.key, fingerprint: candidate.fingerprint,
+          vatRate: candidate.customerVatRate, evidence: candidate.conditions,
+          approvedBy: reuse?.approvedBy ?? cmd.approvedBy, approvedOn: reuse?.approvedOn ?? cmd.approvedOn }, ctx, now)
+        a = agreement(flow, line.agreementId)
+      }
+      if (line.remember === true) {
+        if (a.group !== 'separate' || !source.targetTitle || source.targetKey === 'base:common' || remembered.has(source.targetKey)) billingFail()
+        remembered.add(source.targetKey)
+        flow.supplierDefaults = { ...flow.supplierDefaults, [source.targetKey]: a.id }
+      }
+      applyStep(flow, { operation: 'save_cost', id: line.costId, supplierKey: key, agreementId: a.id, kind: 'purchase',
+        date: source.date, description: a.group === 'separate' ? a.title : source.title, evidence: '', missingEvidenceReason: '' }, ctx, now)
+      applyStep(flow, { operation: 'review_cost', id: line.costId, confirmed: true }, ctx, now)
+      applyStep(flow, { operation: 'create_entry', id: line.entryId, costId: line.costId, agreementId: a.id, date: cmd.date, reason: cmd.reason }, ctx, now)
+    }
+  } else if (cmd.operation === 'forget_supplier_default') {
+    requireOpen(flow)
+    const targetKey = text(cmd.targetKey, 100, true)
+    if (!flow.supplierDefaults?.[targetKey] || flow.supplierDefaults[targetKey] !== id(cmd.agreementId)) billingFail('SOURCE_CHANGED')
+    delete flow.supplierDefaults[targetKey]
+  } else applyStep(flow, cmd, ctx, now)
+  billingValidateFlow(flow)
+  return flow
+}
+
+// Single and bulk actions use the same checks on one private copy, committed
+// with the existing revision and source hash only after every step succeeds.
+function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: BillingContext, now: string) {
+  const op = text(cmd.operation, 40, true)
   if (op === 'confirm_legacy') {
     flow.legacyNote = proof(cmd.note); flow.legacyConfirmed = true
     return flow
@@ -379,8 +480,6 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
     flow.economyClosed = true
   } else if (op === 'reopen_economy') { proof(cmd.reason); flow.economyClosed = false }
   else billingFail()
-  billingValidateFlow(flow)
-  return flow
 }
 
 export function billingValidateFlow(input: unknown): asserts input is BillingFlow {
@@ -391,6 +490,7 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
   for (const key of arrays) if (!Array.isArray(f[key]) || f[key].length > (key === 'costs' || key === 'entries' ? 2000 : 500)) billingFail('LIMIT')
   if (JSON.stringify(f).length > 2_000_000) billingFail('LIMIT')
   const flow = input as BillingFlow, ids = new Set<string>()
+  if (flow.supplierDefaults !== undefined) { object(flow.supplierDefaults); billingSupplierDefaults(flow) }
   for (const v of [...flow.agreements, ...flow.costs, ...flow.entries, ...flow.bases, ...flow.invoices]) {
     if (ids.has(id(v.id))) billingFail('DUPLICATE'); ids.add(v.id)
   }

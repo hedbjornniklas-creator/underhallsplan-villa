@@ -24,6 +24,7 @@ export type ProjectInvoiceWorkspace = SupplierInvoiceWorkspace & {
   projectExclusionsAvailable?: boolean
   rowBillingAvailable?: boolean
   billingCandidates?: import('../action-cases/billingFlow').BillingCandidate[]
+  billingDefaults?: Record<string, { markupPercent: number; vatRate: import('../action-cases/billingFlow').BillingRate; evidence: string }>
   customerPrices?: Record<string, { netOre: number | null; label: string }>
   billingClaims?: { invoiceId: string; allocationId: string; protected: boolean }[]
   billingProgress?: Record<string, import('./billingProgress').SupplierInvoiceBillingProgress>

@@ -1,7 +1,8 @@
 'use client'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
+import Drawer from './BillingDrawer'
+import SupplierBillingQueue from './SupplierBillingQueue'
 import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, Undo2, X } from 'lucide-react'
 import { billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPosted, billingSameSource, billingTotals,
   type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
@@ -12,7 +13,7 @@ import './project-billing-flow.css'
 
 type Command = Record<string, unknown>
 type Payload = { requestId: string; revision: number; contextHash: string; command: Command }
-type Pane = { kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string }
+type Pane = { kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
 const amountText = (ore: number) => String(ore / 100).replace('.', ',')
 function basisStatus(data: BillingWorkspace, basis: BillingBasis) {
@@ -30,31 +31,8 @@ async function json(response: Response) {
   return result
 }
 
-function Drawer({ title, children, footer, onClose }: { title: string; children: ReactNode; footer?: ReactNode; onClose: () => void }) {
-  const heading = useId(), ref = useRef<HTMLDivElement>(null), closeRef = useRef(onClose)
-  useEffect(() => { closeRef.current = onClose }, [onClose])
-  useEffect(() => {
-    const oldFocus = document.activeElement as HTMLElement | null, root = ref.current
-    root?.querySelector<HTMLElement>('input,select,textarea,button')?.focus()
-    const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); closeRef.current() }
-      if (e.key !== 'Tab' || !root) return
-      const nodes = [...root.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]')].filter(n => n.getClientRects().length)
-      const first = nodes[0], last = nodes.at(-1)
-      if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus() }
-      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus() }
-    }
-    document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('keydown', key); oldFocus?.focus() }
-  }, [])
-  return createPortal(<div className="gbf-overlay uppdrag-scope" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div ref={ref} className="gbf-drawer gizmo-workspace" role="dialog" aria-modal="true" aria-labelledby={heading}>
-    <header><h2 id={heading}>{title}</h2><button type="button" className="gizmo-text-button" title="Stäng" aria-label="Stäng sidopanel" onClick={onClose}><X size={21} /></button></header>
-    <div className="gbf-drawer-body">{children}</div>{footer && <footer>{footer}</footer>}
-  </div></div>, document.body)
-}
-
-export default function ProjectBillingFlow({ caseId, active, onDirty, onActivated, supplierInvoiceId, basisId }: {
-  caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string
+export default function ProjectBillingFlow({ caseId, active, onDirty, onActivated, supplierInvoiceId, basisId, onOpenSupplier }: {
+  caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string; onOpenSupplier?: (invoiceId: string) => void
 }) {
   const [data, setData] = useState<BillingWorkspace | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [unavailable, setUnavailable] = useState(false)
   const [tab, setTab] = useState(basisId ? 'bases' : 'costs'), [selected, setSelected] = useState(''), [checked, setChecked] = useState<Record<string, string>>({}), [pane, setPane] = useState<Pane | null>(null)
@@ -83,6 +61,14 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caseId, onActivated])
   const invalidateLoad = useCallback(() => { loadToken.current++ }, [])
+  const [wasActive, setWasActive] = useState(active)
+  const [visited, setVisited] = useState(active)
+  if (active !== wasActive) {
+    setWasActive(active)
+    // Keep a direct basis link on first open, then return to the project queue.
+    if (active && visited && !pane && !pending && !costDirty) setTab('costs')
+    if (active) setVisited(true)
+  }
   useEffect(() => {
     if (!active || running.current || costDirty || pendingRef.current) return
     setError(''); void load().catch(e => { setError(e.message); setUnavailable(e.code === 'BILLING_SCHEMA_REQUIRED') })
@@ -141,7 +127,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const visibleBases = flow?.bases.filter(b => basisFilter === 'all' || basisFilter === 'selected' && b.id === basisId || basisFilter === 'pending' && pendingBases.some(p => p.id === b.id)) ?? []
   const budget = agreement && flow ? billingBudget(flow, agreement.key) : null
   const recovery = pending && pending.command.operation !== 'save_cost' ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).then(() => { setPane(null); setCostDirty(false) }).catch(() => undefined)}>Bekräfta tidigare försök</button> : readRequired && !pending ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void load().catch(e => setError(e.message))}>Hämta aktuella uppgifter</button> : null
-  const note = (operation: string) => ({ register_agreement: 'Överenskommelse registrerad', save_cost: 'Kostnad sparad', review_cost: 'Kostnad granskad', create_entry: 'Faktureringspost skapad', reserve_basis: 'Underlag reserverat', register_invoice: 'Faktura registrerad', record_opening_invoice: 'Tidigare kundfaktura registrerad', match_supplier: 'Leverantörsfaktura kopplad', credit_entry: 'Kreditpost skapad', confirm_legacy: 'Tidigare fakturering avstämd', budget_review: 'Budgetavstämning', close_economy: 'Faktureringsavstämning klar', reopen_economy: 'Faktureringsavstämning återöppnad', cancel_basis: 'Underlag makulerat', export_basis: 'PDF-underlag fryst', waive_entry: 'Debitering avstådd', waive_cost: 'Kostnad undantagen från debitering', unreview_cost: 'Kostnad öppnad för rättning' }[operation] || operation)
+  const note = (operation: string) => ({ review_suppliers: 'Leverantörskostnader granskade tillsammans', forget_supplier_default: 'Förval för moment borttaget', register_agreement: 'Överenskommelse registrerad', save_cost: 'Kostnad sparad', review_cost: 'Kostnad granskad', create_entry: 'Faktureringspost skapad', reserve_basis: 'Underlag reserverat', register_invoice: 'Faktura registrerad', record_opening_invoice: 'Tidigare kundfaktura registrerad', match_supplier: 'Leverantörsfaktura kopplad', credit_entry: 'Kreditpost skapad', confirm_legacy: 'Tidigare fakturering avstämd', budget_review: 'Budgetavstämning', close_economy: 'Faktureringsavstämning klar', reopen_economy: 'Faktureringsavstämning återöppnad', cancel_basis: 'Underlag makulerat', export_basis: 'PDF-underlag fryst', waive_entry: 'Debitering avstådd', waive_cost: 'Kostnad undantagen från debitering', unreview_cost: 'Kostnad öppnad för rättning' }[operation] || operation)
   return <section className="gbf" aria-label="Projektets fakturering">
     <header className="gbf-toolbar"><h3>Fakturering</h3><button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load().catch(e => setError(e.message))}><RefreshCw size={17} /></button></header>
     {error && <div role="alert" className="gbf-error">{error}{pending && <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).catch(() => undefined)}>Försök igen</button>}{readRequired && !pending && <button type="button" className="gizmo-text-button" onClick={() => void load().catch(e => setError(e.message))}>Hämta aktuellt</button>}</div>}
@@ -151,7 +137,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       {!data.canManage && <p className="gbf-status">Skrivskyddat. Projektansvarig hanterar faktureringen.</p>}
       {flow.economyClosed && <div className="gbf-status"><LockKeyhole size={16} />Faktureringsavstämning klar{editable && <button type="button" className="gizmo-text-button" onClick={() => open('reopen')}>Öppna avstämningen igen</button>}</div>}
       {data.legacyCount > 0 && !flow.legacyConfirmed && <div className="gbf-warning">{data.legacyCount} tidigare fakturaunderlag behöver stämmas av.{editable && <button type="button" className="gizmo-button" onClick={() => open('legacy')}>Stäm av tidigare fakturering</button>}</div>}
-      <dl className="gbf-summary"><div><dt>Att debitera exkl. moms</dt><dd>{money(available.reduce((s, e) => s + Math.max(0, e.availableOre), 0))}</dd></div><div><dt>Att kreditera exkl. moms</dt><dd>{money(-available.reduce((s, e) => s + Math.min(0, e.availableOre), 0))}</dd></div><div><dt>Fakturerat netto exkl. moms</dt><dd>{money(available.reduce((s, e) => s + e.invoicedOre, 0))}</dd></div></dl>
+      <dl className="gbf-summary"><div><dt>Granskat att debitera exkl. moms</dt><dd>{money(available.reduce((s, e) => s + Math.max(0, e.availableOre), 0))}</dd></div><div><dt>Granskat att kreditera exkl. moms</dt><dd>{money(-available.reduce((s, e) => s + Math.min(0, e.availableOre), 0))}</dd></div><div><dt>Fakturerat netto exkl. moms</dt><dd>{money(available.reduce((s, e) => s + e.invoicedOre, 0))}</dd></div></dl>
       {pendingBases.length > 0 && <div className="gbf-pending" role="status"><span><strong>{pendingBases.length} underlag</strong> väntar på fullständig Fortnox-registrering.</span><button type="button" className="gizmo-text-button" onClick={() => { setTab('bases'); setBasisFilter('pending') }}>Visa väntande underlag</button></div>}
       <div role="tablist" aria-label="Faktureringsvyer" className="gizmo-register-tabs gizmo-payment-tabs gbf-tabs" onKeyDown={e => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
@@ -162,22 +148,18 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       }}>{[['costs', 'Kostnader'], ['queue', 'Att fakturera'], ['bases', 'Underlag och fakturor'], ['history', 'Historik']].map(([key, label]) => <button key={key} id={`${tabId}-${key}`} type="button" role="tab" tabIndex={tab === key ? 0 : -1} aria-controls={`${tabId}-panel`} aria-selected={tab === key} className="gizmo-register-tab" onClick={() => setTab(key)}>{label}</button>)}</div>
       <div id={`${tabId}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${tab}`}>
       {tab === 'costs' && <>
-        {supplierInvoiceId && <section className="gbf-supplier-handoff" aria-label="Vald leverantörsfaktura">
-          <h4>Från leverantörsfakturan</h4>
-          <p>Koppla varje kostnadsdel till rätt överenskommelse. En befintlig koppling öppnas utan att en ny kostnad skapas.</p>
-          {data.suppliers.filter(s => s.invoiceId === supplierInvoiceId).map(s => {
-            const used = flow.costs.find(c => c.supplier?.key === s.key), candidate = data.candidates.find(c => c.supplierKey === s.key)
-            const separate = s.customerBilling?.mode === 'separate', excluded = s.customerBilling?.mode === 'none' || s.customerBilling?.mode === 'pending'
-            const chosen = separate ? [...flow.agreements].reverse().find(a => a.key === candidate?.key && a.fingerprint === candidate?.fingerprint) : agreement
-            const matches = chosen && billingMatchesTarget(s, chosen)
-            return <div key={s.key} className="gbf-supplier-row"><div><strong>{s.title}</strong><span>{money(s.netOre)} exkl. moms · {s.reviewed ? 'Granskad faktura' : 'Fakturan behöver granskas'}</span><small>{s.legacy ? 'Finns i ett tidigare fakturaunderlag. Registrera inte kostnaden igen.' : used ? 'Redan kopplad till faktureringen' : excluded ? 'Ingen kunddebitering · kostnaden finns kvar i projektets ekonomi.' : !matches ? 'Välj eller hämta en passande överenskommelse nedan.' : chosen?.mode === 'fixed' ? 'Intern kostnad inom fast pris, ingen extra kunddebitering.' : chosen?.mode === 'budget' ? 'Kundens planeringsbudget följs upp efter granskad kunddebitering.' : 'Kundbelopp beräknas enligt överenskommelsens prisgrund.'}</small></div>{(used || !excluded && (!separate || chosen)) && <button type="button" className="gizmo-button" disabled={!editable || s.legacy || !used && !matches} onClick={() => {
-              if (used) setSelected(used.agreementId)
-              else if (chosen) setSelected(chosen.id)
-              setPane({ kind: 'cost', id: used?.id || crypto.randomUUID(), supplierKey: used ? undefined : s.key })
-            }}><Link2 size={16} />{used ? 'Öppna kopplad kostnad' : 'Koppla kostnadsdel'}</button>}{separate && !used && !chosen && <button type="button" className="gizmo-button" disabled={!editable || !candidate || s.legacy} onClick={() => setPane({ kind: 'agreement', id: crypto.randomUUID(), supplierKey: s.key })}>Granska separat överenskommelse</button>}{separate && !candidate && <span>Komplettera kundtext, arvode, kundmoms och överenskommelse på leverantörsfakturan.</span>}</div>
-          })}
-          {!data.suppliers.some(s => s.invoiceId === supplierInvoiceId) && <p className="gbf-warning">Fakturan saknar tillgängliga kostnadsdelar. Kontrollera fördelningen under Leverantörsfakturor.</p>}
-        </section>}
+        <SupplierBillingQueue key={data.contextHash + ':' + data.revision} data={data} editable={editable && !flow.economyClosed}
+          selected={agreement} focusInvoice={supplierInvoiceId} error={error} recovery={recovery} onOpenSupplier={onOpenSupplier}
+          onRegister={key => setPane({ kind: 'agreement', id: crypto.randomUUID(), candidateKey: key })}
+          onCost={(agreementId, supplierKey, costId) => {
+            setSelected(agreementId)
+            setPane({ kind: 'cost', id: costId ?? crypto.randomUUID(), supplierKey: costId ? undefined : supplierKey })
+          }}
+          onCommand={tryCommand}
+          onReviewed={lines => {
+            setChecked(Object.fromEntries(lines.map(l => [l.entryId, amountText(l.charge)])))
+            setTab('queue')
+          }} />
         <div className="gbf-toolbar"><label className="gbf-choice">Överenskommelse<select value={selected} onChange={e => setSelected(e.target.value)}><option value="">Välj överenskommelse</option>{flow.agreements.map(a => <option key={a.id} value={a.id}>{a.title}{a.group === 'separate' ? ' / separat vidarefakturering' : ''}{a.version > 1 ? ` / version ${a.version}` : ''}</option>)}</select></label><button type="button" className="gizmo-button" disabled={!editable || flow.economyClosed} onClick={() => open('agreement')}><Plus size={16} />Hämta överenskommelse</button></div>
         {agreement && <>
           <div className="gbf-status"><strong>{agreement.mode === 'fixed' ? 'Fast pris' : agreement.mode === 'budget' ? 'Löpande med planeringsbudget' : 'Löpande räkning'}</strong><span>{agreement.reference}</span>{agreement.mode === 'fixed' && <span>{money(agreement.fixedGrossOre!)} inkl. moms</span>}</div>
@@ -305,7 +287,7 @@ function CostDrawer({ caseId, id, data, agreementId, supplierKey, perform, readR
 }
 
 function BillingCommandDrawer({ pane, data, agreement, selection, busy, error, recovery, onSubmit, onClose }: { pane: Pane; data: BillingWorkspace; agreement?: BillingAgreement; selection: Record<string, string>; busy: boolean; error: string; recovery: ReactNode; onSubmit: (c: Command) => Promise<BillingWorkspace | null>; onClose: () => void }) {
-  const suggested = data.candidates.find(c => c.supplierKey === pane.supplierKey && c.group === 'separate')
+  const suggested = data.candidates.find(c => pane.candidateKey ? c.key === pane.candidateKey : c.supplierKey === pane.supplierKey && c.group === 'separate')
   const [form, setForm] = useState<Record<string, string>>({ date: today(), vatRate: String(suggested?.customerVatRate ?? 25), key: suggested?.key || '', evidence: suggested?.conditions || '', title: 'Fakturaunderlag', external: '0', remaining: '0', kind: 'invoice', net: agreement?.mode === 'fixed' ? amountText(Math.max(0, billingFixedRemaining(data.flow, agreement))) : '', approvedBy: '' })
   const [invoiceAmounts, setInvoiceAmounts] = useState<Record<string, string>>({}), [localError, setLocalError] = useState(''), [confirmed, setConfirmed] = useState(false), [rebill, setRebill] = useState(false)
   const [ids] = useState(() => ({ action: crypto.randomUUID(), replacement: crypto.randomUUID(), basis: crypto.randomUUID() }))

@@ -5,7 +5,7 @@ import { getSupplierInvoiceWorkspace } from './server'
 import type { ProjectInvoiceWorkspace, SupplierInvoiceBasisLink } from './contracts'
 import { projectInvoiceCustomerPrices } from './economy'
 import { billingSourceContext } from '../action-cases/billingFlowSources'
-import { billingValidateFlow, emptyBillingFlow } from '../action-cases/billingFlow'
+import { billingSupplierDefaults, billingValidateFlow, emptyBillingFlow } from '../action-cases/billingFlow'
 import { supplierInvoiceBillingProgress } from './billingProgress'
 
 type Context = { orgId: string; userId: string }
@@ -59,7 +59,9 @@ export async function getProjectSupplierInvoices(ctx: Context, caseId: string): 
   const ledger: unknown = flow.error ? null : flow.data ? flow.data.body : emptyBillingFlow()
   if (ledger !== null) billingValidateFlow(ledger)
   const billingProgress = ledger ? Object.fromEntries(invoices.map(i => [i.id, supplierInvoiceBillingProgress(i, caseId, ledger, links, billingSources)])) : undefined
-  return { ...project, ...(customerPrices ? { customerPrices } : {}), ...(billingCandidates ? { billingCandidates } : {}), ...(billingProgress ? { billingProgress } : {}), invoices, links, billingFlowActive: Boolean(flow.data?.revision), billingClaims }
+  const billingDefaults = ledger && project.rowBillingAvailable ? Object.fromEntries([...billingSupplierDefaults(ledger)]
+    .map(([key, a]) => [key, { markupPercent: a.markupPercent!, vatRate: a.vatRate, evidence: a.evidence }])) : undefined
+  return { ...project, billingDefaults, ...(customerPrices ? { customerPrices } : {}), ...(billingCandidates ? { billingCandidates } : {}), ...(billingProgress ? { billingProgress } : {}), invoices, links, billingFlowActive: Boolean(flow.data?.revision), billingClaims }
 }
 export async function createProjectSupplierBasis(ctx: Context, caseId: string, value: Record<string, unknown>) {
   await getProjectSupplierInvoiceContext(ctx, caseId)

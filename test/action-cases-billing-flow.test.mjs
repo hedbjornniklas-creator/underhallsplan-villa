@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
-import { applyBillingCommand as apply, emptyBillingFlow, billingEntryBalance as balance, billingCostCharge, billingTotals, billingNet, billingBudget, billingParseAmount, billingValidateFlow } from '../src/lib/action-cases/billingFlow.ts'
+import { applyBillingCommand as apply, emptyBillingFlow, billingEntryBalance as balance, billingCostCharge, billingTotals, billingNet, billingBudget, billingParseAmount, billingValidateFlow, billingSupplierQueue, billingSupplierDefaults } from '../src/lib/action-cases/billingFlow.ts'
 
 const day = '2026-11-09', now = day + 'T12:00:00.000Z'
 const fixed = { key: 'change:fixed', title: 'Undersökning', group: 'change', mode: 'fixed', fixedGrossOre: 2500000, hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, reference: 'ÄTA 1', conditions: '', fingerprint: 'fixed-v1' }
@@ -19,6 +19,86 @@ const debit = (f, patch = {}, context = ctx) => run(f, cmd('create_entry', { id:
 const reserve = (f, patch = {}, context = ctx) => run(f, cmd('reserve_basis', { id: uuid(), title: 'Fakturaunderlag', date: day, note: '', lines: f.entries.filter(e => balance(f, e).availableOre).map(e => ({ id: uuid(), entryId: e.id, netOre: balance(f, e).availableOre })), ...patch }), context)
 const post = (f, patch = {}, context = ctx) => run(f, cmd('register_invoice', { id: uuid(), number: uuid(), date: day, issuer: ctx.issuer, kind: 'invoice', externalNetOre: 0, note: '', confirmed: true, lines: f.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.map(l => ({ basisId: b.id, lineId: l.id, netOre: l.netOre }))), ...patch }), context)
 const supplier = (key = 'invoice:allocation', patch = {}) => ({ key, invoiceId: uuid(), allocationId: uuid(), revision: 1, targetKey: running.key, title: 'Leverantör A100', date: day, netOre: 980000, reviewed: true, original: true, legacy: false, ...patch })
+
+function supplierBatch() {
+  const suppliers = [4798760, 1399250].map((netOre, i) => supplier('vvs:' + i, { netOre, targetTitle: 'VVS',
+    customerBilling: { version: 2, mode: 'separate', description: 'Rörarbete ' + i, markupPercent: 15, vatRate: 25, evidence: 'VVS enligt offert' } }))
+  const candidates = suppliers.map(s => ({ ...running, key: 'separate:' + s.key, group: 'separate', supplierKey: s.key,
+    title: s.customerBilling.description, conditions: s.customerBilling.evidence, hourlyGrossOre: null, customerVatRate: 25 }))
+  const context = { ...ctx, candidates, suppliers }
+  const lines = suppliers.map((s, i) => ({ key: s.key, revision: 1, charge: [5518574, 1609138][i], agreementId: uuid(), entryId: uuid(), costId: uuid() }))
+  return { context, command: cmd('review_suppliers', { confirmed: true, date: day, approvedBy: 'Testkund', approvedOn: day, lines }) }
+}
+
+test('two VVS costs enter one basis, without a per-invoice handoff or a duplicate charge', () => {
+  const { context, command } = supplierBatch()
+  const original = structuredClone(context), empty = emptyBillingFlow()
+  assert.ok(billingSupplierQueue(empty, context).every(r => r.ready))
+  const f = run(empty, command, context)
+  assert.deepEqual(empty, emptyBillingFlow())
+  assert.deepEqual(context, original)
+  assert.equal(f.supplierDefaults, undefined)
+  assert.deepEqual(f.entries.map(e => e.netOre), [5518574, 1609138])
+  assert.equal(f.bases.length, 0)
+  const reserved = reserve(f, {}, context)
+  assert.equal(reserved.bases.length, 1)
+  assert.equal(billingTotals(reserved.bases[0].lines).netOre, 7127712)
+  for (const flow of [f, reserved, post(reserved, {}, context)]) {
+    assert.ok(billingSupplierQueue(flow, context).every(r => !r.ready))
+    assert.throws(() => run(flow, command, context), /SOURCE_CHANGED/)
+  }
+})
+
+test('incomplete, stale, duplicate or unconfirmed supplier batches cannot partially post', () => {
+  const { context, command } = supplierBatch()
+  const empty = emptyBillingFlow()
+  for (const patch of [{ reviewed: false }, { original: false }, { legacy: true }, { revision: 2 }, { netOre: 1399251 },
+    { customerBilling: { mode: 'none' } }, { customerBilling: { mode: 'fixed' } }, { customerBilling: { mode: 'pending' } },
+    { customerBilling: { ...context.suppliers[1].customerBilling, evidence: '' } }]) {
+    const changed = structuredClone(context)
+    Object.assign(changed.suppliers[1], patch)
+    assert.throws(() => run(empty, command, changed), /SOURCE_CHANGED/)
+    assert.deepEqual(empty, emptyBillingFlow())
+  }
+  assert.throws(() => run(empty, { ...command, confirmed: false }, context), /CONFIRM_REQUIRED/)
+  assert.throws(() => run(empty, { ...command, lines: [command.lines[0], command.lines[0]] }, context), /SOURCE_CHANGED/)
+  assert.throws(() => run(empty, command, { ...context, canManage: false }), /FORBIDDEN/)
+  assert.throws(() => run(empty, command, { ...context, legacyCount: 1 }), /LEGACY_REVIEW/)
+  assert.throws(() => run({ ...empty, economyClosed: true }, command, context), /ECONOMY_CLOSED/)
+})
+
+test('shared terms require an explicit choice and exact match on target, price and evidence', () => {
+  const { context, command } = supplierBatch()
+  const [first, second] = command.lines
+  const flow = run(emptyBillingFlow(), { ...command, lines: [{ ...first, remember: true }] }, context)
+  const next = { ...command, approvedBy: null, approvedOn: null, lines: [second] }
+  assert.equal(run(flow, next, context).agreements.at(-1).approvedBy, 'Testkund')
+  assert.equal(billingSupplierDefaults(flow).get(running.key).id, first.agreementId)
+  for (const [field, value] of [['markupPercent', 12], ['vatRate', 12], ['evidence', 'annan offert']]) {
+    const changed = structuredClone(context)
+    changed.suppliers[1].customerBilling[field] = value
+    assert.equal(billingSupplierQueue(flow, changed)[1].reuse, undefined)
+  }
+  context.suppliers[1].targetKey = 'base:other'
+  assert.throws(() => run(flow, next, context), /BILLING_INVALID/)
+  const cleared = run(flow, cmd('forget_supplier_default', { targetKey: running.key, agreementId: first.agreementId }), context)
+  assert.equal(billingSupplierDefaults(cleared).size, 0)
+  assert.deepEqual(cleared.entries, flow.entries)
+})
+
+test('running contract purchases require a registered agreement; credits are separate', () => {
+  const { context, command } = supplierBatch()
+  context.candidates.push(running)
+  context.suppliers[0].customerBilling = { version: 2, mode: 'agreement', agreementKey: running.key, fingerprint: running.fingerprint }
+  context.suppliers[1].netOre *= -1
+  command.lines[1].charge *= -1
+  assert.equal(billingSupplierQueue(emptyBillingFlow(), context)[0].ready, false)
+  const flow = register(emptyBillingFlow(), running, context)
+  assert.ok(billingSupplierQueue(flow, context).every(r => r.ready))
+  assert.throws(() => run(flow, command, context), /CREDIT_SEPARATE/)
+  const credit = run(flow, { ...command, lines: command.lines.slice(1), reason: 'Retur' }, context)
+  assert.equal(credit.entries[0].netOre, -1609138)
+})
 
 test('one customer invoice cannot combine bases with different frozen recipients', () => {
   let f = reserve(debit(review(manual(register()))))

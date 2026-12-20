@@ -178,6 +178,7 @@ export default function CustomerOfferEditor({
     return query.get('view') === 'payments' && query.has('supplierInvoice') ? 'supplier' : 'plan'
   })
   const [billingSupplierId, setBillingSupplierId] = useState<string | undefined>()
+  const [supplierToOpen, setSupplierToOpen] = useState<string>()
   const [billingBasisId, setBillingBasisId] = useState<string | undefined>()
   const planningDirtyRef = useRef(planningDirty)
   planningDirtyRef.current = planningDirty
@@ -816,10 +817,11 @@ export default function CustomerOfferEditor({
           {draftTarget === 'contract' && <ProjectBillingEditor caseId={actionCase.id} parties={parties} active={active && view === 'payments' && paymentView === 'billing'} onDirtyChange={setBillingDirty} />}
         </div>
         <div id={`payment-panel-${actionCase.id}-basis`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-basis`} hidden={paymentView !== 'basis'}>
-          {draftTarget === 'contract' && <ProjectBillingFlow key={basisRefresh} caseId={actionCase.id} supplierInvoiceId={billingSupplierId} basisId={billingBasisId} active={active && view === 'payments' && paymentView === 'basis'} onDirty={setInvoiceDirty} />}
+          {draftTarget === 'contract' && <ProjectBillingFlow key={basisRefresh} caseId={actionCase.id} supplierInvoiceId={billingSupplierId} basisId={billingBasisId} active={active && view === 'payments' && paymentView === 'basis'} onDirty={setInvoiceDirty}
+            onOpenSupplier={supplierDirty ? undefined : invoiceId => { setSupplierToOpen(invoiceId); setPaymentView('supplier') }} />}
         </div>
         <div id={`payment-panel-${actionCase.id}-supplier`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-supplier`} hidden={paymentView !== 'supplier'}>
-          {draftTarget === 'contract' && <ProjectSupplierInvoices caseId={actionCase.id} items={actionCase.items} active={active && view === 'payments' && paymentView === 'supplier'} onDirty={setSupplierDirty} basisBlocked={invoiceDirty} onBasis={(invoiceId, basisId) => { setBillingSupplierId(invoiceId); setBillingBasisId(basisId); setSupplierDirty(false); setBasisRefresh(n => n + 1); setPaymentView('basis') }} />}
+          {draftTarget === 'contract' && <ProjectSupplierInvoices caseId={actionCase.id} items={actionCase.items} openInvoiceId={supplierToOpen} onOpened={() => setSupplierToOpen(undefined)} active={active && view === 'payments' && paymentView === 'supplier'} onDirty={setSupplierDirty} basisBlocked={invoiceDirty} onBasis={(invoiceId, basisId) => { setBillingSupplierId(invoiceId); setBillingBasisId(basisId); setSupplierDirty(false); setBasisRefresh(n => n + 1); setPaymentView('basis') }} />}
         </div>
         <div id={`payment-panel-${actionCase.id}-budget`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-budget`} hidden={paymentView !== 'budget'}>
           {draftTarget === 'contract' && <ProjectBudget caseId={actionCase.id} items={actionCase.items} document={paymentSource} locked={locked} active={active && view === 'payments' && paymentView === 'budget'} />}

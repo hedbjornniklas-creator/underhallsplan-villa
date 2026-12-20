@@ -1,7 +1,7 @@
 'use client'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Check, Download, ExternalLink, FileText, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, Trash2, Unlink, Upload } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Check, Download, ExternalLink, FileText, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, Trash2, Unlink, Upload } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount as money, parseInvoiceAmount, parseSignedInvoiceAmount, invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
@@ -37,7 +37,7 @@ function SupplierBillingStatus({ value }: { value?: SupplierBillingProgress }) {
   return <span className={`psi-billing-status psi-billing-status-${value?.status || 'unknown'}`} title={value ? `${supplierBillingLabels[value.status]}. Kundbelopp exkl. moms: kvar ${value.availableOre === null ? 'ej fastställt' : money(value.availableOre)}, i underlag ${money(value.reservedOre)}, fakturerat netto ${money(value.invoicedOre)}.` : 'Kundfaktureringsstatus kunde inte hämtas.'}>{value ? value.hasCredits && value.status === 'invoiced' ? 'Fakturerad / krediterad' : supplierBillingLabels[value.status] : 'Status saknas'}</span>
 }
 
-export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBasis, basisBlocked = false, items = [] }: { caseId: string; active: boolean; onDirty: (dirty: boolean) => void; onBasis: (id: string, basisId?: string) => void; basisBlocked?: boolean; items?: { id: string; estimatedCost: number | null }[] }) {
+export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBasis, openInvoiceId, onOpened, basisBlocked = false, items = [] }: { caseId: string; active: boolean; onDirty: (dirty: boolean) => void; onBasis: (id: string, basisId?: string) => void; openInvoiceId?: string; onOpened?: () => void; basisBlocked?: boolean; items?: { id: string; estimatedCost: number | null }[] }) {
   const [data, setData] = useState<ProjectInvoiceWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [fortnox, setFortnox] = useState<FortnoxSupplierInvoiceInboxWorkspace | null>(null)
   const [fortnoxReadError, setFortnoxReadError] = useState(false)
@@ -71,7 +71,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const [recovery, setRecovery] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ id: string; invoice: SupplierInvoice | null; file: File | null } | null>(null), [queued, setQueued] = useState<File[]>([])
   useEffect(() => {
-    if (!active || !data || editor || recovery || loading) return
+    if (!active || !data || editor || recovery || loading || openInvoiceId) return
     const url = new URL(window.location.href)
     const id = url.searchParams.get('supplierInvoice')
     if (!id || url.searchParams.get('view') !== 'payments') return
@@ -80,7 +80,9 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     url.searchParams.delete('supplierInvoice')
     window.history.replaceState(window.history.state, '', url.pathname + url.search)
     if (invoice) setEditor({ id: invoice.id, invoice, file: null })
-  }, [active, data, editor, recovery, loading])
+  }, [active, data, editor, recovery, loading, openInvoiceId])
+  const requested = useRef({ openInvoiceId, onOpened })
+  useEffect(() => { requested.current = { openInvoiceId, onOpened } }, [openInvoiceId, onOpened])
   const token = useRef(0), input = useRef<HTMLInputElement>(null), dirty = useRef(false)
   useEffect(() => { if (!editor) { dirty.current = false; onDirty(false) } }, [editor, onDirty])
   const load = useCallback(async () => {
@@ -89,6 +91,12 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       const result = await json(await fetch(`/api/action-cases/${caseId}/supplier-invoices`, { cache: 'no-store', signal: AbortSignal.timeout(30_000) }))
       if (current !== token.current) return
       setData(result)
+      if (requested.current.openInvoiceId) {
+        const invoice = result.invoices.find((i: SupplierInvoice) => i.id === requested.current.openInvoiceId)
+        if (invoice) setEditor({ id: invoice.id, invoice, file: null })
+        else setError('Fakturan finns inte längre i projektet.')
+        requested.current.onOpened?.()
+      }
       try { setRecovery(localStorage.getItem(`supplier-invoice:${result.userId}:${caseId}:pending`)) } catch { /* Local draft support is optional. */ }
     }
     catch (e) { if (current === token.current) setError((e as Error).message) } finally { if (current === token.current) setLoading(false) }
@@ -436,8 +444,29 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   const saved = autosave.revision() > 0 && !autosave.dirty && !autosave.busy && !autosave.error && !pendingFile && !uploading && !uploadError
   const assigned = rows.every(r => r.itemId || r.changeId)
   const fixedOnly = rows.length > 0 && rows.every(r => r.customerBilling?.mode === 'fixed' || (!r.customerBilling || r.customerBilling.version === 1 && r.customerBilling.mode === 'agreement') && target(r)?.mode === 'fixed')
+  function billingDefault(row: Row) {
+    return workspace.billingDefaults?.[row.changeId ? 'change:' + row.changeId : 'base:' + row.itemId]
+  }
+  function changeTarget(row: Row, value: string) {
+    const [kind, id] = value.split(':')
+    const next = { ...row, itemId: kind === 'item' ? id : null, changeId: kind === 'change' ? id : null }
+    const defaults = billingDefault(next), previous = billingDefault(row), choice = row.customerBilling
+    const wasPreset = previous && choice?.mode === 'separate' && choice.evidence === previous.evidence &&
+      choice.vatRate === previous.vatRate && choice.markupPercent === previous.markupPercent
+    if (defaults && (!choice || choice.mode === 'agreement' && choice.version === 1 || wasPreset)) {
+      next.customerBilling = { version: 2, mode: 'separate', description: row.description || `${form.supplierName} / ${form.invoiceNumber}`, ...defaults }
+      setBillingDetailsId(row.id)
+    } else if (wasPreset) {
+      next.customerBilling = { version: 2, mode: 'pending' }
+      setBillingDetailsId(row.id)
+    }
+    edit({ ...form, rows: form.rows.map(r => r.id === row.id ? next : r) })
+  }
   function changeBilling(row: Row, customerBilling: SupplierCustomerBilling) {
-    if (customerBilling.mode === 'separate') setBillingDetailsId(row.id)
+    if (customerBilling.mode === 'separate') {
+      if (row.customerBilling?.mode !== 'separate') customerBilling = { ...customerBilling, ...billingDefault(row) }
+      setBillingDetailsId(row.id)
+    }
     edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, customerBilling } : r) })
   }
   const billingIssues = rows.flatMap(row => supplierCustomerBillingIssues(row.customerBilling))
@@ -484,7 +513,7 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
         const notice = oldLink ? `Ingår i fakturaunderlag · ${money(oldLink.customerNetOre)} exkl. moms` : protectedIds.has(row.id) ? 'Kopplad till granskad fakturering. Rättning hanteras under Fakturering.' : target(row)?.kind === 'choice' ? 'Val/tillval · kostnadsfördelningen godkänner inte kunddebitering.' : undefined
         return <Fragment key={row.id}><tr className="psi-allocation">
           <td className="psi-description-cell"><label><span className="psi-cell-label">Beskrivning</span><input className={field} maxLength={500} disabled={protectedIds.has(row.id)} value={row.description} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, description: e.target.value } : r) })} /></label></td>
-          <td><label><span className="psi-cell-label">Moment, val eller ÄTA</span><select className={field} value={row.changeId ? `change:${row.changeId}` : row.itemId ? `item:${row.itemId}` : ''} disabled={protectedIds.has(row.id)} onChange={e => { const [kind, id] = e.target.value.split(':'); edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, itemId: kind === 'item' ? id : null, changeId: kind === 'change' ? id : null } : r) }) }}><option value="">Gemensamt / ej momentfördelat</option>{row.itemId && !target(row) && <option value={`item:${row.itemId}`}>Tidigare moment</option>}{row.changeId && !target(row) && <option value={`change:${row.changeId}`}>Tidigare val/tillval eller ÄTA</option>}{([['item', 'Moment'], ['choice', 'Val och tillval'], ['change', 'ÄTA-arbeten']] as const).map(([kind, label]) => workspace.targets.some(t => t.kind === kind) && <optgroup key={kind} label={label}>{workspace.targets.filter(t => t.kind === kind).map(t => <option key={t.id} value={`${kind === 'item' ? 'item' : 'change'}:${t.id}`}>{t.title}</option>)}</optgroup>)}</select></label>
+          <td><label><span className="psi-cell-label">Moment, val eller ÄTA</span><select className={field} value={row.changeId ? `change:${row.changeId}` : row.itemId ? `item:${row.itemId}` : ''} disabled={protectedIds.has(row.id)} onChange={e => changeTarget(row, e.target.value)}><option value="">Gemensamt / ej momentfördelat</option>{row.itemId && !target(row) && <option value={`item:${row.itemId}`}>Tidigare moment</option>}{row.changeId && !target(row) && <option value={`change:${row.changeId}`}>Tidigare val/tillval eller ÄTA</option>}{([['item', 'Moment'], ['choice', 'Val och tillval'], ['change', 'ÄTA-arbeten']] as const).map(([kind, label]) => workspace.targets.some(t => t.kind === kind) && <optgroup key={kind} label={label}>{workspace.targets.filter(t => t.kind === kind).map(t => <option key={t.id} value={`${kind === 'item' ? 'item' : 'change'}:${t.id}`}>{t.title}</option>)}</optgroup>)}</select></label>
           </td>
           <td><label><span className="psi-cell-label">Kostnadsslag</span><select className={field} value={row.category} disabled={protectedIds.has(row.id)} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, category: e.target.value as Row['category'] } : r) })}>{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></td>
           <td><label><span className="psi-cell-label">Belopp exkl. moms</span><input className={field} inputMode="text" value={row.amount} disabled={form.distribution === 'whole' || protectedIds.has(row.id)} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, amount: e.target.value } : r) })} /></label></td>
@@ -517,12 +546,12 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
     }} onPointerUp={e => { if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId) }} />}
     {originalPane}</div>
     <footer className="psi-panel-footer">
+      {form.identityVersion === 0 && <button type="button" className="gizmo-button" disabled={readOnly || !formValid || financialLocked || basisBusy || uploading} onClick={() => edit({ ...form, identityVersion: 1 })}>Spara fördelning</button>}
       <div role="status" aria-live="polite">{uploading ? 'Laddar upp original…' : autosave.busy ? 'Sparar…' : uploadError || autosave.error || (pendingFile && missing.length ? `Inte uppladdad. Saknas: ${missing.join(', ')}.` : autosave.dirty ? valid(form) ? 'Väntar på sparning…' : 'Fyll i leverantör, nummer, datum och giltiga belopp. Inte sparat.' : pendingFile ? 'Filen väntar på uppladdning.' : autosave.revision() ? 'Sparat' : 'Nytt utkast')}{!autosave.local && <strong> Kan inte lagra lokalt. Lämna inte sidan.</strong>}{autosave.error && <button type="button" className="gizmo-text-button" onClick={() => void autosave.retry()}>Försök igen</button>}</div>
       <div>
         {onDetach && <button type="button" className="gizmo-text-button" disabled={financialLocked || detaching || navigating}
           aria-describedby={financialLocked ? `psi-detach-unavailable-${id}` : undefined} onClick={() => void onDetach()}><Unlink size={17} aria-hidden="true" />{detaching ? 'Kopplar loss…' : 'Koppla loss från projektet'}</button>}
         <button type="button" className="gizmo-text-button" disabled={uploading || basisBusy || detaching} onClick={() => void leave()}>Stäng</button>{more > 0 && <button type="button" className="gizmo-button" disabled={uploading || !!pendingFile || !autosave.revision() || basisBusy} onClick={() => void leave(true)}>Nästa fil ({more})</button>}
-        <button type="button" className="gizmo-button" aria-describedby={blockers ? `psi-next-${id}` : undefined} disabled={readOnly || !saved || !rows.some(r => parseSignedInvoiceAmount(r.amount)) || basisBusy || basisBlocked || billingIssues.length > 0 || more > 0 || form.approvalStatus === 'void' || form.approvalStatus === 'disputed'} onClick={() => void reviewBasis()}><ArrowRight size={17} />Fortsätt till fakturering</button>
       </div>
     </footer>
     </div></div>, document.body)
