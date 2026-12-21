@@ -83,12 +83,20 @@ kostnadsgranskning, budgetavstämning och reservationsregler som övrig fakturer
    timpris eller påslag. Det är ett uttryckligt steg, inte autosparning av ett
    godkännande. Saknat påslag eller timpris förblir okänt, aldrig automatiskt 0.
 5. Under **Att fakturera**, markera poster och justera vid behov delbelopp.
+   Delbelopp lämnar resten kvar. **Justera kundpris** sänker i stället
+   slutpriset permanent med angivet skäl. Ange priset inklusive eller exklusive
+   moms och kontrollera rabatten. Redan reserverade och fakturerade belopp
+   går inte att minska här.
    Skapa underlaget. Valda belopp reserveras atomiskt och kan inte användas i
    ett annat underlag samtidigt. Positiva och negativa poster hålls isär.
 6. Under **Underlag och fakturor**, hämta PDF. Innehållet är fryst och visar
    kundbelopp, avsändare, fakturakund och projektnamn från underlaget, inte den
-   interna kalkylen eller interna anteckningar. PDF:en bifogas fakturan som
-   skapas separat i Fortnox.
+   interna kalkylen eller interna anteckningar. Projektansvarig kan för varje
+   hämtning välja original till de vidarefakturerade inköpen. En ensam
+   tillgänglig fil för en hel faktura är förvald. Granska delade fakturor
+   separat: hela originalet följer med, även delar utanför underlaget.
+   Fastprisposter får inga original. Valen ändrar inte det frysta underlaget.
+   Kundfakturan skapas fortfarande separat i Fortnox.
 7. **Registrera Fortnox-faktura**: ange verkligt nummer, datum och de faktiskt
    fakturerade delbeloppen. Samma faktura får flera underlag men inte dubbla
    registreringar för samma avsändare och fakturanummer inom projektet.

@@ -86,6 +86,28 @@ export function billingParseAmount(value: string): number | null {
   const [whole, fraction = ''] = s.replace('-', '').split('.')
   return amount((s.startsWith('-') ? -1 : 1) * (Number(whole) * 100 + Number(fraction.padEnd(2, '0'))), true)
 }
+// A price reduction applies to the whole entry, not the portion selected for this PDF.
+export function billingPriceAdjustment(flow: BillingFlow, e: BillingEntry, value: string, includingVat: boolean) {
+  const { availableOre } = billingEntryBalance(flow, e)
+  const current = e.netOre - e.waivedOre - (e.adjustedOre ?? 0)
+  const committed = current - availableOre
+  const totals = (netOre: number) => billingTotals([{ netOre, vatRate: e.vatRate }])
+  const price = { original: totals(e.netOre), current: totals(current), committed }
+  if (!value.trim()) return { ...price, error: '', change: null }
+  try {
+    const entered = billingParseAmount(value.replace(/[ \u00a0\u202f]/g, ''))!
+    const net = includingVat ? billingNet(entered, e.vatRate) : entered
+    const next = totals(net)
+    if (includingVat && next.grossOre !== entered) return { ...price, error: 'Beloppet kan inte motsvaras på öret. Ange priset exklusive moms.', change: null }
+    const waiver = current - net
+    if (!availableOre || !sameSign(waiver, availableOre) || Math.abs(waiver) > Math.abs(availableOre)) {
+      return { ...price, error: 'Minska bara den del som inte redan är reserverad eller fakturerad.', change: null }
+    }
+    return { ...price, error: '', change: { next, waiver, grossDifference: price.current.grossOre - next.grossOre } }
+  } catch {
+    return { ...price, error: 'Ange ett belopp med högst två decimaler.', change: null }
+  }
+}
 function agreement(flow: BillingFlow, agreementId: unknown) {
   return flow.agreements.find(a => a.id === id(agreementId)) ?? billingFail('AGREEMENT_REQUIRED')
 }
@@ -151,6 +173,21 @@ function costOrigin(flow: BillingFlow, e: BillingEntry): string | null {
   const credit = e.creditsEntryId ? entry(flow, e.creditsEntryId) : e.dependsOn ? entry(flow, e.dependsOn) : null
   return credit ? costOrigin(flow, credit) : null
 }
+export function billingBasisSuppliers(flow: BillingFlow, basis: BillingBasis) {
+  const invoices = new Map<string, BillingSupplierSource[]>()
+  for (const line of basis.lines) {
+    const item = entry(flow, line.entryId)
+    if (agreement(flow, item.agreementId).mode === 'fixed') continue
+    const origin = costOrigin(flow, item)
+    const source = origin && flow.costs.find(c => c.id === origin)?.supplier
+    if (!source) continue
+    const group = invoices.get(source.invoiceId) ?? []
+    if (!group.some(s => s.key === source.key)) group.push(source)
+    invoices.set(source.invoiceId, group)
+  }
+  return invoices
+}
+
 function creditRoom(flow: BillingFlow, costId: string) {
   const entries = flow.entries.filter(e => !e.superseded && costOrigin(flow, e) === costId)
   return entries.reduce((s, e) => s + (e.netOre > 0 ? billingEntryBalance(flow, e).invoicedOre : e.netOre - e.waivedOre), 0)
@@ -560,6 +597,9 @@ export const billingErrors: Record<string, string> = {
   BILLING_TERMS_REQUIRED: 'Prisgrunden saknas eller är ofullständig. Kontrollera den dokumenterade överenskommelsen.', BILLING_AGREEMENT_REQUIRED: 'Välj en dokumenterad överenskommelse först.',
   BILLING_EVIDENCE_REQUIRED: 'Ange underlag eller en förklaring till varför underlag saknas.', BILLING_NOT_REVIEWED: 'Kostnaden måste granskas av projektansvarig.',
   BILLING_SOURCE_CHANGED: 'Källuppgifterna har ändrats. Hämta aktuella uppgifter och granska igen.', BILLING_SOURCE_IN_USE: 'Källposten är redan kopplad. Använd den befintliga posten eller registrera en separat rättning.',
+  BILLING_ORIGINAL_CHANGED: 'En vald bilaga är inte längre tillgänglig. Öppna bilagevalet igen.',
+  BILLING_ORIGINAL_INVALID: 'En vald bilaga kunde inte infogas. Kontrollera filen eller avmarkera den och försök igen.',
+  BILLING_ORIGINAL_LIMIT: 'Bilagorna är för stora. Välj färre filer (högst 32 MB och 250 sidor).',
   BILLING_BALANCE: 'Beloppet är redan reserverat/fakturerat eller överstiger återstående belopp.', BILLING_PRICE_LIMIT: 'Beloppet överstiger det avtalade fasta priset.',
   BILLING_RECIPIENT_MISMATCH: 'Underlagen har olika fakturamottagare och kan inte registreras på samma kundfaktura. Registrera dem var för sig.',
   BILLING_BASE_LIMIT: 'Grundavtalets fasta delar får inte räknas dubbelt via betalplan och moment.', BILLING_LEGACY_REVIEW: 'Stäm av tidigare fakturaunderlag innan nya debiteringar skapas.',

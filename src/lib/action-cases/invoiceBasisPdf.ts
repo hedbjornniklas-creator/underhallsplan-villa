@@ -2,6 +2,8 @@ import { createElement as h } from 'react'
 import { join } from 'node:path'
 import { Document, Font, Page, StyleSheet, Text, View, type DocumentProps } from '@react-pdf/renderer'
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { createHash } from 'node:crypto'
+import sharp from 'sharp'
 // @ts-expect-error Shared with Node strip-types PDF tests.
 import { renderPdfDocument } from '../pdf/renderDocument.ts'
 // @ts-expect-error Shared with Node strip-types PDF tests.
@@ -38,17 +40,50 @@ export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectT
   const document = h(Document, { title: b.title, author: b.issuer.split('\n')[0], language: 'sv-SE' } as DocumentProps,
     h(Page, { size: 'A4', style: s.page },
       h(Text, { style: s.continuation, fixed: true }, `${b.title} / ${b.date}`),
-      h(View, { style: s.top }, h(Text, { style: s.title }, b.title), h(Text, { style: s.meta }, 'FAKTURAUNDERLAG - inte en faktura'), h(Text, { style: s.meta }, `${projectTitle} / ${b.date}`), b.period ? h(Text, { style: s.meta }, `Period: ${b.period}`) : null),
+      h(View, { style: s.top }, h(Text, { style: s.title }, b.title), h(Text, { style: s.meta }, `${projectTitle} / ${b.date}`), b.period ? h(Text, { style: s.meta }, `Period: ${b.period}`) : null),
       h(View, { style: s.parties }, h(View, { style: s.party }, h(Text, { style: s.label }, 'Avsändare'), h(Text, {}, b.issuer)), h(View, { style: s.party }, h(Text, { style: s.label }, 'Fakturakund'), h(Text, {}, b.recipient))),
       row(['Beskrivning', 'Antal', 'Enhet', 'À-pris exkl.', 'Moms', 'Exkl. moms'], 'head', true),
       ...totals.lines.map(l => row([l.description, l.quantity!.toLocaleString('sv-SE'), l.unit, money(l.unitPriceOre!), `${l.vatRate} %`, money(l.netOre!)], l.id)),
       h(View, { style: s.summary, wrap: false }, ...[['Summa exklusive moms', totals.netOre], ['Moms', totals.vatOre], ['Summa inklusive moms', totals.grossOre]].map(([label, amount]) =>
         h(View, { style: s.total, key: String(label) }, h(Text, {}, String(label)), h(Text, { style: s.label }, money(Number(amount)))))),
       b.note ? h(Text, { style: s.note }, b.note) : null,
-      h(Text, { style: s.note }, 'Bilaga till faktura som skapas separat i ekonomisystemet. Detta underlag är ingen faktura eller betalningsbegäran.'),
       h(Text, { style: s.footer, fixed: true }, `Underlag ${record.id} / version ${record.revision}`)))
   const pdf = await PDFDocument.load(await renderPdfDocument(document))
   const font = await pdf.embedFont(StandardFonts.Helvetica), pages = pdf.getPages()
   pages.forEach((page, i) => page.drawText(`Sida ${i + 1} av ${pages.length}`, { x: page.getWidth() - 94, y: 26, size: 8, font, color: rgb(0.35, 0.39, 0.41) }))
+  return Buffer.from(await pdf.save())
+}
+
+export async function appendInvoiceOriginals(basis: Buffer, files: { download: () => Promise<{ bytes: Uint8Array; contentType: string }> }[]) {
+  const pdf = await PDFDocument.load(basis)
+  const seen = new Set<string>()
+  let pages = 0
+  for (const file of files) {
+    try {
+      const { bytes, contentType } = await file.download()
+      const digest = createHash('sha256').update(bytes).digest('hex')
+      if (seen.has(digest)) continue
+      seen.add(digest)
+      if (contentType === 'application/pdf') {
+        const source = await PDFDocument.load(bytes)
+        if (!source.getPageCount()) throw new Error('Empty PDF')
+        pages += source.getPageCount()
+        if (pages > 250) throw new Error('BILLING_ORIGINAL_LIMIT')
+        const copies = await pdf.copyPages(source, source.getPageIndices())
+        for (const page of copies) pdf.addPage(page)
+      } else {
+        if (++pages > 250) throw new Error('BILLING_ORIGINAL_LIMIT')
+        const jpeg = await sharp(bytes, { limitInputPixels: 50_000_000 }).rotate().resize(2400, 2400, { fit: 'inside', withoutEnlargement: true })
+          .flatten({ background: 'white' }).jpeg({ quality: 92 }).toBuffer()
+        const image = await pdf.embedJpg(jpeg)
+        const page = pdf.addPage(image.width > image.height ? [842, 595] : [595, 842])
+        const { width, height } = image.scaleToFit(page.getWidth(), page.getHeight())
+        page.drawImage(image, { x: (page.getWidth() - width) / 2, y: (page.getHeight() - height) / 2, width, height })
+      }
+    } catch (error) {
+      if (error instanceof Error && error.message === 'BILLING_ORIGINAL_LIMIT') throw error
+      throw new Error('BILLING_ORIGINAL_INVALID')
+    }
+  }
   return Buffer.from(await pdf.save())
 }

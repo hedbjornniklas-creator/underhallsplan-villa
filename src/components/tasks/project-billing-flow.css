@@ -19,6 +19,17 @@
 .gbf-table small { display:block; color:#596368; font-size:11px; margin-top:3px; }
 .gbf-row-actions { flex-wrap:nowrap; gap:3px; }
 .gbf-row-actions button { padding:6px; width:32px; height:32px; }
+.gbf-row-actions .gbf-adjust-price { width:auto; white-space:nowrap; gap:5px; font-size:13px; }
+.gbf-original { min-width:0; margin:0 0 18px; padding:0 0 12px; border:0; border-bottom:1px solid #c5cecf; overflow-wrap:anywhere; }
+.gbf-original legend { font-weight:600; padding:0; margin-bottom:6px; }
+.gbf-original p { color:#785117; margin:4px 0 8px; }
+.gbf-original>div,.gbf-original label { display:flex; align-items:center; gap:10px; }
+.gbf-original>div { flex-wrap:wrap; justify-content:space-between; padding:6px 0; }
+.gbf-original small { display:block; color:#596368; }
+.gbf-original a { color:#1853aa; text-decoration:underline; }
+.gbf-drawer .gbf-table.gbf-prices table { min-width:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.gbf-prices :is(th,td):not(:first-child) { text-align:right; }
+@media(max-width:480px) { .gbf-prices :is(th,td) { padding:6px 3px; font-size:12px; } }
 .gbf-table .gbf-amount { width:125px; text-align:right; }
 .gbf-status { padding:9px 0; font-size:13px; }
 .gbf-warning { background:#fbf5de; border-left:3px solid #d0b53d; padding:12px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:10px 0; }

@@ -55,11 +55,84 @@ function route(options = {}) {
   const basis = { id: id(), version: 1, title: 'Testunderlag', date: '2026-11-09', projectTitle: 'Fryst projektnamn', issuer: 'Fryst AB', recipient: 'Fryst kund', note: 'Kundnotering', lines: [{ id: id(), description: 'Fiktiv post', netOre: 10000, vatRate: 25 }], status: options.status || 'exported', historical: !!options.historical, exportedAt: '2026-11-09' }
   const calls = [], deps = { 'next/server': { NextResponse: Response }, '@/lib/action-cases/customerOffersHttp': { customerOfferContext: async () => { calls.push('auth'); if (options.denied) throw Error('DENIED'); return ctx }, offerRequestBody: async () => { calls.push('body'); if (options.badOrigin) throw Error('ORIGIN'); return request() } },
     '@/lib/action-cases/billingFlowHttp': { billingFlowError: e => Response.json({ error: e.message }, { status: 409 }) }, '@/lib/action-cases/projectCompletion': completion,
-    '@/lib/action-cases/invoiceBasisPdf': { renderInvoiceBasisPdf: async (record, title, tax) => { calls.push('render'); assert.equal(record.body.issuer, 'Fryst AB'); assert.equal(record.body.recipient, 'Fryst kund'); assert.equal(title, 'Fryst projektnamn'); assert.equal(tax, true); return Buffer.from('%PDF-test') } },
-    '@/lib/action-cases/billingFlowServer': { getBillingFlow: async (actual, project) => { assert.deepEqual(actual, ctx); assert.equal(project, caseId); const second = calls.includes('read'); calls.push('read'); return { title: 'Ändrat projektnamn', flow: { bases: [{ ...basis, ...(second && options.cancelled ? { status: 'cancelled' } : {}) }] } } }, writeBillingFlow: async () => { calls.push('write'); return { revision: 1 } } } }
+    '@/lib/action-cases/billingOriginals': {
+      billingOriginals: async () => ({ options: ['first', 'second'], files: new Map([['first', 1], ['second', 2]]) }),
+      selectBillingOriginals: (files, keys) => keys.map(k => files.get(k)),
+    },
+    '@/lib/action-cases/invoiceBasisPdf': { appendInvoiceOriginals: async (buffer, files) => Buffer.from(buffer.toString() + files.join(',')),
+      renderInvoiceBasisPdf: async (record, title, tax) => { calls.push('render'); assert.equal(record.body.issuer, 'Fryst AB'); assert.equal(record.body.recipient, 'Fryst kund'); assert.equal(title, 'Fryst projektnamn'); assert.equal(tax, true); return Buffer.from('%PDF-test') } },
+    '@/lib/action-cases/billingFlowServer': { getBillingFlow: async (actual, project) => { assert.deepEqual(actual, ctx); assert.equal(project, caseId); const second = calls.includes('read'); calls.push('read'); return { title: 'Ändrat projektnamn', canManage: true, contextHash: second && options.changed ? 'changed' : hash, flow: { bases: [{ ...basis, ...(second && options.cancelled ? { status: 'cancelled' } : {}) }] } } }, writeBillingFlow: async () => { calls.push('write'); return { revision: 1 } } } }
   const pdf = load('src/app/api/action-cases/[caseId]/billing-flow/[basisId]/pdf/route.ts', deps), api = load('src/app/api/action-cases/[caseId]/billing-flow/route.ts', deps)
-  return { calls, pdf: () => pdf.GET(new Request('http://localhost/pdf'), { params: Promise.resolve({ caseId, basisId: basis.id }) }), post: () => api.POST(new Request('http://localhost/api', { method: 'POST' }), { params: Promise.resolve({ caseId }) }) }
+  return { calls, pdf: (query = '') => pdf.GET(new Request('http://localhost/pdf' + query), { params: Promise.resolve({ caseId, basisId: basis.id }) }), post: () => api.POST(new Request('http://localhost/api', { method: 'POST' }), { params: Promise.resolve({ caseId }) }) }
 }
+test('only eligible, current, project-scoped originals can be exported; split invoices require opt-in', async () => {
+  const invoiceId = id(), allocationId = id(), inbox = id()
+  const supplier = { invoiceId, allocationId, key: invoiceId + ':' + allocationId, revision: 1, title: 'VVS' }
+  const invoice = { id: invoiceId, revision: 1, supplierName: 'Test', invoiceNumber: '1', allocations: [{ id: allocationId, caseId, amountOre: 100 }], attachments: [], netAmountOre: 100, source: 'fortnox' }
+  const data = { canManage: true, suppliers: [supplier], flow: {} }
+  const basis = { id: id() }
+  const { billingOriginals, selectBillingOriginals } = load('src/lib/action-cases/billingOriginals.ts', {
+    'server-only': {}, 'node:crypto': await import('node:crypto'),
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({}) },
+    './billingFlow': { ...domain, billingBasisSuppliers: () => new Map([[invoiceId, [supplier]]]) },
+    '../supplier-invoices/projectServer': { getProjectSupplierInvoiceContext: async () => ({ invoiceImports: { [invoiceId]: { id: inbox, original: true } } }) },
+    '../supplier-invoices/server': { getSupplierInvoiceWorkspace: async (actual, ids) => {
+      assert.equal(actual.orgId, ctx.orgId); assert.deepEqual(ids, [invoiceId]); return { invoices: [invoice] }
+    } },
+    '../supplier-invoices/fortnoxOriginalArchive': { readInvoiceArchive: async (_db, entryId) => {
+      assert.equal(entryId, inbox)
+      return { complete: true, files: [1, 2].map(n => ({ id: String(n), name: 'Test.pdf', size: 10, contentType: 'application/pdf', digest: 'identical' })) }
+    } },
+  })
+  const read = () => billingOriginals({ ...ctx, isOrgAdmin: true }, caseId, data, basis)
+  const original = await read(), key = original.options[0].files[0].key
+  assert.equal(original.options[0].warning, '')
+  assert.equal(original.options[0].files.length, 1)
+  assert.equal(selectBillingOriginals(original.files, [key]).length, 1)
+  assert.throws(() => selectBillingOriginals(original.files, [key, key]), /ORIGINAL_CHANGED/)
+  assert.throws(() => selectBillingOriginals(original.files, ['wrong']), /ORIGINAL_CHANGED/)
+  assert.equal((await billingOriginals(ctx, caseId, data, basis)).files.size, 0)
+  invoice.allocations.push({ caseId: id(), id: id(), amountOre: 200 })
+  const shared = await read()
+  assert.match(shared.options[0].warning, /utanför/)
+  assert.throws(() => selectBillingOriginals(shared.files, [key]), /ORIGINAL_CHANGED/)
+  invoice.allocations.pop()
+  invoice.projectExclusions = [{ caseId, amountOre: 50 }]
+  assert.match((await read()).options[0].warning, /utanför/)
+  invoice.source = 'manual'
+  invoice.attachments = [{ id: id(), contentType: 'image/png', fileSizeBytes: 123, fileName: 'kontroll.png' }]
+  assert.match((await read()).options[0].files[0].href, /attachments/)
+  data.suppliers = []
+  assert.equal((await read()).files.size, 0)
+  data.canManage = false
+  await assert.rejects(read(), /FORBIDDEN/)
+})
+
+test('PDF export appends each distinct file once, including images, and never silently omits a failed file', async () => {
+  const { PDFDocument } = await import('pdf-lib')
+  const { appendInvoiceOriginals } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
+  const sharp = (await import('sharp')).default
+  const image = await sharp({ create: { width: 10, height: 20, channels: 3, background: 'white' } }).png().toBuffer()
+  const pdf = await PDFDocument.create()
+  pdf.addPage()
+  const basis = Buffer.from(await pdf.save())
+  pdf.addPage()
+  const bytes = await pdf.save()
+  const file = { download: async () => ({ bytes, contentType: 'application/pdf' }) }
+  const joined = await appendInvoiceOriginals(basis, [file, file, { download: async () => ({ bytes: image, contentType: 'image/png' }) }])
+  assert.equal((await PDFDocument.load(joined)).getPageCount(), 4)
+  await assert.rejects(appendInvoiceOriginals(basis, [file, { download: async () => { throw Error('missing') } }]), /ORIGINAL_INVALID/)
+})
+
+test('PDF choices neither reserve nor export, and a source change blocks the combined PDF', async () => {
+  const preview = route({ status: 'reserved' })
+  assert.deepEqual(await (await preview.pdf('?options=1')).json(), { options: ['first', 'second'] })
+  assert.deepEqual(preview.calls, ['auth', 'read'])
+  assert.equal(await (await route().pdf('?original=second')).text(), '%PDF-test2')
+  assert.equal((await route({ changed: true }).pdf('?original=second')).status, 409)
+  assert.equal((await route({ cancelled: true }).pdf('?original=first')).status, 409)
+})
+
 test('new PDF exports frozen data only, authenticates twice through scoped reads and blocks cancelled/historical documents', async () => {
   const h = route(), result = await h.pdf()
   assert.equal(result.status, 200); assert.equal(result.headers.get('Cache-Control'), 'no-store'); assert.match(result.headers.get('Content-Disposition'), /20261109/)

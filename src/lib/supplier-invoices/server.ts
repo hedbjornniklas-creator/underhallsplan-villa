@@ -28,12 +28,15 @@ function mapAttachment(row: Row): SupplierInvoiceAttachment {
 }
 
 /** Read every page: Supabase's default row limit must not silently drop older costs. */
-export async function getSupplierInvoiceWorkspace(ctx: Context): Promise<SupplierInvoiceWorkspace> {
+export async function getSupplierInvoiceWorkspace(ctx: Context, invoiceIds?: string[]): Promise<SupplierInvoiceWorkspace> {
+  if (invoiceIds && !invoiceIds.length) return { invoices: [] }
   const db = createSupabaseAdminClient()
   const rows: Row[] = [], files: Row[] = []
   const pageSize = 500
   for (let offset = 0; ; offset += pageSize) {
-    const result = await db.from('supplier_invoices').select(INVOICE_COLUMNS).eq('org_id', ctx.orgId)
+    const query = db.from('supplier_invoices').select(INVOICE_COLUMNS).eq('org_id', ctx.orgId)
+    if (invoiceIds) query.in('id', invoiceIds.map(id))
+    const result = await query
       .order('created_at', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1)
     checked(result.error)
     const page = (result.data ?? []) as Row[]
@@ -42,7 +45,9 @@ export async function getSupplierInvoiceWorkspace(ctx: Context): Promise<Supplie
   }
   if (rows.length) {
     for (let offset = 0; ; offset += pageSize) {
-      const result = await db.from('supplier_invoice_attachments').select(ATTACHMENT_COLUMNS).eq('org_id', ctx.orgId)
+      const query = db.from('supplier_invoice_attachments').select(ATTACHMENT_COLUMNS).eq('org_id', ctx.orgId)
+      if (invoiceIds) query.in('invoice_id', invoiceIds.map(id))
+      const result = await query
         .order('created_at', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1)
       checked(result.error)
       const page = (result.data ?? []) as Row[]
@@ -122,6 +127,14 @@ export async function uploadSupplierInvoiceAttachment(ctx: Context, invoiceId: s
     }
     throw error
   }
+}
+
+export async function downloadSupplierInvoiceAttachment(ctx: Context, invoiceId: string, file: SupplierInvoiceAttachment) {
+  const path = `${ctx.orgId}/${id(invoiceId)}/${id(file.id)}`
+  const { data, error } = await createSupabaseAdminClient().storage.from(BUCKET).download(path)
+  if (error || !data || data.size !== file.fileSizeBytes) throw new Error('INVOICE_FILE_DOWNLOAD_FAILED')
+  const bytes = new Uint8Array(await data.arrayBuffer())
+  return { bytes, contentType: detectedContentType(bytes) }
 }
 
 export async function getSupplierInvoiceAttachmentUrl(ctx: Context, invoiceId: string, attachmentId: string, inline = false) {

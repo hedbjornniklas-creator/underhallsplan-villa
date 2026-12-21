@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
+import { billingBasisSuppliers, billingPriceAdjustment } from '../src/lib/action-cases/billingFlow.ts'
 import { applyBillingCommand as apply, emptyBillingFlow, billingEntryBalance as balance, billingCostCharge, billingTotals, billingNet, billingBudget, billingParseAmount, billingValidateFlow, billingSupplierQueue, billingSupplierDefaults } from '../src/lib/action-cases/billingFlow.ts'
 
 const day = '2026-11-09', now = day + 'T12:00:00.000Z'
@@ -29,6 +30,41 @@ function supplierBatch() {
   const lines = suppliers.map((s, i) => ({ key: s.key, revision: 1, charge: [5518574, 1609138][i], agreementId: uuid(), entryId: uuid(), costId: uuid() }))
   return { context, command: cmd('review_suppliers', { confirmed: true, date: day, approvedBy: 'Testkund', approvedOn: day, lines }) }
 }
+
+test('new final price is a permanent discount, not a partial invoice or a change to the original', () => {
+  const { context, command } = supplierBatch()
+  const f = run(emptyBillingFlow(), command, context)
+  const first = f.entries[0]
+  const price = (value, gross = true) => billingPriceAdjustment(f, first, value, gross)
+  const { change } = price('49 397')
+  assert.equal(change.waiver, 1566814)
+  assert.equal(change.next.grossOre, 4939700)
+  assert.deepEqual(price('39517,60', false).change, change)
+  for (const invalid of ['', 'noll', '-10', '60000', '1,123']) assert.equal(price(invalid, false).change, null)
+  assert.equal(price('0,02').change, null, 'No net amount rounds to two öre including 25% VAT')
+  assert.equal(price('0').change.waiver, first.netOre)
+  const discounted = run(f, cmd('waive_entry', { id: first.id, reason: 'Avtalad rabatt', netOre: change.waiver }), context)
+  const both = reserve(discounted, {}, context)
+  assert.equal(billingTotals(both.bases[0].lines).netOre, 5560898)
+  assert.equal(balance(both, both.entries[0]).availableOre, 0)
+  assert.deepEqual(both.costs, f.costs)
+  const partial = reserve(f, { lines: [{ id: uuid(), entryId: first.id, netOre: change.next.netOre }] }, context)
+  assert.equal(balance(partial, partial.entries[0]).availableOre, change.waiver)
+  assert.equal(billingPriceAdjustment(partial, partial.entries[0], '39 517,59', false).change, null)
+  assert.equal(billingPriceAdjustment(partial, partial.entries[0], '39 517,60', false).change.waiver, change.waiver)
+})
+
+test('originals come only from the selected supplier charges and are grouped once per invoice', () => {
+  const { context, command } = supplierBatch()
+  const f = reserve(run(emptyBillingFlow(), command, context), {}, context)
+  const basis = f.bases[0]
+  assert.equal(billingBasisSuppliers(f, basis).size, 2)
+  assert.equal(billingBasisSuppliers(f, { ...basis, lines: basis.lines.slice(0, 1) }).size, 1)
+  f.costs[1].supplier.invoiceId = f.costs[0].supplier.invoiceId
+  assert.equal(billingBasisSuppliers(f, basis).size, 1)
+  for (const agreement of f.agreements) agreement.mode = 'fixed'
+  assert.equal(billingBasisSuppliers(f, basis).size, 0)
+})
 
 test('two VVS costs enter one basis, without a per-invoice handoff or a duplicate charge', () => {
   const { context, command } = supplierBatch()
