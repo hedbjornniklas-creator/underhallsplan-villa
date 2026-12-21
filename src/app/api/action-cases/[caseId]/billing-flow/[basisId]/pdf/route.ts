@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { customerOfferContext } from '@/lib/action-cases/customerOffersHttp'
 import { getBillingFlow } from '@/lib/action-cases/billingFlowServer'
+import { billingPdfDetails } from '@/lib/action-cases/billingFlow'
 import { billingFlowError } from '@/lib/action-cases/billingFlowHttp'
 import { appendInvoiceOriginals, renderInvoiceBasisPdf } from '@/lib/action-cases/invoiceBasisPdf'
 import { billingOriginals, selectBillingOriginals } from '@/lib/action-cases/billingOriginals'
@@ -26,7 +27,7 @@ export async function GET(request: Request, { params }: Params) {
     const files = keys.length ? selectBillingOriginals((await billingOriginals(ctx, caseId, data, basis)).files, keys) : []
     const buffer = await renderInvoiceBasisPdf({ id: basis.id, revision: basis.version, updatedAt: basis.exportedAt!, body: { version: 1,
       title: basis.title, date: basis.date, period: '', issuer: basis.issuer, recipient: basis.recipient, note: basis.note,
-      lines: basis.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }, basis.projectTitle, true)
+      lines: basis.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }, basis.projectTitle, true, billingPdfDetails(data.flow, basis))
     const pdf = files.length ? await appendInvoiceOriginals(buffer, files) : buffer
     const fresh = await getBillingFlow(ctx, caseId)
     if (fresh.flow.bases.find(b => b.id === basisId)?.status !== 'exported') throw new Error('BILLING_CANCELLED')

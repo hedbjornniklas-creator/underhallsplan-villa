@@ -35,7 +35,7 @@ const server = createServer(async (req, res) => {
     try {
       let raw = ''; for await (const chunk of req) { raw += chunk; if (raw.length > 150000) throw Error('Too large') }
       const record = JSON.parse(raw), { normalizeInvoiceBasis } = await import('../src/lib/action-cases/projectCompletion.ts'), { appendInvoiceOriginals, renderInvoiceBasisPdf } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
-      const bytes = await renderInvoiceBasisPdf({ ...record, body: normalizeInvoiceBasis(record.body) }, record.projectTitle || 'Fiktivt testprojekt', record.frozen === true)
+      const bytes = await renderInvoiceBasisPdf({ ...record, body: normalizeInvoiceBasis(record.body) }, record.projectTitle || 'Fiktivt testprojekt', record.frozen === true, record.details)
       res.setHeader('Content-Type', 'application/pdf'); res.end(record.originals?.length ? await appendInvoiceOriginals(bytes, [{ download: async () => ({ bytes: originalPdf, contentType: 'application/pdf' }) }]) : bytes)
     } catch { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Det fiktiva PDF-underlaget är inte komplett.' })) }
     return

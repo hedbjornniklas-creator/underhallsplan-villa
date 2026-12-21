@@ -6,7 +6,7 @@ import ProjectBudget from '../../src/components/tasks/ProjectBudget'
 import { contractPricingForEditing } from '../../src/lib/action-cases/contractPricing'
 import { emptyCustomerOffer } from '../../src/lib/action-cases/customerOffers'
 import type { ActionCaseItemView } from '../../src/lib/action-cases/contracts'
-import { applyBillingCommand, billingBasisSuppliers, billingSupplierDefaults, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
+import { applyBillingCommand, billingBasisSuppliers, billingPdfDetails, billingSupplierDefaults, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
 import { supplierInvoiceBillingProgress } from '../../src/lib/supplier-invoices/billingProgress'
@@ -162,7 +162,7 @@ window.fetch = async (url, options) => {
       })) })
     }
     if (!b || b.status !== 'exported') return response({ error: 'Underlag saknas' }, 404)
-    return nativeFetch('/preview-invoice-basis-pdf', { method: 'POST', body: JSON.stringify({ id: b.id, revision: b.version, updatedAt: b.exportedAt, projectTitle: b.projectTitle, frozen: true, originals: query.getAll('original'), body: { version: 1, title: b.title, date: b.date, period: '', issuer: b.issuer, recipient: b.recipient, note: b.note, lines: b.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }) })
+    return nativeFetch('/preview-invoice-basis-pdf', { method: 'POST', body: JSON.stringify({ id: b.id, revision: b.version, updatedAt: b.exportedAt, projectTitle: b.projectTitle, frozen: true, details: billingPdfDetails(billing.flow, b), originals: query.getAll('original'), body: { version: 1, title: b.title, date: b.date, period: '', issuer: b.issuer, recipient: b.recipient, note: b.note, lines: b.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }) })
   }
   if (path.endsWith('/billing-flow') && options?.method !== 'POST') return response(billingContext())
   if (options?.method !== 'POST') {

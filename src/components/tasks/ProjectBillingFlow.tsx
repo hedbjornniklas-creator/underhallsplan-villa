@@ -6,7 +6,7 @@ import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue from './SupplierBillingQueue'
 import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, Undo2, X } from 'lucide-react'
 import { billingBasisSuppliers, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingPosted, billingSameSource, billingTotals,
-  type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
+  billingSupplierLabel, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import ProjectInvoiceBasis from './ProjectInvoiceBasis'
 import { billingPendingBases } from '@/lib/supplier-invoices/billingProgress'
@@ -361,7 +361,11 @@ function BillingCommandDrawer({ pane, data, agreement, selection, busy, error, r
   const [ids] = useState(() => ({ action: crypto.randomUUID(), replacement: crypto.randomUUID(), basis: crypto.randomUUID() }))
   const field = (key: string, label: string, props: { type?: string; multiline?: boolean; required?: boolean; readOnly?: boolean } = {}) => <label className={props.multiline ? 'gbf-wide' : ''}>{label}{props.multiline ? <textarea rows={3} maxLength={2000} required={props.required} value={form[key] || ''} onChange={e => setForm(s => ({ ...s, [key]: e.target.value }))} /> : <input type={props.type || 'text'} maxLength={2000} required={props.required} readOnly={props.readOnly} value={form[key] || ''} onChange={e => setForm(s => ({ ...s, [key]: e.target.value }))} />}</label>
   const priceEntry = pane.kind === 'waive' ? data.flow.entries.find(e => e.id === pane.id) : null
-  const price = priceEntry && billingPriceAdjustment(data.flow, priceEntry, form.price || '', form.includesVat === 'yes')
+  const [priceMode, setPriceMode] = useState<BillingPriceMode>('final')
+  const priceSource = priceEntry && data.flow.costs.find(c => c.id === priceEntry.costId)?.supplier
+  const priceInput = { mode: priceMode, value: form.price || '', includingVat: priceMode === 'final' && form.includesVat === 'yes' }
+  const price = priceEntry && billingPriceAdjustment(data.flow, priceEntry, priceInput.value, priceInput.includingVat, priceInput.mode)
+  const breakdown = price?.change?.details
   const candidate = data.candidates.find(c => c.key === form.key), selectedCost = data.flow.costs.find(c => c.id === pane.id)
   const selectedAgreement = data.flow.agreements.find(a => a.id === selectedCost?.agreementId)
   const invoiceNet = (() => { try { return Object.values(invoiceAmounts).reduce((s, v) => s + (billingParseAmount(v) ?? 0), 0) + (billingParseAmount(form.external || '') ?? 0) } catch { return null } })()
@@ -379,7 +383,7 @@ function BillingCommandDrawer({ pane, data, agreement, selection, busy, error, r
       else if (pane.kind === 'budget') command = { operation: 'budget_review', agreementId: agreement?.id, date: form.date, remainingOre: n('remaining'), participants: form.participants, decision: form.reason, evidence: form.evidence }
       else if (pane.kind === 'match') command = { operation: 'match_supplier', id: pane.id, supplierKey: form.supplierKey, reason: form.reason }
       else if (pane.kind === 'credit') command = { operation: 'credit_entry', id: ids.action, replacementId: ids.replacement, entryId: pane.id, netOre: n('net'), reason: form.reason, rebill, date: form.date }
-      else if (pane.kind === 'waive') command = { operation: 'waive_entry', id: pane.id, netOre: price?.change?.waiver, reason: form.reason }
+      else if (pane.kind === 'waive') command = { operation: 'waive_entry', id: pane.id, netOre: price?.change?.waiver, price: priceInput, reason: form.reason }
       else if (pane.kind === 'legacy') command = { operation: 'confirm_legacy', note: form.reason }
       else if (pane.kind === 'cancel') command = { operation: 'cancel_basis', id: pane.id, confirmed, reason: form.reason }
       else if (pane.kind === 'release') command = { operation: 'release_basis', id: pane.id, confirmed, reason: form.reason, date: today(), releaseIds: data.flow.bases.find(b => b.id === pane.id)?.lines.filter(l => billingBasisRemaining(data.flow, pane.id, l.id)).map(() => crypto.randomUUID()) }
@@ -419,18 +423,31 @@ function BillingCommandDrawer({ pane, data, agreement, selection, busy, error, r
       {pane.kind === 'budget' && <>{field('remaining', 'Bedömd återstående kunddebitering exkl. moms', { required: true })}{field('participants', 'Deltagare i avstämningen', { required: true })}{field('reason', 'Besked om omfattning, kostnader och fortsatt arbete', { multiline: true, required: true })}{field('evidence', 'Hänvisning till kundens besked', { multiline: true, required: true })}</>}
       {pane.kind === 'match' && <><div className="gbf-wide gbf-status">{selectedCost?.description}</div><label className="gbf-wide">Leverantörsfaktura / fördelad del<select required value={form.supplierKey || ''} onChange={e => setForm(s => ({ ...s, supplierKey: e.target.value }))}><option value="">Välj</option>{data.suppliers.filter(s => !s.legacy && selectedAgreement && billingMatchesTarget(s, selectedAgreement) && !data.flow.costs.some(c => c.id !== pane.id && c.supplier?.key === s.key)).map(s => <option key={s.key} value={s.key}>{s.title} / {money(s.netOre)} exkl. moms</option>)}</select></label>{field('reason', 'Bekräftelse att detta avser samma kostnad', { multiline: true, required: true })}</>}
       {price && priceEntry && <>
-        <strong className="gbf-wide">{priceEntry.description}</strong>
-        <label>Pris anges<select value={form.includesVat || 'no'} onChange={ev => setForm({ ...form, includesVat: ev.target.value, price: '' })}>
+        <strong className="gbf-wide">{priceSource ? billingSupplierLabel(priceSource) : priceEntry.description}</strong>
+        <div className="gbf-wide gbf-price-mode" role="group" aria-label="Prisjustering">
+          {([['final', 'Slutpris'], ['amount', 'Rabatt i kr'], ['percent', 'Rabatt i %']] as const).map(([mode, label]) =>
+            <button type="button" key={mode} aria-pressed={priceMode === mode} onClick={() => {
+              if (priceMode !== mode) { setPriceMode(mode); setForm({ ...form, price: '' }) }
+            }}>{label}</button>)}
+        </div>
+        {priceMode === 'final' && <label>Pris anges<select value={form.includesVat || 'no'} onChange={ev => setForm({ ...form, includesVat: ev.target.value, price: '' })}>
           <option value="no">Exklusive moms</option><option value="yes">Inklusive moms ({priceEntry.vatRate} %)</option>
-        </select></label>
-        <label>Nytt slutpris (kr)<input inputMode="decimal" required value={form.price || ''} onChange={ev => setForm({ ...form, price: ev.target.value })} /></label>
+        </select></label>}
+        <label className={priceMode !== 'final' ? 'gbf-wide' : ''}>
+          {priceMode === 'final' ? 'Nytt slutpris (kr)' : priceMode === 'amount' ? 'Total rabatt (kr exkl. moms)' : 'Total rabatt (%)'}
+          <input inputMode="decimal" maxLength={40} required value={form.price || ''} onChange={ev => setForm({ ...form, price: ev.target.value })} />
+        </label>
         <div className="gbf-wide gbf-table gbf-prices" aria-live="polite">
           <table><thead><tr><th>Kundpris</th><th>Exkl. moms</th><th>Inkl. moms</th></tr></thead><tbody>
             <tr><td>Ursprungspris</td><td>{money(price.original.netOre)}</td><td>{money(price.original.grossOre)}</td></tr>
             {price.current.netOre !== price.original.netOre && <tr><td>Nuvarande pris</td><td>{money(price.current.netOre)}</td><td>{money(price.current.grossOre)}</td></tr>}
-            {price.change && <>
-              <tr><td>{priceEntry.netOre > 0 ? 'Rabatt' : 'Minskad kreditering'}</td><td>{money(Math.abs(price.change.waiver))}</td><td>{money(Math.abs(price.change.grossDifference))}</td></tr>
+            {price.base.markupBps !== null && <tr><td>Före rabatt och arvode</td><td>{money(price.base.baseOre)}</td><td /></tr>}
+            {price.change && breakdown && <>
+              <tr><td>{priceEntry.netOre > 0 ? 'Rabatt' : 'Minskad kreditering'}</td><td>{money(-breakdown.discountOre)}</td><td /></tr>
+              {breakdown.markupBps !== null && <tr><td>Entreprenörsarvode {amountText(breakdown.markupBps)} %</td><td>{money(breakdown.feeOre)}</td><td /></tr>}
+              {!!breakdown.roundingOre && <tr><td>Öresutjämning</td><td>{money(breakdown.roundingOre)}</td><td /></tr>}
               <tr><th>Nytt slutpris</th><th>{money(price.change.next.netOre)}</th><th>{money(price.change.next.grossOre)}</th></tr>
+              <tr><td>{priceEntry.netOre > 0 ? 'Prissänkning nu' : 'Ändring nu'}</td><td>{money(Math.abs(price.change.waiver))}</td><td>{money(Math.abs(price.change.grossDifference))}</td></tr>
             </>}
           </tbody></table>
         </div>

@@ -10,7 +10,7 @@ import { renderPdfDocument } from '../pdf/renderDocument.ts'
 import { invoiceBasisTotals } from './projectCompletion.ts'
 import type { InvoiceBasisRecord } from './projectCompletion'
 // @ts-expect-error Shared with Node strip-types PDF tests.
-import { billingTotals } from './billingFlow.ts'
+import { billingTotals, type BillingLineDetails } from './billingFlow.ts'
 
 let registered = false
 const money = (ore: number) => `${(ore / 100).toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr`
@@ -26,7 +26,21 @@ const s = StyleSheet.create({
   note: { marginTop: 16 }, footer: { position: 'absolute', bottom: 23, left: 40, right: 40, height: 14, fontSize: 7, lineHeight: 1.2, color: '#596368' },
   continuation: { position: 'absolute', top: 22, left: 40, right: 40, height: 16, fontSize: 8, lineHeight: 1.2, color: '#596368' },
 })
-export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectTitle: string, vatByRate = false): Promise<Buffer> {
+const columnAmount = (ore: number) => money(ore).replace(/ kr$/, '')
+const percent = (bps: number) => (bps / 100).toLocaleString('sv-SE', { maximumFractionDigits: 2 }) + ' %'
+
+export function invoicePriceCells(description: string, net: number, vat: number, details: BillingLineDetails = {}) {
+  const { price, supplierLabel, partial } = details
+  const generic = /^leverantörsfaktura från fortnox[.]?$/i.test(description.trim())
+  const lines = [supplierLabel, supplierLabel && (generic || description.startsWith(supplierLabel.split(' · Faktura ')[0] + ' / ')) ? '' : description]
+  if (partial) lines.push('Delbelopp')
+  if (price?.roundingOre) lines.push('Öresutjämning: ' + money(price.roundingOre))
+  const discount = price?.discountOre ? (price.discountBps ? percent(price.discountBps) + '\n' : '') + columnAmount(-price.discountOre) : ''
+  const fee = price && price.markupBps !== null ? percent(price.markupBps) + '\n' + columnAmount(price.feeOre) : ''
+  return [lines.filter(Boolean).join('\n'), '1 post', columnAmount(price?.baseOre ?? net), discount, fee, vat + ' %', columnAmount(net)]
+}
+
+export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectTitle: string, vatByRate = false, details: BillingLineDetails[] = []): Promise<Buffer> {
   if (!registered) {
     Font.register({ family: 'InvoiceManrope', fonts: [400, 600, 700].map(fontWeight => ({ src: join(process.cwd(), 'public/uppdrag/brand/pdf', `Manrope-${fontWeight}.ttf`), fontWeight })) })
     registered = true
@@ -35,15 +49,19 @@ export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectT
   // Only the new billing workflow opts in; historical manual bases retain their calculation.
   if (vatByRate) Object.assign(totals, billingTotals(totals.lines.map(l => ({ netOre: l.netOre ?? 0, vatRate: l.vatRate as 0 | 6 | 12 | 25 }))))
   if (!totals.complete) throw new Error('PROJECT_ADMIN_PDF_INCOMPLETE')
-  const widths = ['39%', '10%', '9%', '17%', '7%', '18%']
+  const detailed = details.some(d => d.price || d.supplierLabel || d.partial)
+  const widths = detailed ? ['24%', '9%', '13%', '13%', '19%', '7%', '15%'] : ['39%', '10%', '9%', '17%', '7%', '18%']
   const row = (cells: string[], key: string, header = false) => h(View, { key, style: header ? [s.row, s.header] : s.row, wrap: false, ...(header ? { minPresenceAhead: 32 } : {}) }, ...cells.map((value, i) => h(Text, { key: i, style: [s.cell, { width: widths[i], textAlign: i > 0 ? 'right' : 'left' }] }, value)))
   const document = h(Document, { title: b.title, author: b.issuer.split('\n')[0], language: 'sv-SE' } as DocumentProps,
     h(Page, { size: 'A4', style: s.page },
       h(Text, { style: s.continuation, fixed: true }, `${b.title} / ${b.date}`),
       h(View, { style: s.top }, h(Text, { style: s.title }, b.title), h(Text, { style: s.meta }, `${projectTitle} / ${b.date}`), b.period ? h(Text, { style: s.meta }, `Period: ${b.period}`) : null),
       h(View, { style: s.parties }, h(View, { style: s.party }, h(Text, { style: s.label }, 'Avsändare'), h(Text, {}, b.issuer)), h(View, { style: s.party }, h(Text, { style: s.label }, 'Fakturakund'), h(Text, {}, b.recipient))),
-      row(['Beskrivning', 'Antal', 'Enhet', 'À-pris exkl.', 'Moms', 'Exkl. moms'], 'head', true),
-      ...totals.lines.map(l => row([l.description, l.quantity!.toLocaleString('sv-SE'), l.unit, money(l.unitPriceOre!), `${l.vatRate} %`, money(l.netOre!)], l.id)),
+      detailed ? h(Text, { style: s.label }, 'Belopp i kronor exklusive moms') : null,
+      row(detailed ? ['Beskrivning', 'Antal', 'À-pris', 'Rabatt', 'Entreprenörsarvode', 'Moms', 'Kundpris']
+        : ['Beskrivning', 'Antal', 'Enhet', 'À-pris exkl.', 'Moms', 'Exkl. moms'], 'head', true),
+      ...totals.lines.map((l, i) => row(detailed ? invoicePriceCells(l.description, l.netOre!, l.vatRate, details[i])
+        : [l.description, l.quantity!.toLocaleString('sv-SE'), l.unit, money(l.unitPriceOre!), `${l.vatRate} %`, money(l.netOre!)], l.id)),
       h(View, { style: s.summary, wrap: false }, ...[['Summa exklusive moms', totals.netOre], ['Moms', totals.vatOre], ['Summa inklusive moms', totals.grossOre]].map(([label, amount]) =>
         h(View, { style: s.total, key: String(label) }, h(Text, {}, String(label)), h(Text, { style: s.label }, money(Number(amount)))))),
       b.note ? h(Text, { style: s.note }, b.note) : null,

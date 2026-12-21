@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
-import { billingBasisSuppliers, billingPriceAdjustment } from '../src/lib/action-cases/billingFlow.ts'
+import { billingBasisSuppliers, billingPdfDetails, billingPriceAdjustment } from '../src/lib/action-cases/billingFlow.ts'
 import { applyBillingCommand as apply, emptyBillingFlow, billingEntryBalance as balance, billingCostCharge, billingTotals, billingNet, billingBudget, billingParseAmount, billingValidateFlow, billingSupplierQueue, billingSupplierDefaults } from '../src/lib/action-cases/billingFlow.ts'
 
 const day = '2026-11-09', now = day + 'T12:00:00.000Z'
@@ -30,6 +30,67 @@ function supplierBatch() {
   const lines = suppliers.map((s, i) => ({ key: s.key, revision: 1, charge: [5518574, 1609138][i], agreementId: uuid(), entryId: uuid(), costId: uuid() }))
   return { context, command: cmd('review_suppliers', { confirmed: true, date: day, approvedBy: 'Testkund', approvedOn: day, lines }) }
 }
+
+test('percent and SEK discounts are applied before markup; the server verifies and freezes the choice', () => {
+  const { context, command } = supplierBatch()
+  context.suppliers[0].netOre = 1000000
+  context.suppliers[0].supplierName = 'Fiktiv VVS AB'
+  context.suppliers[0].invoiceNumber = '000480'
+  command.lines[0].charge = 1150000
+  const f = run(emptyBillingFlow(), command, context)
+  const first = f.entries[0]
+  for (const [mode, value] of [['percent', '10'], ['amount', '1000'], ['final', '10350']]) {
+    const price = { mode, value, includingVat: false }
+    const { change } = billingPriceAdjustment(f, first, value, false, mode)
+    assert.equal(change.next.netOre, 1035000)
+    assert.equal(change.waiver, 115000)
+    const save = n => run(f, cmd('waive_entry', { id: first.id, reason: 'Pris', netOre: n, price }), context)
+    assert.throws(() => save(100000), /BALANCE/)
+    const saved = reserve(save(change.waiver), {}, context)
+    const [details] = billingPdfDetails(saved, saved.bases[0])
+    assert.equal(details.supplierLabel, 'Fiktiv VVS AB · Faktura 000480')
+    assert.deepEqual(details.price, { baseOre: 1000000, discountOre: 100000, discountBps: mode === 'percent' ? 1000 : null, feeOre: 135000, markupBps: 1500, roundingOre: 0 })
+    saved.costs[0].supplier.supplierName = 'Changed later'
+    assert.equal(billingPdfDetails(saved, saved.bases[0])[0].supplierLabel, 'Fiktiv VVS AB · Faktura 000480')
+  }
+  for (const v of ['0', '100,01', '-4', '10,009']) assert.equal(billingPriceAdjustment(f, first, v, false, 'percent').change, null)
+  assert.equal(billingPriceAdjustment(f, first, '100', false, 'percent').change.next.netOre, 0)
+  assert.equal(billingPriceAdjustment(f, first, '10000,01', false, 'amount').change, null)
+})
+
+test('older discounted VVS rows keep the exact final price, real number and no Fortnox or internal description', async () => {
+  const { invoicePriceCells } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
+  const { context, command } = supplierBatch()
+  context.suppliers[0].title = 'VVS AB / 000481 / Intern notering'
+  const f = run(emptyBillingFlow(), command, context)
+  const old = reserve(run(f, cmd('waive_entry', { id: f.entries[0].id, reason: 'Test', netOre: 1566814 }), context), {}, context)
+  for (const l of old.bases[0].lines) delete l.details
+  const before = structuredClone(old)
+  const [first, second] = billingPdfDetails(old, old.bases[0])
+  assert.deepEqual(first.price, { baseOre: 4798760, discountOre: 1362447, discountBps: null, feeOre: 515447, markupBps: 1500, roundingOre: 0 })
+  assert.equal(second.price.feeOre, 209888)
+  const cells = invoicePriceCells('Leverantörsfaktura från Fortnox', 3951760, 25, first)
+  assert.equal(cells[0], 'VVS AB · Faktura 000481')
+  assert.match(cells[3], /13\s?624,47/)
+  assert.match(cells[4], /15 %\s+5\s?154,47/)
+  assert.equal(billingTotals(old.bases[0].lines).netOre, 5560898)
+  assert.deepEqual(old, before)
+})
+
+test('partial reservations never show a discount, and fixed prices always exclude internal costs', () => {
+  const { context, command } = supplierBatch()
+  const f = run(emptyBillingFlow(), command, context)
+  const part = reserve(f, { lines: [{ id: uuid(), entryId: f.entries[0].id, netOre: 10000 }] }, context)
+  const [line] = billingPdfDetails(part, part.bases[0])
+  assert.equal(line.partial, true)
+  assert.equal(line.price, undefined)
+  const fixedFlow = debit(register(emptyBillingFlow(), fixed))
+  const e = fixedFlow.entries[0]
+  const price = billingPriceAdjustment(fixedFlow, e, '10', false, 'percent')
+  assert.equal(price.change.details.markupBps, null)
+  assert.equal(price.change.details.feeOre, 0)
+  assert.equal(price.change.next.netOre, 1800000)
+})
 
 test('new final price is a permanent discount, not a partial invoice or a change to the original', () => {
   const { context, command } = supplierBatch()

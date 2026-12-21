@@ -14,6 +14,7 @@ export type BillingAgreement = BillingCandidate & {
   id: string; version: number; vatRate: BillingRate; evidence: string; approvedBy: string; approvedOn: string
 }
 export type BillingSupplierSource = {
+  supplierName?: string; invoiceNumber?: string
   key: string; invoiceId: string; allocationId: string; revision: number; targetKey: string; targetTitle?: string
   title: string; date: string; netOre: number; reviewed: boolean; original: boolean; legacy: boolean; fingerprint?: string
   customerBilling?: import('../supplier-invoices/customerBilling').SupplierCustomerBilling
@@ -28,7 +29,13 @@ export type BillingEntry = {
   netOre: number; vatRate: BillingRate; waivedOre: number; adjustedOre?: number; dependsOn: string | null
   creditsEntryId: string | null; creditKind: 'reduction' | 'rebill' | null; superseded: boolean
 }
-export type BillingBasisLine = { id: string; entryId: string; description: string; netOre: number; vatRate: BillingRate }
+export type BillingPriceMode = 'final' | 'percent' | 'amount'
+export type BillingLinePrice = {
+  baseOre: number; discountOre: number; discountBps: number | null
+  markupBps: number | null; feeOre: number; roundingOre: number
+}
+export type BillingLineDetails = { supplierLabel?: string; partial?: boolean; price?: BillingLinePrice }
+export type BillingBasisLine = { id: string; entryId: string; description: string; netOre: number; vatRate: BillingRate; details?: BillingLineDetails }
 export type BillingBasis = {
   id: string; version: 1; title: string; date: string; issuer: string; recipient: string; note: string; projectTitle: string
   status: 'reserved' | 'exported' | 'cancelled'; lines: BillingBasisLine[]; exportedAt: string | null; cancellationReason: string; historical: boolean
@@ -39,6 +46,7 @@ export type BillingInvoice = {
 }
 export type BillingReview = { agreementKey: string; date: string; participants: string; decision: string; evidence: string; reviewedForecastOre: number; remainingOre: number }
 export type BillingFlow = {
+  discountBps?: Record<string, number>
   supplierDefaults?: Record<string, string>
   version: 1; legacyConfirmed: boolean; legacyNote: string; economyClosed: boolean
   agreements: BillingAgreement[]; costs: BillingCost[]; entries: BillingEntry[]; bases: BillingBasis[]; invoices: BillingInvoice[]; reviews: BillingReview[]
@@ -86,24 +94,61 @@ export function billingParseAmount(value: string): number | null {
   const [whole, fraction = ''] = s.replace('-', '').split('.')
   return amount((s.startsWith('-') ? -1 : 1) * (Number(whole) * 100 + Number(fraction.padEnd(2, '0'))), true)
 }
-// A price reduction applies to the whole entry, not the portion selected for this PDF.
-export function billingPriceAdjustment(flow: BillingFlow, e: BillingEntry, value: string, includingVat: boolean) {
+const percentOf = (ore: number, bps: number) => billingRound(BigInt(ore) * BigInt(bps), BigInt(10000))
+
+// Only an actual cost-plus purchase has a fee. Fixed prices, hours and corrections
+// must not expose internal costs or acquire a second markup.
+function entryPriceBase(flow: BillingFlow, e: BillingEntry) {
+  const c = e.costId && flow.costs.find(row => row.id === e.costId)
+  const a = flow.agreements.find(row => row.id === e.agreementId)
+  if (c && c.kind === 'purchase' && c.internalNetOre !== null && a && a.mode !== 'fixed'
+      && a.markupPercent !== null && billingCostCharge(c, a) === e.netOre) {
+    return { baseOre: c.internalNetOre, markupBps: Math.round(a.markupPercent * 100) }
+  }
+  return { baseOre: e.netOre, markupBps: null }
+}
+
+// A negotiated final price can fall between two representable marked-up öre.
+// Keep that price exact; show the rounding separately instead of changing the fee.
+function linePrice(base: ReturnType<typeof entryPriceBase>, net: number, discountBps: number | null): BillingLinePrice {
+  const bps = base.markupBps ?? 0
+  const after = billingRound(BigInt(net) * BigInt(10000), BigInt(10000 + bps))
+  const discountOre = base.baseOre - after
+  const feeOre = percentOf(after, bps)
+  return { ...base, discountOre, discountBps, feeOre, roundingOre: net - after - feeOre }
+}
+
+export function billingPriceAdjustment(flow: BillingFlow, e: BillingEntry, value: string, includingVat: boolean, mode: BillingPriceMode = 'final') {
   const { availableOre } = billingEntryBalance(flow, e)
   const current = e.netOre - e.waivedOre - (e.adjustedOre ?? 0)
   const committed = current - availableOre
   const totals = (netOre: number) => billingTotals([{ netOre, vatRate: e.vatRate }])
-  const price = { original: totals(e.netOre), current: totals(current), committed }
+  const base = entryPriceBase(flow, e)
+  const price = { original: totals(e.netOre), base, current: totals(current), committed }
   if (!value.trim()) return { ...price, error: '', change: null }
   try {
     const entered = billingParseAmount(value.replace(/[ \u00a0\u202f]/g, ''))!
-    const net = includingVat ? billingNet(entered, e.vatRate) : entered
+    const discountBps = mode === 'percent' ? entered : null
+    if (discountBps !== null && (discountBps < 1 || discountBps > 10000)) {
+      return { ...price, error: 'Ange en rabatt mellan 0,01 och 100 procent.', change: null }
+    }
+    if (mode === 'amount' && (entered <= 0 || entered > Math.abs(base.baseOre))) {
+      return { ...price, error: 'Rabatten får inte överstiga beloppet före arvode.', change: null }
+    }
+    let net: number
+    if (mode === 'final') net = includingVat ? billingNet(entered, e.vatRate) : entered
+    else {
+      const discount = mode === 'percent' ? percentOf(base.baseOre, entered) : Math.sign(base.baseOre) * entered
+      const after = base.baseOre - discount
+      net = after + percentOf(after, base.markupBps ?? 0)
+    }
     const next = totals(net)
-    if (includingVat && next.grossOre !== entered) return { ...price, error: 'Beloppet kan inte motsvaras på öret. Ange priset exklusive moms.', change: null }
+    if (mode === 'final' && includingVat && next.grossOre !== entered) return { ...price, error: 'Beloppet kan inte motsvaras på öret. Ange priset exklusive moms.', change: null }
     const waiver = current - net
     if (!availableOre || !sameSign(waiver, availableOre) || Math.abs(waiver) > Math.abs(availableOre)) {
       return { ...price, error: 'Minska bara den del som inte redan är reserverad eller fakturerad.', change: null }
     }
-    return { ...price, error: '', change: { next, waiver, grossDifference: price.current.grossOre - next.grossOre } }
+    return { ...price, error: '', change: { next, waiver, grossDifference: price.current.grossOre - next.grossOre, details: linePrice(base, net, discountBps) } }
   } catch {
     return { ...price, error: 'Ange ett belopp med högst två decimaler.', change: null }
   }
@@ -186,6 +231,41 @@ export function billingBasisSuppliers(flow: BillingFlow, basis: BillingBasis) {
     invoices.set(source.invoiceId, group)
   }
   return invoices
+}
+
+export function billingSupplierLabel(source: BillingSupplierSource) {
+  // Older frozen costs stored "supplier / invoice number / allocation description".
+  const [name, number] = source.title.split(' / ', 2)
+  const supplier = source.supplierName || name, invoice = source.invoiceNumber || number
+  return invoice ? supplier + ' · Faktura ' + invoice : supplier
+}
+
+function entryDetails(flow: BillingFlow, e: BillingEntry, net: number): BillingLineDetails {
+  const source = flow.costs.find(c => c.id === e.costId)?.supplier
+  const details: BillingLineDetails = {}
+  if (source) details.supplierLabel = billingSupplierLabel(source)
+  // A partial reservation is not a discount. Never repeat the entire cost on
+  // each instalment or treat a later release as a price reduction.
+  if (net !== e.netOre - e.waivedOre - (e.adjustedOre ?? 0)) return { ...details, partial: true }
+  const base = entryPriceBase(flow, e)
+  if (base.markupBps !== null || e.waivedOre) {
+    details.price = linePrice(base, net, flow.discountBps?.[e.id] ?? null)
+  }
+  return details
+}
+
+export function billingPdfDetails(flow: BillingFlow, basis: BillingBasis) {
+  return basis.lines.map(line => {
+    if (line.details) return line.details
+    // Legacy bases have no snapshot. Only reconstruct unambiguous whole prices.
+    const e = entry(flow, line.entryId)
+    const details = entryDetails(flow, e, line.netOre)
+    if (flow.bases.some(b => b.id !== basis.id && b.status !== 'cancelled' && b.lines.some(l => l.entryId === e.id))) {
+      delete details.price
+      details.partial = true
+    }
+    return details
+  })
 }
 
 function creditRoom(flow: BillingFlow, costId: string) {
@@ -416,6 +496,15 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     const e = entry(flow, cmd.id), balance = billingEntryBalance(flow, e)
     proof(cmd.reason)
     const n = amount(cmd.netOre, true)
+    if (cmd.price !== undefined) {
+      const input = object(cmd.price)
+      if (input.mode !== 'amount' && input.mode !== 'percent' && input.mode !== 'final') billingFail()
+      const quote = billingPriceAdjustment(flow, e, text(input.value, 40, true), input.includingVat === true, input.mode)
+      if (!quote.change || quote.change.waiver !== n) billingFail('BALANCE')
+      if (quote.change.details.discountBps !== null) {
+        flow.discountBps = { ...flow.discountBps, [e.id]: quote.change.details.discountBps }
+      } else if (flow.discountBps) delete flow.discountBps[e.id]
+    } else if (flow.discountBps) delete flow.discountBps[e.id]
     if (!sameSign(n, balance.availableOre) || Math.abs(n) > Math.abs(balance.availableOre)) billingFail('BALANCE')
     e.waivedOre += n
   } else if (op === 'reserve_basis') {
@@ -434,7 +523,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
         const live = ctx.suppliers.find(s => s.key === c.supplier!.key)
         if (!billingSameSource(live, c.supplier) || !live!.reviewed) billingFail('SOURCE_CHANGED')
       }
-      return { id: id(l.id), entryId: e.id, description: e.description, netOre: n, vatRate: e.vatRate }
+      return { id: id(l.id), entryId: e.id, description: e.description, netOre: n, vatRate: e.vatRate, details: entryDetails(flow, e, n) }
     })
     if (new Set(lines.map(l => l.id)).size !== lines.length) billingFail()
     if (lines.some(l => l.netOre < 0) && lines.some(l => l.netOre > 0)) billingFail('CREDIT_SEPARATE')
@@ -528,6 +617,11 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
   if (JSON.stringify(f).length > 2_000_000) billingFail('LIMIT')
   const flow = input as BillingFlow, ids = new Set<string>()
   if (flow.supplierDefaults !== undefined) { object(flow.supplierDefaults); billingSupplierDefaults(flow) }
+  if (flow.discountBps !== undefined) {
+    for (const [key, bps] of Object.entries(object(flow.discountBps))) {
+      if (!entry(flow, key).waivedOre || !amount(bps) || Number(bps) > 10000) billingFail()
+    }
+  }
   for (const v of [...flow.agreements, ...flow.costs, ...flow.entries, ...flow.bases, ...flow.invoices]) {
     if (ids.has(id(v.id))) billingFail('DUPLICATE'); ids.add(v.id)
   }
@@ -566,6 +660,17 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
     for (const l of b.lines) {
       id(l.id); const e = entry(flow, l.entryId)
       if (l.description !== e.description || l.vatRate !== e.vatRate || !sameSign(l.netOre, e.netOre) || Math.abs(amount(l.netOre, true)) > Math.abs(e.netOre)) billingFail()
+      if (l.details !== undefined) {
+        object(l.details)
+        const { price: p, supplierLabel, partial } = l.details
+        if (supplierLabel !== undefined) text(supplierLabel, 1500)
+        if (p) {
+          if (partial || amount(p.baseOre, true) - amount(p.discountOre, true) + amount(p.feeOre, true) + amount(p.roundingOre, true) !== l.netOre) billingFail()
+          if (p.discountBps !== null && (amount(p.discountBps) > 10000 || percentOf(p.baseOre, p.discountBps) !== p.discountOre)) billingFail()
+          if (p.markupBps !== null && amount(p.markupBps) > 100000) billingFail()
+          if (percentOf(p.baseOre - p.discountOre, p.markupBps ?? 0) !== p.feeOre || Math.abs(p.roundingOre) > 6) billingFail()
+        }
+      }
     }
     billingTotals(b.lines)
   }

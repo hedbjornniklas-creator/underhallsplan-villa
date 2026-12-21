@@ -94,7 +94,7 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
       }
       const targetKey = a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common'
       suppliers.push({ key: supplierKey, invoiceId: str(invoice.id), allocationId: a.id, revision: Number(invoice.revision), targetKey,
-        targetTitle: targets.get(targetKey),
+        targetTitle: targets.get(targetKey), supplierName: str(b.supplierName), invoiceNumber: str(b.invoiceNumber),
         ...(customerBilling ? { customerBilling } : {}),
         title: `${str(b.supplierName)} / ${str(b.invoiceNumber)}${a.description ? ` / ${a.description}` : ''}`, date: str(b.invoiceDate), netOre: Number(a.amountOre) * (b.documentKind === 'credit' ? -1 : 1),
         reviewed: b.approvalStatus === 'approved', original: invoice.hasOriginal === true, legacy: legacy.includes(a.id),

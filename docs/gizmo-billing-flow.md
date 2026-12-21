@@ -84,9 +84,13 @@ kostnadsgranskning, budgetavstämning och reservationsregler som övrig fakturer
    godkännande. Saknat påslag eller timpris förblir okänt, aldrig automatiskt 0.
 5. Under **Att fakturera**, markera poster och justera vid behov delbelopp.
    Delbelopp lämnar resten kvar. **Justera kundpris** sänker i stället
-   slutpriset permanent med angivet skäl. Ange priset inklusive eller exklusive
-   moms och kontrollera rabatten. Redan reserverade och fakturerade belopp
-   går inte att minska här.
+   slutpriset permanent med angivet skäl. Ange slutpriset inklusive eller
+   exklusive moms, eller total rabatt i kronor exklusive moms eller procent.
+   Rabatten dras från det ursprungliga beloppet före entreprenörsarvode.
+   Arvodet beräknas på återstoden. En rabatt på 1 000 kr vid 15 % arvode
+   sänker därför kundpriset med 1 150 kr exklusive moms. Vid exakt angivet
+   slutpris särredovisas eventuell öresutjämning. Redan reserverade och
+   fakturerade belopp går inte att minska här.
    Skapa underlaget. Valda belopp reserveras atomiskt och kan inte användas i
    ett annat underlag samtidigt. Positiva och negativa poster hålls isär.
 6. Under **Underlag och fakturor**, hämta PDF. Innehållet är fryst och visar
@@ -96,6 +100,11 @@ kostnadsgranskning, budgetavstämning och reservationsregler som övrig fakturer
    tillgänglig fil för en hel faktura är förvald. Granska delade fakturor
    separat: hela originalet följer med, även delar utanför underlaget.
    Fastprisposter får inga original. Valen ändrar inte det frysta underlaget.
+   För hela vidarefakturerade inköp visas leverantörens fakturanummer,
+   à-pris, eventuell rabatt, entreprenörsarvode och kundpris. Delbelopp
+   redovisas som sådana, utan att mellanskillnaden tolkas som rabatt.
+   Nya underlag bevarar uppdelningen per post. Äldre underlag behåller
+   kundbeloppet, med uppdelning bara när den går att härleda.
    Kundfakturan skapas fortfarande separat i Fortnox.
 7. **Registrera Fortnox-faktura**: ange verkligt nummer, datum och de faktiskt
    fakturerade delbeloppen. Samma faktura får flera underlag men inte dubbla

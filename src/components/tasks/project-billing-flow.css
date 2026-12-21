@@ -29,6 +29,11 @@
 .gbf-original a { color:#1853aa; text-decoration:underline; }
 .gbf-drawer .gbf-table.gbf-prices table { min-width:0; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .gbf-prices :is(th,td):not(:first-child) { text-align:right; }
+.gbf-price-mode { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:2px; padding:3px; border-radius:5px; background:#edf3f2; }
+.gbf-price-mode button { background:transparent; color:#394649; border:1px solid transparent; border-radius:4px; cursor:pointer; padding:7px 3px; min-height:38px; font-size:13px; font-weight:600; }
+.gbf-price-mode button[aria-pressed=true] { border-color:#245a8b; color:#184f87; background:white; }
+.gbf-price-mode button:hover { color:#184f87; background:#fafcff; }
+.gbf-prices :is(td,th):not(:first-child) { width:29%; }
 @media(max-width:480px) { .gbf-prices :is(th,td) { padding:6px 3px; font-size:12px; } }
 .gbf-table .gbf-amount { width:125px; text-align:right; }
 .gbf-status { padding:9px 0; font-size:13px; }

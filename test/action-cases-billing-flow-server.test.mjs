@@ -55,6 +55,7 @@ function route(options = {}) {
   const basis = { id: id(), version: 1, title: 'Testunderlag', date: '2026-11-09', projectTitle: 'Fryst projektnamn', issuer: 'Fryst AB', recipient: 'Fryst kund', note: 'Kundnotering', lines: [{ id: id(), description: 'Fiktiv post', netOre: 10000, vatRate: 25 }], status: options.status || 'exported', historical: !!options.historical, exportedAt: '2026-11-09' }
   const calls = [], deps = { 'next/server': { NextResponse: Response }, '@/lib/action-cases/customerOffersHttp': { customerOfferContext: async () => { calls.push('auth'); if (options.denied) throw Error('DENIED'); return ctx }, offerRequestBody: async () => { calls.push('body'); if (options.badOrigin) throw Error('ORIGIN'); return request() } },
     '@/lib/action-cases/billingFlowHttp': { billingFlowError: e => Response.json({ error: e.message }, { status: 409 }) }, '@/lib/action-cases/projectCompletion': completion,
+    '@/lib/action-cases/billingFlow': { billingPdfDetails: () => [] },
     '@/lib/action-cases/billingOriginals': {
       billingOriginals: async () => ({ options: ['first', 'second'], files: new Map([['first', 1], ['second', 2]]) }),
       selectBillingOriginals: (files, keys) => keys.map(k => files.get(k)),
