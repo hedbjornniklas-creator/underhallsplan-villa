@@ -47,6 +47,7 @@ export type BillingInvoice = {
 export type BillingReview = { agreementKey: string; date: string; participants: string; decision: string; evidence: string; reviewedForecastOre: number; remainingOre: number }
 export type BillingFlow = {
   discountBps?: Record<string, number>
+  discountAmounts?: Record<string, number>
   supplierDefaults?: Record<string, string>
   version: 1; legacyConfirmed: boolean; legacyNote: string; economyClosed: boolean
   agreements: BillingAgreement[]; costs: BillingCost[]; entries: BillingEntry[]; bases: BillingBasis[]; invoices: BillingInvoice[]; reviews: BillingReview[]
@@ -118,13 +119,13 @@ function linePrice(base: ReturnType<typeof entryPriceBase>, net: number, discoun
   return { ...base, discountOre, discountBps, feeOre, roundingOre: net - after - feeOre }
 }
 
-export function billingPriceAdjustment(flow: BillingFlow, e: BillingEntry, value: string, includingVat: boolean, mode: BillingPriceMode = 'final') {
+export function billingPriceAdjustment(flow: BillingFlow, e: BillingEntry, value: string, includingVat: boolean, mode: BillingPriceMode = 'final', base = entryPriceBase(flow, e)) {
   const { availableOre } = billingEntryBalance(flow, e)
   const current = e.netOre - e.waivedOre - (e.adjustedOre ?? 0)
   const committed = current - availableOre
   const totals = (netOre: number) => billingTotals([{ netOre, vatRate: e.vatRate }])
-  const base = entryPriceBase(flow, e)
-  const price = { original: totals(e.netOre), base, current: totals(current), committed }
+  const savedDetails = linePrice(base, current, flow.discountBps?.[e.id] ?? null)
+  const price = { original: totals(e.netOre), base, current: totals(current), committed, savedDetails, unchanged: false }
   if (!value.trim()) return { ...price, error: '', change: null }
   try {
     const entered = billingParseAmount(value.replace(/[ \u00a0\u202f]/g, ''))!
@@ -145,7 +146,11 @@ export function billingPriceAdjustment(flow: BillingFlow, e: BillingEntry, value
     const next = totals(net)
     if (mode === 'final' && includingVat && next.grossOre !== entered) return { ...price, error: 'Beloppet kan inte motsvaras på öret. Ange priset exklusive moms.', change: null }
     const waiver = current - net
-    if (!availableOre || !sameSign(waiver, availableOre) || Math.abs(waiver) > Math.abs(availableOre)) {
+    if (!waiver) return { ...price, unchanged: true, error: '', change: null }
+    if (availableOre && !sameSign(waiver, availableOre)) {
+      return { ...price, error: current < 0 ? 'Här kan du bara minska krediteringen.' : 'Här kan du bara sänka kundpriset.', change: null }
+    }
+    if (!availableOre || Math.abs(waiver) > Math.abs(availableOre)) {
       return { ...price, error: 'Minska bara den del som inte redan är reserverad eller fakturerad.', change: null }
     }
     return { ...price, error: '', change: { next, waiver, grossDifference: price.current.grossOre - next.grossOre, details: linePrice(base, net, discountBps) } }
@@ -300,6 +305,7 @@ export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext) {
   const agreements = new Map(flow.agreements.map(a => [a.key, a]))
   const candidates = new Map(ctx.candidates.map(c => [c.key, c]))
   const defaults = billingSupplierDefaults(flow)
+  const protectedEntries = new Set(flow.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.map(l => l.entryId)))
   return ctx.suppliers.map(source => {
     const choice = source.customerBilling, used = costs.get(source.key)
     const separate = choice?.mode === 'separate'
@@ -327,15 +333,82 @@ export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext) {
       try { charge = billingRound(BigInt(source.netOre) * BigInt(10000 + Math.round(markup * 100)), BigInt(10000)) }
       catch { issues.push('Kontrollera belopp och påslag.') }
     }
-    const excluded = source.legacy || !!used || choice?.mode === 'none' || choice?.mode === 'fixed'
-    return { source, candidate, registered, reuse, used, issues, excluded, charge, ready: !excluded && !issues.length && !!charge }
+    // Only a single, wholly unused supplier charge can follow changed terms.
+    // A cancelled basis is history, not a reservation. Never rewrite its entry.
+    const active = used ? flow.entries.filter(e => !e.superseded && e.costId === used.id) : []
+    const old = active.length === 1 ? active[0] : undefined
+    const prior = used && flow.agreements.find(a => a.id === used.agreementId)
+    const changed = !!used?.supplier && (!billingSameSource(source, used.supplier) || !source.reviewed ||
+      prior?.group === 'separate' && prior.fingerprint !== candidate?.fingerprint)
+    const replace = changed && old && used?.reviewed && !used.waived && !old.adjustedOre && !old.dependsOn &&
+      !protectedEntries.has(old.id) && old.netOre !== old.waivedOre && prior?.mode !== 'fixed' ? old : undefined
+    const excluded = source.legacy || !!used && !replace || choice?.mode === 'none' || choice?.mode === 'fixed'
+    const ready = !excluded && !issues.length && !!charge
+    const vatRate = registered?.vatRate ?? candidate?.customerVatRate
+    const discountBps = replace && flow.discountBps?.[replace.id]
+    const discountAmount = replace && flow.discountAmounts?.[replace.id]
+    let waiver = 0
+    if (charge && replace?.waivedOre && sameSign(charge, replace.netOre) && markup != null) {
+      if (discountBps || discountAmount) {
+        const after = source.netOre - (discountBps ? percentOf(source.netOre, discountBps) : Math.sign(charge) * discountAmount!)
+        const reduced = after + percentOf(after, Math.round(markup * 100))
+        if (sameSign(reduced, charge)) waiver = charge - reduced
+      } else if (vatRate === replace.vatRate && used?.internalNetOre === source.netOre) {
+        // Existing exact final prices (including older negotiated discounts) are ceilings.
+        const final = replace.netOre - replace.waivedOre
+        if (Math.abs(final) <= Math.abs(charge)) waiver = charge - final
+      }
+    }
+    const preview: BillingEntry | undefined = ready && charge && candidate && vatRate !== undefined ? {
+      id: 'supplier:' + source.key, agreementId: registered?.id ?? '', costId: null,
+      description: separate ? candidate.title : source.title, date: source.date, vatRate,
+      netOre: charge, waivedOre: waiver, dependsOn: null, creditsEntryId: null, creditKind: null, superseded: false,
+    } : undefined
+    return { source, candidate, registered, reuse, used, issues, excluded, charge, ready: !!preview, preview, replace, changed }
   })
+}
+
+export type SupplierQueueRow = ReturnType<typeof billingSupplierQueue>[number]
+
+export function supplierBudgetChecks(flow: BillingFlow, rows: SupplierQueueRow[]) {
+  const pending = rows.filter(r => r.preview && r.registered?.mode === 'budget')
+  if (!pending.length) return []
+  const removed = new Set(rows.map(r => r.replace?.id))
+  const projection = { ...flow, entries: [...flow.entries.filter(e => !removed.has(e.id)), ...pending.map(r => r.preview!)] }
+  const agreements = new Map(pending.map(r => [r.registered!.key, r.registered!]))
+  return [...agreements.values()].flatMap(a => {
+    const budget = billingBudget(projection, a.key)
+    return budget?.needsReview && !budget.covered ? [{ agreement: a, budget }] : []
+  })
+}
+
+// Projections have no persistent identity. Only the server can turn a selected
+// source into a reviewed charge, together with a price adjustment or reservation.
+export function billingWorklist(flow: BillingFlow, ctx: BillingContext) {
+  const suppliers = billingSupplierQueue(flow, ctx)
+  const linked = new Map(suppliers.filter(r => r.used).map(r => [r.used!.id, r]))
+  const rows = suppliers.flatMap(row => row.preview ? [{ entry: row.preview, supplier: row, draft: true, stale: false }] : [])
+  const existing = flow.entries.flatMap(entry => {
+    if (entry.superseded) return []
+    const supplier = entry.costId ? linked.get(entry.costId) : undefined
+    if (supplier?.replace?.id === entry.id) return []
+    const missing = !supplier && flow.costs.some(c => c.id === entry.costId && c.supplier)
+    return [{ entry, supplier, draft: false, stale: missing || !!supplier?.changed }]
+  })
+  const items = [...rows, ...existing].map(item => {
+    const balance = billingEntryBalance(flow, item.entry)
+    return { ...item, ...balance, availableOre: item.stale ? 0 : balance.availableOre }
+  })
+  return { suppliers, items }
 }
 
 export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: BillingContext, now: string): BillingFlow {
   if (!ctx.canManage || ctx.cancelled) billingFail('FORBIDDEN')
-  const flow = structuredClone(previous), cmd = object(input)
-  if (cmd.operation === 'review_suppliers') {
+  const flow = structuredClone(previous), action = object(input)
+  const combined = action.supplierReview !== undefined
+  if (combined && action.operation !== 'reserve_basis' && action.operation !== 'waive_entry') billingFail()
+  if (action.operation === 'review_suppliers' || combined) {
+    const cmd = combined ? object(action.supplierReview) : action
     requireOpen(flow)
     if (cmd.confirmed !== true) billingFail('CONFIRM_REQUIRED')
     if (!Array.isArray(cmd.lines) || !cmd.lines.length || cmd.lines.length > 100) billingFail()
@@ -345,9 +418,22 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
     for (const raw of cmd.lines) {
       const line = object(raw), key = text(line.key, 100, true)
       const row = queue.get(key)
-      if (!row?.ready || !row.candidate || row.charge !== line.charge || row.source.revision !== line.revision) billingFail('SOURCE_CHANGED')
+      if (!row?.ready || !row.candidate || !row.charge || row.charge !== line.charge || row.source.revision !== line.revision) billingFail('SOURCE_CHANGED')
       queue.delete(key)
       const { source, candidate, registered, reuse } = row
+      if (combined) {
+        const included = action.operation === 'waive_entry' ? action.id === line.entryId :
+          Array.isArray(action.lines) && action.lines.some(v => object(v).entryId === line.entryId)
+        if (!included || line.availableOre !== row.charge - row.preview!.waivedOre) billingFail('SOURCE_CHANGED')
+      }
+      if (row.replace) {
+        if (!combined || !row.used || line.replaces !== row.replace.id || line.costId !== row.used.id) billingFail('SOURCE_CHANGED')
+        applyStep(flow, { operation: 'unreview_cost', id: row.used.id, reason: 'Ändrade uppgifter på leverantörsfakturan' }, ctx, now)
+        const oldTarget = row.used.supplier!.targetKey
+        if (flow.supplierDefaults?.[oldTarget] === row.used.agreementId && (oldTarget !== source.targetKey || registered?.id !== row.used.agreementId)) {
+          delete flow.supplierDefaults[oldTarget]
+        }
+      } else if (line.replaces || row.used) billingFail('SOURCE_CHANGED')
       if (sign && sign !== Math.sign(source.netOre)) billingFail('CREDIT_SEPARATE')
       sign = Math.sign(source.netOre)
       let a = registered
@@ -364,16 +450,34 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
         flow.supplierDefaults = { ...flow.supplierDefaults, [source.targetKey]: a.id }
       }
       applyStep(flow, { operation: 'save_cost', id: line.costId, supplierKey: key, agreementId: a.id, kind: 'purchase',
-        date: source.date, description: a.group === 'separate' ? a.title : source.title, evidence: '', missingEvidenceReason: '' }, ctx, now)
+        date: source.date, description: a.group === 'separate' ? a.title : source.title, evidence: row.used?.evidence ?? '', missingEvidenceReason: '' }, ctx, now)
       applyStep(flow, { operation: 'review_cost', id: line.costId, confirmed: true }, ctx, now)
       applyStep(flow, { operation: 'create_entry', id: line.entryId, costId: line.costId, agreementId: a.id, date: cmd.date, reason: cmd.reason }, ctx, now)
+      const created = entry(flow, line.entryId)
+      if (created.netOre !== row.charge) billingFail('SOURCE_CHANGED')
+      if (row.replace && row.preview?.waivedOre) {
+        created.waivedOre = row.preview.waivedOre
+        if (flow.discountBps?.[row.replace.id]) flow.discountBps[created.id] = flow.discountBps[row.replace.id]
+        if (flow.discountAmounts?.[row.replace.id]) flow.discountAmounts[created.id] = flow.discountAmounts[row.replace.id]
+      }
     }
-  } else if (cmd.operation === 'forget_supplier_default') {
+    if (combined && action.budgetChecks !== undefined) {
+      if (action.operation !== 'reserve_basis' || !Array.isArray(action.budgetChecks) || action.budgetChecks.length > cmd.lines.length) billingFail()
+      const selected = new Set(cmd.lines.map(v => entry(flow, object(v).entryId).agreementId))
+      for (const raw of action.budgetChecks) {
+        const check = object(raw)
+        if (!selected.delete(id(check.agreementId))) billingFail()
+        applyStep(flow, { ...check, operation: 'budget_review', date: action.date }, ctx, now)
+      }
+    }
+    if (combined) applyStep(flow, action, ctx, now)
+  } else if (action.operation === 'forget_supplier_default') {
+    const cmd = action
     requireOpen(flow)
     const targetKey = text(cmd.targetKey, 100, true)
     if (!flow.supplierDefaults?.[targetKey] || flow.supplierDefaults[targetKey] !== id(cmd.agreementId)) billingFail('SOURCE_CHANGED')
     delete flow.supplierDefaults[targetKey]
-  } else applyStep(flow, cmd, ctx, now)
+  } else applyStep(flow, action, ctx, now)
   billingValidateFlow(flow)
   return flow
 }
@@ -494,13 +598,16 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     if (cmd.rebill === true) flow.entries.push({ ...original, id: unique(flow, cmd.replacementId), costId: null, date: date(cmd.date), description: `Omfakturering: ${original.description}`, netOre: n, waivedOre: 0, adjustedOre: 0, dependsOn: creditId, creditsEntryId: null, creditKind: null })
   } else if (op === 'waive_entry') {
     const e = entry(flow, cmd.id), balance = billingEntryBalance(flow, e)
-    proof(cmd.reason)
+    if (cmd.price === undefined) proof(cmd.reason)
+    else text(cmd.reason ?? '', 2000)
     const n = amount(cmd.netOre, true)
+    if (flow.discountAmounts) delete flow.discountAmounts[e.id]
     if (cmd.price !== undefined) {
       const input = object(cmd.price)
       if (input.mode !== 'amount' && input.mode !== 'percent' && input.mode !== 'final') billingFail()
       const quote = billingPriceAdjustment(flow, e, text(input.value, 40, true), input.includingVat === true, input.mode)
       if (!quote.change || quote.change.waiver !== n) billingFail('BALANCE')
+      if (input.mode === 'amount') flow.discountAmounts = { ...flow.discountAmounts, [e.id]: Math.abs(quote.change.details.discountOre) }
       if (quote.change.details.discountBps !== null) {
         flow.discountBps = { ...flow.discountBps, [e.id]: quote.change.details.discountBps }
       } else if (flow.discountBps) delete flow.discountBps[e.id]
@@ -588,7 +695,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     if (!budget) billingFail('TERMS_REQUIRED')
     flow.reviews.push({ agreementKey: a.key, date: date(cmd.date), participants: text(cmd.participants, 500, true), decision: proof(cmd.decision), evidence: proof(cmd.evidence), reviewedForecastOre: budget.forecastOre, remainingOre })
   } else if (op === 'close_economy') {
-    if (ctx.openQuestions || flow.costs.some(c => !c.reviewed && !c.waived) || flow.entries.filter(e => !e.superseded).some(e => {
+    if (ctx.openQuestions || billingSupplierQueue(flow, ctx).some(r => r.ready) || flow.costs.some(c => !c.reviewed && !c.waived) || flow.entries.filter(e => !e.superseded).some(e => {
       const b = billingEntryBalance(flow, e); return b.availableOre !== 0 || b.reservedOre !== 0 || b.blocked
     })) billingFail('INCOMPLETE')
     for (const c of flow.costs.filter(c => !c.waived)) {
@@ -617,6 +724,11 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
   if (JSON.stringify(f).length > 2_000_000) billingFail('LIMIT')
   const flow = input as BillingFlow, ids = new Set<string>()
   if (flow.supplierDefaults !== undefined) { object(flow.supplierDefaults); billingSupplierDefaults(flow) }
+  if (flow.discountAmounts !== undefined) {
+    for (const [key, discount] of Object.entries(object(flow.discountAmounts))) {
+      if (!entry(flow, key).waivedOre || !amount(discount) || flow.discountBps?.[key]) billingFail()
+    }
+  }
   if (flow.discountBps !== undefined) {
     for (const [key, bps] of Object.entries(object(flow.discountBps))) {
       if (!entry(flow, key).waivedOre || !amount(bps) || Number(bps) > 10000) billingFail()

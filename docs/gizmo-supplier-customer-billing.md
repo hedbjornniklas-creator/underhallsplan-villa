@@ -40,11 +40,12 @@ inte befintliga fakturor, priser eller avtal.
    - Separat vidarefakturering: ange kundtext, entreprenörsarvode, kundmoms och
      hänvisning till kundens överenskommelse. Noll procent måste anges uttryckligen.
    - Ingen kunddebitering: kostnaden finns kvar i projektets ekonomi.
-3. Kontrollera fakturan och välj Fortsätt till fakturering.
-4. För separat vidarefakturering: granska den sparade överenskommelsen och ange
-   vem som godkänt den och datum. En sådan registrering skapar inte ett kundgodkännande.
-5. Koppla fakturakostnaden, granska och gör den fakturerbar.
-6. Välj posten under Att fakturera och skapa ett fakturaunderlag. PDF:en är ett
+3. Kontrollera och spara leverantörsfakturan. Gå till Fakturering → Att fakturera.
+   Färdiga rader visas direkt. Gå tillbaka till leverantörsfakturan för att ändra villkoren.
+4. Välj raderna och skapa ett gemensamt fakturaunderlag. För separat vidarefakturering:
+   kontrollera villkoren och ange vid behov vem som godkänt dem och när. Det skapar
+   inte ett kundgodkännande. Avbryter du dialogen registreras inte raderna.
+5. Hämta PDF under Underlag och fakturor. PDF:en är ett
    underlag till fakturan som skapas separat i ekonomisystemet, inte en kundfaktura.
 
 ## Skydd

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as uuid } from 'node:crypto'
-import { billingBasisSuppliers, billingPdfDetails, billingPriceAdjustment } from '../src/lib/action-cases/billingFlow.ts'
+import { billingBasisSuppliers, billingPdfDetails, billingPriceAdjustment, billingWorklist, supplierBudgetChecks } from '../src/lib/action-cases/billingFlow.ts'
 import { applyBillingCommand as apply, emptyBillingFlow, billingEntryBalance as balance, billingCostCharge, billingTotals, billingNet, billingBudget, billingParseAmount, billingValidateFlow, billingSupplierQueue, billingSupplierDefaults } from '../src/lib/action-cases/billingFlow.ts'
 
 const day = '2026-11-09', now = day + 'T12:00:00.000Z'
@@ -72,9 +72,37 @@ test('older discounted VVS rows keep the exact final price, real number and no F
   const cells = invoicePriceCells('Leverantörsfaktura från Fortnox', 3951760, 25, first)
   assert.equal(cells[0], 'VVS AB · Faktura 000481')
   assert.match(cells[3], /13\s?624,47/)
-  assert.match(cells[4], /15 %\s+5\s?154,47/)
+  assert.match(cells[4], /^15 % · 5\s?154,47$/)
+  assert.match(cells.at(-1), /^49\s?397,00$/)
+  assert.match(invoicePriceCells('VVS', 1609138, 25, second).at(-1), /^20\s?114,23$/)
   assert.equal(billingTotals(old.bases[0].lines).netOre, 5560898)
   assert.deepEqual(old, before)
+})
+
+test('inclusive prices in the PDF match the VAT totals per rate even with rounding and credits', async () => {
+  const { invoiceGrossAmounts } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
+  for (const sign of [1, -1]) {
+    const lines = [[2,25], [5,12], [2,25], [5,12], [11,0], [101,6]].map(([n, vatRate]) => ({ netOre: sign * n, vatRate }))
+    const gross = invoiceGrossAmounts(lines)
+    assert.deepEqual(gross, [3,6,2,5,11,107].map(n => n * sign))
+    assert.equal(gross.reduce((n, v) => n + v, 0), billingTotals(lines).grossOre)
+  }
+})
+
+test('a structured adjustment needs no reason and the current price is a harmless no-op', () => {
+  const { context, command } = supplierBatch()
+  const f = run(emptyBillingFlow(), command, context)
+  const first = f.entries[0]
+  const change = { id: first.id, netOre: 1566814 }
+  assert.throws(() => run(f, cmd('waive_entry', change), context))
+  const next = run(f, cmd('waive_entry', { ...change, price: { mode: 'final', value: '49 397', includingVat: true } }), context)
+  for (const [flow, value, gross] of [[f,'55185,74',false],[next,'49 397',true],[next,'39517,60',false]]) {
+    const quote = billingPriceAdjustment(flow, flow.entries[0], value, gross)
+    assert.equal(quote.change, null)
+    assert.equal(quote.error, '')
+    assert.equal(quote.unchanged, true)
+  }
+  assert.match(billingPriceAdjustment(next, next.entries[0], '39518', false).error, /sänka/)
 })
 
 test('partial reservations never show a discount, and fixed prices always exclude internal costs', () => {
@@ -125,6 +153,89 @@ test('originals come only from the selected supplier charges and are grouped onc
   assert.equal(billingBasisSuppliers(f, basis).size, 1)
   for (const agreement of f.agreements) agreement.mode = 'fixed'
   assert.equal(billingBasisSuppliers(f, basis).size, 0)
+})
+
+function directBasis(flow, context) {
+  const { items } = billingWorklist(flow, context)
+  const lines = [], reviews = []
+  for (const { supplier: r, entry, draft, availableOre } of items) {
+    if (!availableOre) continue
+    const entryId = draft ? uuid() : entry.id
+    if (draft) reviews.push({ entryId, costId: r.used?.id ?? uuid(), agreementId: uuid(), revision: r.source.revision,
+      key: r.source.key, replaces: r.replace?.id, charge: r.charge, availableOre })
+    lines.push({ id: uuid(), entryId, netOre: availableOre })
+  }
+  return cmd('reserve_basis', { id: uuid(), title: 'VVS', date: day, note: '', lines,
+    supplierReview: { lines: reviews, confirmed: true, date: day, approvedBy: 'Testkund', approvedOn: day } })
+}
+
+test('a single confirmation creates the basis directly and rechecks every supplier first', () => {
+  const { context } = supplierBatch()
+  const empty = emptyBillingFlow()
+  const command = directBasis(empty, context)
+  assert.deepEqual(empty, emptyBillingFlow())
+  for (const patch of [{ confirmed: false }, { approvedBy: '' }, { approvedOn: '' }]) {
+    assert.throws(() => run(empty, { ...command, supplierReview: { ...command.supplierReview, ...patch } }, context))
+  }
+  const wrong = structuredClone(command)
+  wrong.supplierReview.lines[1].availableOre++
+  assert.throws(() => run(empty, wrong, context), /SOURCE_CHANGED/)
+  const changed = structuredClone(context)
+  changed.suppliers[1].revision++
+  assert.throws(() => run(empty, command, changed), /SOURCE_CHANGED/)
+  assert.deepEqual(empty, emptyBillingFlow())
+  const reserved = run(empty, command, context)
+  assert.equal(reserved.bases.length, 1)
+  assert.equal(reserved.entries.length, 2)
+  assert.equal(billingTotals(reserved.bases[0].lines).netOre, 7127712)
+  assert.throws(() => run(reserved, command, context), /SOURCE_CHANGED/)
+})
+
+test('changed fee refreshes only an unused row, keeping the agreed final price and cancelled basis intact', () => {
+  const { context, command } = supplierBatch()
+  command.lines[0].remember = true
+  const f = run(emptyBillingFlow(), command, context)
+  const priced = run(f, cmd('waive_entry', { id: f.entries[0].id, reason: 'Slutpris', netOre: 1566814 }), context)
+  const old = reserve(priced, {}, context)
+  const cancelled = run(old, cmd('cancel_basis', { id: old.bases[0].id, confirmed: true, reason: 'Ändrat arvode' }), context)
+  const before = structuredClone(cancelled)
+  context.suppliers[0].customerBilling.markupPercent = 0
+  context.suppliers[0].revision++
+  Object.assign(context.candidates[0], { markupPercent: 0, fingerprint: 'changed' })
+  const { items } = billingWorklist(cancelled, context)
+  assert.deepEqual(items.map(i => [i.draft, i.entry.netOre, i.availableOre]), [[true,4798760,3951760],[false,1609138,1609138]])
+  assert.deepEqual(cancelled, before)
+  const direct = directBasis(cancelled, context)
+  for (const locked of [old, post(old, {}, context)]) {
+    assert.equal(billingWorklist(locked, context).items.some(i => i.draft || i.availableOre), false)
+    assert.throws(() => run(locked, direct, context), /SOURCE_CHANGED/)
+  }
+  const next = run(cancelled, direct, context)
+  assert.deepEqual(next.bases[0], before.bases[0])
+  assert.equal(next.costs.length, 2)
+  assert.equal(next.entries.filter(e => !e.superseded).length, 2)
+  assert.equal(next.entries[0].superseded, true)
+  assert.equal(next.entries[1].superseded, false)
+  assert.equal(next.bases[1].lines[0].details.price.feeOre, 0)
+  assert.equal(next.bases[1].lines[0].details.price.discountOre, 847000)
+  assert.equal(billingTotals(next.bases[1].lines).grossOre, 6951123)
+  assert.equal(billingSupplierDefaults(next).size, 0)
+})
+
+test('changed supplier choices remove old charges and a partial reservation cannot be replaced', () => {
+  const { context, command } = supplierBatch()
+  const f = run(emptyBillingFlow(), command, context)
+  const partial = reserve(f, { lines: [{ id: uuid(), entryId: f.entries[0].id, netOre: 100 }] }, context)
+  for (const mode of ['fixed', 'none', 'pending']) {
+    const changed = structuredClone(context)
+    changed.candidates.shift()
+    changed.suppliers[0].customerBilling = { version: 2, mode }
+    changed.suppliers[0].revision++
+    assert.equal(billingWorklist(f, changed).items.length, 1)
+    const locked = billingWorklist(partial, changed).items.find(r => r.entry.id === f.entries[0].id)
+    assert.equal(locked.availableOre, 0)
+    assert.equal(locked.reservedOre, 100)
+  }
 })
 
 test('two VVS costs enter one basis, without a per-invoice handoff or a duplicate charge', () => {
@@ -183,6 +294,24 @@ test('shared terms require an explicit choice and exact match on target, price a
   assert.deepEqual(cleared.entries, flow.entries)
 })
 
+test('direct charging still requires a budget check when the chosen purchases cross the threshold', () => {
+  const { context } = supplierBatch()
+  context.candidates.push(budget)
+  context.suppliers = [{ ...context.suppliers[0], targetKey: budget.key, netOre: 10000000,
+    customerBilling: { version: 2, mode: 'agreement', agreementKey: budget.key, fingerprint: budget.fingerprint } }]
+  const flow = register(emptyBillingFlow(), budget, context)
+  const direct = directBasis(flow, context)
+  const checks = supplierBudgetChecks(flow, billingSupplierQueue(flow, context))
+  assert.equal(checks.length, 1)
+  assert.equal(checks[0].budget.accruedOre, 11500000)
+  assert.throws(() => run(flow, direct, context), /BUDGET_REVIEW/)
+  assert.throws(() => run(flow, cmd('close_economy', { confirmed: true }), context), /INCOMPLETE/)
+  assert.equal(flow.entries.length, 0)
+  const review = { agreementId: checks[0].agreement.id, remainingOre: 0, participants: 'Kund', decision: 'Klart', evidence: 'Test' }
+  const reserved = run(flow, { ...direct, budgetChecks: [review] }, context)
+  assert.equal(reserved.reviews[0].reviewedForecastOre, 11500000)
+  assert.equal(reserved.bases.length, 1)
+})
 test('running contract purchases require a registered agreement; credits are separate', () => {
   const { context, command } = supplierBatch()
   context.candidates.push(running)

@@ -58,15 +58,24 @@ uppfinner inga fakturanummer eller fakturerade belopp. Status är en läsande
 sammanställning, inte ett nytt redigerbart faktureringsfält. Inga befintliga
 fakturor, priser, avtal eller reservationer migreras.
 
-Sedan 27 november 2026 kan du även börja på leverantörsfakturan och välja
-**Fortsätt till fakturering**. Fakturans fördelade kostnadsdelar följer med som
-ett urval, inte som nya automatiska debiteringar. Hämta/välj överenskommelsen
-enligt steg 1 och välj **Koppla kostnadsdel**; datum, originalkoppling och belopp
-återanvänds. En befintlig koppling öppnas i stället för att registreras igen.
-Tidigare manuella underlag bevaras, men nya leverantörsunderlag använder samma
-kostnadsgranskning, budgetavstämning och reservationsregler som övrig fakturering.
+**Att fakturera** visar granskade leverantörsrader med fullständiga villkor direkt.
+När leverantörsfakturan är sparad visas de aktuella beloppen nästa gång vyn öppnas.
+Rader som behöver kompletteras länkar till fakturan. Att öppna listan skapar
+varken kostnader, godkännanden eller reservationer. Granskningen av nya eller
+ändrade rader ingår i prisjusteringen eller i **Skapa fakturaunderlag**.
+Hela urvalet kontrolleras och sparas samtidigt. Returer hanteras separat.
 
-1. Under **Kostnader**, välj **Hämta överenskommelse**. Befintlig avtalsdel,
+En tidigare granskad rad kan ersättas med aktuella villkor om inget underlag
+utöver makulerade underlag använder raden. Det gamla underlaget och dess
+faktureringspost behålls i historiken. Procentrabatter och beloppsrabatter
+följer inköpet. Ett tidigare avtalat slutpris behålls vid ändrat arvode om
+inköp och momssats är oförändrade och beloppet ryms. Kontrollera föreslaget
+kundpris före bekräftelse. Redan reserverade och fakturerade rader skrivs inte om.
+
+För övriga poster och manuell registrering:
+
+1. Under **Att fakturera → Överenskommelser, egna timmar och övriga poster**,
+   välj **Hämta överenskommelse**. Befintlig avtalsdel,
    betalplansrad eller ÄTA hämtas utan att skriva om dess pris. Ange vem som
    godkänt, datum och hänvisning till avtal/beställning/mejl samt kundmoms.
    Detta dokumenterar ett godkännande utanför Gizmo; det skapar inget digitalt
@@ -84,7 +93,7 @@ kostnadsgranskning, budgetavstämning och reservationsregler som övrig fakturer
    godkännande. Saknat påslag eller timpris förblir okänt, aldrig automatiskt 0.
 5. Under **Att fakturera**, markera poster och justera vid behov delbelopp.
    Delbelopp lämnar resten kvar. **Justera kundpris** sänker i stället
-   slutpriset permanent med angivet skäl. Ange slutpriset inklusive eller
+   slutpriset permanent. Skäl är frivilligt vid en prisjustering. Ange slutpriset inklusive eller
    exklusive moms, eller total rabatt i kronor exklusive moms eller procent.
    Rabatten dras från det ursprungliga beloppet före entreprenörsarvode.
    Arvodet beräknas på återstoden. En rabatt på 1 000 kr vid 15 % arvode
@@ -101,7 +110,8 @@ kostnadsgranskning, budgetavstämning och reservationsregler som övrig fakturer
    separat: hela originalet följer med, även delar utanför underlaget.
    Fastprisposter får inga original. Valen ändrar inte det frysta underlaget.
    För hela vidarefakturerade inköp visas leverantörens fakturanummer,
-   à-pris, eventuell rabatt, entreprenörsarvode och kundpris. Delbelopp
+   à-pris, eventuell rabatt och entreprenörsarvode exklusive moms.
+   Kundpriset visas inklusive moms. Delbelopp
    redovisas som sådana, utan att mellanskillnaden tolkas som rabatt.
    Nya underlag bevarar uppdelningen per post. Äldre underlag behåller
    kundbeloppet, med uppdelning bara när den går att härleda.
@@ -128,8 +138,8 @@ kostnadsgranskning, budgetavstämning och reservationsregler som övrig fakturer
   Vid omfakturering spärras ersättningsposten tills den verkliga krediten har
   registrerats. Automatiska kostnadsrättningar och manuella krediter räknas
   tillsammans så att en kostnad inte överkrediteras.
-- Kostnader som inte ska kunddebiteras och återstående debitering som avstås
-  hanteras uttryckligen med skäl. De raderas inte ur historiken.
+- För att undanta en kostnad från kunddebitering krävs skäl, till skillnad
+  från att justera kundpriset. Båda åtgärderna finns kvar i historiken.
 - Tidigare manuella underlag bevaras. När det nya flödet börjar användas blir
   gamla redigerare skrivskyddade även från äldre öppna flikar. Stäm av verkliga
   fakturor före nya debiteringar; gamla PDF:er tolkas inte som obetalda fakturor.

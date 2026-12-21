@@ -10,7 +10,7 @@ import { renderPdfDocument } from '../pdf/renderDocument.ts'
 import { invoiceBasisTotals } from './projectCompletion.ts'
 import type { InvoiceBasisRecord } from './projectCompletion'
 // @ts-expect-error Shared with Node strip-types PDF tests.
-import { billingTotals, type BillingLineDetails } from './billingFlow.ts'
+import { billingRound, billingTotals, type BillingLineDetails, type BillingRate } from './billingFlow.ts'
 
 let registered = false
 const money = (ore: number) => `${(ore / 100).toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr`
@@ -29,15 +29,27 @@ const s = StyleSheet.create({
 const columnAmount = (ore: number) => money(ore).replace(/ kr$/, '')
 const percent = (bps: number) => (bps / 100).toLocaleString('sv-SE', { maximumFractionDigits: 2 }) + ' %'
 
-export function invoicePriceCells(description: string, net: number, vat: number, details: BillingLineDetails = {}) {
+// Round VAT per rate, just like the totals, and distribute the rounding across the rows.
+export function invoiceGrossAmounts(lines: { netOre: number; vatRate: BillingRate }[]) {
+  const buckets = new Map<BillingRate, { net: number; vat: number }>()
+  return lines.map(({ netOre, vatRate }) => {
+    const previous = buckets.get(vatRate) ?? { net: 0, vat: 0 }
+    const net = previous.net + netOre
+    const vat = billingRound(BigInt(net) * BigInt(vatRate), BigInt(100))
+    buckets.set(vatRate, { net, vat })
+    return netOre + vat - previous.vat
+  })
+}
+
+export function invoicePriceCells(description: string, net: number, vat: number, details: BillingLineDetails = {}, gross = net + billingRound(BigInt(net) * BigInt(vat), BigInt(100))) {
   const { price, supplierLabel, partial } = details
   const generic = /^leverantörsfaktura från fortnox[.]?$/i.test(description.trim())
   const lines = [supplierLabel, supplierLabel && (generic || description.startsWith(supplierLabel.split(' · Faktura ')[0] + ' / ')) ? '' : description]
   if (partial) lines.push('Delbelopp')
   if (price?.roundingOre) lines.push('Öresutjämning: ' + money(price.roundingOre))
-  const discount = price?.discountOre ? (price.discountBps ? percent(price.discountBps) + '\n' : '') + columnAmount(-price.discountOre) : ''
-  const fee = price && price.markupBps !== null ? percent(price.markupBps) + '\n' + columnAmount(price.feeOre) : ''
-  return [lines.filter(Boolean).join('\n'), '1 post', columnAmount(price?.baseOre ?? net), discount, fee, vat + ' %', columnAmount(net)]
+  const discount = price?.discountOre ? (price.discountBps ? percent(price.discountBps) + ' · ' : '') + columnAmount(-price.discountOre) : ''
+  const fee = price && price.markupBps !== null ? percent(price.markupBps) + ' · ' + columnAmount(price.feeOre) : ''
+  return [lines.filter(Boolean).join('\n'), '1 post', columnAmount(price?.baseOre ?? net), discount, fee, vat + ' %', columnAmount(gross)]
 }
 
 export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectTitle: string, vatByRate = false, details: BillingLineDetails[] = []): Promise<Buffer> {
@@ -47,21 +59,23 @@ export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectT
   }
   const b = record.body, totals = invoiceBasisTotals(b)
   // Only the new billing workflow opts in; historical manual bases retain their calculation.
-  if (vatByRate) Object.assign(totals, billingTotals(totals.lines.map(l => ({ netOre: l.netOre ?? 0, vatRate: l.vatRate as 0 | 6 | 12 | 25 }))))
   if (!totals.complete) throw new Error('PROJECT_ADMIN_PDF_INCOMPLETE')
+  const amounts = totals.lines.map(l => ({ netOre: l.netOre!, vatRate: l.vatRate as BillingRate }))
+  if (vatByRate) Object.assign(totals, billingTotals(amounts))
+  const gross = vatByRate ? invoiceGrossAmounts(amounts) : totals.lines.map(l => l.netOre! + l.vatOre!)
   const detailed = details.some(d => d.price || d.supplierLabel || d.partial)
-  const widths = detailed ? ['24%', '9%', '13%', '13%', '19%', '7%', '15%'] : ['39%', '10%', '9%', '17%', '7%', '18%']
+  const widths = detailed ? ['22%', '8%', '13%', '16%', '19%', '7%', '15%'] : ['39%', '10%', '9%', '17%', '7%', '18%']
   const row = (cells: string[], key: string, header = false) => h(View, { key, style: header ? [s.row, s.header] : s.row, wrap: false, ...(header ? { minPresenceAhead: 32 } : {}) }, ...cells.map((value, i) => h(Text, { key: i, style: [s.cell, { width: widths[i], textAlign: i > 0 ? 'right' : 'left' }] }, value)))
   const document = h(Document, { title: b.title, author: b.issuer.split('\n')[0], language: 'sv-SE' } as DocumentProps,
     h(Page, { size: 'A4', style: s.page },
       h(Text, { style: s.continuation, fixed: true }, `${b.title} / ${b.date}`),
       h(View, { style: s.top }, h(Text, { style: s.title }, b.title), h(Text, { style: s.meta }, `${projectTitle} / ${b.date}`), b.period ? h(Text, { style: s.meta }, `Period: ${b.period}`) : null),
       h(View, { style: s.parties }, h(View, { style: s.party }, h(Text, { style: s.label }, 'Avsändare'), h(Text, {}, b.issuer)), h(View, { style: s.party }, h(Text, { style: s.label }, 'Fakturakund'), h(Text, {}, b.recipient))),
-      detailed ? h(Text, { style: s.label }, 'Belopp i kronor exklusive moms') : null,
-      row(detailed ? ['Beskrivning', 'Antal', 'À-pris', 'Rabatt', 'Entreprenörsarvode', 'Moms', 'Kundpris']
-        : ['Beskrivning', 'Antal', 'Enhet', 'À-pris exkl.', 'Moms', 'Exkl. moms'], 'head', true),
-      ...totals.lines.map((l, i) => row(detailed ? invoicePriceCells(l.description, l.netOre!, l.vatRate, details[i])
-        : [l.description, l.quantity!.toLocaleString('sv-SE'), l.unit, money(l.unitPriceOre!), `${l.vatRate} %`, money(l.netOre!)], l.id)),
+      detailed ? h(Text, { style: s.label }, 'Belopp i kronor') : null,
+      row(detailed ? ['Beskrivning', 'Antal', 'À-pris\nexkl. moms', 'Rabatt\nexkl. moms', 'Entreprenörsarvode\nexkl. moms', 'Moms', 'Kundpris\ninkl. moms']
+        : ['Beskrivning', 'Antal', 'Enhet', 'À-pris\nexkl. moms', 'Moms', 'Kundpris\ninkl. moms'], 'head', true),
+      ...totals.lines.map((l, i) => row(detailed ? invoicePriceCells(l.description, l.netOre!, l.vatRate, details[i], gross[i])
+        : [l.description, l.quantity!.toLocaleString('sv-SE'), l.unit, money(l.unitPriceOre!), `${l.vatRate} %`, money(gross[i])], l.id)),
       h(View, { style: s.summary, wrap: false }, ...[['Summa exklusive moms', totals.netOre], ['Moms', totals.vatOre], ['Summa inklusive moms', totals.grossOre]].map(([label, amount]) =>
         h(View, { style: s.total, key: String(label) }, h(Text, {}, String(label)), h(Text, { style: s.label }, money(Number(amount)))))),
       b.note ? h(Text, { style: s.note }, b.note) : null,

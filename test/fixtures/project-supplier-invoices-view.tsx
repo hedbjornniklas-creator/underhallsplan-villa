@@ -172,7 +172,9 @@ window.fetch = async (url, options) => {
       [key, { markupPercent: a.markupPercent, vatRate: a.vatRate, evidence: a.evidence }]))
     billingContext()
     data.billingProgress = Object.fromEntries(data.invoices.map((i: SupplierInvoice) => [i.id, supplierInvoiceBillingProgress(i, caseId, billing.flow, data.links, billing.suppliers)]))
-    data.billingClaims = billing.flow.costs.filter(c => c.supplier).map(c => ({ invoiceId: c.supplier!.invoiceId, allocationId: c.supplier!.allocationId, protected: c.reviewed || billing.flow.entries.some(e => e.costId === c.id) }))
+    const protectedEntries = new Set(billing.flow.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.map(l => l.entryId)))
+    data.billingClaims = billing.flow.costs.filter(c => c.supplier).map(c => ({ invoiceId: c.supplier!.invoiceId, allocationId: c.supplier!.allocationId,
+      protected: billing.flow.entries.some(e => e.costId === c.id && protectedEntries.has(e.id)) }))
     return response(path.endsWith('/administration') ? admin : data)
   }
   if (delay) await new Promise(r => setTimeout(r, delay))

@@ -1,62 +1,100 @@
 'use client'
 
-import { useId, useState, type ReactNode } from 'react'
-import { ArrowUpRight, Check, X } from 'lucide-react'
-import { billingMatchesTarget, billingMoney as money, billingSupplierDefaults, billingSupplierQueue,
-  type BillingAgreement, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
-import Drawer from './BillingDrawer'
+import { ArrowUpRight, Pencil, Undo2, X } from 'lucide-react'
+import { billingMatchesTarget, billingMoney as money, billingParseAmount, billingSupplierDefaults,
+  billingTotals, type billingWorklist, type SupplierQueueRow as QueueRow, type BillingAgreement, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 
-type QueueRow = ReturnType<typeof billingSupplierQueue>[number]
 type Props = {
   data: BillingWorkspace
+  list: ReturnType<typeof billingWorklist>
   editable: boolean
   selected?: BillingAgreement
   focusInvoice?: string
-  error: string
-  recovery: ReactNode
+  checked: Record<string, string>
+  onSelect: (selection: Record<string, string>) => void
+  onAction: (kind: 'waive' | 'basis' | 'credit', id?: string) => void
   onOpenSupplier?: (invoiceId: string) => void
   onRegister: (key: string) => void
   onCost: (agreementId: string, supplierKey: string, costId?: string) => void
   onCommand: (command: Record<string, unknown>) => Promise<BillingWorkspace | null>
-  onReviewed: (lines: { entryId: string; charge: number }[]) => void
 }
 
-const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
-const total = (rows: QueueRow[]) => money(rows.reduce((sum, r) => sum + (r.charge ?? 0), 0))
+const amountText = (ore: number) => String(ore / 100).replace('.', ',')
+function readAmount(value: string) {
+  try { return billingParseAmount(value) } catch { return null }
+}
 
 export default function SupplierBillingQueue(props: Props) {
-  const { data, editable, selected, focusInvoice, onOpenSupplier, onCost, onRegister, onCommand } = props
-  const [picked, setPicked] = useState<string[]>([]), [review, setReview] = useState(false)
-  const rows = billingSupplierQueue(data.flow, data).sort((a, b) => b.source.date.localeCompare(a.source.date))
-  const ready = rows.filter(r => r.ready)
+  const { data, editable, selected, focusInvoice, onOpenSupplier, onCost, onRegister, onCommand, onAction, checked, onSelect } = props
+  const rows = props.list.suppliers
   const incomplete = rows.filter(r => !r.excluded && !r.ready)
   const missing = data.incompleteInvoices ?? []
   const incompleteCount = incomplete.length + missing.length
-  const linked = rows.filter(r => r.used || r.source.customerBilling?.mode === 'fixed' && !r.source.legacy)
-  const chosen = ready.filter(r => picked.includes(r.source.key))
+  const linked = rows.filter(r => r.used && !r.replace || r.source.customerBilling?.mode === 'fixed' && !r.source.legacy)
   const presets = billingSupplierDefaults(data.flow)
   const blocked = !editable || data.legacyCount > 0 && !data.flow.legacyConfirmed
+  const items = props.list.items.map(item => {
+    const { entry, availableOre } = item
+    const selected = Object.hasOwn(checked, entry.id)
+    const amount = selected ? readAmount(checked[entry.id]) : availableOre
+    const valid = !!amount && Math.sign(amount) === Math.sign(availableOre) && Math.abs(amount) <= Math.abs(availableOre)
+    return { ...item, selected, amount, valid }
+  }).sort((a, b) => (b.supplier?.source.date ?? b.entry.date).localeCompare(a.supplier?.source.date ?? a.entry.date))
+  const chosen = items.filter(r => r.selected)
+  const sign = Math.sign(chosen[0]?.availableOre ?? 0)
+  const valid = chosen.length > 0 && chosen.length <= 100 && chosen.length === Object.keys(checked).length &&
+    chosen.every(r => r.valid && Math.sign(r.availableOre) === sign)
+  const total = valid ? chosen.reduce((sum, r) => sum + r.amount!, 0) : 0
   const group = (credit: boolean) => {
-    const list = ready.filter(r => (r.source.netOre < 0) === credit)
+    const list = items.filter(r => (r.entry.netOre < 0) === credit)
     if (!list.length) return null
-    const otherKind = chosen.length > 0 && (chosen[0].source.netOre < 0) !== credit
-    const all = !otherKind && chosen.length === list.length
-    const title = credit ? 'Att kreditera' : 'Klara för fakturering'
+    const otherKind = !!sign && (sign < 0) !== credit
+    const canPick = list.filter(r => r.availableOre && !r.stale)
+    const all = !otherKind && canPick.length > 0 && canPick.every(r => r.selected)
+    const title = credit ? 'Att kreditera' : 'Att fakturera'
     return <div key={title} className="gbf-table gbf-ready">
       <table aria-label={title}><thead><tr>
         <th><input type="checkbox" aria-label={credit ? 'Välj alla returer' : 'Välj alla klara kostnader'}
-          checked={all} disabled={blocked || otherKind || list.length > 100}
+          checked={all} disabled={blocked || otherKind || !canPick.length || canPick.length > 100}
           ref={node => { if (node) node.indeterminate = !otherKind && !all && chosen.length > 0 }}
-          onChange={e => setPicked(e.target.checked ? list.map(r => r.source.key) : [])} /></th>
-        <th>{title} ({list.length})</th><th>Moment / ÄTA</th>
-        <th className="gbf-number">Inköp</th><th className="gbf-number">Påslag</th><th className="gbf-number">Kund exkl. moms</th>
-      </tr></thead><tbody>{list.map(({ source: s, charge, candidate }) => {
-        const checked = picked.includes(s.key)
-        return <tr key={s.key} data-picked={checked}>
-          <td><input type="checkbox" aria-label={'Välj ' + s.title} checked={checked} disabled={blocked || otherKind || !checked && picked.length >= 100}
-            onChange={e => setPicked(e.target.checked ? [...picked, s.key] : picked.filter(k => k !== s.key))} /></td>
-          <td>{invoice(s)}</td><td>{s.targetTitle || candidate?.title}</td><td className="gbf-number">{money(s.netOre)}</td>
-          <td className="gbf-number">{candidate?.markupPercent?.toLocaleString('sv-SE')} %</td><td className="gbf-number">{money(charge!)}</td>
+          onChange={e => onSelect(e.target.checked ? Object.fromEntries(canPick.map(r => [r.entry.id, checked[r.entry.id] ?? amountText(r.availableOre)])) : {})} /></th>
+        <th>{credit ? title : 'Faktureringspost'}</th><th>Moment / ÄTA</th>
+        <th className="gbf-number">Inköp exkl. moms</th><th className="gbf-number">Arvode</th>
+        <th className="gbf-number">Att hantera exkl. moms</th><th className="gbf-number">Kundpris inkl. moms</th><th />
+      </tr></thead><tbody>{list.map(({ entry: e, supplier, draft, stale, availableOre, reservedOre, invoicedOre, selected: picked, amount, valid, blocked: dependent }) => {
+        const a = data.flow.agreements.find(v => v.id === e.agreementId)
+        const markup = draft ? supplier?.candidate?.markupPercent : a?.markupPercent
+        const gross = valid ? billingTotals([{ netOre: amount!, vatRate: e.vatRate }]).grossOre : null
+        return <tr key={e.id} data-picked={picked}>
+          <td><input type="checkbox" aria-label={'Välj ' + e.description} checked={picked} disabled={blocked || otherKind || !availableOre || !!stale || !picked && chosen.length >= 100}
+            onChange={ev => {
+              const next = { ...checked }
+              if (ev.target.checked) next[e.id] = amountText(availableOre)
+              else delete next[e.id]
+              onSelect(next)
+            }} /></td>
+          <td>{supplier ? invoice(supplier.source) : e.description}
+            {supplier && e.description !== supplier.source.title && <small>{e.description}</small>}
+            {draft && supplier?.replace && <small>Uppdaterad från leverantörsfakturan</small>}
+            {stale && <small>Kontrollera kopplad kostnad</small>}
+            {dependent && <small>Inväntar registrerad kredit</small>}
+            {!!reservedOre && <small>Reserverat: {money(reservedOre)}</small>}
+            {!!invoicedOre && <small>Fakturerat netto: {money(invoicedOre)}</small>}
+            {!!e.waivedOre && <small>Prissänkning inkl. arvode: {money(e.waivedOre)} exkl. moms</small>}
+          </td>
+          <td>{supplier?.source.targetTitle || a?.title}</td>
+          <td className="gbf-number">{supplier && money(supplier.source.netOre)}</td>
+          <td className="gbf-number">{supplier && markup != null && markup.toLocaleString('sv-SE') + ' %'}</td>
+          <td className="gbf-number">{picked ? <input className="gbf-amount" inputMode="decimal" aria-label={'Belopp för ' + e.description}
+            aria-invalid={!valid} value={checked[e.id]} onChange={ev => onSelect({ ...checked, [e.id]: ev.target.value })} /> :
+            stale ? 'Ej tillgänglig' : money(availableOre)}</td>
+          <td className="gbf-number">{gross !== null && money(gross)}</td>
+          <td><div className="gbf-row-actions">
+            {!!availableOre && !stale && <button type="button" className="gizmo-text-button gbf-adjust-price" title="Justera kundpris"
+              aria-label={'Justera kundpris för ' + e.description} disabled={blocked} onClick={() => onAction('waive', e.id)}><Pencil size={15} /><span>Justera kundpris</span></button>}
+            {e.netOre > 0 && !!invoicedOre && <button type="button" className="gizmo-text-button" title="Kreditera eller rätta"
+              aria-label={'Kreditera ' + e.description} disabled={blocked} onClick={() => onAction('credit', e.id)}><Undo2 size={16} /></button>}
+          </div></td>
         </tr>
       })}</tbody></table>
     </div>
@@ -78,16 +116,15 @@ export default function SupplierBillingQueue(props: Props) {
         link && <button type="button" disabled={!editable} className="gizmo-text-button" onClick={() => onCost(link.id, source.key)}>Koppla kostnadsdel</button>}
     </div>
   }
-  if (!ready.length && !incompleteCount && !linked.length && !presets.size) return null
-  return <section className="gbf-supplier-handoff" aria-label="Projektets leverantörskostnader">
-    <div className="gbf-toolbar"><h4>Leverantörskostnader</h4>
-      {!!ready.length && <div className="gbf-selection"><span role="status">{chosen.length ? chosen.length + ' valda · ' + total(chosen) + ' exkl. moms' : ready.length + ' att granska'}</span>
-        <button type="button" className="gizmo-button gizmo-primary" disabled={blocked || !chosen.length} onClick={() => setReview(true)}>Granska valda</button>
-      </div>}
+  return <section className="gbf-supplier-handoff" aria-label="Projektets faktureringsposter">
+    <div className="gbf-toolbar"><div className="gbf-selection"><span role="status">{valid ? chosen.length + ' valda · ' + money(total) + ' exkl. moms' :
+      chosen.length ? 'Kontrollera markerade belopp.' : 'Inga poster valda'}</span></div>
+      <button type="button" className="gizmo-button gizmo-primary" disabled={blocked || !valid} onClick={() => onAction('basis')}>Skapa fakturaunderlag</button>
     </div>
     {group(false)}{group(true)}
-    {ready.length > 100 && <p>Högst 100 kostnadsdelar per granskning.</p>}
-    {!!incompleteCount && <details open={!ready.length || incomplete.some(r => r.source.invoiceId === focusInvoice)}>
+    {!items.length && <p className="gbf-empty">Inga poster att fakturera.</p>}
+    {items.length > 100 && <p>Högst 100 poster per underlag.</p>}
+    {!!incompleteCount && <details open={!items.some(i => i.availableOre) || incomplete.some(r => r.source.invoiceId === focusInvoice || r.changed)}>
       <summary>Behöver kompletteras ({incompleteCount})</summary>{incomplete.map(pendingRow)}
       {missing.map(s => <div key={s.invoiceId} className="gbf-supplier-row"><div>{invoice(s)}<small>Kontrollera och spara fördelningen på den äldre fakturan.</small></div></div>)}
     </details>}
@@ -102,13 +139,11 @@ export default function SupplierBillingQueue(props: Props) {
           onClick={() => void onCommand({ operation: 'forget_supplier_default', targetKey: key, agreementId: a.id })}><X size={15} />Ta bort förval</button>
       </div>)}
     </details>}
-    {review && <Review {...props} rows={chosen} close={() => setReview(false)} />}
   </section>
 }
 
-function Review({ rows, editable, onCommand, onReviewed, close, error, recovery }: Props & { rows: QueueRow[]; close: () => void }) {
-  const formId = useId()
-  const credit = rows[0].source.netOre < 0
+export function SupplierConfirmation({ rows }: { rows: QueueRow[] }) {
+  const credit = rows.some(r => r.source.netOre < 0)
   const needsApproval = rows.some(r => !r.registered && !r.reuse)
   const defaults = new Map<string, QueueRow>()
   for (const r of rows) {
@@ -117,29 +152,20 @@ function Review({ rows, editable, onCommand, onReviewed, close, error, recovery 
         other.candidate.markupPercent === r.candidate?.markupPercent && other.candidate.customerVatRate === r.candidate?.customerVatRate &&
         other.candidate.conditions === r.candidate?.conditions)) defaults.set(r.source.targetKey, r)
   }
-  return <Drawer title={credit ? 'Granska returer' : 'Granska leverantörskostnader'} onClose={close}
-    footer={<><button type="button" className="gizmo-text-button" onClick={close}>Avbryt</button>
-      <button form={formId} type="submit" className="gizmo-button gizmo-primary" disabled={!editable}><Check size={16} />{credit ? 'Gör krediterbara' : 'Gör fakturerbara'}</button></>}>
-    <form id={formId} className="gbf-review-selection" onSubmit={async e => {
-      e.preventDefault()
-      const fields = new FormData(e.currentTarget)
-      const lines = rows.map(r => ({ key: r.source.key, revision: r.source.revision, charge: r.charge!,
-        costId: crypto.randomUUID(), agreementId: crypto.randomUUID(), entryId: crypto.randomUUID(),
-        remember: fields.has('remember:' + r.source.key) }))
-      const saved = await onCommand({ operation: 'review_suppliers', lines, date: today(), confirmed: fields.has('confirm'),
-        approvedBy: fields.get('name'), approvedOn: fields.get('date'), reason: fields.get('reason') })
-      if (saved) onReviewed(lines)
-    }}>
+  return <div className="gbf-wide gbf-review-selection">
       {rows.map(r => {
         const approval = r.registered || r.reuse
+        const next = r.charge! - r.preview!.waivedOre
+        const before = r.replace && r.replace.netOre - r.replace.waivedOre
         return <div key={r.source.key} className="gbf-review-source">
           <strong>{r.source.title}</strong>
-          <span>{r.source.targetTitle} · {money(r.source.netOre)} med {r.candidate?.markupPercent} % arvode · {approval?.vatRate ?? r.candidate?.customerVatRate} % moms</span>
-          <span>{r.candidate?.title} · {money(r.charge!)} exkl. moms</span>
+          <span>{r.source.targetTitle} · {r.candidate?.markupPercent} % arvode · {r.preview!.vatRate} % moms</span>
+          {before !== undefined && <span>Tidigare kundpris: {money(before)} exkl. moms</span>}
+          <span>Kundpris före eventuell ny justering: {money(next)} exkl. moms</span>
+          {!!r.replace?.waivedOre && !r.preview!.waivedOre && <strong>Tidigare rabatt kan inte föras över. Kontrollera slutpriset.</strong>}
           <small>{approval ? approval.evidence + ' · ' + approval.approvedBy + ' · ' + approval.approvedOn : r.candidate?.conditions}</small>
         </div>
       })}
-      <strong>{rows.length} valda · {total(rows)} exkl. moms</strong>
       {needsApproval && <>
         <label>Godkänt av beställare<input required name="name" maxLength={250} /></label>
         <label>Datum för godkännande<input required name="date" type="date" /></label>
@@ -149,7 +175,5 @@ function Review({ rows, editable, onCommand, onReviewed, close, error, recovery 
       </label>)}
       {credit && <label>Skäl till kreditering<input required name="reason" maxLength={2000} /></label>}
       <label className="gbf-review-check"><input type="checkbox" name="confirm" required />Jag har kontrollerat valda kostnader, kundbelopp och överenskommelser.</label>
-      {error && <div role="alert" className="gbf-error">{error}</div>}{recovery}
-    </form>
-  </Drawer>
+  </div>
 }
