@@ -63,7 +63,7 @@ function setup(flags = {}) {
       if (flags.year && !flags.found && calls.filter(c => c === 'POST /3/invoices').length === 1) {
         return Response.json({ Invoices: [], MetaInformation: { '@TotalResources': flags.total ?? 0 } })
       }
-      return Response.json({ Invoices: [{ ...invoice, DocumentNumber: '123' }] })
+      return Response.json({ Invoices: [{ ...invoice, DocumentNumber: '123' }], MetaInformation: { '@TotalResources': flags.matches ?? 1 } })
     }
     if (pathname === '/3/invoices') {
       invoice = JSON.parse(opts.body).Invoice
@@ -74,7 +74,8 @@ function setup(flags = {}) {
       return Response.json({ Invoice: { DocumentNumber: '123' } }, { status: 201 })
     }
     if (pathname === '/3/invoices/123') return Response.json({ Invoice: { ...invoice, DocumentNumber: '123',
-      Net: 55608.98, TotalVAT: 13902.25, Total: flags.wrongTotal ? 69511 : 69511.23, Sent: false, Booked: false, Cancelled: false } })
+      Net: 55608.98, TotalVAT: 13902.25, Total: flags.wrongTotal ? 69511 : 69511.23, Sent: false, Booked: false, Cancelled: false,
+      ...flags.remote } })
     assert.equal(pathname, '/api/fileattachments/attachments-v1')
     if (opts.method === 'POST') {
       links = JSON.parse(opts.body)
@@ -244,6 +245,87 @@ test('existing draft with only Inbox Id recovers ArchiveFileId by id and exact n
   assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
   assert.equal(s.links()[0].fileId, 'file-1')
   assert.deepEqual(s.calls.filter(v => v.startsWith('POST')), ['POST /3/inbox', 'POST /3/invoices', 'POST /api/fileattachments/attachments-v1'])
+})
+
+test('project switch enables the next basis only for the same recipient and pilot', async () => {
+  const s = setup()
+  s.state.fortnoxDraftBasisId = id()
+  await assert.rejects(s.confirm(), /FORBIDDEN/)
+  s.state.fortnoxDraftProject = true
+  assert.equal((await s.confirm()).projectPilot, true)
+  s.state.flow.bases[0].recipient = 'Alias (Test Kund)'
+  await assert.rejects(s.confirm(), /DRAFT_CUSTOMER/)
+  s.state.fortnoxDraftPilot = false
+  await assert.rejects(s.confirm(), /FORBIDDEN/)
+  assert.deepEqual(s.calls, [])
+})
+
+test('auto check resolves a lost receipt and respects the replacement in Fortnox without touching either attachment', async () => {
+  const s = setup({ unknown: true })
+  await assert.rejects(s.request('reconcile'), /DRAFT_INVALID/)
+  await assert.rejects(s.request('create', await s.confirm()), /DRAFT_UNKNOWN/)
+  const replacement = { entityId: 123, entityType: 'F', fileId: 'customer-copy', includeOnSend: true }
+  s.links().push(replacement)
+  s.invoice().InvoiceRows[0].Description = 'Redigerad i Fortnox'
+  const before = s.calls.length, version = s.state.revision
+  const check = { number: '123', attachment: 'external', state: 'draft', amountChanged: false }
+  assert.deepEqual(await s.request('reconcile'), { ...check, updated: true })
+  assert.deepEqual(await s.request('reconcile'), check)
+  assert.equal(s.state.revision, version + 1)
+  assert.equal(s.state.flow.fortnoxDrafts[0].externalAttachment, true)
+  assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+  assert.equal(s.state.flow.invoices.length, 0)
+  assert.equal(s.writes.at(-1), 'reconciled')
+  assert.deepEqual(s.links(), [replacement])
+  assert.ok(s.calls.slice(before).every(c => c.startsWith('GET ')))
+  await assert.rejects(s.confirm(), /DRAFT_LOCKED/)
+})
+
+test('invoice status and external edits are informational, not a request to repair, send or post', async () => {
+  const flags = { attachmentTimeout: true }
+  const s = setup(flags)
+  await assert.rejects(s.request('create', await s.confirm()), /DRAFT_ATTACHMENT/)
+  const before = s.calls.length, version = s.state.revision
+  flags.wrongTotal = true
+  assert.equal((await s.request('reconcile')).amountChanged, true)
+  flags.wrongTotal = false
+  flags.remote = { Cancelled: true }
+  assert.equal((await s.request('reconcile')).state, 'cancelled')
+  flags.remote = { Booked: true }
+  s.links()[0].includeOnSend = false
+  assert.equal((await s.request('reconcile')).attachment, 'excluded')
+  assert.equal(s.state.revision, version)
+  s.links()[0].includeOnSend = true
+  assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'booked', attachment: 'original', amountChanged: false, updated: true })
+  flags.remote.Sent = true
+  s.links()[0].fileId = 'changed'
+  assert.equal((await s.request('reconcile')).attachment, 'external')
+  s.links().pop()
+  assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'sent', attachment: 'missing', amountChanged: false })
+  assert.equal(s.state.flow.invoices.length, 0)
+  assert.ok(s.calls.slice(before).every(c => c.startsWith('GET ')))
+})
+
+test('missing file, ambiguous match, wrong invoice or customer and active transfer never bind a draft', async () => {
+  const flags = { unknown: true }
+  const s = setup(flags)
+  await assert.rejects(s.request('create', await s.confirm()), /DRAFT_UNKNOWN/)
+  const before = s.calls.length, version = s.state.revision
+  assert.equal((await s.request('reconcile')).attachment, 'missing')
+  flags.matches = 2
+  await assert.rejects(s.request('reconcile'), /DRAFT_UNKNOWN/)
+  flags.matches = 1
+  for (const remote of [{ CustomerNumber: 'other' }, { ExternalInvoiceReference1: 'other' }, { DocumentNumber: '456' }]) {
+    flags.remote = remote
+    await assert.rejects(s.request('reconcile'), /DRAFT_MISMATCH/)
+  }
+  flags.remote = {}
+  s.links().push({ entityId: 888, entityType: 'F', fileId: 'other', includeOnSend: true })
+  await assert.rejects(s.request('reconcile'), /DRAFT_MISMATCH/)
+  s.state.flow.fortnoxDrafts[0].busyUntil = Date.now() + 10000
+  await assert.rejects(s.request('reconcile'), /DRAFT_LOCKED/)
+  assert.equal(s.state.revision, version)
+  assert.ok(s.calls.slice(before).every(c => c.startsWith('GET ')))
 })
 
 test('lost attachment response retries reading same invoice and existing attachment, no duplicate uploads', async () => {

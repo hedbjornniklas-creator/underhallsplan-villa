@@ -1,6 +1,7 @@
 import 'server-only'
 import { FORTNOX_API_BASE_URL } from './domain'
 import { boundedBytes, boundedJson } from './provider'
+import type { DraftCheck } from '../action-cases/billingFlow'
 
 type Invoice = {
   number: string; customerNumber: string; description: string; reference: string; archiveFileId?: string
@@ -97,6 +98,28 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
     if (matches.length !== 1 || matches[0].Name !== pdfName(basisId) || !isFileId(matches[0].ArchiveFileId)) return fail(code)
     return matches[0].ArchiveFileId
   }
+  async function readInvoice(d: Invoice) {
+    if (!/^[1-9]\d{0,14}$/.test(d.number)) return fail('MISMATCH')
+    const result = await request(FORTNOX_API_BASE_URL + '/invoices/' + d.number, 'ATTACHMENT')
+    const invoice = object(object(result).Invoice)
+    if (String(invoice.DocumentNumber) !== d.number || invoice.CustomerNumber !== d.customerNumber ||
+        invoice.ExternalInvoiceReference1 !== d.reference || invoice.InvoiceType !== 'INVOICE' ||
+        typeof invoice.Booked !== 'boolean' || typeof invoice.Sent !== 'boolean' ||
+        typeof invoice.Cancelled !== 'boolean') return fail('MISMATCH')
+    return invoice
+  }
+  function sameAmounts(invoice: Record<string, unknown>, d: Invoice) {
+    return invoice.Currency === 'SEK' && invoice.VATIncluded === false &&
+      ore(invoice.Net) === d.netOre && ore(invoice.TotalVAT) === d.vatOre &&
+      ore(invoice.Total) === d.netOre + d.vatOre
+  }
+  async function readLinks(number: string) {
+    const list = await request(files + '?entitytype=F&entityid=' + number, 'ATTACHMENT')
+    const items = (Array.isArray(list) ? list : [list]).map(object)
+    if (items.some(item => item.entityType !== 'F' || item.entityId !== Number(number) ||
+        !isFileId(item.fileId) || typeof item.includeOnSend !== 'boolean')) return fail('MISMATCH')
+    return items
+  }
   return {
     resolveArchiveFileId,
     async upload(pdf: Uint8Array, basisId: string) {
@@ -135,35 +158,38 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       const rows = object(response).Invoices
       const count = object(object(response).MetaInformation)['@TotalResources']
       if (allowEmpty && Array.isArray(rows) && rows.length === 0 && (count === 0 || count === '0')) return ''
-      if (!Array.isArray(rows) || rows.length !== 1) return fail('UNKNOWN')
+      if (!Array.isArray(rows) || rows.length !== 1 || (count != null && count !== 1 && count !== '1')) return fail('UNKNOWN')
       const invoice = object(rows[0]), number = String(invoice.DocumentNumber)
       if (invoice.ExternalInvoiceReference1 !== d.reference || invoice.CustomerNumber !== d.customerNumber ||
         !/^[1-9]\d{0,14}$/.test(number)) return fail('UNKNOWN')
       return number
     },
+    // A user may have edited the text or replaced the PDF in Fortnox. Never repair it on read.
+    async inspect(d: Invoice): Promise<DraftCheck> {
+      const invoice = await readInvoice(d)
+      const links = await readLinks(d.number)
+      const included = links.filter(item => item.includeOnSend)
+      return {
+        number: d.number, amountChanged: !sameAmounts(invoice, d),
+        state: invoice.Cancelled ? 'cancelled' : invoice.Sent ? 'sent' : invoice.Booked ? 'booked' : 'draft',
+        attachment: !links.length ? 'missing' : !included.length ? 'excluded'
+          : included.length === 1 && included[0].fileId === d.archiveFileId ? 'original' : 'external',
+      }
+    },
     async attach(d: Invoice) {
-      if (!/^[1-9]\d{0,14}$/.test(d.number)) return fail('MISMATCH')
-      const result = await request(FORTNOX_API_BASE_URL + '/invoices/' + d.number, 'ATTACHMENT')
-      const invoice = object(object(result).Invoice)
+      const invoice = await readInvoice(d)
       const rows = invoice.InvoiceRows
       const line = object(Array.isArray(rows) && rows.length === 1 ? rows[0] : null)
-      if (String(invoice.DocumentNumber) !== d.number || invoice.CustomerNumber !== d.customerNumber ||
-          invoice.ExternalInvoiceReference1 !== d.reference || invoice.Booked !== false || invoice.Sent !== false ||
-          invoice.Cancelled !== false || invoice.Currency !== 'SEK' || invoice.VATIncluded !== false ||
-          invoice.InvoiceType !== 'INVOICE' || line.Description !== d.description || Number(line.VAT) !== d.vatRate ||
-          Number(line.DeliveredQuantity) !== 1 || ore(line.Price) !== d.netOre ||
-          ore(invoice.Net) !== d.netOre || ore(invoice.TotalVAT) !== d.vatOre ||
-          ore(invoice.Total) !== d.netOre + d.vatOre) return fail('MISMATCH')
+      if (invoice.Booked || invoice.Sent || invoice.Cancelled || !sameAmounts(invoice, d) ||
+          line.Description !== d.description || Number(line.VAT) !== d.vatRate ||
+          Number(line.DeliveredQuantity) !== 1 || ore(line.Price) !== d.netOre) return fail('MISMATCH')
 
       if (!isFileId(d.archiveFileId)) return fail('ATTACHMENT')
       const link = { entityId: Number(d.number), entityType: 'F', fileId: d.archiveFileId, includeOnSend: true }
       async function linked() {
-        const list = await request(files + '?entitytype=F&entityid=' + d.number, 'ATTACHMENT')
-        const items = Array.isArray(list) ? list : [list]
+        const items = await readLinks(d.number)
         if (!items.length) return false
-        const first = object(items[0])
-        if (items.length !== 1 || first.entityType !== link.entityType || first.entityId !== link.entityId ||
-            first.fileId !== link.fileId || first.includeOnSend !== true) return fail('MISMATCH')
+        if (items.length !== 1 || items[0].fileId !== link.fileId || !items[0].includeOnSend) return fail('MISMATCH')
         return true
       }
       if (!await linked()) {

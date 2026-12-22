@@ -94,7 +94,7 @@ type HarnessOptions = {
   memberships?: Membership[]
   organizations?: Organization[]
   connections?: Connection[]
-  projectDraft?: Record<string, string>
+  projectDraft?: Record<string, string | boolean>
   assignments?: Array<Record<string, unknown>>
   states?: Record<string, StateFixture>
   initialCompany?: {
@@ -1193,6 +1193,14 @@ test('supplier invoice access requires current organization admin and supplier-s
   }
   assert.equal(approved.providerCalls.length, 0)
   await approved.server.getFortnoxDraftAccess(ORG_ID, target)
+  const project = serverHarness({ ...opts, projectDraft: { ...projectDraft, allow_project_bases: true } })
+  const next = { ...target, basisId: 'another-basis' }
+  for (const key of ['caseId', 'customerId', 'customerNumber']) {
+    await assert.rejects(project.server.getFortnoxDraftAccess(ORG_ID, { ...next, [key]: 'other' }), /BILLING_FORBIDDEN/)
+  }
+  assert.equal(project.providerCalls.length, 0)
+  await project.server.getFortnoxDraftAccess(ORG_ID, next)
+  assert.deepEqual(project.providerCalls[0].input, approved.providerCalls[0].input)
   assert.deepEqual(approved.providerCalls[0].input, {
     tenantId: '123456', requestedScopes: draftScopes, configuration: approved.configuration,
   })

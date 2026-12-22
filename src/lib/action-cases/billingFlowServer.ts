@@ -1,7 +1,7 @@
 import 'server-only'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { administrationUuid } from './projectCompletion'
-import { applyBillingCommand, billingFail, billingValidateFlow, emptyBillingFlow, type BillingFlow, type BillingWorkspace } from './billingFlow'
+import { applyBillingCommand, billingDraftInScope, billingFail, billingValidateFlow, emptyBillingFlow, type BillingFlow, type BillingWorkspace } from './billingFlow'
 import { billingSourceContext } from './billingFlowSources'
 
 type Context = { orgId: string; userId: string }
@@ -18,20 +18,24 @@ export async function getBillingFlow(ctx: Context, caseId: string): Promise<Bill
   billingValidateFlow(flow)
   const pilot = ctx.orgId === process.env.FORTNOX_DRAFT_PILOT_ORG_ID
   let fortnoxDraftBasisId: string | undefined
+  let fortnoxDraftProject = false
   if (!pilot && raw.source.customer?.id && flow.bases.length && ctx.userId === raw.source.manager) {
-    const target = await createSupabaseAdminClient().from('fortnox_draft_projects').select('basis_id')
+    // The optional scope column may not have been installed yet. Missing means pinned.
+    const target = await createSupabaseAdminClient().from('fortnox_draft_projects').select()
       .eq('org_id', ctx.orgId).eq('case_id', caseId).eq('customer_id', raw.source.customer.id).maybeSingle()
-    if (!target.error) fortnoxDraftBasisId = target.data?.basis_id
+    if (!target.error) {
+      fortnoxDraftBasisId = target.data?.basis_id
+      fortnoxDraftProject = target.data?.allow_project_bases === true
+    }
   }
   return { ...billingSourceContext(raw.source, ctx.userId), available: true, revision: raw.revision, contextHash: raw.contextHash, userId: ctx.userId, title: raw.source.title,
     flow, history: raw.history, ...((pilot || fortnoxDraftBasisId) &&
-      { fortnoxDraftPilot: true, fortnoxDraftBasisId, billingCustomerId: raw.source.customer?.id }) }
+      { fortnoxDraftPilot: true, fortnoxDraftBasisId, fortnoxDraftProject, billingCustomerId: raw.source.customer?.id }) }
 }
 // Draft changes never pass through the client command parser. The same
 // project lock, compare-and-set revision and immutable history apply.
 export async function saveFortnoxDraftStep(ctx: Context, caseId: string, data: BillingWorkspace, flow: BillingFlow, basisId: string, step: string) {
-  if (!data.canManage || data.cancelled || !data.fortnoxDraftPilot ||
-      (data.fortnoxDraftBasisId && data.fortnoxDraftBasisId !== basisId)) billingFail('FORBIDDEN')
+  if (!data.canManage || data.cancelled || !billingDraftInScope(data, basisId)) billingFail('FORBIDDEN')
   billingValidateFlow(flow)
   const result = await createSupabaseAdminClient().rpc('write_project_billing_flow', {
     p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId, p_revision: data.revision,

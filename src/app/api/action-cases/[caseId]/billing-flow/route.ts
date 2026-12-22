@@ -12,8 +12,8 @@ export async function GET(_request: Request, { params }: Params) {
     if (!ctx.isOrgAdmin || !data.canManage) delete data.fortnoxDraftPilot
     delete data.billingCustomerId
     const drafts = data.flow?.fortnoxDrafts
-    if (drafts) return NextResponse.json({ ...data, flow: { ...data.flow, fortnoxDrafts: drafts.map(({ basisId, stage, number }) =>
-      ({ basisId, stage, number })) } }, { headers: { 'Cache-Control': 'private, no-store' } })
+    if (drafts) return NextResponse.json({ ...data, flow: { ...data.flow, fortnoxDrafts: drafts.map(({ basisId, stage, number, externalAttachment }) =>
+      ({ basisId, stage, number, externalAttachment })) } }, { headers: { 'Cache-Control': 'private, no-store' } })
     return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
   }
   catch (error) { return billingFlowError(error) }

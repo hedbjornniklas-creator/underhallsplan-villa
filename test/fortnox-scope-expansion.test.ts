@@ -259,6 +259,12 @@ test('supplier invoice consent adds one optional exact grant without any connect
     assert.deepEqual((await db.query("select has_table_privilege('authenticated','fortnox_draft_projects','select') as exposed, has_table_privilege('service_role','fortnox_draft_projects','insert') as writable")).rows,
       [{ exposed: false, writable: false }])
     assert.deepEqual((await db.query('select * from fortnox_draft_projects')).rows, [])
+    await db.query("insert into fortnox_draft_projects (org_id,case_id,basis_id,tenant_id,customer_id,customer_number) values ($1,$1,$1,'test',$1,'0001')", [orgId])
+    const projectScope = readFileSync(new URL('../docs/db/2026-12-22_04_fortnox_project_draft_scope.sql', import.meta.url), 'utf8')
+    await db.exec(projectScope)
+    await db.exec(projectScope)
+    assert.deepEqual((await db.query("select allow_project_bases, has_table_privilege('service_role','fortnox_draft_projects','update') as writable from fortnox_draft_projects")).rows,
+      [{ allow_project_bases: false, writable: false }])
     assert.deepEqual((await db.query('select * from fortnox_connections')).rows, current)
     const combined = [...withOriginals, 'inbox']
     await db.query('update fortnox_connections set granted_scopes=$1::text[]', [combined])

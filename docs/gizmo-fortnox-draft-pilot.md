@@ -30,6 +30,13 @@ i Fortnox tillsammans med anslutningens sex befintliga behörigheter.
 Vid utkast används bara de fyra utkastbehörigheterna. Leverantörsimporten
 använder fortfarande bara sina egna behörigheter.
 
+Projektomfattning: `docs/db/2026-12-22_04_fortnox_project_draft_scope.sql`
+lägger till `allow_project_bases` med standardvärde false. Före installation
+eller utan uttrycklig aktivering gäller fortfarande bara pilotunderlaget.
+Sätt flaggan till true enbart på den godkända raden för rätt bolag, tenant,
+projekt och fakturakund. Nya underlag för samma projekt och kund kan då få
+egna utkast. Behåll ursprungligt `basis_id` för det äldre mottagarnamnet.
+
 Om underlaget skapades före kundkopplingen måste det tidigare mottagarnamnet
 eller det fullständiga namnet inom parentes matcha det verifierade kundkortet.
 Bekräfta i förhandsvisningen att det är samma mottagare. Bara den överförda
@@ -45,6 +52,8 @@ styr mottagaren i Fortnox. Gizmo skriver inte över någon adress.
 
 Under Fakturering / Underlag och fakturor öppnar Skapa utkast i Fortnox en
 förhandsvisning. Kontrollera namn, kundnummer, radtext, moms och totalsumma.
+Knappen i förhandsvisningen bekräftar skapandet. En extra kryssruta
+visas bara för ett äldre mottagarnamn eller ett ändrat bilageval.
 Hämta PDF och Skapa utkast i Fortnox har samma bilageval. Ett enda original
 i ett format som stöds förväljs för en hel vidarefakturerad leverantörsfaktura.
 Efter hämtning eller skapat utkast återanvänds urvalet för samma användare,
@@ -60,10 +69,15 @@ Kontrollera med ett faktiskt pilotprov att uppladdning,
 filidentifierare, enhetstyp F och includeOnSend fungerar och att inställningar
 för avrundning inte ändrar summan innan någon utökad utrullning övervägs.
 
-Projektets versionskontroll hindrar samtidiga skapanden. Vid okänt svar efter
-skapande får Kontrollera utkast enbart söka på unik extern referens och
-kundnummer. Om ingen entydig träff hittas ligger spärren kvar för manuell
-kontroll. Efter uppladdningsfel före skapande kan en okopplad fil ligga kvar
+Projektets versionskontroll hindrar samtidiga skapanden. När projektets
+fakturering öppnas eller uppdateras läser Gizmo befintliga, ännu inte
+registrerade utkast och deras bilagekopplingar. Om numret saknas krävs en
+entydig träff på extern referens och kundnummer. En bekräftad koppling kan
+sparas i Gizmo utan att registrera någon kundfaktura eller ändra beloppen.
+Andra filer valda för utskick visas som Bilaga i Fortnox, utan att deras
+innehåll intygas. Avvikande belopp, bortvalda bilagor och makuleringar
+visas utan automatisk rättning. Avstämningen skriver aldrig till Fortnox.
+Efter uppladdningsfel före skapande kan en okopplad fil ligga kvar
 i inkorgen. En avbruten uppladdning kan startas om efter två minuter.
 Vid bilagefel kontrolleras samma utkast och samma fil på nytt, utan ny
 faktura. Ingen automatisk radering, makulering eller omsändning utförs.

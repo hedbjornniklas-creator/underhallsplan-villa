@@ -4,7 +4,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getFortnoxDraftAccess } from '@/lib/fortnox/server'
 import { fortnoxInvoiceDraft } from '@/lib/fortnox/invoiceDraft'
 import { readFortnoxDirectoryCustomer } from '@/lib/fortnox/provider'
-import { billingDraftEligible, billingFail, billingTotals, type BillingFortnoxDraft } from './billingFlow'
+import { billingDraftEligible, billingDraftInScope, billingFail, billingTotals, type BillingFortnoxDraft } from './billingFlow'
 import { getBillingFlow, saveFortnoxDraftStep } from './billingFlowServer'
 import { renderBillingPdf } from './billingPdfServer'
 import { administrationUuid } from './projectCompletion'
@@ -19,16 +19,19 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   if (!data.fortnoxDraftPilot || !data.canManage || data.cancelled || data.flow.economyClosed) billingFail('FORBIDDEN')
   if (payload.revision !== data.revision || payload.contextHash !== data.contextHash) billingFail('STALE')
   const basis = data.flow.bases.find(b => b.id === basisId) ?? billingFail('NOT_FOUND')
-  if (data.fortnoxDraftBasisId && basisId !== data.fortnoxDraftBasisId) billingFail('FORBIDDEN')
+  if (!billingDraftInScope(data, basisId)) billingFail('FORBIDDEN')
   const saved = data.flow.fortnoxDrafts?.find(d => d.basisId === basisId)
-  if (saved && (saved.stage === 'ready' || saved.busyUntil > Date.now())) billingFail('DRAFT_LOCKED')
+  const checking = payload.operation === 'reconcile'
+  if (checking && (!saved || !['creating', 'attaching', 'ready'].includes(saved.stage) ||
+      data.flow.invoices.some(i => i.lines.some(l => l.basisId === basisId)))) billingFail('DRAFT_INVALID')
+  if (saved && ((!checking && saved.stage === 'ready') || saved.busyUntil > Date.now())) billingFail('DRAFT_LOCKED')
   // An expired upload has not reached POST /invoices. Replacing the claim
   // changes its reference, so a delayed first worker can no longer advance.
   const prior = saved?.stage === 'uploading' ? undefined : saved
   if (saved && !prior) data.flow.fortnoxDrafts = data.flow.fortnoxDrafts!.filter(d => d !== saved)
   if (!prior && !billingDraftEligible(data.flow, basis)) billingFail('DRAFT_INVALID')
   const recipientChanged = basis.recipient !== data.recipient
-  if (!data.billingCustomerId || basis.issuer !== data.issuer || (recipientChanged && !data.fortnoxDraftBasisId)) billingFail('DRAFT_CUSTOMER')
+  if (!data.billingCustomerId || basis.issuer !== data.issuer || (recipientChanged && basisId !== data.fortnoxDraftBasisId)) billingFail('DRAFT_CUSTOMER')
   const { data: customer, error } = await createSupabaseAdminClient().from('organization_customers')
     .select('name,fortnox_customer_number,fortnox_tenant_id')
     .eq('org_id', ctx.orgId).eq('id', data.billingCustomerId).eq('is_active', true).maybeSingle()
@@ -47,6 +50,21 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
 
   const totals = billingTotals(basis.lines)
   const vatRate = basis.lines[0].vatRate
+  const api = fortnoxInvoiceDraft(access.accessToken)
+  if (checking && prior) {
+    const target = { ...prior, ...totals, vatRate }
+    const number = prior.number || await api.find(target)
+    const check = await api.inspect({ ...target, number })
+    // Never replace a file or mark anything invoiced here. Only resolve a lost receipt in Gizmo.
+    if (prior.stage === 'ready' || check.amountChanged || check.state === 'cancelled' ||
+        (check.attachment !== 'original' && check.attachment !== 'external')) return check
+    const next = structuredClone(data.flow)
+    const matched = next.fortnoxDrafts!.find(d => d.basisId === basisId)!
+    Object.assign(matched, { number, stage: 'ready', busyUntil: 0 })
+    if (check.attachment === 'external') matched.externalAttachment = true
+    await saveFortnoxDraftStep(ctx, caseId, data, next, basisId, 'reconciled')
+    return { ...check, updated: true }
+  }
   const resume = prior?.stage === 'year_rejected'
   const selection = createHash('sha256').update(JSON.stringify([ctx.orgId, caseId, basisId, data.revision, data.contextHash,
     access.tenantId, data.billingCustomerId, remote.number, remote.name, prior?.reference, prior?.stage,
@@ -60,7 +78,6 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   }
   if (payload.operation !== (resume ? 'resume' : prior ? 'retry' : 'create') || payload.confirmed !== true || payload.selection !== selection) billingFail('STALE')
   if (recipientChanged && payload.confirmRecipient !== true) billingFail('DRAFT_CUSTOMER')
-  const api = fortnoxInvoiceDraft(access.accessToken)
   const flow = structuredClone(data.flow)
   const frozen = flow.bases.find(b => b.id === basisId)!
   let draft: BillingFortnoxDraft

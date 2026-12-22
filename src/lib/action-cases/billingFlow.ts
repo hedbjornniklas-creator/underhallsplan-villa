@@ -49,7 +49,15 @@ export type BillingReview = { agreementKey: string; date: string; participants: 
 export type BillingFortnoxDraft = {
   basisId: string; reference: string; customerNumber: string; tenantId: string; description: string
   stage: 'uploading' | 'creating' | 'year_rejected' | 'attaching' | 'ready'
+  externalAttachment?: boolean
   fileId: string; archiveFileId?: string; number: string; busyUntil: number
+}
+export type DraftCheck = {
+  number: string
+  state: 'draft' | 'booked' | 'sent' | 'cancelled'
+  attachment: 'original' | 'external' | 'missing' | 'excluded'
+  amountChanged: boolean
+  updated?: boolean
 }
 export type BillingFlow = {
   fortnoxDrafts?: BillingFortnoxDraft[]
@@ -68,6 +76,7 @@ export type BillingContext = {
 export type BillingWorkspace = BillingContext & {
   fortnoxDraftPilot?: boolean
   fortnoxDraftBasisId?: string
+  fortnoxDraftProject?: boolean
   billingCustomerId?: string
   available: boolean; revision: number; contextHash: string; userId: string; title: string; flow: BillingFlow
   history: { id: string; operation: string; actor: string; at: string }[]
@@ -186,6 +195,9 @@ export function billingPosted(flow: BillingFlow, basisId: string, lineId: string
 export function billingBasisRemaining(flow: BillingFlow, basisId: string, lineId: string) {
   const line = flow.bases.find(b => b.id === basisId && b.status !== 'cancelled')?.lines.find(l => l.id === lineId)
   return line ? line.netOre - billingPosted(flow, basisId, lineId) - flow.releases.filter(r => r.basisId === basisId && r.lineId === lineId).reduce((s, r) => s + r.netOre, 0) : 0
+}
+export function billingDraftInScope(data: BillingWorkspace, basisId: string) {
+  return !!data.fortnoxDraftPilot && (!data.fortnoxDraftBasisId || data.fortnoxDraftBasisId === basisId || data.fortnoxDraftProject === true)
 }
 export function billingDraftEligible(flow: BillingFlow, b: BillingBasis) {
   return !flow.economyClosed && !b.historical && b.status !== 'cancelled' &&
@@ -781,6 +793,7 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
       seen.add(basis.id)
       text(draft.reference, 40, true); text(draft.tenantId, 32, true); text(draft.customerNumber, 100, true); text(draft.description, 200, true)
       if (!Number.isSafeInteger(draft.busyUntil) || !['uploading', 'creating', 'year_rejected', 'attaching', 'ready'].includes(draft.stage) ||
+          (draft.externalAttachment !== undefined && (draft.externalAttachment !== true || draft.stage !== 'ready')) ||
           (draft.stage === 'year_rejected' && draft.busyUntil !== 0) ||
           (draft.archiveFileId !== undefined && (draft.stage === 'uploading' || typeof draft.archiveFileId !== 'string' || !/^[a-zA-Z0-9._-]{1,200}$/.test(draft.archiveFileId))) ||
           (draft.stage === 'uploading' ? draft.fileId !== '' : !text(draft.fileId, 200, true)) ||

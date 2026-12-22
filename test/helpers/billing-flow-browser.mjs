@@ -45,6 +45,8 @@ export async function testBillingFlow(base, output) {
     await pilot.evaluate(() => {
       const workspace = window.fixture.data()
       workspace.fortnoxDraftPilot = true
+      workspace.fortnoxDraftBasisId = crypto.randomUUID()
+      workspace.fortnoxDraftProject = true
       workspace.flow.bases[0].status = 'exported'
       workspace.flow.costs[0].supplier = workspace.suppliers[0]
       localStorage.setItem('billing-fixture-server', JSON.stringify(workspace))
@@ -70,6 +72,16 @@ export async function testBillingFlow(base, output) {
         if (url.endsWith('/fortnox-draft')) {
           const body = JSON.parse(opts.body)
           window.drafts.push(body)
+          if (body.operation === 'reconcile') {
+            const data = window.fixture.data()
+            const draft = data.flow.fortnoxDrafts[0]
+            const updated = draft.stage !== 'ready'
+            if (updated) {
+              Object.assign(draft, { number: '123', stage: 'ready', externalAttachment: true })
+              data.revision++
+            }
+            return Response.json({ number: '123', attachment: 'external', state: 'draft', updated, amountChanged: window.newAmount ?? false })
+          }
           return Response.json({ customerName: 'Test Kund', customerNumber: '0007', description: 'Testarbete, enligt bifogad specifikation',
             selection: 'test', retry: false, netOre: 1150000, vatOre: 287500, grossOre: 1437500, vatRate: 25 })
         }
@@ -88,15 +100,14 @@ export async function testBillingFlow(base, output) {
     await openDraft()
     assert.deepEqual(await selected(), ['first.pdf', 'second.pdf'])
     assert.match(await pilot.$eval('[role=dialog]', el => el.innerText), /med 2 bilagor/)
-    assert.equal(await pilot.$eval('[role=dialog] button.gizmo-button', b => b.disabled), true)
+    assert.equal(await pilot.$eval('[role=dialog] button.gizmo-button', b => b.disabled), false)
     for (const width of [1440, 390]) {
       await pilot.setViewport({ width, height: 900 })
       await pilot.screenshot({ path: resolve(output, `fortnox-draft-${width}.png`) })
       assert.equal(await pilot.$eval('[role=dialog]', el => el.scrollWidth <= el.clientWidth + 1), true)
     }
-    await pilot.click('[role=dialog] .gbf-check input')
     await pilot.click('.gbf-original input')
-    assert.equal(await pilot.$eval('[role=dialog] .gbf-check input', el => el.checked), false)
+    assert.equal(await pilot.$('[role=dialog] .gbf-check input'), null)
     await pilot.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Avbryt').click())
     await pilot.click('button[aria-label="PDF Fakturaunderlag"]')
     await pilot.waitForSelector('.gbf-original input')
@@ -109,7 +120,6 @@ export async function testBillingFlow(base, output) {
     await setupPilot()
     await openDraft()
     assert.deepEqual(await selected(), ['second.pdf'], 'The draft reuses the downloaded selection after reload')
-    await pilot.click('[role=dialog] .gbf-check input')
     await pilot.click('[role=dialog] button.gizmo-button')
     await pilot.waitForFunction(() => window.drafts.length === 2)
     assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['preview', 'create'])
@@ -119,6 +129,25 @@ export async function testBillingFlow(base, output) {
     await openDraft()
     assert.deepEqual(await selected(), [], 'No silent substitution after a file changes')
     assert.match(await pilot.$eval('[role=dialog] [role=alert]', el => el.innerText), /Kontrollera bilagevalet/)
+    assert.equal(await pilot.$eval('[role=dialog] button.gizmo-button', b => b.disabled), true)
+    await pilot.evaluate(() => {
+      ;[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Avbryt').click()
+      const data = window.fixture.data()
+      data.flow.fortnoxDrafts = [{ basisId: data.flow.bases[0].id, stage: 'creating', number: '' }]
+      window.drafts = []
+      document.querySelector('[aria-label="Uppdatera fakturering"]').click()
+    })
+    await pilot.waitForFunction(() => document.body.textContent.includes('Fortnox-utkast 123 · Bilaga i Fortnox'))
+    assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['reconcile'])
+    assert.equal(await pilot.$eval('.gbf', e => /Kontrollera utkast|Koppla PDF|Skapa utkast i Fortnox/.test(e.innerText)), false)
+    assert.equal(await pilot.evaluate(() => window.fixture.data().flow.invoices.length), 0)
+    await pilot.evaluate(() => {
+      window.newAmount = true
+      document.querySelector('[aria-label="Uppdatera fakturering"]').click()
+    })
+    await pilot.waitForFunction(() => document.body.textContent.includes('Annat belopp i Fortnox'))
+    assert.equal(await pilot.$('.gbf [role=alert]'), null)
+    assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['reconcile', 'reconcile'])
     await pilot.evaluate(value => localStorage.setItem('billing-fixture-server', value), originalWorkspace)
     await pilot.close()
     const pdfResponse = page.waitForResponse(r => r.url().endsWith('/preview-pdf'))

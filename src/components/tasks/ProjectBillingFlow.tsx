@@ -6,7 +6,7 @@ import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
 import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, X } from 'lucide-react'
 import { billingBasisSuppliers, billingDraftEligible, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingPosted, billingSameSource, billingTotals,
-  billingSupplierLabel, billingWorklist, supplierBudgetChecks, type BillingRate, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
+  billingSupplierLabel, billingWorklist, supplierBudgetChecks, billingDraftInScope, type DraftCheck, type BillingRate, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import ProjectInvoiceBasis from './ProjectInvoiceBasis'
 import { billingPendingBases } from '@/lib/supplier-invoices/billingProgress'
@@ -19,6 +19,7 @@ const draftEvents: Record<string, string> = {
   fortnox_draft_year_rejected: 'Fortnox nekade utkastet: räkenskapsår saknades',
   fortnox_draft_retry: 'Utkast kontrolleras på nytt', fortnox_draft_attachment_failed: 'Bilagan behöver kontrolleras',
   fortnox_draft_ready: 'Fortnox-utkast med PDF bekräftat',
+  fortnox_draft_reconciled: 'Fakturan avstämd mot Fortnox',
 }
 type DraftPreview = {
   companyName: string; projectPilot: boolean; previousRecipient?: string
@@ -48,7 +49,8 @@ function initialOriginals(key: string, options: OriginalOption[]) {
   return { selected: eligible, needsReview: false }
 }
 
-function basisStatus(data: BillingWorkspace, basis: BillingBasis) {
+type DraftStatus = DraftCheck | 'checking' | 'unavailable'
+function basisStatus(data: BillingWorkspace, basis: BillingBasis, check?: DraftStatus) {
   if (basis.historical) return 'Historisk registrering'
   if (basis.status === 'cancelled') return 'Makulerat'
   const remaining = basis.lines.some(l => billingBasisRemaining(data.flow, basis.id, l.id))
@@ -56,12 +58,29 @@ function basisStatus(data: BillingWorkspace, basis: BillingBasis) {
   const released = data.flow.releases.some(r => r.basisId === basis.id)
   if (!remaining) return released ? posted ? 'Delfakturerat / rest frigjord' : 'Frigjort' : 'Fakturerat'
   const draft = data.flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
+  if (draft && check === 'checking') return 'Stämmer av med Fortnox…'
+  if (draft && check === 'unavailable') return 'Fortnox · Avstämning ej bekräftad'
+  if (draft && check && typeof check !== 'string') {
+    const state = { draft: 'Fortnox-utkast', sent: 'Skickad i Fortnox', booked: 'Bokförd i Fortnox', cancelled: 'Makulerad i Fortnox' }[check.state]
+    const attachment = { original: 'PDF bifogad', external: 'Bilaga i Fortnox', excluded: 'Bilaga ej vald för utskick', missing: 'Utan bilaga' }[check.attachment]
+    return [state + ' ' + check.number, check.amountChanged && 'Annat belopp i Fortnox', attachment].filter(Boolean).join(' · ')
+  }
   if (draft) return {
     uploading: 'Förbereder PDF i Fortnox', creating: 'Inväntar bekräftelse från Fortnox',
     year_rejected: 'Räkenskapsår saknades · PDF uppladdad',
-    attaching: 'Utkast ' + draft.number + ' · Kontrollera bilaga', ready: 'Fortnox-utkast ' + draft.number + ' · PDF bifogad',
+    attaching: 'Utkast ' + draft.number + ' · Kontrollera bilaga',
+    ready: 'Fortnox-utkast ' + draft.number + (draft.externalAttachment ? ' · Bilaga i Fortnox' : ' · PDF bifogad'),
   }[draft.stage]
   return posted ? 'Delvis fakturerat' : basis.status === 'exported' ? 'PDF skapad / reserverat' : 'Reserverat'
+}
+function draftActionLabel(data: BillingWorkspace, basis: BillingBasis, check?: DraftStatus) {
+  if (!billingDraftInScope(data, basis.id) || data.cancelled || data.flow.economyClosed) return
+  if (billingDraftEligible(data.flow, basis)) return 'Skapa utkast i Fortnox'
+  const draft = data.flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
+  if (!draft || draft.stage === 'ready') return
+  if (draft.stage === 'year_rejected' || draft.stage === 'uploading') return 'Försök igen'
+  if (!check || check === 'unavailable') return 'Stäm av igen'
+  if (check !== 'checking' && check.state === 'draft' && !check.amountChanged && check.attachment === 'missing') return 'Koppla PDF'
 }
 async function json(response: Response) {
   const result = await response.json()
@@ -77,15 +96,47 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const [basisFilter, setBasisFilter] = useState(basisId ? 'selected' : 'all')
   const [pdfBasisId, setPdfBasisId] = useState('')
   const [draftPreview, setDraftPreview] = useState<DraftPreview | null>(null)
+  const [draftChecks, setDraftChecks] = useState<Record<string, DraftStatus>>({})
   const [legacyOpen, setLegacyOpen] = useState(false)
   const [pending, setPending] = useState<Payload | null>(null), [costDirty, setCostDirty] = useState(false), [legacyDirty, setLegacyDirty] = useState(false), [resume, setResume] = useState<string | null>(null), [readRequired, setReadRequired] = useState(false)
   const dataRef = useRef(data), pendingRef = useRef(pending), running = useRef(false), loadToken = useRef(0)
   dataRef.current = data; pendingRef.current = pending
   const commandKey = (user: string) => `billing-command:${user}:${caseId}`
   const costKey = (user: string) => `billing-cost:${user}:${caseId}:selected`
-  const load = useCallback(async () => {
+  const readWorkspace = useCallback(async () => json(await fetch(`/api/action-cases/${caseId}/billing-flow`,
+    { cache: 'no-store', signal: AbortSignal.timeout(30_000) })) as Promise<BillingWorkspace>, [caseId])
+  const reconcile = useCallback(async (workspace: BillingWorkspace, token: number) => {
+    const drafts = workspace.flow.fortnoxDrafts?.filter(d => billingDraftInScope(workspace, d.basisId) &&
+      ['creating', 'attaching', 'ready'].includes(d.stage) &&
+      !workspace.flow.invoices.some(i => i.lines.some(l => l.basisId === d.basisId))) ?? []
+    setDraftChecks(Object.fromEntries(drafts.map(d => [d.basisId, 'checking'])))
+    // Checks can resolve a lost receipt. Use the resulting revision for the next draft.
+    for (const { basisId: id } of drafts) {
+      if (token !== loadToken.current) return
+      try {
+        const check: DraftCheck = await json(await fetch(`/api/action-cases/${caseId}/billing-flow/${id}/fortnox-draft`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60_000),
+          body: JSON.stringify({ operation: 'reconcile', revision: workspace.revision, contextHash: workspace.contextHash }),
+        }))
+        if (token !== loadToken.current) return
+        if (check.updated) {
+          const fresh = await readWorkspace()
+          if (token !== loadToken.current) return
+          if (fresh.revision !== workspace.revision + 1 || fresh.contextHash !== workspace.contextHash) {
+            setReadRequired(true); setDraftChecks({}); return
+          }
+          workspace = fresh
+          dataRef.current = fresh; setData(fresh)
+        }
+        setDraftChecks(prev => ({ ...prev, [id]: check }))
+      } catch {
+        if (token === loadToken.current) setDraftChecks(prev => ({ ...prev, [id]: 'unavailable' }))
+      }
+    }
+  }, [caseId, readWorkspace])
+  const load = useCallback(async (checkDrafts = true) => {
     const token = ++loadToken.current
-    const result = await json(await fetch(`/api/action-cases/${caseId}/billing-flow`, { cache: 'no-store', signal: AbortSignal.timeout(30_000) })) as BillingWorkspace
+    const result = await readWorkspace()
     if (token !== loadToken.current) return result
     if (!running.current && dataRef.current && (result.contextHash !== dataRef.current.contextHash || result.revision !== dataRef.current.revision)) {
       setChecked({})
@@ -102,9 +153,12 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
         if (saved?.requestId && Number.isInteger(saved.revision) && saved.command && saved.contextHash) { pendingRef.current = saved; setPending(saved) }
       }
     } catch { /* Remote state remains authoritative. */ }
+    if (pendingRef.current || !result.canManage || result.cancelled || result.flow.economyClosed) setDraftChecks({})
+    else if (checkDrafts) void reconcile(result, token)
+    else setDraftChecks(prev => Object.fromEntries(Object.entries(prev).filter(([, value]) => value !== 'checking')))
     return result
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [caseId, onActivated])
+  }, [caseId, onActivated, readWorkspace, reconcile])
   const invalidateLoad = useCallback(() => { loadToken.current++ }, [])
   const [wasActive, setWasActive] = useState(active)
   const [visited, setVisited] = useState(active)
@@ -136,7 +190,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       pendingRef.current = null; setPending(null)
       try { localStorage.removeItem(commandKey(d.userId)) } catch { /* No server effect. */ }
       setReadRequired(true)
-      const fresh = await load()
+      const fresh = await load(false)
       return fresh
     } catch (e) {
       const failure = e as Error & { status?: number }
@@ -274,20 +328,21 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       {tab === 'bases' && <>
         <div className="gbf-toolbar"><h4>Fakturaunderlag</h4><div><button type="button" className="gizmo-text-button" disabled={!editable || !flow.agreements.some(a => a.mode === 'fixed') || flow.economyClosed} onClick={() => open('opening')}>Registrera tidigare fastprisfaktura</button><button type="button" className="gizmo-button" disabled={!editable || flow.economyClosed || !flow.bases.some(b => b.lines.some(l => billingBasisRemaining(flow, b.id, l.id)))} onClick={() => open('invoice')}>Registrera Fortnox-faktura</button></div></div>
         <div className="gbf-toolbar"><label>Visa underlag <select aria-label="Filtrera fakturaunderlag" value={basisFilter} onChange={e => setBasisFilter(e.target.value)}><option value="all">Alla</option><option value="pending">Väntar på Fortnox-registrering ({pendingBases.length})</option>{basisId && <option value="selected">Valt underlag</option>}</select></label></div>
-        <div className="gbf-table"><table><thead><tr><th>Underlag</th><th>Datum</th><th>Exkl. moms</th><th>Återstår exkl. moms</th><th>Läge</th><th /></tr></thead><tbody>{visibleBases.map(b => <tr key={b.id}>
-          <td>{b.title}<small>{b.id.slice(0, 8)}</small></td><td>{b.date}</td><td>{money(billingTotals(b.lines).netOre)}</td><td>{money(b.lines.reduce((s, l) => s + billingBasisRemaining(flow, b.id, l.id), 0))}</td><td>{basisStatus(data, b)}</td>
+        <div className="gbf-table"><table><thead><tr><th>Underlag</th><th>Datum</th><th>Exkl. moms</th><th>Återstår exkl. moms</th><th>Läge</th><th /></tr></thead><tbody>{visibleBases.map(b => {
+          const action = draftActionLabel(data, b, draftChecks[b.id])
+          return <tr key={b.id}>
+          <td>{b.title}<small>{b.id.slice(0, 8)}</small></td><td>{b.date}</td><td>{money(billingTotals(b.lines).netOre)}</td><td>{money(b.lines.reduce((s, l) => s + billingBasisRemaining(flow, b.id, l.id), 0))}</td><td>{basisStatus(data, b, draftChecks[b.id])}</td>
           <td><div className="gbf-row-actions"><button type="button" className="gizmo-text-button" title="Hämta PDF" aria-label={`PDF ${b.title}`} disabled={busy || !!pending || costDirty || b.historical || b.status === 'cancelled' || !data.canManage && b.status !== 'exported'} onClick={() => {
             if (data.canManage && billingBasisSuppliers(flow, b).size) { setError(''); setPdfBasisId(b.id) }
             else void print(b)
           }}><FileDown size={17} /></button>
-          {data.fortnoxDraftPilot && (!data.fortnoxDraftBasisId || data.fortnoxDraftBasisId === b.id) &&
-            (billingDraftEligible(flow, b) || flow.fortnoxDrafts?.some(d => d.basisId === b.id && d.stage !== 'ready')) &&
-            <button type="button" className="gizmo-text-button gbf-adjust-price" disabled={!editable} onClick={() => void draftAction(b.id, { operation: 'preview' })}>
-              {billingDraftEligible(flow, b) ? 'Skapa utkast i Fortnox' :
-                flow.fortnoxDrafts?.some(d => d.basisId === b.id && d.stage === 'year_rejected') ? 'Försök igen' : 'Kontrollera utkast'}
+          {action &&
+            <button type="button" className="gizmo-text-button gbf-adjust-price" disabled={!editable}
+              onClick={() => action === 'Stäm av igen' ? void load().catch(e => setError(e.message)) : void draftAction(b.id, { operation: 'preview' })}>
+              {action}
             </button>}
           <button type="button" className="gizmo-text-button" title="Makulera ofakturerat underlag" aria-label={`Makulera ${b.title}`} disabled={!editable || b.status === 'cancelled' || flow.fortnoxDrafts?.some(d => d.basisId === b.id) || flow.invoices.some(i => i.lines.some(l => l.basisId === b.id))} onClick={() => open('cancel', b.id)}><X size={16} /></button></div></td>
-        </tr>)}</tbody></table></div>
+        </tr>})}</tbody></table></div>
         {!visibleBases.length && <p className="gbf-empty">{basisFilter === 'pending' ? 'Inga underlag väntar på Fortnox-registrering.' : 'Inga underlag i urvalet.'}</p>}
         <div className="gbf-toolbar"><span>Ofakturerade rester kan återföras till Att fakturera.</span>{flow.bases.filter(b => !b.historical && !flow.fortnoxDrafts?.some(d => d.basisId === b.id) && b.lines.some(l => billingBasisRemaining(flow, b.id, l.id))).map(b => <button type="button" key={b.id} className="gizmo-text-button" disabled={!editable} onClick={() => open('release', b.id)}>Frigör rest: {b.title}</button>)}</div>
         <h4>Registrerade kundfakturor</h4><div className="gbf-table"><table><thead><tr><th>Fakturanummer</th><th>Datum</th><th>Gizmo-poster exkl. moms</th><th>Övrigt på fakturan exkl. moms</th></tr></thead><tbody>{flow.invoices.map(i => <tr key={i.id}><td>{i.kind === 'credit' ? 'Kredit ' : ''}{i.number}</td><td>{i.date}</td><td>{money(i.lines.reduce((s, l) => s + l.netOre, 0))}</td><td>{money(i.externalNetOre)}</td></tr>)}</tbody></table></div>
@@ -419,7 +474,7 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
   }, [basisId, caseId, draft, selectionKey])
   return <Drawer title={draft ? 'Fortnox-utkast · ' + (draft.projectPilot ? draft.companyName : 'Hushub 1') : 'Bilagor till fakturaunderlaget'} onClose={onClose} footer={<>
     <button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button>
-    {draft ? <button type="button" className="gizmo-button" disabled={busy || !confirmed || !description.trim() || (!draft.retry && !options) || (!!draft.previousRecipient && !confirmRecipient)}
+    {draft ? <button type="button" className="gizmo-button" disabled={busy || (needsReview && !confirmed) || !description.trim() || (!draft.retry && !options) || (!!draft.previousRecipient && !confirmRecipient)}
       onClick={() => onDraft(description, chosen, confirmRecipient)}>
       {busy ? 'Kontrollerar utkast…' : draft.retry && !draft.resume ? 'Koppla PDF igen' : 'Skapa utkast i Fortnox'}
     </button> : <button type="button" className="gizmo-button" disabled={busy || (!options && !failed)} onClick={() => onDownload(options ? chosen : undefined)}>
@@ -456,8 +511,8 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
           <a href={f.href} target="_blank" rel="noopener noreferrer" aria-label={`Förhandsgranska ${f.name}`}>Förhandsgranska</a>
         </div>)}
       </fieldset>)}
-    {draft && <label className="gbf-check"><input type="checkbox" checked={confirmed} disabled={busy || (!draft.retry && !options)}
-      onChange={e => setConfirmed(e.target.checked)} /> Jag har kontrollerat {draft.projectPilot ? 'kunden' : 'testkunden'}, beloppen och bilagorna.</label>}
+    {draft && needsReview && <label className="gbf-check"><input type="checkbox" checked={confirmed} disabled={busy}
+      onChange={e => setConfirmed(e.target.checked)} /> Jag har kontrollerat det ändrade bilagevalet.</label>}
   </Drawer>
 }
 

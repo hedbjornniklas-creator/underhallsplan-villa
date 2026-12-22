@@ -608,7 +608,7 @@ type Admin = ReturnType<typeof createSupabaseAdminClient>
 
 async function draftProject(admin: Admin, current: { org_id: string; tenant_id: string }) {
   const { data, error } = await admin.from('fortnox_draft_projects')
-    .select('case_id,basis_id,customer_id,customer_number')
+    .select()
     .eq('org_id', current.org_id).eq('tenant_id', current.tenant_id).maybeSingle()
   return error ? null : data
 }
@@ -636,7 +636,8 @@ async function requireFortnoxCustomerOperationAccess(
       if (!isDraftPilotCompany(connection.company_name)) throw new Error('BILLING_FORBIDDEN')
     } else {
       const target = await draftProject(admin, connection)
-      if (!isStyr(connection.company_name) || !target || target.case_id !== draft.caseId || target.basis_id !== draft.basisId ||
+      if (!isStyr(connection.company_name) || !target || target.case_id !== draft.caseId ||
+        (target.basis_id !== draft.basisId && target.allow_project_bases !== true) ||
         target.customer_id !== draft.customerId || target.customer_number !== draft.customerNumber) throw new Error('BILLING_FORBIDDEN')
     }
     if (!hasExactFortnoxScopes(connection.granted_scopes, consent)) throw new Error('BILLING_DRAFT_SCOPE')
