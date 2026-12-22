@@ -114,7 +114,7 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
     assert.equal(await page.evaluate(() => window.fixture.billing().flow.invoices.length), 1)
 
     await tab('Leverantörsfakturor'); await createInvoice('CHAIN-FIXED', '6660', '1665', `item:${id(11)}`)
-    assert.match(await page.$eval('.psi-result', e => e.textContent), /fastprisdel.*inte extra kunddebitering/)
+    assert.match(await page.$eval('.psi-result', e => e.textContent), /ingår i fast pris och ger ingen extra kunddebitering/)
     await toBilling(); await agreement(`base:${id(11)}:combined`, 'Byggarbete fast pris')
     await click('Koppla kostnadsdel'); await page.waitForFunction(() => window.fixture.billing().flow.costs.length === 2 && document.querySelector('[data-testid=dirty]').textContent === 'clean')
     await click('Bekräfta granskning'); await closeDrawer(); await saved()
