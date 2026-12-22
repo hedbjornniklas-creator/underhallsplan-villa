@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as domain from '../src/lib/action-cases/billingFlow.ts'
 import * as sources from '../src/lib/action-cases/billingFlowSources.ts'
 import * as completion from '../src/lib/action-cases/projectCompletion.ts'
+import * as fortnox from '../src/lib/fortnox/domain.ts'
 
 const ctx = { orgId: id(), userId: id() }, caseId = id(), hash = '0123456789abcdef0123456789abcdef'
 function load(file, dependencies) {
@@ -17,7 +18,7 @@ function harness(options = {}) {
   const reads = [], calls = [], raw = { source: { caseId, title: 'Test', manager: options.denied ? id() : ctx.userId, status: 'in_progress', legacy: [], openQuestions: 0 }, body: options.body ?? null, revision: options.revision ?? 0, contextHash: hash, history: [] }
   const db = { rpc: async (name, args) => { calls.push({ name, args }); return options.error ? { error: options.error } : { data: name.startsWith('read_') ? raw : { revision: 1 } } },
     from(table) { const read = { table, filters: [] }; reads.push(read); const q = { select() { return q }, eq(...args) { read.filters.push(args); return q }, maybeSingle: async () => ({ data: options.previous || null }) }; return q } }
-  const server = load('src/lib/action-cases/billingFlowServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, './projectCompletion': completion, './billingFlow': domain, './billingFlowSources': sources })
+  const server = load('src/lib/action-cases/billingFlowServer.ts', { 'server-only': {}, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db }, '../fortnox/domain': fortnox, './projectCompletion': completion, './billingFlow': domain, './billingFlowSources': sources })
   return { ...server, reads, calls, raw }
 }
 const command = { operation: 'confirm_legacy', note: 'Fiktiv avstämning' }

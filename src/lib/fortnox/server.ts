@@ -193,7 +193,6 @@ export type FortnoxConnectionStatus = {
 }
 
 export type FortnoxOrganizationSettings = {
-  draftPilot?: boolean
   id: string
   name: string
   organizationNumber: string | null
@@ -356,12 +355,6 @@ export async function getFortnoxSettings(): Promise<{
     ])
   )
 
-  const projectOrgs = new Set<string>()
-  for (const connection of connectionsByOrgId.values()) {
-    if (!isStyr(connection.company_name)) continue
-    const pilot = await admin.from('fortnox_draft_projects').select('org_id').eq('org_id', connection.org_id).maybeSingle()
-    if (pilot.data && !pilot.error) projectOrgs.add(connection.org_id)
-  }
   return {
     configured: isFortnoxConfigured(),
     organizations: memberships.flatMap((membership) => {
@@ -379,7 +372,6 @@ export async function getFortnoxSettings(): Promise<{
             membership.role === 'admin' &&
             hasNormalizedOrganizationAdminAccess(context, organization.id),
           connection: connection ? mapConnection(connection) : null,
-          ...((organization.id === process.env.FORTNOX_DRAFT_PILOT_ORG_ID || projectOrgs.has(organization.id)) && { draftPilot: true }),
         },
       ]
     }),
@@ -439,7 +431,7 @@ export async function createFortnoxAuthorization(orgId: string, supplierInvoices
   if (customerDrafts) {
     const admin = createSupabaseAdminClient()
     const current = await loadFortnoxOperationConnection(admin, orgId)
-    const combined = await checkDraftGrant(admin, current)
+    const combined = draftUsesSupplierScopes(current)
     // Derive the consent set from the existing connection, not browser-supplied flags.
     supplierInvoices = combined
     supplierInvoiceOriginals = combined
@@ -601,23 +593,11 @@ async function loadFortnoxOperationConnection(
   return connection
 }
 
-const isDraftPilotCompany = (name: string) => /^hushub\s*1$/i.test(name.trim())
-const isStyr = (name: string | null) => /^styr projekt stockholm ab$/i.test(name?.trim() ?? '')
-type DraftTarget = { caseId: string; basisId: string; customerId: string; customerNumber: string }
-type Admin = ReturnType<typeof createSupabaseAdminClient>
+type DraftTarget = { tenantId: string }
 
-async function draftProject(admin: Admin, current: { org_id: string; tenant_id: string }) {
-  const { data, error } = await admin.from('fortnox_draft_projects')
-    .select()
-    .eq('org_id', current.org_id).eq('tenant_id', current.tenant_id).maybeSingle()
-  return error ? null : data
-}
-
-async function checkDraftGrant(admin: Admin, current: FortnoxVerifiableConnectionRow) {
-  if (current.org_id === process.env.FORTNOX_DRAFT_PILOT_ORG_ID && isDraftPilotCompany(current.company_name)
-    && !current.granted_scopes.includes('supplierinvoice')) return false
-  if (isStyr(current.company_name) && hasRequiredFortnoxScopes(current.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)
-    && await draftProject(admin, current)) return true
+function draftUsesSupplierScopes(current: FortnoxVerifiableConnectionRow) {
+  if (!current.granted_scopes.includes('supplierinvoice')) return false
+  if (hasRequiredFortnoxScopes(current.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) return true
   throw new Error('FORTNOX_REQUEST_INVALID')
 }
 
@@ -629,17 +609,9 @@ async function requireFortnoxCustomerOperationAccess(
   const orgId = authorization.organization.id
   const connection = await loadFortnoxOperationConnection(admin, orgId)
   const required = draft ? FORTNOX_DRAFT_CONNECTION_SCOPES : FORTNOX_CUSTOMER_OPERATION_SCOPES
-  const test = orgId === process.env.FORTNOX_DRAFT_PILOT_ORG_ID
-  const consent = test ? FORTNOX_DRAFT_CONNECTION_SCOPES : FORTNOX_COMBINED_CONNECTION_SCOPES
+  const consent = connection.granted_scopes.includes('supplierinvoice') ? FORTNOX_COMBINED_CONNECTION_SCOPES : FORTNOX_DRAFT_CONNECTION_SCOPES
   if (draft) {
-    if (test) {
-      if (!isDraftPilotCompany(connection.company_name)) throw new Error('BILLING_FORBIDDEN')
-    } else {
-      const target = await draftProject(admin, connection)
-      if (!isStyr(connection.company_name) || !target || target.case_id !== draft.caseId ||
-        (target.basis_id !== draft.basisId && target.allow_project_bases !== true) ||
-        target.customer_id !== draft.customerId || target.customer_number !== draft.customerNumber) throw new Error('BILLING_FORBIDDEN')
-    }
+    if (!draft.tenantId || draft.tenantId !== connection.tenant_id) throw new Error('BILLING_FORBIDDEN')
     if (!hasExactFortnoxScopes(connection.granted_scopes, consent)) throw new Error('BILLING_DRAFT_SCOPE')
   }
   if (
@@ -670,7 +642,7 @@ async function requireFortnoxCustomerOperationAccess(
 
   const currentAuthorization = await requireFortnoxOrganizationAdmin(orgId)
   const currentConnection = await loadFortnoxOperationConnection(admin, orgId)
-  if (draft && (!(test ? isDraftPilotCompany : isStyr)(company.companyName) || currentConnection.connection_version !== connection.connection_version ||
+  if (draft && (currentConnection.connection_version !== connection.connection_version ||
     !hasExactFortnoxScopes(currentConnection.granted_scopes, consent))) throw new Error('BILLING_DRAFT_FAILED')
   if (
     currentAuthorization.context.identity.profileId !==
@@ -1315,9 +1287,9 @@ export async function completeFortnoxAuthorization(input: {
     const initialCompany = await fetchFortnoxCompanyInformation(authorizationGrant.accessToken)
     if (requestedScopes.includes('inbox')) {
       const current = await loadFortnoxOperationConnection(admin, consumed.org_id)
-      const combined = await checkDraftGrant(admin, current)
+      const combined = draftUsesSupplierScopes(current)
       if (combined !== requestedScopes.includes('supplierinvoice') || current.tenant_id !== initialCompany.tenantId ||
-          !(combined ? isStyr : isDraftPilotCompany)(initialCompany.companyName)) throw new Error('FORTNOX_ORGANIZATION_MISMATCH')
+          current.company_organization_number !== initialCompany.organizationNumber) throw new Error('FORTNOX_ORGANIZATION_MISMATCH')
     }
     if (
       !authorization.organization.organization_number ||

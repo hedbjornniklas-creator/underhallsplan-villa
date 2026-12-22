@@ -4,7 +4,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getFortnoxDraftAccess } from '@/lib/fortnox/server'
 import { fortnoxInvoiceDraft } from '@/lib/fortnox/invoiceDraft'
 import { readFortnoxDirectoryCustomer } from '@/lib/fortnox/provider'
-import { billingDraftEligible, billingDraftInScope, billingFail, billingTotals, type BillingFortnoxDraft } from './billingFlow'
+import { billingDraftEligible, billingFail, billingTotals, type BillingFortnoxDraft } from './billingFlow'
 import { getBillingFlow, saveFortnoxDraftStep } from './billingFlowServer'
 import { renderBillingPdf } from './billingPdfServer'
 import { administrationUuid } from './projectCompletion'
@@ -16,10 +16,9 @@ const clean = (s: string) => s.trim().replace(/\s+/gu, ' ').toLowerCase()
 export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId: string, payload: Record<string, unknown>) {
   if (!ctx.isOrgAdmin || !administrationUuid(basisId)) billingFail('FORBIDDEN')
   const data = await getBillingFlow(ctx, caseId)
-  if (!data.fortnoxDraftPilot || !data.canManage || data.cancelled || data.flow.economyClosed) billingFail('FORBIDDEN')
+  if (!data.fortnoxDraftEnabled || !data.canManage || data.cancelled || data.flow.economyClosed) billingFail('FORBIDDEN')
   if (payload.revision !== data.revision || payload.contextHash !== data.contextHash) billingFail('STALE')
   const basis = data.flow.bases.find(b => b.id === basisId) ?? billingFail('NOT_FOUND')
-  if (!billingDraftInScope(data, basisId)) billingFail('FORBIDDEN')
   const saved = data.flow.fortnoxDrafts?.find(d => d.basisId === basisId)
   const checking = payload.operation === 'reconcile'
   if (checking && (!saved || !['creating', 'attaching', 'ready'].includes(saved.stage) ||
@@ -31,16 +30,16 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   if (saved && !prior) data.flow.fortnoxDrafts = data.flow.fortnoxDrafts!.filter(d => d !== saved)
   if (!prior && !billingDraftEligible(data.flow, basis)) billingFail('DRAFT_INVALID')
   const recipientChanged = basis.recipient !== data.recipient
-  if (!data.billingCustomerId || basis.issuer !== data.issuer || (recipientChanged && basisId !== data.fortnoxDraftBasisId)) billingFail('DRAFT_CUSTOMER')
+  if (!data.billingCustomerId || basis.issuer !== data.issuer ||
+      (recipientChanged && !prior && clean(basis.recipient) !== clean(data.projectCustomerName ?? ''))) billingFail('DRAFT_CUSTOMER')
   const { data: customer, error } = await createSupabaseAdminClient().from('organization_customers')
     .select('name,fortnox_customer_number,fortnox_tenant_id')
     .eq('org_id', ctx.orgId).eq('id', data.billingCustomerId).eq('is_active', true).maybeSingle()
   if (error || !customer?.fortnox_customer_number || !customer.fortnox_tenant_id) billingFail('DRAFT_CUSTOMER')
-  const access = await getFortnoxDraftAccess(ctx.orgId, { caseId, basisId, customerId: data.billingCustomerId,
-    customerNumber: customer.fortnox_customer_number })
+  const access = await getFortnoxDraftAccess(ctx.orgId, { tenantId: customer.fortnox_tenant_id })
   if (access.profileId !== ctx.userId || access.tenantId !== customer.fortnox_tenant_id) billingFail('FORBIDDEN')
   const remote = await readFortnoxDirectoryCustomer(access.accessToken, customer.fortnox_customer_number)
-  // Only the pinned project basis may predate the customer link. A nickname alone never identifies a customer.
+  // A basis created before the customer link can contain the project's original customer name.
   const previous = basis.recipient.trim()
   const alias = previous.match(/^[^()\r\n]+ \(([^()\r\n]+)\)$/u)?.[1]
   if (remote.number !== customer.fortnox_customer_number ||
@@ -68,10 +67,10 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   const resume = prior?.stage === 'year_rejected'
   const selection = createHash('sha256').update(JSON.stringify([ctx.orgId, caseId, basisId, data.revision, data.contextHash,
     access.tenantId, data.billingCustomerId, remote.number, remote.name, prior?.reference, prior?.stage,
-    basis.recipient, data.recipient, data.fortnoxDraftBasisId])).digest('hex')
+    basis.recipient, data.recipient])).digest('hex')
   if (payload.operation === 'preview') return {
     selection, customerName: remote.name, customerNumber: remote.number,
-    companyName: access.companyName, projectPilot: Boolean(data.fortnoxDraftBasisId),
+    companyName: access.companyName,
     previousRecipient: recipientChanged ? previous : undefined,
     description: prior?.description ?? [basis.projectTitle, basis.title].join(', ').replace(/\s+/gu, ' ').slice(0, 130) + ', enligt bifogad specifikation',
     retry: Boolean(prior), resume, ...totals, vatRate,

@@ -28,7 +28,7 @@ function setup(flags = {}) {
   const candidate = { key: 'change:fixed', title: 'Test', group: 'change', mode: 'fixed', fixedGrossOre: 6951123,
     hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, reference: 'Test', conditions: '', fingerprint: 'v1' }
   const state = { candidates: [candidate], suppliers: [], canManage: true, cancelled: false, legacyCount: 0,
-    openQuestions: 0, issuer: 'Hushub1', recipient: 'Test Kund', billingCustomerId: id(), fortnoxDraftPilot: true,
+    openQuestions: 0, issuer: 'Testbolag', recipient: 'Test Kund', billingCustomerId: id(), fortnoxDraftEnabled: true,
     flow: flow.emptyBillingFlow(), revision: 1, contextHash: 'A'.repeat(32) }
   const run = (operation, rest) => flow.applyBillingCommand(state.flow, { operation, id: id(), date, ...rest }, state, date + 'T12:00:00Z')
   const agreementId = id()
@@ -36,8 +36,9 @@ function setup(flags = {}) {
     evidence: 'Testvillkor', approvedBy: 'Testkund', approvedOn: date })
   for (const netOre of [3951760, 1609138]) state.flow = run('create_entry', { agreementId, description: 'VVS',
     netOre, fulfilled: 'Arbetet utfört', reason: 'Test' })
-  state.flow = run('reserve_basis', { id: basisId, title: 'Test', note: '', lines: state.flow.entries.map(e => ({
-    id: id(), entryId: e.id, netOre: e.netOre })) })
+  const entries = state.flow.entries.map(e => ({ id: id(), entryId: e.id, netOre: e.netOre }))
+  state.flow = run('reserve_basis', { id: basisId, title: 'Test', note: '', lines: flags.twoBases ? entries.slice(0, 1) : entries })
+  if (flags.twoBases) state.flow = run('reserve_basis', { title: 'Test 2', note: '', lines: entries.slice(1) })
   let invoice, links = []
   async function send(url, opts) {
     const { pathname, search } = new URL(url)
@@ -89,7 +90,7 @@ function setup(flags = {}) {
     'node:crypto': crypto, './billingFlow': flow, './projectCompletion': completion,
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => q }) },
     '@/lib/fortnox/server': { getFortnoxDraftAccess: async (_, target) => {
-      assert.deepEqual(target, { caseId, basisId, customerId: state.billingCustomerId, customerNumber: '0007' })
+      if (target.tenantId !== '42') flow.billingFail('FORBIDDEN')
       return { profileId: ctx.userId, tenantId: '42', accessToken: 'test', companyName: 'Testbolag' }
     } },
     '@/lib/fortnox/invoiceDraft': { fortnoxInvoiceDraft: token => fortnoxInvoiceDraft(token, send) },
@@ -106,7 +107,7 @@ function setup(flags = {}) {
         state.revision++; state.flow = structuredClone(next)
       } },
   })
-  const request = (operation, body = {}) => server.projectFortnoxDraft(ctx, caseId, basisId,
+  const request = (operation, body = {}, selected = basisId) => server.projectFortnoxDraft(ctx, caseId, selected,
     { operation, revision: state.revision, contextHash: state.contextHash, ...body })
   const confirm = async () => ({ ...await request('preview'), originals: ['selected'], confirmed: true })
   return { state, basisId, request, confirm, run, calls, writes, invoice: () => invoice, links: () => links }
@@ -177,7 +178,7 @@ test('non-JSON inbox rejections do not leak the response body', async t => {
     { stage: 'UPLOAD', status: 400, providerCode: '32', reason: 'folder', format: 'xml' })
 })
 
-test('pilot uses exact consent, no existing supplier scope is added', () => {
+test('drafts use exact consent, no existing supplier scope is added', () => {
   const scopes = domain.getFortnoxRequestedConnectionScopes(false, false, true)
   assert.deepEqual(scopes, ['companyinformation', 'customer', 'invoice', 'inbox'])
   assert.deepEqual(domain.getFortnoxCurrentConnectionScopes(scopes), scopes)
@@ -187,13 +188,11 @@ test('pilot uses exact consent, no existing supplier scope is added', () => {
   assert.deepEqual(domain.getFortnoxCurrentConnectionScopes(combined), combined)
 })
 
-test('pinned project requires matching number and explicit confirmation of the older recipient name', async () => {
+test('basis predating customer link requires matching number and explicit confirmation of the older recipient name', async () => {
   const bad = setup({ wrongNumber: true })
   await assert.rejects(bad.confirm(), /DRAFT_CUSTOMER/)
   const s = setup()
-  s.state.fortnoxDraftBasisId = id()
-  await assert.rejects(s.confirm(), /FORBIDDEN/)
-  s.state.fortnoxDraftBasisId = s.basisId
+  s.state.projectCustomerName = 'Alias (Test Kund)'
   s.state.recipient = 'Test Kund\nProjektgatan 1'
   s.state.flow.bases[0].recipient = 'Alias (Annan Kund)'
   await assert.rejects(s.confirm(), /DRAFT_CUSTOMER/)
@@ -201,7 +200,6 @@ test('pinned project requires matching number and explicit confirmation of the o
   const preview = await s.confirm()
   assert.equal(preview.previousRecipient, 'Alias (Test Kund)')
   assert.equal(preview.companyName, 'Testbolag')
-  assert.equal(preview.projectPilot, true)
   await assert.rejects(s.request('create', preview), /DRAFT_CUSTOMER/)
   assert.equal(s.writes.length, 0)
   await s.request('create', { ...preview, confirmRecipient: true })
@@ -247,17 +245,54 @@ test('existing draft with only Inbox Id recovers ArchiveFileId by id and exact n
   assert.deepEqual(s.calls.filter(v => v.startsWith('POST')), ['POST /3/inbox', 'POST /3/invoices', 'POST /api/fileattachments/attachments-v1'])
 })
 
-test('project switch enables the next basis only for the same recipient and pilot', async () => {
-  const s = setup()
-  s.state.fortnoxDraftBasisId = id()
-  await assert.rejects(s.confirm(), /FORBIDDEN/)
-  s.state.fortnoxDraftProject = true
-  assert.equal((await s.confirm()).projectPilot, true)
+test('a linked project supports new bases without any per-project or per-basis switches', async () => {
+  const s = setup({ twoBases: true })
+  assert.equal((await s.confirm()).companyName, 'Testbolag')
+  assert.equal((await s.request('preview', {}, s.state.flow.bases[1].id)).netOre, 1609138)
+  await assert.rejects(s.request('preview', {}, id()), /NOT_FOUND/)
   s.state.flow.bases[0].recipient = 'Alias (Test Kund)'
   await assert.rejects(s.confirm(), /DRAFT_CUSTOMER/)
-  s.state.fortnoxDraftPilot = false
+  s.state.fortnoxDraftEnabled = false
   await assert.rejects(s.confirm(), /FORBIDDEN/)
   assert.deepEqual(s.calls, [])
+})
+
+test('draft visibility requires an active same-tenant customer, connection, admin and project manager, not a pilot record', async () => {
+  const s = setup({ twoBases: true })
+  const source = { manager: ctx.userId, customer: { id: s.state.billingCustomerId } }
+  const customer = { fortnox_customer_number: '0007', fortnox_tenant_id: '42' }
+  const connection = { tenant_id: '42', granted_scopes: domain.FORTNOX_COMBINED_CONNECTION_SCOPES }
+  const db = {
+    rpc: async () => ({ data: { body: s.state.flow, source, history: [] } }),
+    from(table) {
+      assert.ok(['organization_customers', 'fortnox_connections'].includes(table))
+      const filters = {}
+      const q = { select: () => q, eq(k, v) { filters[k] = v; return q }, async maybeSingle() {
+        const isCustomer = table === 'organization_customers'
+        assert.deepEqual(filters, isCustomer ? { org_id: ctx.orgId, id: source.customer.id, is_active: true }
+          : { org_id: ctx.orgId, status: 'connected' })
+        return { data: isCustomer ? customer : connection }
+      } }
+      return q
+    },
+  }
+  const server = load('action-cases/billingFlowServer', { '@/lib/supabase/admin': { createSupabaseAdminClient: () => db },
+    './billingFlow': flow, './projectCompletion': completion, './billingFlowSources': { billingSourceContext: () => ({}) }, '../fortnox/domain': domain })
+  const read = async (viewer = ctx) => (await server.getBillingFlow(viewer, id())).fortnoxDraftEnabled === true
+  assert.equal(await read(), true)
+  assert.equal(await read({ ...ctx, isOrgAdmin: false }), false)
+  assert.equal(await read({ ...ctx, userId: id() }), false)
+  connection.granted_scopes = domain.FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES
+  assert.equal(await read(), false)
+  connection.granted_scopes = domain.FORTNOX_DRAFT_CONNECTION_SCOPES
+  assert.equal(await read(), true)
+  customer.fortnox_tenant_id = '43'
+  assert.equal(await read(), false)
+  customer.fortnox_tenant_id = '42'
+  customer.fortnox_customer_number = ''
+  assert.equal(await read(), false)
+  source.customer = null
+  assert.equal(await read(), false)
 })
 
 test('auto check resolves a lost receipt and respects the replacement in Fortnox without touching either attachment', async () => {
@@ -402,7 +437,7 @@ test('only an expired pre-invoice upload can be replaced; an active claim stays 
   assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
 })
 
-test('blocks changed customer, tenant, amount, unexpected VAT and non-pilot companies', async () => {
+test('blocks changed customer, tenant, amount, unexpected VAT and unavailable draft access', async () => {
   const s = setup({ mismatch: true })
   await assert.rejects(s.confirm(), /FORBIDDEN/)
   assert.deepEqual(s.calls, [])
@@ -415,7 +450,7 @@ test('blocks changed customer, tenant, amount, unexpected VAT and non-pilot comp
   b.state.recipient = 'Test Kund'
   b.state.flow.bases[0].lines[0].vatRate = 12
   await assert.rejects(b.confirm(), /DRAFT_INVALID/)
-  b.state.fortnoxDraftPilot = false
+  b.state.fortnoxDraftEnabled = false
   await assert.rejects(b.confirm(), /FORBIDDEN/)
   assert.deepEqual(b.calls, [])
 })

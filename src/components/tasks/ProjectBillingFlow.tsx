@@ -6,7 +6,7 @@ import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
 import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, X } from 'lucide-react'
 import { billingBasisSuppliers, billingDraftEligible, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingPosted, billingSameSource, billingTotals,
-  billingSupplierLabel, billingWorklist, supplierBudgetChecks, billingDraftInScope, type DraftCheck, type BillingRate, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
+  billingSupplierLabel, billingWorklist, supplierBudgetChecks, type DraftCheck, type BillingRate, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import ProjectInvoiceBasis from './ProjectInvoiceBasis'
 import { billingPendingBases } from '@/lib/supplier-invoices/billingProgress'
@@ -22,7 +22,7 @@ const draftEvents: Record<string, string> = {
   fortnox_draft_reconciled: 'Fakturan avstämd mot Fortnox',
 }
 type DraftPreview = {
-  companyName: string; projectPilot: boolean; previousRecipient?: string
+  companyName: string; previousRecipient?: string
   selection: string; customerName: string; customerNumber: string; description: string
   retry: boolean; resume: boolean; netOre: number; vatOre: number; grossOre: number; vatRate: number
 }
@@ -74,7 +74,7 @@ function basisStatus(data: BillingWorkspace, basis: BillingBasis, check?: DraftS
   return posted ? 'Delvis fakturerat' : basis.status === 'exported' ? 'PDF skapad / reserverat' : 'Reserverat'
 }
 function draftActionLabel(data: BillingWorkspace, basis: BillingBasis, check?: DraftStatus) {
-  if (!billingDraftInScope(data, basis.id) || data.cancelled || data.flow.economyClosed) return
+  if (!data.fortnoxDraftEnabled || data.cancelled || data.flow.economyClosed) return
   if (billingDraftEligible(data.flow, basis)) return 'Skapa utkast i Fortnox'
   const draft = data.flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
   if (!draft || draft.stage === 'ready') return
@@ -106,7 +106,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const readWorkspace = useCallback(async () => json(await fetch(`/api/action-cases/${caseId}/billing-flow`,
     { cache: 'no-store', signal: AbortSignal.timeout(30_000) })) as Promise<BillingWorkspace>, [caseId])
   const reconcile = useCallback(async (workspace: BillingWorkspace, token: number) => {
-    const drafts = workspace.flow.fortnoxDrafts?.filter(d => billingDraftInScope(workspace, d.basisId) &&
+    const drafts = workspace.flow.fortnoxDrafts?.filter(d => workspace.fortnoxDraftEnabled &&
       ['creating', 'attaching', 'ready'].includes(d.stage) &&
       !workspace.flow.invoices.some(i => i.lines.some(l => l.basisId === d.basisId))) ?? []
     setDraftChecks(Object.fromEntries(drafts.map(d => [d.basisId, 'checking'])))
@@ -472,7 +472,7 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
       }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
   }, [basisId, caseId, draft, selectionKey])
-  return <Drawer title={draft ? 'Fortnox-utkast · ' + (draft.projectPilot ? draft.companyName : 'Hushub 1') : 'Bilagor till fakturaunderlaget'} onClose={onClose} footer={<>
+  return <Drawer title={draft ? 'Fortnox-utkast · ' + draft.companyName : 'Bilagor till fakturaunderlaget'} onClose={onClose} footer={<>
     <button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button>
     {draft ? <button type="button" className="gizmo-button" disabled={busy || (needsReview && !confirmed) || !description.trim() || (!draft.retry && !options) || (!!draft.previousRecipient && !confirmRecipient)}
       onClick={() => onDraft(description, chosen, confirmRecipient)}>

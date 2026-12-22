@@ -1,10 +1,11 @@
 import 'server-only'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { administrationUuid } from './projectCompletion'
-import { applyBillingCommand, billingDraftInScope, billingFail, billingValidateFlow, emptyBillingFlow, type BillingFlow, type BillingWorkspace } from './billingFlow'
+import { getFortnoxCurrentConnectionScopes } from '../fortnox/domain'
+import { applyBillingCommand, billingFail, billingValidateFlow, emptyBillingFlow, type BillingFlow, type BillingWorkspace } from './billingFlow'
 import { billingSourceContext } from './billingFlowSources'
 
-type Context = { orgId: string; userId: string }
+type Context = { orgId: string; userId: string; isOrgAdmin?: boolean }
 function checked(error: { code?: string; message?: string } | null) {
   if (!error) return
   if (['42P01', '42703', '42883', 'PGRST202', 'PGRST205'].includes(error.code || '')) billingFail('SCHEMA_REQUIRED')
@@ -16,26 +17,29 @@ export async function getBillingFlow(ctx: Context, caseId: string): Promise<Bill
   checked(result.error)
   const raw = result.data, flow: BillingFlow = raw.body ?? emptyBillingFlow()
   billingValidateFlow(flow)
-  const pilot = ctx.orgId === process.env.FORTNOX_DRAFT_PILOT_ORG_ID
-  let fortnoxDraftBasisId: string | undefined
-  let fortnoxDraftProject = false
-  if (!pilot && raw.source.customer?.id && flow.bases.length && ctx.userId === raw.source.manager) {
-    // The optional scope column may not have been installed yet. Missing means pinned.
-    const target = await createSupabaseAdminClient().from('fortnox_draft_projects').select()
-      .eq('org_id', ctx.orgId).eq('case_id', caseId).eq('customer_id', raw.source.customer.id).maybeSingle()
-    if (!target.error) {
-      fortnoxDraftBasisId = target.data?.basis_id
-      fortnoxDraftProject = target.data?.allow_project_bases === true
-    }
+  const billingCustomerId = raw.source.customer?.id
+  let fortnoxDraftEnabled = false
+  if (ctx.isOrgAdmin && billingCustomerId && flow.bases.length && ctx.userId === raw.source.manager) {
+    const admin = createSupabaseAdminClient()
+    const [link, connection] = await Promise.all([
+      admin.from('organization_customers').select('fortnox_customer_number,fortnox_tenant_id')
+        .eq('org_id', ctx.orgId).eq('id', billingCustomerId).eq('is_active', true).maybeSingle(),
+      admin.from('fortnox_connections').select('tenant_id,granted_scopes')
+        .eq('org_id', ctx.orgId).eq('status', 'connected').maybeSingle(),
+    ])
+    fortnoxDraftEnabled = !link.error && !connection.error && !!link.data?.fortnox_customer_number &&
+      !!connection.data?.tenant_id && link.data.fortnox_tenant_id === connection.data.tenant_id &&
+      getFortnoxCurrentConnectionScopes(connection.data.granted_scopes)?.includes('inbox') === true
   }
   return { ...billingSourceContext(raw.source, ctx.userId), available: true, revision: raw.revision, contextHash: raw.contextHash, userId: ctx.userId, title: raw.source.title,
-    flow, history: raw.history, ...((pilot || fortnoxDraftBasisId) &&
-      { fortnoxDraftPilot: true, fortnoxDraftBasisId, fortnoxDraftProject, billingCustomerId: raw.source.customer?.id }) }
+    flow, history: raw.history, ...(fortnoxDraftEnabled &&
+      { fortnoxDraftEnabled, billingCustomerId, projectCustomerName: raw.source.customerName }) }
 }
 // Draft changes never pass through the client command parser. The same
 // project lock, compare-and-set revision and immutable history apply.
 export async function saveFortnoxDraftStep(ctx: Context, caseId: string, data: BillingWorkspace, flow: BillingFlow, basisId: string, step: string) {
-  if (!data.canManage || data.cancelled || !billingDraftInScope(data, basisId)) billingFail('FORBIDDEN')
+  if (!ctx.isOrgAdmin || !data.canManage || data.cancelled || !data.fortnoxDraftEnabled ||
+      !data.flow.bases.some(b => b.id === basisId)) billingFail('FORBIDDEN')
   billingValidateFlow(flow)
   const result = await createSupabaseAdminClient().rpc('write_project_billing_flow', {
     p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId, p_revision: data.revision,

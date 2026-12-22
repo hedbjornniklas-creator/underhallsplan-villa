@@ -44,9 +44,7 @@ export async function testBillingFlow(base, output) {
     const originalWorkspace = await pilot.evaluate(() => localStorage.getItem('billing-fixture-server'))
     await pilot.evaluate(() => {
       const workspace = window.fixture.data()
-      workspace.fortnoxDraftPilot = true
-      workspace.fortnoxDraftBasisId = crypto.randomUUID()
-      workspace.fortnoxDraftProject = true
+      workspace.fortnoxDraftEnabled = true
       workspace.flow.bases[0].status = 'exported'
       workspace.flow.costs[0].supplier = workspace.suppliers[0]
       localStorage.setItem('billing-fixture-server', JSON.stringify(workspace))
@@ -82,7 +80,7 @@ export async function testBillingFlow(base, output) {
             }
             return Response.json({ number: '123', attachment: 'external', state: 'draft', updated, amountChanged: window.newAmount ?? false })
           }
-          return Response.json({ customerName: 'Test Kund', customerNumber: '0007', description: 'Testarbete, enligt bifogad specifikation',
+          return Response.json({ companyName: 'Exempelbygg AB', customerName: 'Test Kund', customerNumber: '0007', description: 'Testarbete, enligt bifogad specifikation',
             selection: 'test', retry: false, netOre: 1150000, vatOre: 287500, grossOre: 1437500, vatRate: 25 })
         }
         return read(url, opts)
@@ -99,6 +97,7 @@ export async function testBillingFlow(base, output) {
     await setupPilot()
     await openDraft()
     assert.deepEqual(await selected(), ['first.pdf', 'second.pdf'])
+    assert.match(await pilot.$eval('[role=dialog]', el => el.innerText), /Exempelbygg AB/)
     assert.match(await pilot.$eval('[role=dialog]', el => el.innerText), /med 2 bilagor/)
     assert.equal(await pilot.$eval('[role=dialog] button.gizmo-button', b => b.disabled), false)
     for (const width of [1440, 390]) {

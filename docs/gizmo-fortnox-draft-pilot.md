@@ -1,41 +1,22 @@
 # Kundfakturautkast i Fortnox
 
-Avgränsad pilot, avstängd som standard. Ingen kundfaktura skapas vid öppning
-eller PDF-hämtning. Fakturaunderlaget hör till Gizmo. Endast när en
-administratör som ansvarar för projektet uttryckligen bekräftar valet
-förbereds en obokförd kundfaktura i Fortnox. Bokföring och utskick sker
-uteslutande i Fortnox.
+Gizmo stöder utkast i alla befintliga och nya projekt med ansluten
+fakturakund. Ingen kundfaktura skapas vid öppning eller PDF-hämtning.
+En administratör som ansvarar för projektet väljer underlag och bekräftar
+ett obokfört utkast. Bokföring och utskick sker uteslutande i Fortnox.
 
-## Före pilotprov
+## Förutsättningar
 
-- Installera `docs/db/2026-12-22_02_fortnox_draft_inbox.sql` efter de tidigare
-  Fortnox-migreringarna. Befintliga anslutningar behöver inte skrivas om.
-- Sätt `FORTNOX_DRAFT_PILOT_ORG_ID` enbart till Gizmo-organisationens id för
-  testbolaget Hushub 1. Ett annat företagsnamn nekas även om id sätts fel.
-- Kontrollera Inbox i utvecklarportalen. Låt administratören uttryckligen
-  godkänna PDF-bilagor för kundfakturor i testanslutningen. Pilotens exakta
-  behörigheter är companyinformation, customer, invoice och inbox. Detta
-  ersätter aldrig en leverantörsfakturaanslutning.
-- Använd en fiktiv kund och ett separat testprojekt i samma bolag. Kontrollera
-  kopplingen under Ekonomi / Fakturakund. Testa inte med riktiga original.
-
-## Projektpilot i STYR
-
-Efter godkänt test i Hushub 1: installera `docs/db/2026-12-22_03_fortnox_project_draft.sql`.
-Ingen anslutning aktiveras av migreringen. Bara en administrativt godkänd rad
-i `fortnox_draft_projects` för rätt organisation, tenant, projekt, underlag,
-kundkort och Fortnox-kundnummer kan ge åtkomst till just det underlaget.
-Ändra inte testbolagets miljövariabel. Administratören godkänner inkorgen
-i Fortnox tillsammans med anslutningens sex befintliga behörigheter.
-Vid utkast används bara de fyra utkastbehörigheterna. Leverantörsimporten
-använder fortfarande bara sina egna behörigheter.
-
-Projektomfattning: `docs/db/2026-12-22_04_fortnox_project_draft_scope.sql`
-lägger till `allow_project_bases` med standardvärde false. Före installation
-eller utan uttrycklig aktivering gäller fortfarande bara pilotunderlaget.
-Sätt flaggan till true enbart på den godkända raden för rätt bolag, tenant,
-projekt och fakturakund. Nya underlag för samma projekt och kund kan då få
-egna utkast. Behåll ursprungligt `basis_id` för det äldre mottagarnamnet.
+- Organisationens Fortnox-anslutning ska vara aktiv. Administratören kan
+  godkänna PDF-bilagor för kundfakturor under anslutningsinställningarna.
+  Vid utkast används bara companyinformation, customer, invoice och inbox.
+  Finns leverantörsimport med original behålls dess behörigheter vid samtycke.
+- Välj projektets kund under Ekonomi / Fakturakund. Kundkortet ska vara
+  aktivt och länkat till ett kundnummer hos samma Fortnox-företag.
+  Företag, kund och underlag kontrolleras på servern vid överföring.
+- Ingen särskild projekt- eller underlagsaktivering behövs. Tidigare
+  pilotmiljövariabel och tabellen fortnox_draft_projects används inte.
+  Inga nya behörigheter tilldelas av publiceringen.
 
 Om underlaget skapades före kundkopplingen måste det tidigare mottagarnamnet
 eller det fullständiga namnet inom parentes matcha det verifierade kundkortet.
@@ -46,7 +27,7 @@ PDF-kopian använder då kundkortets namn. Spara inte om originalunderlaget.
 
 Ett reserverat eller PDF-exporterat underlag med en positiv momssats, bara
 positiva poster och hela beloppet kvar får en samlingsrad i SEK. Inga
-ROT-uppgifter, krediter eller blandade momssatser ingår i piloten.
+ROT-uppgifter, krediter eller blandade momssatser stöds inte i utkastflödet.
 Slutpriserna med rabatt och arvode summeras utan ny prissättning. Kundnumret
 styr mottagaren i Fortnox. Gizmo skriver inte över någon adress.
 
@@ -65,7 +46,7 @@ En PDF med underlaget och valda original
 laddas upp till Inbox_kf. Inbox Id identifierar uppladdningen och ArchiveFileId
 används för kopplingen till kundfakturan. För en tidigare uppladdning som saknar
 arkiv-ID krävs en entydig match på inkorgs-ID och filnamn i kundfakturamappen.
-Kontrollera med ett faktiskt pilotprov att uppladdning,
+Kontrollera med ett testunderlag att uppladdning,
 filidentifierare, enhetstyp F och includeOnSend fungerar och att inställningar
 för avrundning inte ändrar summan innan någon utökad utrullning övervägs.
 
@@ -90,7 +71,7 @@ ett nytt försök att skapa utkastet med samma PDF. Vid osäkert svar gäller
 fortfarande spärren ovan.
 
 Kontrollera att rätt PDF visas på det obokförda, oskickade utkastet i
-Fortnox. Avsluta pilotprovet där. Utkastet är reserverat, inte intäkt eller
+Fortnox. Utkastet är reserverat, inte intäkt eller
 registrerad fakturering. En senare manuell registrering efter bokföring måste
 avse exakt detta fakturanummer och hela underlaget.
 

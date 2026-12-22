@@ -74,10 +74,9 @@ export type BillingContext = {
   legacyCount: number; openQuestions: number; baseFixedGrossOre: number | null; issuer: string; recipient: string; projectTitle?: string
 }
 export type BillingWorkspace = BillingContext & {
-  fortnoxDraftPilot?: boolean
-  fortnoxDraftBasisId?: string
-  fortnoxDraftProject?: boolean
+  fortnoxDraftEnabled?: boolean
   billingCustomerId?: string
+  projectCustomerName?: string
   available: boolean; revision: number; contextHash: string; userId: string; title: string; flow: BillingFlow
   history: { id: string; operation: string; actor: string; at: string }[]
 }
@@ -195,9 +194,6 @@ export function billingPosted(flow: BillingFlow, basisId: string, lineId: string
 export function billingBasisRemaining(flow: BillingFlow, basisId: string, lineId: string) {
   const line = flow.bases.find(b => b.id === basisId && b.status !== 'cancelled')?.lines.find(l => l.id === lineId)
   return line ? line.netOre - billingPosted(flow, basisId, lineId) - flow.releases.filter(r => r.basisId === basisId && r.lineId === lineId).reduce((s, r) => s + r.netOre, 0) : 0
-}
-export function billingDraftInScope(data: BillingWorkspace, basisId: string) {
-  return !!data.fortnoxDraftPilot && (!data.fortnoxDraftBasisId || data.fortnoxDraftBasisId === basisId || data.fortnoxDraftProject === true)
 }
 export function billingDraftEligible(flow: BillingFlow, b: BillingBasis) {
   return !flow.economyClosed && !b.historical && b.status !== 'cancelled' &&

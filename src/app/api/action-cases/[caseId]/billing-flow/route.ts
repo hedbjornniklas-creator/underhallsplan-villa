@@ -9,8 +9,9 @@ export async function GET(_request: Request, { params }: Params) {
   try {
     const ctx = await customerOfferContext()
     const data = await getBillingFlow(ctx, (await params).caseId)
-    if (!ctx.isOrgAdmin || !data.canManage) delete data.fortnoxDraftPilot
+    if (!ctx.isOrgAdmin || !data.canManage) delete data.fortnoxDraftEnabled
     delete data.billingCustomerId
+    delete data.projectCustomerName
     const drafts = data.flow?.fortnoxDrafts
     if (drafts) return NextResponse.json({ ...data, flow: { ...data.flow, fortnoxDrafts: drafts.map(({ basisId, stage, number, externalAttachment }) =>
       ({ basisId, stage, number, externalAttachment })) } }, { headers: { 'Cache-Control': 'private, no-store' } })

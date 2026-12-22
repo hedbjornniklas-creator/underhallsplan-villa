@@ -18,7 +18,6 @@ type OrganizationStatus = {
   organizationNumber: string | null
   isDefault: boolean
   canManage: boolean
-  draftPilot?: boolean
   connection: ConnectionStatus | null
 }
 
@@ -220,7 +219,6 @@ function parseSettings(value: unknown): SettingsPayload | null {
         candidate.organizationNumber === null ? null : String(candidate.organizationNumber),
       isDefault: candidate.isDefault,
       canManage: candidate.canManage,
-      draftPilot: candidate.draftPilot === true,
       connection,
     })
   }
@@ -860,7 +858,7 @@ export default function FortnoxConnectionCard({
                         : 'Anslut Fortnox'}
                   </button>
                 </form>
-                {selectedOrganization.draftPilot && connection && (!supplierInvoiceScopeGranted || supplierInvoiceOriginalsGranted) && !connection.grantedScopes.includes('inbox') && (
+                {connection?.status === 'connected' && (!supplierInvoiceScopeGranted || supplierInvoiceOriginalsGranted) && !connection.grantedScopes.includes('inbox') && (
                   <form method="post" action="/api/integrations/fortnox/connect" onSubmit={() => setLeaving(true)}>
                     <input type="hidden" name="orgId" value={selectedOrganization.id} />
                     <input type="hidden" name="customerDrafts" value="1" />

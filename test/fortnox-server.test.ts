@@ -94,7 +94,6 @@ type HarnessOptions = {
   memberships?: Membership[]
   organizations?: Organization[]
   connections?: Connection[]
-  projectDraft?: Record<string, string | boolean>
   assignments?: Array<Record<string, unknown>>
   states?: Record<string, StateFixture>
   initialCompany?: {
@@ -301,10 +300,6 @@ function serverHarness(options: HarnessOptions = {}) {
         },
         async maybeSingle() {
           databaseReads.push({ table, filters: [...filters] })
-          if (table === 'fortnox_draft_projects') {
-            const row = options.projectDraft
-            return { data: row && matches(row) ? row : null, error: null }
-          }
           if (table === 'org_members') {
             const row = memberships.find((membership) => matches(membership))
             return { data: row ?? null, error: null }
@@ -1175,32 +1170,22 @@ test('supplier invoice access requires current organization admin and supplier-s
     tenantId: '123456', requestedScopes: operationScopes, configuration: originalGrantImport.configuration,
   })
 
-  const projectDraft = { org_id: ORG_ID, tenant_id: '123456', case_id: 'p', basis_id: 'b', customer_id: 'c', customer_number: '0001' }
-  const target = { caseId: 'p', basisId: 'b', customerId: 'c', customerNumber: '0001' }
-  connection.company_name = 'Styr Projekt Stockholm AB'
-  const missing = serverHarness({ connections: [connection], projectDraft })
+  const target = { tenantId: '123456' }
+  connection.company_name = 'Fiktiva Nya Byggbolaget AB'
+  const missing = serverHarness({ connections: [connection] })
   await assert.rejects(missing.server.getFortnoxDraftAccess(ORG_ID, target), /BILLING_DRAFT_SCOPE/)
   assert.equal(missing.providerCalls.length, 0)
   connection.granted_scopes = [...connection.granted_scopes, 'inbox']
   const draftScopes = ['companyinformation', 'customer', 'invoice', 'inbox']
   const company = { tenantId: '123456', companyName: connection.company_name, organizationNumber: ORGANIZATION_NUMBER }
-  const opts = { connections: [connection], projectDraft, verifiedCompany: company, clientCredentialsScopes: draftScopes }
-  const wrongAccount = serverHarness({ ...opts, projectDraft: { ...projectDraft, tenant_id: '999999' } })
-  await assert.rejects(wrongAccount.server.getFortnoxDraftAccess(ORG_ID, target), /BILLING_FORBIDDEN/)
+  const opts = { connections: [connection], verifiedCompany: company, clientCredentialsScopes: draftScopes }
   const approved = serverHarness(opts)
-  for (const key of Object.keys(target)) {
-    await assert.rejects(approved.server.getFortnoxDraftAccess(ORG_ID, { ...target, [key]: 'other' }), /BILLING_FORBIDDEN/)
-  }
+  await assert.rejects(approved.server.getFortnoxDraftAccess(ORG_ID, { tenantId: '999999' }), /BILLING_FORBIDDEN/)
   assert.equal(approved.providerCalls.length, 0)
   await approved.server.getFortnoxDraftAccess(ORG_ID, target)
-  const project = serverHarness({ ...opts, projectDraft: { ...projectDraft, allow_project_bases: true } })
-  const next = { ...target, basisId: 'another-basis' }
-  for (const key of ['caseId', 'customerId', 'customerNumber']) {
-    await assert.rejects(project.server.getFortnoxDraftAccess(ORG_ID, { ...next, [key]: 'other' }), /BILLING_FORBIDDEN/)
-  }
-  assert.equal(project.providerCalls.length, 0)
-  await project.server.getFortnoxDraftAccess(ORG_ID, next)
-  assert.deepEqual(project.providerCalls[0].input, approved.providerCalls[0].input)
+  const customerOnly = serverHarness({ ...opts, connections: [{ ...connection, granted_scopes: draftScopes }] })
+  await customerOnly.server.getFortnoxDraftAccess(ORG_ID, target)
+  assert.deepEqual(customerOnly.providerCalls[0].input, approved.providerCalls[0].input)
   assert.deepEqual(approved.providerCalls[0].input, {
     tenantId: '123456', requestedScopes: draftScopes, configuration: approved.configuration,
   })
