@@ -7,7 +7,7 @@ import tailwind from '@tailwindcss/postcss'
 import { administrationUuid, normalizeInvoiceBasis } from '../src/lib/action-cases/projectCompletion.ts'
 import { renderInvoiceBasisPdf } from '../src/lib/action-cases/invoiceBasisPdf.ts'
 const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
-const output = resolve('tmp/billing-flow-preview')
+const output = resolve(process.argv.includes('--test') ? 'tmp/billing-flow-test' : 'tmp/billing-flow-preview')
 await mkdir(output, { recursive: true })
 await new Promise((ok, fail) => webpack({ mode: 'development', devtool: false, entry: resolve('test/fixtures/billing-flow-view.tsx'), output: { path: output, filename: 'view.js', publicPath: '/' },
   resolve: { extensions: ['.tsx', '.ts', '.js'], alias: { '@': resolve('src') } }, module: { rules: [{ test: /\.tsx?$/, exclude: /node_modules/, use: resolve('test/helpers/transpile-loader.mjs') }, { test: /\.css$/, type: 'asset/source' }] },

@@ -1,10 +1,9 @@
 import { NextResponse } from 'next/server'
 import { customerOfferContext } from '@/lib/action-cases/customerOffersHttp'
 import { getBillingFlow } from '@/lib/action-cases/billingFlowServer'
-import { billingPdfDetails } from '@/lib/action-cases/billingFlow'
+import { renderBillingPdf } from '@/lib/action-cases/billingPdfServer'
 import { billingFlowError } from '@/lib/action-cases/billingFlowHttp'
-import { appendInvoiceOriginals, renderInvoiceBasisPdf } from '@/lib/action-cases/invoiceBasisPdf'
-import { billingOriginals, selectBillingOriginals } from '@/lib/action-cases/billingOriginals'
+import { billingOriginals } from '@/lib/action-cases/billingOriginals'
 import { administrationUuid } from '@/lib/action-cases/projectCompletion'
 
 export const dynamic = 'force-dynamic'
@@ -24,15 +23,11 @@ export async function GET(request: Request, { params }: Params) {
     }
     if (basis.status !== 'exported') throw new Error('BILLING_CANCELLED')
     const keys = query.getAll('original')
-    const files = keys.length ? selectBillingOriginals((await billingOriginals(ctx, caseId, data, basis)).files, keys) : []
-    const buffer = await renderInvoiceBasisPdf({ id: basis.id, revision: basis.version, updatedAt: basis.exportedAt!, body: { version: 1,
-      title: basis.title, date: basis.date, period: '', issuer: basis.issuer, recipient: basis.recipient, note: basis.note,
-      lines: basis.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }, basis.projectTitle, true, billingPdfDetails(data.flow, basis))
-    const pdf = files.length ? await appendInvoiceOriginals(buffer, files) : buffer
+    const pdf = await renderBillingPdf(ctx, caseId, data, basis, keys)
     const fresh = await getBillingFlow(ctx, caseId)
     if (fresh.flow.bases.find(b => b.id === basisId)?.status !== 'exported') throw new Error('BILLING_CANCELLED')
-    if (files.length && (!fresh.canManage || fresh.contextHash !== data.contextHash)) throw new Error('BILLING_SOURCE_CHANGED')
-    const body = files.length ? new Blob([new Uint8Array(pdf)]).stream() : new Uint8Array(pdf)
+    if (keys.length && (!fresh.canManage || fresh.contextHash !== data.contextHash)) throw new Error('BILLING_SOURCE_CHANGED')
+    const body = keys.length ? new Blob([new Uint8Array(pdf)]).stream() : new Uint8Array(pdf)
     return new NextResponse(body, { headers: { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="Fakturaunderlag-${basis.date.replaceAll('-', '')}-${basisId.slice(0, 8)}.pdf"`, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } })
   } catch (error) { return billingFlowError(error) }
 }

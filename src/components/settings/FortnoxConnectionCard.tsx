@@ -18,6 +18,7 @@ type OrganizationStatus = {
   organizationNumber: string | null
   isDefault: boolean
   canManage: boolean
+  draftPilot?: boolean
   connection: ConnectionStatus | null
 }
 
@@ -219,6 +220,7 @@ function parseSettings(value: unknown): SettingsPayload | null {
         candidate.organizationNumber === null ? null : String(candidate.organizationNumber),
       isDefault: candidate.isDefault,
       canManage: candidate.canManage,
+      draftPilot: candidate.draftPilot === true,
       connection,
     })
   }
@@ -263,6 +265,7 @@ function scopeLabel(scope: string) {
   if (scope === 'supplierinvoice') return 'Leverantörsfakturor'
   if (scope === 'connectfile') return 'Filkoppling'
   if (scope === 'archive') return 'Arkivplats'
+  if (scope === 'inbox') return 'Inkorg för fakturabilagor'
   return scope
 }
 
@@ -841,6 +844,7 @@ export default function FortnoxConnectionCard({
                   <input type="hidden" name="orgId" value={selectedOrganization.id} />
                   {supplierInvoiceScopeGranted && <input type="hidden" name="supplierInvoices" value="1" />}
                   {supplierInvoiceOriginalsGranted && <input type="hidden" name="supplierInvoiceOriginals" value="1" />}
+                  {selectedOrganization.draftPilot && connection?.grantedScopes.includes('inbox') && <input type="hidden" name="customerDrafts" value="1" />}
                   <button
                     type="submit"
                     disabled={!canSubmitConnection}
@@ -855,7 +859,14 @@ export default function FortnoxConnectionCard({
                         : 'Anslut Fortnox'}
                   </button>
                 </form>
-                {!supplierInvoiceScopeGranted && (
+                {selectedOrganization.draftPilot && connection && !supplierInvoiceScopeGranted && !connection.grantedScopes.includes('inbox') && (
+                  <form method="post" action="/api/integrations/fortnox/connect" onSubmit={() => setLeaving(true)}>
+                    <input type="hidden" name="orgId" value={selectedOrganization.id} />
+                    <input type="hidden" name="customerDrafts" value="1" />
+                    <button type="submit" className="gizmo-button" disabled={!canSubmitConnection}>Aktivera PDF-bilagor för kundfakturor</button>
+                  </form>
+                )}
+                {!supplierInvoiceScopeGranted && !connection?.grantedScopes.includes('inbox') && (
                   <form
                     aria-label="Behörighet för leverantörsfakturor"
                     method="post"

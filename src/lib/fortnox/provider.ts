@@ -389,7 +389,7 @@ async function boundedBytes(response: Response, maxBytes: number, onTooLarge?: (
   return bytes
 }
 
-async function boundedJson(response: Response, maxBytes: number): Promise<unknown | undefined> {
+export async function boundedJson(response: Response, maxBytes: number): Promise<unknown | undefined> {
   const bytes = await boundedBytes(response, maxBytes)
   if (!bytes) return undefined
   try {

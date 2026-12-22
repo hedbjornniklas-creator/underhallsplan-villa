@@ -249,7 +249,18 @@ test('supplier invoice consent adds one optional exact grant without any connect
     const withOriginals = [...extended, 'connectfile', 'archive']
     await db.query('update fortnox_connections set granted_scopes=$1::text[]', [withOriginals])
     await db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [withOriginals])
+    const inboxMigration = readFileSync(new URL('../docs/db/2026-12-22_02_fortnox_draft_inbox.sql', import.meta.url), 'utf8')
+    const current = (await db.query('select * from fortnox_connections')).rows
+    await db.exec(inboxMigration)
+    await db.exec(inboxMigration)
+    assert.deepEqual((await db.query('select * from fortnox_connections')).rows, current)
+    const draft = [...original, 'inbox']
+    await db.query('update fortnox_connections set granted_scopes=$1::text[]', [draft])
+    await db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [draft])
     for (const invalid of [
+      [...extended, 'inbox'],
+      [...draft, 'inbox'],
+      ['companyinformation', 'invoice', 'inbox'],
       ['companyinformation', 'supplierinvoice'],
       [...original, 'order'],
       [...extended, 'supplierinvoice'],

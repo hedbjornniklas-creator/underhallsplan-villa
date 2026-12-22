@@ -35,8 +35,10 @@ export async function POST(request: Request) {
     const form = new URLSearchParams(rawBody)
     const supplierInvoices = form.get('supplierInvoices')
     const supplierInvoiceOriginals = form.get('supplierInvoiceOriginals')
+    const drafts = form.get('customerDrafts')
     if (
-      [...form.keys()].some((key) => key !== 'orgId' && key !== 'supplierInvoices' && key !== 'supplierInvoiceOriginals') ||
+      [...form.keys()].some((key) => key !== 'orgId' && key !== 'supplierInvoices' && key !== 'supplierInvoiceOriginals' && key !== 'customerDrafts') ||
+      (drafts !== null && (drafts !== '1' || form.getAll('customerDrafts').length !== 1 || supplierInvoices !== null || supplierInvoiceOriginals !== null)) ||
       form.getAll('orgId').length !== 1 ||
       form.getAll('supplierInvoices').length > 1 ||
       form.getAll('supplierInvoiceOriginals').length > 1 ||
@@ -51,7 +53,7 @@ export async function POST(request: Request) {
     }
     requestedOrgId = orgId
 
-    const authorizationUrl = supplierInvoiceOriginals === '1'
+    const authorizationUrl = drafts === '1' ? await createFortnoxAuthorization(orgId, false, false, true) : supplierInvoiceOriginals === '1'
       ? await createFortnoxAuthorization(orgId, true, true)
       : await createFortnoxAuthorization(orgId, supplierInvoices === '1')
     return NextResponse.redirect(authorizationUrl, {

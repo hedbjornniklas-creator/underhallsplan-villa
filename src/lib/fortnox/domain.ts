@@ -8,6 +8,7 @@ export const FORTNOX_CONNECTION_SCOPES = Object.freeze([
   'customer',
   'invoice',
 ] as const)
+export const FORTNOX_DRAFT_CONNECTION_SCOPES = Object.freeze([...FORTNOX_CONNECTION_SCOPES, 'inbox'] as const)
 export const FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES = Object.freeze([
   ...FORTNOX_CONNECTION_SCOPES,
   'supplierinvoice',
@@ -265,6 +266,7 @@ export function hasExactFortnoxScopes(
 
 /** Only explicitly supported consent sets can activate an organization connection. */
 export function getFortnoxCurrentConnectionScopes(value: unknown): readonly string[] | null {
+  if (hasExactFortnoxScopes(value, FORTNOX_DRAFT_CONNECTION_SCOPES)) return FORTNOX_DRAFT_CONNECTION_SCOPES
   if (hasExactFortnoxScopes(value, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) {
     return FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES
   }
@@ -283,7 +285,11 @@ export function hasAllowedFortnoxConnectionScopes(value: unknown) {
   )
 }
 
-export function getFortnoxRequestedConnectionScopes(supplierInvoices: boolean, supplierInvoiceOriginals: boolean) {
+export function getFortnoxRequestedConnectionScopes(supplierInvoices: boolean, supplierInvoiceOriginals: boolean, customerDrafts = false) {
+  if (customerDrafts) {
+    if (supplierInvoices || supplierInvoiceOriginals) throw new Error('FORTNOX_REQUEST_INVALID')
+    return FORTNOX_DRAFT_CONNECTION_SCOPES
+  }
   if (supplierInvoiceOriginals) return FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES
   return supplierInvoices ? FORTNOX_SUPPLIER_INVOICE_CONNECTION_SCOPES : FORTNOX_CONNECTION_SCOPES
 }
@@ -294,6 +300,7 @@ export function buildFortnoxAuthorizationUrl(input: {
   redirectUri?: string
   supplierInvoices?: boolean
   supplierInvoiceOriginals?: boolean
+  customerDrafts?: boolean
 }) {
   const clientId = normalizeFortnoxClientId(input.clientId)
   if (!clientId) throw new Error('FORTNOX_CLIENT_ID_INVALID')
@@ -321,7 +328,7 @@ export function buildFortnoxAuthorizationUrl(input: {
   const url = new URL(FORTNOX_AUTHORIZATION_ENDPOINT)
   url.searchParams.set('client_id', clientId)
   url.searchParams.set('redirect_uri', redirectUri.toString())
-  const scopes = getFortnoxRequestedConnectionScopes(input.supplierInvoices === true, input.supplierInvoiceOriginals === true)
+  const scopes = getFortnoxRequestedConnectionScopes(input.supplierInvoices === true, input.supplierInvoiceOriginals === true, input.customerDrafts)
   url.searchParams.set('scope', scopes.join(' '))
   url.searchParams.set('state', input.state)
   url.searchParams.set('access_type', 'offline')

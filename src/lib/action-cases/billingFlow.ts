@@ -45,7 +45,13 @@ export type BillingInvoice = {
   lines: { basisId: string; lineId: string; netOre: number }[]
 }
 export type BillingReview = { agreementKey: string; date: string; participants: string; decision: string; evidence: string; reviewedForecastOre: number; remainingOre: number }
+export type BillingFortnoxDraft = {
+  basisId: string; reference: string; customerNumber: string; tenantId: string; description: string
+  stage: 'uploading' | 'creating' | 'attaching' | 'ready'
+  fileId: string; number: string; busyUntil: number
+}
 export type BillingFlow = {
+  fortnoxDrafts?: BillingFortnoxDraft[]
   discountBps?: Record<string, number>
   discountAmounts?: Record<string, number>
   supplierDefaults?: Record<string, string>
@@ -59,6 +65,8 @@ export type BillingContext = {
   legacyCount: number; openQuestions: number; baseFixedGrossOre: number | null; issuer: string; recipient: string; projectTitle?: string
 }
 export type BillingWorkspace = BillingContext & {
+  fortnoxDraftPilot?: boolean
+  billingCustomerId?: string
   available: boolean; revision: number; contextHash: string; userId: string; title: string; flow: BillingFlow
   history: { id: string; operation: string; actor: string; at: string }[]
 }
@@ -176,6 +184,12 @@ export function billingPosted(flow: BillingFlow, basisId: string, lineId: string
 export function billingBasisRemaining(flow: BillingFlow, basisId: string, lineId: string) {
   const line = flow.bases.find(b => b.id === basisId && b.status !== 'cancelled')?.lines.find(l => l.id === lineId)
   return line ? line.netOre - billingPosted(flow, basisId, lineId) - flow.releases.filter(r => r.basisId === basisId && r.lineId === lineId).reduce((s, r) => s + r.netOre, 0) : 0
+}
+export function billingDraftEligible(flow: BillingFlow, b: BillingBasis) {
+  return !flow.economyClosed && !b.historical && b.status !== 'cancelled' &&
+    b.lines.length > 0 && b.lines[0].vatRate > 0 &&
+    b.lines.every(l => l.netOre > 0 && l.vatRate === b.lines[0].vatRate && billingBasisRemaining(flow, b.id, l.id) === l.netOre) &&
+    !flow.fortnoxDrafts?.some(d => d.basisId === b.id)
 }
 export function billingSameSource(a: BillingSupplierSource | undefined, b: BillingSupplierSource) {
   return !!a && a.key === b.key && (a.fingerprint && b.fingerprint ? a.fingerprint === b.fingerprint : a.revision === b.revision) && a.netOre === b.netOre && a.targetKey === b.targetKey
@@ -637,6 +651,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     flow.bases.push({ id: unique(flow, cmd.id), version: 1, title: text(cmd.title, 200, true), date: date(cmd.date), issuer: ctx.issuer || billingFail('PARTIES_REQUIRED'), recipient: ctx.recipient || billingFail('PARTIES_REQUIRED'), note: text(cmd.note, 6000), projectTitle: text(ctx.projectTitle || cmd.title, 1500, true), status: 'reserved', lines, exportedAt: null, cancellationReason: '', historical: false })
   } else if (op === 'release_basis') {
     const b = flow.bases.find(b => b.id === id(cmd.id) && b.status !== 'cancelled' && !b.historical) ?? billingFail('NOT_FOUND')
+    if (flow.fortnoxDrafts?.some(d => d.basisId === b.id)) billingFail('DRAFT_LOCKED')
     if (cmd.confirmed !== true) billingFail('CONFIRM_REQUIRED')
     const reason = proof(cmd.reason)
     const remaining = b.lines.map(l => ({ l, n: billingBasisRemaining(flow, b.id, l.id) })).filter(v => v.n !== 0)
@@ -665,6 +680,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     if (b.status === 'cancelled') billingFail('CANCELLED')
     if (op === 'export_basis') { b.status = 'exported'; b.exportedAt ??= now }
     else {
+      if (flow.fortnoxDrafts?.some(d => d.basisId === b.id)) billingFail('DRAFT_LOCKED')
       if (flow.invoices.some(i => i.lines.some(l => l.basisId === b.id))) billingFail('ALREADY_INVOICED')
       if (cmd.confirmed !== true) billingFail('CONFIRM_REQUIRED')
       b.cancellationReason = proof(cmd.reason); b.status = 'cancelled'
@@ -723,6 +739,28 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
   for (const key of arrays) if (!Array.isArray(f[key]) || f[key].length > (key === 'costs' || key === 'entries' ? 2000 : 500)) billingFail('LIMIT')
   if (JSON.stringify(f).length > 2_000_000) billingFail('LIMIT')
   const flow = input as BillingFlow, ids = new Set<string>()
+  // Only the server draft endpoint creates these reservations. Other commands
+  // may settle one with the exact Fortnox number and the whole frozen basis.
+  if (flow.fortnoxDrafts !== undefined) {
+    if (!Array.isArray(flow.fortnoxDrafts) || flow.fortnoxDrafts.length > flow.bases.length) billingFail()
+    const seen = new Set<string>()
+    for (const draft of flow.fortnoxDrafts) {
+      const basis = flow.bases.find(b => b.id === id(draft.basisId)) ?? billingFail()
+      if (seen.has(basis.id) || basis.historical || basis.status !== 'exported' ||
+          flow.releases.some(r => r.basisId === basis.id)) billingFail('DRAFT_LOCKED')
+      seen.add(basis.id)
+      text(draft.reference, 40, true); text(draft.tenantId, 32, true); text(draft.customerNumber, 100, true); text(draft.description, 200, true)
+      if (!Number.isSafeInteger(draft.busyUntil) || !['uploading', 'creating', 'attaching', 'ready'].includes(draft.stage) ||
+          (draft.stage === 'uploading' ? draft.fileId !== '' : !text(draft.fileId, 200, true)) ||
+          (['attaching', 'ready'].includes(draft.stage) ? !/^[1-9]\d{0,14}$/.test(draft.number) : draft.number !== '')) billingFail()
+      for (const invoice of flow.invoices) {
+        if (!invoice.lines.some(l => l.basisId === basis.id) && (!draft.number || invoice.number !== draft.number)) continue
+        if (draft.stage !== 'ready' || invoice.number !== draft.number || invoice.kind !== 'invoice' || invoice.externalNetOre ||
+            invoice.lines.length !== basis.lines.length || !basis.lines.every(l => invoice.lines.some(i =>
+              i.basisId === basis.id && i.lineId === l.id && i.netOre === l.netOre))) billingFail('DRAFT_LOCKED')
+      }
+    }
+  }
   if (flow.supplierDefaults !== undefined) { object(flow.supplierDefaults); billingSupplierDefaults(flow) }
   if (flow.discountAmounts !== undefined) {
     for (const [key, discount] of Object.entries(object(flow.discountAmounts))) {
@@ -810,6 +848,15 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
 }
 
 export const billingErrors: Record<string, string> = {
+  BILLING_DRAFT_LOCKED: 'Utkastet är reserverat i Fortnox. Registrera hela underlaget med rätt fakturanummer först efter bokföring.',
+  BILLING_DRAFT_INVALID: 'Välj ett helt, ofakturerat underlag med en positiv momssats och utan kreditrader.',
+  BILLING_DRAFT_CUSTOMER: 'Kontrollera att rätt fakturakund är kopplad till projektet och att underlaget gäller samma kund.',
+  BILLING_DRAFT_SCOPE: 'Aktivera PDF-bilagor för kundfakturor i testbolagets Fortnox-anslutning först.',
+  BILLING_DRAFT_UPLOAD: 'PDF-filen kunde inte laddas upp. Inget fakturautkast har skapats.',
+  BILLING_DRAFT_UNKNOWN: 'Fortnox har inte bekräftat utkastet. Kontrollera i Fortnox innan du fortsätter. Ingen ny faktura skapas automatiskt.',
+  BILLING_DRAFT_MISMATCH: 'Kontrollera kund, belopp, moms och status i Fortnox. Utkastet stämmer inte med underlaget.',
+  BILLING_DRAFT_ATTACHMENT: 'Utkastet finns i Fortnox. Försök koppla PDF-filen igen på samma utkast.',
+  BILLING_DRAFT_FAILED: 'Det gick inte att verifiera testbolaget och fakturakunden i Fortnox.',
   BILLING_INVALID: 'Kontrollera datum, belopp och obligatoriska uppgifter.', BILLING_FORBIDDEN: 'Endast projektansvarig kan hantera faktureringen.',
   BILLING_TERMS_REQUIRED: 'Prisgrunden saknas eller är ofullständig. Kontrollera den dokumenterade överenskommelsen.', BILLING_AGREEMENT_REQUIRED: 'Välj en dokumenterad överenskommelse först.',
   BILLING_EVIDENCE_REQUIRED: 'Ange underlag eller en förklaring till varför underlag saknas.', BILLING_NOT_REVIEWED: 'Kostnaden måste granskas av projektansvarig.',

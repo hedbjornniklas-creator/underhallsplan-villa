@@ -6,7 +6,16 @@ import { billingFlowError } from '@/lib/action-cases/billingFlowHttp'
 export const dynamic = 'force-dynamic'
 type Params = { params: Promise<{ caseId: string }> }
 export async function GET(_request: Request, { params }: Params) {
-  try { return NextResponse.json(await getBillingFlow(await customerOfferContext(), (await params).caseId), { headers: { 'Cache-Control': 'no-store' } }) }
+  try {
+    const ctx = await customerOfferContext()
+    const data = await getBillingFlow(ctx, (await params).caseId)
+    if (!ctx.isOrgAdmin || !data.canManage) delete data.fortnoxDraftPilot
+    delete data.billingCustomerId
+    const drafts = data.flow?.fortnoxDrafts
+    if (drafts) return NextResponse.json({ ...data, flow: { ...data.flow, fortnoxDrafts: drafts.map(({ basisId, stage, number }) =>
+      ({ basisId, stage, number })) } }, { headers: { 'Cache-Control': 'private, no-store' } })
+    return NextResponse.json(data, { headers: { 'Cache-Control': 'no-store' } })
+  }
   catch (error) { return billingFlowError(error) }
 }
 export async function POST(request: Request, { params }: Params) {

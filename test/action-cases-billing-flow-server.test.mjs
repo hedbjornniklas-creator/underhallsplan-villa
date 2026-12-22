@@ -63,6 +63,7 @@ function route(options = {}) {
     '@/lib/action-cases/invoiceBasisPdf': { appendInvoiceOriginals: async (buffer, files) => Buffer.from(buffer.toString() + files.join(',')),
       renderInvoiceBasisPdf: async (record, title, tax) => { calls.push('render'); assert.equal(record.body.issuer, 'Fryst AB'); assert.equal(record.body.recipient, 'Fryst kund'); assert.equal(title, 'Fryst projektnamn'); assert.equal(tax, true); return Buffer.from('%PDF-test') } },
     '@/lib/action-cases/billingFlowServer': { getBillingFlow: async (actual, project) => { assert.deepEqual(actual, ctx); assert.equal(project, caseId); const second = calls.includes('read'); calls.push('read'); return { title: 'Ändrat projektnamn', canManage: true, contextHash: second && options.changed ? 'changed' : hash, flow: { bases: [{ ...basis, ...(second && options.cancelled ? { status: 'cancelled' } : {}) }] } } }, writeBillingFlow: async () => { calls.push('write'); return { revision: 1 } } } }
+  deps['@/lib/action-cases/billingPdfServer'] = load('src/lib/action-cases/billingPdfServer.ts', { ...deps, 'server-only': {} })
   const pdf = load('src/app/api/action-cases/[caseId]/billing-flow/[basisId]/pdf/route.ts', deps), api = load('src/app/api/action-cases/[caseId]/billing-flow/route.ts', deps)
   return { calls, pdf: (query = '') => pdf.GET(new Request('http://localhost/pdf' + query), { params: Promise.resolve({ caseId, basisId: basis.id }) }), post: () => api.POST(new Request('http://localhost/api', { method: 'POST' }), { params: Promise.resolve({ caseId }) }) }
 }

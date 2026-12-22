@@ -17,7 +17,21 @@ export async function getBillingFlow(ctx: Context, caseId: string): Promise<Bill
   const raw = result.data, flow: BillingFlow = raw.body ?? emptyBillingFlow()
   billingValidateFlow(flow)
   return { ...billingSourceContext(raw.source, ctx.userId), available: true, revision: raw.revision, contextHash: raw.contextHash, userId: ctx.userId, title: raw.source.title,
-    flow, history: raw.history }
+    flow, history: raw.history, ...(ctx.orgId === process.env.FORTNOX_DRAFT_PILOT_ORG_ID &&
+      { fortnoxDraftPilot: true, billingCustomerId: raw.source.customer?.id }) }
+}
+// Draft changes never pass through the client command parser. The same
+// project lock, compare-and-set revision and immutable history apply.
+export async function saveFortnoxDraftStep(ctx: Context, caseId: string, data: BillingWorkspace, flow: BillingFlow, basisId: string, step: string) {
+  if (!data.canManage || data.cancelled || !data.fortnoxDraftPilot) billingFail('FORBIDDEN')
+  billingValidateFlow(flow)
+  const result = await createSupabaseAdminClient().rpc('write_project_billing_flow', {
+    p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId, p_revision: data.revision,
+    p_request_id: crypto.randomUUID(), p_context_hash: data.contextHash,
+    p_request: { operation: 'fortnox_draft_' + step, id: basisId }, p_body: flow,
+  })
+  checked(result.error)
+  if (result.data?.revision !== data.revision + 1) billingFail('STALE')
 }
 export async function writeBillingFlow(ctx: Context, caseId: string, payload: Record<string, unknown>) {
   if (!administrationUuid(caseId) || !administrationUuid(payload.requestId) || !Number.isInteger(payload.revision) || Number(payload.revision) < 0 || typeof payload.contextHash !== 'string' || payload.contextHash.length !== 32) billingFail()

@@ -38,6 +38,45 @@ export async function testBillingFlow(base, output) {
     await click('Att fakturera'); await page.click('input[aria-label="Välj Fiktivt fönstermaterial"]'); await click('Skapa fakturaunderlag'); await click('Bekräfta'); await saved()
     assert.equal(await page.evaluate(() => window.fixture.data().flow.bases.length), 1)
     await click('Underlag och fakturor')
+    // Isolate pilot state from the manual invoice registration tested below.
+    const pilot = await context.newPage()
+    await pilot.goto(base, { waitUntil: 'networkidle0' })
+    await pilot.evaluate(() => {
+      const workspace = window.fixture.data()
+      workspace.fortnoxDraftPilot = true
+      localStorage.setItem('billing-fixture-server', JSON.stringify(workspace))
+    })
+    await pilot.reload({ waitUntil: 'networkidle0' })
+    await pilot.evaluate(() => {
+      const read = window.fetch
+      window.drafts = []
+      window.fetch = async (url, opts) => {
+        if (url.endsWith('/pdf?options=1')) return Response.json({ options: [] })
+        if (url.endsWith('/fortnox-draft')) {
+          const body = JSON.parse(opts.body)
+          window.drafts.push(body)
+          return Response.json({ customerName: 'Test Kund', customerNumber: '0007', description: 'Testarbete, enligt bifogad specifikation',
+            selection: 'test', retry: false, netOre: 1150000, vatOre: 287500, grossOre: 1437500, vatRate: 25 })
+        }
+        return read(url, opts)
+      }
+      ;[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Underlag och fakturor').click()
+    })
+    await pilot.waitForSelector('button.gbf-adjust-price')
+    await pilot.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skapa utkast i Fortnox').click())
+    await pilot.waitForSelector('[role=dialog] .gbf-check input')
+    assert.equal(await pilot.$eval('[role=dialog] button.gizmo-button', b => b.disabled), true)
+    for (const width of [1440, 390]) {
+      await pilot.setViewport({ width, height: 900 })
+      await pilot.screenshot({ path: resolve(output, `fortnox-draft-${width}.png`) })
+      assert.equal(await pilot.$eval('[role=dialog]', el => el.scrollWidth <= el.clientWidth + 1), true)
+    }
+    await pilot.click('[role=dialog] .gbf-check input')
+    await pilot.click('[role=dialog] button.gizmo-button')
+    await pilot.waitForFunction(() => window.drafts.length === 2)
+    assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['preview', 'create'])
+    await pilot.evaluate(() => { const workspace = window.fixture.data(); delete workspace.fortnoxDraftPilot; localStorage.setItem('billing-fixture-server', JSON.stringify(workspace)) })
+    await pilot.close()
     const pdfResponse = page.waitForResponse(r => r.url().endsWith('/preview-pdf'))
     await page.click('button[aria-label="PDF Fakturaunderlag"]')
     const pdfResult = await pdfResponse; assert.equal(pdfResult.status(), 200)

@@ -1,0 +1,51 @@
+# Kundfakturautkast i Hushub 1
+
+Lokal pilot, avstängd som standard. Ingen kundfaktura skapas vid öppning
+eller PDF-hämtning. Fakturaunderlaget hör till Gizmo. Endast när en
+administratör som ansvarar för projektet uttryckligen bekräftar valet
+förbereds en obokförd kundfaktura i Fortnox. Bokföring och utskick sker
+uteslutande i Fortnox.
+
+## Före pilotprov
+
+- Installera `docs/db/2026-12-22_02_fortnox_draft_inbox.sql` efter de tidigare
+  Fortnox-migreringarna. Befintliga anslutningar behöver inte skrivas om.
+- Sätt `FORTNOX_DRAFT_PILOT_ORG_ID` enbart till Gizmo-organisationens id för
+  testbolaget Hushub 1. Ett annat företagsnamn nekas även om id sätts fel.
+- Kontrollera Inbox i utvecklarportalen. Låt administratören uttryckligen
+  godkänna PDF-bilagor för kundfakturor i testanslutningen. Pilotens exakta
+  behörigheter är companyinformation, customer, invoice och inbox. Detta
+  ersätter aldrig en leverantörsfakturaanslutning.
+- Använd en fiktiv kund och ett separat testprojekt i samma bolag. Kontrollera
+  kopplingen under Ekonomi / Fakturakund. Testa inte med riktiga original.
+
+## Flöde och kontroll
+
+Ett reserverat eller PDF-exporterat underlag med en positiv momssats, bara
+positiva poster och hela beloppet kvar får en samlingsrad i SEK. Inga
+ROT-uppgifter, krediter eller blandade momssatser ingår i piloten.
+Slutpriserna med rabatt och arvode summeras utan ny prissättning. Kundnumret
+styr mottagaren i Fortnox. Gizmo skriver inte över någon adress.
+
+Under Fakturering / Underlag och fakturor öppnar Skapa utkast i Fortnox en
+förhandsvisning. Kontrollera namn, kundnummer, radtext, moms och totalsumma.
+Välj eventuella original aktivt. En PDF med underlaget och valda original
+laddas upp till Inbox_kf. Kontrollera med ett faktiskt pilotprov att uppladdning,
+filidentifierare, enhetstyp F och includeOnSend fungerar och att inställningar
+för avrundning inte ändrar summan innan någon utökad utrullning övervägs.
+
+Projektets versionskontroll hindrar samtidiga skapanden. Vid okänt svar efter
+skapande får Kontrollera utkast enbart söka på unik extern referens och
+kundnummer. Om ingen entydig träff hittas ligger spärren kvar för manuell
+kontroll. Efter uppladdningsfel före skapande kan en okopplad fil ligga kvar
+i inkorgen. En avbruten uppladdning kan startas om efter två minuter.
+Vid bilagefel kontrolleras samma utkast och samma fil på nytt, utan ny
+faktura. Ingen automatisk radering, makulering eller omsändning utförs.
+
+Kontrollera att rätt PDF visas på det obokförda, oskickade utkastet i
+Fortnox. Avsluta pilotprovet där. Utkastet är reserverat, inte intäkt eller
+registrerad fakturering. En senare manuell registrering efter bokföring måste
+avse exakt detta fakturanummer och hela underlaget.
+
+Referenser: [Fortnox API](https://apps.fortnox.se/apidocs) och
+[Fortnox behörigheter](https://www.fortnox.se/developer/guides-and-good-to-know/scopes).

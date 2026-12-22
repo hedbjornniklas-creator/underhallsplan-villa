@@ -1,0 +1,175 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import * as crypto from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import ts from 'typescript'
+import * as domain from '../src/lib/fortnox/domain.ts'
+import * as flow from '../src/lib/action-cases/billingFlow.ts'
+import * as completion from '../src/lib/action-cases/projectCompletion.ts'
+
+function load(file, deps) {
+  const code = ts.transpileModule(readFileSync(new URL('../src/lib/' + file + '.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  const m = { exports: {} }
+  new Function('require', 'module', 'exports', code)(name => {
+    if (name === 'server-only') return {}
+    if (!(name in deps)) throw Error(name)
+    return deps[name]
+  }, m, m.exports)
+  return m.exports
+}
+const provider = load('fortnox/provider', { './domain': domain })
+const { fortnoxInvoiceDraft } = load('fortnox/invoiceDraft', { './domain': domain, './provider': provider })
+const id = crypto.randomUUID
+const ctx = { orgId: id(), userId: id(), isOrgAdmin: true }
+const date = '2026-12-22'
+function setup(flags = {}) {
+  const caseId = id(), basisId = id(), calls = [], writes = []
+  const candidate = { key: 'change:fixed', title: 'Test', group: 'change', mode: 'fixed', fixedGrossOre: 6951123,
+    hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, reference: 'Test', conditions: '', fingerprint: 'v1' }
+  const state = { candidates: [candidate], suppliers: [], canManage: true, cancelled: false, legacyCount: 0,
+    openQuestions: 0, issuer: 'Hushub1', recipient: 'Test Kund', billingCustomerId: id(), fortnoxDraftPilot: true,
+    flow: flow.emptyBillingFlow(), revision: 1, contextHash: 'A'.repeat(32) }
+  const run = (operation, rest) => flow.applyBillingCommand(state.flow, { operation, id: id(), date, ...rest }, state, date + 'T12:00:00Z')
+  const agreementId = id()
+  state.flow = run('register_agreement', { id: agreementId, key: candidate.key, fingerprint: 'v1', vatRate: 25,
+    evidence: 'Testvillkor', approvedBy: 'Testkund', approvedOn: date })
+  for (const netOre of [3951760, 1609138]) state.flow = run('create_entry', { agreementId, description: 'VVS',
+    netOre, fulfilled: 'Arbetet utfört', reason: 'Test' })
+  state.flow = run('reserve_basis', { id: basisId, title: 'Test', note: '', lines: state.flow.entries.map(e => ({
+    id: id(), entryId: e.id, netOre: e.netOre })) })
+  let invoice, links = []
+  async function send(url, opts) {
+    const { pathname, search } = new URL(url)
+    assert.equal(opts.redirect, 'error')
+    calls.push(opts.method + ' ' + pathname)
+    if (pathname === '/3/inbox') {
+      assert.equal(search, '?path=Inbox_kf')
+      assert.equal(await opts.body.get('file').text(), '%PDF-test')
+      return Response.json({ File: { Id: 'file-1' } }, { status: flags.uploadFail ? 403 : 201 })
+    }
+    if (pathname === '/3/invoices' && opts.method === 'GET') {
+      assert.equal(new URLSearchParams(search).get('externalinvoicereference1'), invoice.ExternalInvoiceReference1)
+      return Response.json({ Invoices: [{ ...invoice, DocumentNumber: '123' }] })
+    }
+    if (pathname === '/3/invoices') {
+      invoice = JSON.parse(opts.body).Invoice
+      if (flags.unknown) throw Error('lost')
+      return Response.json({ Invoice: { DocumentNumber: '123' } }, { status: 201 })
+    }
+    if (pathname === '/3/invoices/123') return Response.json({ Invoice: { ...invoice, DocumentNumber: '123',
+      Net: 55608.98, TotalVAT: 13902.25, Total: flags.wrongTotal ? 69511 : 69511.23, Sent: false, Booked: false, Cancelled: false } })
+    assert.equal(pathname, '/api/fileattachments/attachments-v1')
+    if (opts.method === 'POST') {
+      links = JSON.parse(opts.body)
+      if (flags.attachmentTimeout) throw Error('lost')
+    }
+    return Response.json(links)
+  }
+  const q = { select: () => q, eq: () => q, maybeSingle: async () => ({ data: { name: 'Test Kund',
+    fortnox_tenant_id: flags.mismatch ? 'other' : '42', fortnox_customer_number: '0007' } }) }
+  const server = load('action-cases/fortnoxDraftServer', {
+    'node:crypto': crypto, './billingFlow': flow, './projectCompletion': completion,
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => q }) },
+    '@/lib/fortnox/server': { getFortnoxDraftAccess: async () => ({ profileId: ctx.userId, tenantId: '42', accessToken: 'test' }) },
+    '@/lib/fortnox/invoiceDraft': { fortnoxInvoiceDraft: token => fortnoxInvoiceDraft(token, send) },
+    '@/lib/fortnox/provider': { readFortnoxDirectoryCustomer: async () => ({ name: 'Test Kund', number: '0007' }) },
+    './billingPdfServer': { renderBillingPdf: async (_, __, ___, b, keys) => {
+      assert.equal(b.status, 'exported'); assert.deepEqual(keys, ['selected']); return Buffer.from('%PDF-test')
+    } },
+    './billingFlowServer': { getBillingFlow: async () => structuredClone(state),
+      saveFortnoxDraftStep: async (_, __, data, next, basis, step) => {
+        if (state.revision !== data.revision) flow.billingFail('STALE')
+        assert.equal(basis, basisId)
+        flow.billingValidateFlow(next); writes.push(step)
+        state.revision++; state.flow = structuredClone(next)
+      } },
+  })
+  const request = (operation, body = {}) => server.projectFortnoxDraft(ctx, caseId, basisId,
+    { operation, revision: state.revision, contextHash: state.contextHash, ...body })
+  const confirm = async () => ({ ...await request('preview'), originals: ['selected'], confirmed: true })
+  return { state, basisId, request, confirm, run, calls, writes, invoice: () => invoice, links: () => links }
+}
+
+test('pilot uses exact consent, no existing supplier scope is added', () => {
+  const scopes = domain.getFortnoxRequestedConnectionScopes(false, false, true)
+  assert.deepEqual(scopes, ['companyinformation', 'customer', 'invoice', 'inbox'])
+  assert.deepEqual(domain.getFortnoxCurrentConnectionScopes(scopes), scopes)
+  assert.throws(() => domain.getFortnoxRequestedConnectionScopes(true, false, true))
+})
+
+test('one summary line + PDF, no address overwrite, no duplicate on concurrent submit, reserved not posted', async () => {
+  const s = setup(), preview = await s.confirm()
+  assert.equal(preview.grossOre, 6951123)
+  assert.deepEqual(s.calls, []); assert.deepEqual(s.writes, [])
+  const attempts = await Promise.allSettled([s.request('create', preview), s.request('create', preview)])
+  assert.equal(attempts.filter(r => r.status === 'fulfilled').length, 1, String(attempts[0].reason))
+  const invoice = s.invoice()
+  assert.deepEqual(invoice.InvoiceRows, [{ Description: preview.description, DeliveredQuantity: '1', Price: 55608.98, VAT: 25 }])
+  assert.equal(invoice.CustomerNumber, '0007')
+  assert.equal(invoice.Address1, undefined); assert.equal(invoice.ZipCode, undefined)
+  assert.deepEqual(s.links(), [{ entityId: 123, entityType: 'F', fileId: 'file-1', includeOnSend: true }])
+  assert.deepEqual(s.calls.filter(v => v.startsWith('POST')), ['POST /3/inbox', 'POST /3/invoices', 'POST /api/fileattachments/attachments-v1'])
+  assert.equal(s.state.flow.invoices.length, 0)
+  assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+  for (const op of ['release_basis', 'cancel_basis']) assert.throws(() => s.run(op, { id: s.basisId, confirmed: true }), /DRAFT_LOCKED/)
+  const register = number => s.run('register_invoice', { number, issuer: s.state.issuer, kind: 'invoice',
+    externalNetOre: 0, note: '', confirmed: true, lines: s.state.flow.bases[0].lines.map(l => ({ basisId: s.basisId, lineId: l.id, netOre: l.netOre })) })
+  assert.throws(() => register('124'), /DRAFT_LOCKED/)
+  assert.equal(register('123').invoices.length, 1)
+})
+
+test('lost attachment response retries reading same invoice and existing attachment, no duplicate uploads', async () => {
+  const s = setup({ attachmentTimeout: true })
+  await assert.rejects(s.request('create', await s.confirm()), /DRAFT_ATTACHMENT/)
+  assert.equal(s.state.flow.fortnoxDrafts[0].number, '123')
+  await s.request('retry', await s.confirm())
+  assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+  assert.equal(s.calls.filter(v => v.startsWith('POST')).length, 3)
+})
+
+test('inbox failure leaves no invoice, unknown invoice outcome never retries POST', async () => {
+  const a = setup({ uploadFail: true })
+  await assert.rejects(a.request('create', await a.confirm()), /DRAFT_UPLOAD/)
+  assert.deepEqual(a.calls, ['POST /3/inbox']); assert.deepEqual(a.state.flow.fortnoxDrafts, [])
+  const s = setup({ unknown: true })
+  await assert.rejects(s.request('create', await s.confirm()), /DRAFT_UNKNOWN/)
+  const preview = await s.confirm()
+  await assert.rejects(s.request('create', preview), /STALE/)
+  await s.request('retry', preview)
+  assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+  assert.equal(s.calls.filter(v => v === 'POST /3/invoices').length, 1)
+})
+
+test('only an expired pre-invoice upload can be replaced; an active claim stays locked', async () => {
+  const s = setup()
+  const basis = s.state.flow.bases[0]
+  basis.status = 'exported'; basis.exportedAt = date + 'T12:00:00Z'
+  const draft = { basisId: s.basisId, stage: 'uploading', reference: 'first', customerNumber: '0007',
+    description: 'Test', tenantId: '42', number: '', fileId: '', busyUntil: Date.now() + 120000 }
+  s.state.flow.fortnoxDrafts = [draft]
+  await assert.rejects(s.confirm(), /DRAFT_LOCKED/)
+  draft.busyUntil = 0
+  await s.request('create', await s.confirm())
+  assert.equal(s.state.flow.fortnoxDrafts.length, 1)
+  assert.notEqual(s.state.flow.fortnoxDrafts[0].reference, 'first')
+  assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+})
+
+test('blocks changed customer, tenant, amount, unexpected VAT and non-pilot companies', async () => {
+  const s = setup({ mismatch: true })
+  await assert.rejects(s.confirm(), /FORBIDDEN/)
+  assert.deepEqual(s.calls, [])
+  const a = setup({ wrongTotal: true })
+  await assert.rejects(a.request('create', await a.confirm()), /DRAFT_MISMATCH/)
+  assert.deepEqual(a.links(), [])
+  const b = setup(), preview = await b.confirm()
+  b.state.recipient = 'Ny kund'
+  await assert.rejects(b.request('create', preview), /DRAFT_CUSTOMER/)
+  b.state.recipient = 'Test Kund'
+  b.state.flow.bases[0].lines[0].vatRate = 12
+  await assert.rejects(b.confirm(), /DRAFT_INVALID/)
+  b.state.fortnoxDraftPilot = false
+  await assert.rejects(b.confirm(), /FORBIDDEN/)
+  assert.deepEqual(b.calls, [])
+})
