@@ -132,7 +132,7 @@ test('PDF export appends each distinct file once, including images, and never si
     assert.equal(doc.numPages, 6)
     for (let i = 1; i <= doc.numPages; i++) {
       const page = await doc.getPage(i)
-      const marks = (await page.getTextContent()).items.filter(item => item.str === 'BILAGA – SKA INTE BETALAS AV KUNDEN')
+      const marks = (await page.getTextContent()).items.filter(item => item.str === 'BILAGA - BILAGA - BILAGA - BILAGA')
       assert.equal(marks.length, i <= 2 ? 0 : 1, 'Watermark only on attachments, including every page and the image')
       if (marks.length) {
         const { transform: [a, b, , , x, y], width } = marks[0]

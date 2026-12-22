@@ -109,7 +109,7 @@ För övriga poster och manuell registrering:
    tillgänglig fil för en hel faktura är förvald. Granska delade fakturor
    separat: hela originalet följer med, även delar utanför underlaget.
    Fastprisposter får inga original. Valen ändrar inte det frysta underlaget.
-   Varje bifogad PDF- eller bildsida märks med **BILAGA – SKA INTE BETALAS AV KUNDEN**
+   Varje bifogad PDF- eller bildsida märks med **BILAGA - BILAGA - BILAGA - BILAGA**
    i den hämtade kopian. Underlagets egna sidor och sparade original ändras inte.
    För hela vidarefakturerade inköp visas leverantörens fakturanummer,
    à-pris, eventuell rabatt och entreprenörsarvode exklusive moms.

@@ -87,7 +87,7 @@ export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectT
 }
 
 function watermarkAttachment(page: PDFPage, font: PDFFont) {
-  const label = 'BILAGA – SKA INTE BETALAS AV KUNDEN'
+  const label = 'BILAGA - BILAGA - BILAGA - BILAGA'
   const crop = page.getCropBox(), media = page.getMediaBox()
   const left = Math.max(crop.x, media.x), bottom = Math.max(crop.y, media.y)
   const width = Math.min(crop.x + crop.width, media.x + media.width) - left
