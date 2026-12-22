@@ -5,7 +5,7 @@ import type { DraftCheck } from '../action-cases/billingFlow'
 
 type Invoice = {
   number: string; customerNumber: string; description: string; reference: string; archiveFileId?: string
-  netOre: number; vatOre: number; vatRate: number
+  netOre: number; vatOre: number; vatRate: number; projectNumber?: string
 }
 const files = new URL('/api/fileattachments/attachments-v1', FORTNOX_API_BASE_URL).href
 const pdfName = (basisId: string) => 'Fakturaunderlag-' + basisId.slice(0, 8) + '.pdf'
@@ -52,10 +52,11 @@ async function reportRejection(response: Response, stage: string) {
 export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
   if (!token || /[\r\n]/.test(token)) fail('FAILED')
   async function request(url: string, code: string, body?: object, multipartType?: string) {
+    let response: Response
     try {
       const upload = body instanceof ArrayBuffer
       if (upload && !multipartType) return fail(code)
-      const response = await send(url, {
+      response = await send(url, {
         method: body ? 'POST' : 'GET', cache: 'no-store', redirect: 'error',
         signal: AbortSignal.timeout(15_000),
         headers: { Accept: 'application/json', Authorization: 'Bearer ' + token,
@@ -63,13 +64,16 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
             : body && { 'Content-Type': 'application/json' }) },
         body: upload ? body : body ? JSON.stringify(body) : undefined,
       })
-      if (!response.ok) {
-        const errorCode = await reportRejection(response, code)
-        if (url === FORTNOX_API_BASE_URL + '/invoices' && body && response.status === 400 && errorCode === '2001358') {
-          return null
-        }
-        return fail(code)
+    } catch { return fail(code) }
+    if (!response.ok) {
+      const errorCode = await reportRejection(response, code)
+      if (url === FORTNOX_API_BASE_URL + '/invoices' && body && response.status === 400) {
+        if (errorCode === '2001358') return fail('YEAR')
+        if (errorCode === '2002378') return fail('REJECTED')
       }
+      return fail(code)
+    }
+    try {
       const json = await boundedJson(response, 512 * 1024)
       if (json == null) return fail(code)
       return json
@@ -146,9 +150,9 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       const result = await request(FORTNOX_API_BASE_URL + '/invoices', 'UNKNOWN', { Invoice: {
         CustomerNumber: d.customerNumber, ExternalInvoiceReference1: d.reference,
         Currency: 'SEK', VATIncluded: false, InvoiceType: 'INVOICE',
-        InvoiceRows: [{ Description: d.description, DeliveredQuantity: '1', Price: d.netOre / 100, VAT: d.vatRate }],
+        InvoiceRows: [{ Description: d.description, DeliveredQuantity: '1', Price: d.netOre / 100, VAT: d.vatRate,
+          ...(d.projectNumber && { Project: d.projectNumber }) }],
       } })
-      if (result === null) return fail('YEAR')
       const number = String(object(object(result).Invoice).DocumentNumber)
       return /^[1-9]\d{0,14}$/.test(number) ? number : fail('UNKNOWN')
     },
@@ -181,6 +185,7 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       const rows = invoice.InvoiceRows
       const line = object(Array.isArray(rows) && rows.length === 1 ? rows[0] : null)
       if (invoice.Booked || invoice.Sent || invoice.Cancelled || !sameAmounts(invoice, d) ||
+          (d.projectNumber && line.Project !== d.projectNumber) ||
           line.Description !== d.description || Number(line.VAT) !== d.vatRate ||
           Number(line.DeliveredQuantity) !== 1 || ore(line.Price) !== d.netOre) return fail('MISMATCH')
 

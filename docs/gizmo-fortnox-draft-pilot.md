@@ -33,6 +33,9 @@ styr mottagaren i Fortnox. Gizmo skriver inte över någon adress.
 
 Under Fakturering / Underlag och fakturor öppnar Skapa utkast i Fortnox en
 förhandsvisning. Kontrollera namn, kundnummer, radtext, moms och totalsumma.
+Om projektet är kopplat till samma Fortnox-företag visas dess Fortnox-nummer
+och skickas på fakturaraden. Utan koppling kan projektansvarig fylla i numret
+för just detta utkast. Gizmos interna projektnummer används inte automatiskt.
 Knappen i förhandsvisningen bekräftar skapandet. En extra kryssruta
 visas bara för ett äldre mottagarnamn eller ett ändrat bilageval.
 Hämta PDF och Skapa utkast i Fortnox har samma bilageval. Ett enda original
@@ -63,9 +66,10 @@ i inkorgen. En avbruten uppladdning kan startas om efter två minuter.
 Vid bilagefel kontrolleras samma utkast och samma fil på nytt, utan ny
 faktura. Ingen automatisk radering, makulering eller omsändning utförs.
 
-Endast ett uttryckligt avslag på fakturaskapandet (HTTP 400, Fortnox 2001358,
-saknat räkenskapsår) ger valet Försök igen. Efter att året lagts upp och
-administratören bekräftat på nytt söker Gizmo på samma kund och referens.
+Vid uttryckligt avslag på fakturaskapandet (HTTP 400 med Fortnox-kod
+2001358 eller 2002378) visas Försök igen. Kontrollera räkenskapsåret
+respektive kontrollera om kontot kräver projektnummer. Efter ny
+bekräftelse söker Gizmo på samma kund och referens.
 En entydig träff återanvänds. Bara en tom lista med noll träffar tillåter
 ett nytt försök att skapa utkastet med samma PDF. Vid osäkert svar gäller
 fortfarande spärren ovan.

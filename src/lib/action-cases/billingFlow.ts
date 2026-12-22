@@ -46,9 +46,11 @@ export type BillingInvoice = {
   lines: { basisId: string; lineId: string; netOre: number }[]
 }
 export type BillingReview = { agreementKey: string; date: string; participants: string; decision: string; evidence: string; reviewedForecastOre: number; remainingOre: number }
+export const fortnoxDraftProjectPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,49}$/
 export type BillingFortnoxDraft = {
   basisId: string; reference: string; customerNumber: string; tenantId: string; description: string
-  stage: 'uploading' | 'creating' | 'year_rejected' | 'attaching' | 'ready'
+  projectNumber?: string
+  stage: 'uploading' | 'creating' | 'year_rejected' | 'invoice_rejected' | 'attaching' | 'ready'
   externalAttachment?: boolean
   fileId: string; archiveFileId?: string; number: string; busyUntil: number
 }
@@ -788,9 +790,10 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
           flow.releases.some(r => r.basisId === basis.id)) billingFail('DRAFT_LOCKED')
       seen.add(basis.id)
       text(draft.reference, 40, true); text(draft.tenantId, 32, true); text(draft.customerNumber, 100, true); text(draft.description, 200, true)
-      if (!Number.isSafeInteger(draft.busyUntil) || !['uploading', 'creating', 'year_rejected', 'attaching', 'ready'].includes(draft.stage) ||
+      if (!Number.isSafeInteger(draft.busyUntil) || !['uploading', 'creating', 'year_rejected', 'invoice_rejected', 'attaching', 'ready'].includes(draft.stage) ||
+          (draft.projectNumber !== undefined && (typeof draft.projectNumber !== 'string' || !fortnoxDraftProjectPattern.test(draft.projectNumber))) ||
           (draft.externalAttachment !== undefined && (draft.externalAttachment !== true || draft.stage !== 'ready')) ||
-          (draft.stage === 'year_rejected' && draft.busyUntil !== 0) ||
+          (['year_rejected', 'invoice_rejected'].includes(draft.stage) && draft.busyUntil !== 0) ||
           (draft.archiveFileId !== undefined && (draft.stage === 'uploading' || typeof draft.archiveFileId !== 'string' || !/^[a-zA-Z0-9._-]{1,200}$/.test(draft.archiveFileId))) ||
           (draft.stage === 'uploading' ? draft.fileId !== '' : !text(draft.fileId, 200, true)) ||
           (['attaching', 'ready'].includes(draft.stage) ? !/^[1-9]\d{0,14}$/.test(draft.number) : draft.number !== '')) billingFail()
@@ -898,6 +901,8 @@ export const billingErrors: Record<string, string> = {
   BILLING_DRAFT_SCOPE: 'Aktivera PDF-bilagor för kundfakturor i företagets Fortnox-anslutning först.',
   BILLING_DRAFT_UPLOAD: 'PDF-filen kunde inte laddas upp. Inget fakturautkast har skapats.',
   BILLING_DRAFT_YEAR: 'Fortnox nekade utkastet eftersom räkenskapsår saknas. Lägg upp året i Fortnox och försök sedan igen med samma PDF.',
+  BILLING_DRAFT_REJECTED: 'Fortnox avvisade utkastet (2002378). Kontrollera projektnumret i Fortnox. PDF-filen finns kvar.',
+  BILLING_DRAFT_PROJECT: 'Kontrollera Fortnox projektnummer och öppna förhandsvisningen igen.',
   BILLING_DRAFT_UNKNOWN: 'Fortnox har inte bekräftat utkastet. Kontrollera i Fortnox innan du fortsätter. Ingen ny faktura skapas automatiskt.',
   BILLING_DRAFT_MISMATCH: 'Kontrollera kund, belopp, moms och status i Fortnox. Utkastet stämmer inte med underlaget.',
   BILLING_DRAFT_ATTACHMENT: 'Utkastet finns i Fortnox. Försök koppla PDF-filen igen på samma utkast.',

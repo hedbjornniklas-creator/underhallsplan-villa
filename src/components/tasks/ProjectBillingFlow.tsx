@@ -17,6 +17,7 @@ const draftEvents: Record<string, string> = {
   fortnox_draft_uploading: 'PDF förbereds för Fortnox', fortnox_draft_upload_failed: 'PDF kunde inte laddas upp',
   fortnox_draft_creating: 'Utkast inväntar bekräftelse', fortnox_draft_attaching: 'Fortnox-utkast skapat',
   fortnox_draft_year_rejected: 'Fortnox nekade utkastet: räkenskapsår saknades',
+  fortnox_draft_invoice_rejected: 'Fortnox avvisade utkastet (2002378)',
   fortnox_draft_retry: 'Utkast kontrolleras på nytt', fortnox_draft_attachment_failed: 'Bilagan behöver kontrolleras',
   fortnox_draft_ready: 'Fortnox-utkast med PDF bekräftat',
   fortnox_draft_reconciled: 'Fakturan avstämd mot Fortnox',
@@ -24,6 +25,7 @@ const draftEvents: Record<string, string> = {
 type DraftPreview = {
   companyName: string; previousRecipient?: string
   selection: string; customerName: string; customerNumber: string; description: string
+  projectNumber: string; projectLinked: boolean
   retry: boolean; resume: boolean; netOre: number; vatOre: number; grossOre: number; vatRate: number
 }
 type Payload = { requestId: string; revision: number; contextHash: string; command: Command }
@@ -68,6 +70,7 @@ function basisStatus(data: BillingWorkspace, basis: BillingBasis, check?: DraftS
   if (draft) return {
     uploading: 'Förbereder PDF i Fortnox', creating: 'Inväntar bekräftelse från Fortnox',
     year_rejected: 'Räkenskapsår saknades · PDF uppladdad',
+    invoice_rejected: 'Utkast avvisat (2002378) · PDF uppladdad',
     attaching: 'Utkast ' + draft.number + ' · Kontrollera bilaga',
     ready: 'Fortnox-utkast ' + draft.number + (draft.externalAttachment ? ' · Bilaga i Fortnox' : ' · PDF bifogad'),
   }[draft.stage]
@@ -78,7 +81,7 @@ function draftActionLabel(data: BillingWorkspace, basis: BillingBasis, check?: D
   if (billingDraftEligible(data.flow, basis)) return 'Skapa utkast i Fortnox'
   const draft = data.flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
   if (!draft || draft.stage === 'ready') return
-  if (draft.stage === 'year_rejected' || draft.stage === 'uploading') return 'Försök igen'
+  if (draft.stage === 'year_rejected' || draft.stage === 'invoice_rejected' || draft.stage === 'uploading') return 'Försök igen'
   if (!check || check === 'unavailable') return 'Stäm av igen'
   if (check !== 'checking' && check.state === 'draft' && !check.amountChanged && check.attachment === 'missing') return 'Koppla PDF'
 }
@@ -353,8 +356,8 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       {pdfBasisId && active && <BillingPdfDrawer key={pdfBasisId} caseId={caseId} basisId={pdfBasisId} busy={busy || !!pending || readRequired}
         selectionKey={originalSelectionKey(data.userId, caseId, pdfBasisId)}
         error={error} recovery={recovery} onClose={() => { if (!busy) { setPdfBasisId(''); setDraftPreview(null); setError('') } }}
-        draft={draftPreview} onDraft={(description, originals, confirmRecipient) => void draftAction(pdfBasisId, {
-          confirmRecipient,
+        draft={draftPreview} onDraft={(description, originals, confirmRecipient, projectNumber) => void draftAction(pdfBasisId, {
+          confirmRecipient, projectNumber,
           operation: draftPreview?.resume ? 'resume' : draftPreview?.retry ? 'retry' : 'create', selection: draftPreview?.selection, confirmed: true, description, originals,
         })}
         onDownload={keys => { const basis = flow.bases.find(b => b.id === pdfBasisId); if (basis) void print(basis, keys) }} />}
@@ -446,7 +449,7 @@ function CostDrawer({ caseId, id, data, agreementId, supplierKey, perform, readR
 }
 
 function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery, onClose, onDownload, draft, onDraft }: {
-  draft: DraftPreview | null; onDraft: (description: string, keys: string[], confirmRecipient: boolean) => void
+  draft: DraftPreview | null; onDraft: (description: string, keys: string[], confirmRecipient: boolean, projectNumber: string) => void
   caseId: string; basisId: string; selectionKey: string; busy: boolean; error: string; recovery: ReactNode; onClose: () => void; onDownload: (keys?: string[]) => void
 }) {
   const [options, setOptions] = useState<OriginalOption[] | null>(null)
@@ -454,6 +457,7 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
   const [needsReview, setNeedsReview] = useState(false)
   const attachmentText = chosen.length ? `med ${chosen.length} ${chosen.length === 1 ? 'bilaga' : 'bilagor'}` : 'utan bilagor'
   const [description, setDescription] = useState(draft?.description ?? '')
+  const [projectNumber, setProjectNumber] = useState(draft?.projectNumber ?? '')
   const [confirmed, setConfirmed] = useState(false)
   const [confirmRecipient, setConfirmRecipient] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -475,7 +479,7 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
   return <Drawer title={draft ? 'Fortnox-utkast · ' + draft.companyName : 'Bilagor till fakturaunderlaget'} onClose={onClose} footer={<>
     <button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button>
     {draft ? <button type="button" className="gizmo-button" disabled={busy || (needsReview && !confirmed) || !description.trim() || (!draft.retry && !options) || (!!draft.previousRecipient && !confirmRecipient)}
-      onClick={() => onDraft(description, chosen, confirmRecipient)}>
+      onClick={() => onDraft(description, chosen, confirmRecipient, projectNumber.trim())}>
       {busy ? 'Kontrollerar utkast…' : draft.retry && !draft.resume ? 'Koppla PDF igen' : 'Skapa utkast i Fortnox'}
     </button> : <button type="button" className="gizmo-button" disabled={busy || (!options && !failed)} onClick={() => onDownload(options ? chosen : undefined)}>
       <FileDown size={16} />{busy ? 'Förbereder PDF…' : `Hämta PDF ${attachmentText}`}
@@ -488,6 +492,10 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
       {draft.previousRecipient && <label className="gbf-wide gbf-check">
         <input type="checkbox" checked={confirmRecipient} disabled={busy} onChange={e => setConfirmRecipient(e.target.checked)} />
         Jag bekräftar att {draft.previousRecipient} är samma kund som {draft.customerName}. Använd {draft.customerName} i utkastet och PDF-kopian.
+      </label>}
+      {(!draft.retry || draft.resume) && <label className="gbf-wide">Projektnummer i Fortnox
+        <input maxLength={50} readOnly={draft.projectLinked} disabled={busy} value={projectNumber}
+          onChange={ev => setProjectNumber(ev.target.value)} />
       </label>}
       <label className="gbf-wide">Fakturarad<input maxLength={200} disabled={busy || draft.retry} value={description}
         onChange={ev => { setDescription(ev.target.value); setConfirmed(false) }} /></label>

@@ -61,15 +61,15 @@ function setup(flags = {}) {
     }
     if (pathname === '/3/invoices' && opts.method === 'GET') {
       assert.equal(new URLSearchParams(search).get('externalinvoicereference1'), invoice.ExternalInvoiceReference1)
-      if (flags.year && !flags.found && calls.filter(c => c === 'POST /3/invoices').length === 1) {
+      if ((flags.year || flags.rejection) && !flags.found && calls.filter(c => c === 'POST /3/invoices').length === 1) {
         return Response.json({ Invoices: [], MetaInformation: { '@TotalResources': flags.total ?? 0 } })
       }
       return Response.json({ Invoices: [{ ...invoice, DocumentNumber: '123' }], MetaInformation: { '@TotalResources': flags.matches ?? 1 } })
     }
     if (pathname === '/3/invoices') {
       invoice = JSON.parse(opts.body).Invoice
-      if (flags.year && calls.filter(c => c === 'POST /3/invoices').length === 1) {
-        return Response.json({ ErrorInformation: { Code: 2001358 } }, { status: flags.yearStatus ?? 400 })
+      if ((flags.year || flags.rejection) && calls.filter(c => c === 'POST /3/invoices').length === 1) {
+        return Response.json({ ErrorInformation: { Code: flags.rejection ?? 2001358 } }, { status: flags.yearStatus ?? 400 })
       }
       if (flags.unknown) throw Error('lost')
       return Response.json({ Invoice: { DocumentNumber: '123' } }, { status: 201 })
@@ -88,7 +88,20 @@ function setup(flags = {}) {
     fortnox_tenant_id: flags.mismatch ? 'other' : '42', fortnox_customer_number: '0007' } }) }
   const server = load('action-cases/fortnoxDraftServer', {
     'node:crypto': crypto, './billingFlow': flow, './projectCompletion': completion,
-    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => q }) },
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: table => {
+      if (table === 'organization_customers') return q
+      assert.equal(table, 'gizmo_fortnox_project_links')
+      const filters = {}
+      const query = {
+        select: () => query,
+        eq: (key, value) => { filters[key] = value; return query },
+        maybeSingle: async () => {
+          assert.deepEqual(filters, { org_id: ctx.orgId, tenant_id: '42', case_id: caseId })
+          return { data: flags.project ? { project_number: flags.project } : null, error: flags.linkError }
+        },
+      }
+      return query
+    } }) },
     '@/lib/fortnox/server': { getFortnoxDraftAccess: async (_, target) => {
       if (target.tenantId !== '42') flow.billingFail('FORBIDDEN')
       return { profileId: ctx.userId, tenantId: '42', accessToken: 'test', companyName: 'Testbolag' }
@@ -383,6 +396,64 @@ test('inbox failure leaves no invoice, unknown invoice outcome never retries POS
   await s.request('retry', preview)
   assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
   assert.equal(s.calls.filter(v => v === 'POST /3/invoices').length, 1)
+})
+
+test('Fortnox project link is scoped to the current tenant, shown in preview and bound to the posted row', async () => {
+  const flags = { project: '003114' }
+  const s = setup(flags)
+  const preview = await s.confirm()
+  assert.equal(preview.projectNumber, '003114')
+  assert.equal(preview.projectLinked, true)
+  await assert.rejects(s.request('create', { ...preview, projectNumber: 'other' }), /DRAFT_PROJECT/)
+  flags.project = '001'
+  await assert.rejects(s.request('create', preview), /STALE/)
+  flags.linkError = true
+  await assert.rejects(s.request('preview'), /DRAFT_PROJECT/)
+  assert.deepEqual(s.calls, [])
+  flags.linkError = false
+  await s.request('create', await s.confirm())
+  assert.equal(s.invoice().InvoiceRows[0].Project, '001')
+  assert.equal(s.links().length, 1)
+})
+
+test('explicit 2002378 rejection can resume with a project and the same PDF, without duplicate posting', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const s = setup({ rejection: '2002378' })
+  const first = await s.confirm()
+  assert.equal(first.projectLinked, false)
+  await assert.rejects(s.request('create', { ...first, projectNumber: '3114\nother' }), /DRAFT_PROJECT/)
+  await assert.rejects(s.request('create', first), /DRAFT_REJECTED/)
+  const rejected = s.state.flow.fortnoxDrafts[0]
+  assert.equal(rejected.stage, 'invoice_rejected')
+  assert.equal(rejected.busyUntil, 0)
+  const next = { ...await s.confirm(), projectNumber: '3114' }
+  assert.equal(next.resume, true)
+  await assert.rejects(s.request('resume', { ...next, confirmed: false }), /STALE/)
+  const results = await Promise.allSettled([s.request('resume', next), s.request('resume', next)])
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
+  assert.equal(s.invoice().InvoiceRows[0].Project, '3114')
+  assert.equal(s.invoice().ExternalInvoiceReference1, rejected.reference)
+  assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+  assert.equal(s.calls.filter(v => v === 'POST /3/inbox').length, 1)
+  assert.equal(s.calls.filter(v => v === 'POST /3/invoices').length, 2)
+  assert.equal(s.links().length, 1)
+})
+
+test('uncertain response is not a rejection and a different project cannot receive the PDF', async t => {
+  t.mock.method(console, 'warn', () => {})
+  for (const flags of [{ rejection: 2002378, yearStatus: 500 }, { rejection: 12345 }]) {
+    const s = setup(flags)
+    await assert.rejects(s.request('create', await s.confirm()), /DRAFT_UNKNOWN/)
+    assert.equal((await s.confirm()).resume, false)
+    await assert.rejects(s.request('resume', await s.confirm()), /STALE/)
+    assert.equal(s.calls.filter(v => v === 'POST /3/invoices').length, 1)
+  }
+  const remote = {}
+  const s = setup({ project: '3114', remote })
+  const preview = await s.confirm()
+  remote.InvoiceRows = [{ Description: preview.description, Project: '3115', DeliveredQuantity: '1', Price: 55608.98, VAT: 25 }]
+  await assert.rejects(s.request('create', preview), /DRAFT_MISMATCH/)
+  assert.equal(s.links().length, 0)
 })
 
 test('confirmed year rejection reuses the upload once, only after a new confirmation and empty lookup', async t => {

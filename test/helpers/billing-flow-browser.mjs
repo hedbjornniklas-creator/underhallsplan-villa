@@ -81,6 +81,7 @@ export async function testBillingFlow(base, output) {
             return Response.json({ number: '123', attachment: 'external', state: 'draft', updated, amountChanged: window.newAmount ?? false })
           }
           return Response.json({ companyName: 'Exempelbygg AB', customerName: 'Test Kund', customerNumber: '0007', description: 'Testarbete, enligt bifogad specifikation',
+            projectNumber: window.projectLink ?? '', projectLinked: Boolean(window.projectLink),
             selection: 'test', retry: false, netOre: 1150000, vatOre: 287500, grossOre: 1437500, vatRate: 25 })
         }
         return read(url, opts)
@@ -93,9 +94,12 @@ export async function testBillingFlow(base, output) {
       await pilot.waitForSelector('.gbf-original input')
     }
     const selected = () => pilot.$$eval('.gbf-original input:checked', inputs => inputs.map(i => i.closest('label').querySelector('small').textContent))
+    const projectField = '[role=dialog] input[maxlength="50"]'
     await pilot.reload({ waitUntil: 'networkidle0' })
     await setupPilot()
+    await pilot.evaluate(() => { window.projectLink = '003114' })
     await openDraft()
+    assert.deepEqual(await pilot.$eval(projectField, el => [el.value, el.readOnly]), ['003114', true])
     assert.deepEqual(await selected(), ['first.pdf', 'second.pdf'])
     assert.match(await pilot.$eval('[role=dialog]', el => el.innerText), /Exempelbygg AB/)
     assert.match(await pilot.$eval('[role=dialog]', el => el.innerText), /med 2 bilagor/)
@@ -119,10 +123,12 @@ export async function testBillingFlow(base, output) {
     await setupPilot()
     await openDraft()
     assert.deepEqual(await selected(), ['second.pdf'], 'The draft reuses the downloaded selection after reload')
+    await pilot.type(projectField, '3114')
     await pilot.click('[role=dialog] button.gizmo-button')
     await pilot.waitForFunction(() => window.drafts.length === 2)
     assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['preview', 'create'])
     assert.deepEqual(await pilot.evaluate(() => window.drafts[1].originals), ['second'])
+    assert.equal(await pilot.evaluate(() => window.drafts[1].projectNumber), '3114')
     await pilot.waitForFunction(() => !document.querySelector('[role=dialog]'))
     await pilot.evaluate(() => { window.options[1].files[0].key = 'replacement' })
     await openDraft()

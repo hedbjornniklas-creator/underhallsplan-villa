@@ -4,7 +4,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getFortnoxDraftAccess } from '@/lib/fortnox/server'
 import { fortnoxInvoiceDraft } from '@/lib/fortnox/invoiceDraft'
 import { readFortnoxDirectoryCustomer } from '@/lib/fortnox/provider'
-import { billingDraftEligible, billingFail, billingTotals, type BillingFortnoxDraft } from './billingFlow'
+import { billingDraftEligible, billingFail, billingTotals, fortnoxDraftProjectPattern, type BillingFortnoxDraft } from './billingFlow'
 import { getBillingFlow, saveFortnoxDraftStep } from './billingFlowServer'
 import { renderBillingPdf } from './billingPdfServer'
 import { administrationUuid } from './projectCompletion'
@@ -32,7 +32,8 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   const recipientChanged = basis.recipient !== data.recipient
   if (!data.billingCustomerId || basis.issuer !== data.issuer ||
       (recipientChanged && !prior && clean(basis.recipient) !== clean(data.projectCustomerName ?? ''))) billingFail('DRAFT_CUSTOMER')
-  const { data: customer, error } = await createSupabaseAdminClient().from('organization_customers')
+  const db = createSupabaseAdminClient()
+  const { data: customer, error } = await db.from('organization_customers')
     .select('name,fortnox_customer_number,fortnox_tenant_id')
     .eq('org_id', ctx.orgId).eq('id', data.billingCustomerId).eq('is_active', true).maybeSingle()
   if (error || !customer?.fortnox_customer_number || !customer.fortnox_tenant_id) billingFail('DRAFT_CUSTOMER')
@@ -64,19 +65,34 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
     await saveFortnoxDraftStep(ctx, caseId, data, next, basisId, 'reconciled')
     return { ...check, updated: true }
   }
-  const resume = prior?.stage === 'year_rejected'
+  const resume = prior?.stage === 'year_rejected' || prior?.stage === 'invoice_rejected'
+  // An internal Gizmo project number is not necessarily a Fortnox project number.
+  let linkedProject = ''
+  if (!prior || resume) {
+    const link = await db.from('gizmo_fortnox_project_links').select('project_number')
+      .eq('org_id', ctx.orgId).eq('tenant_id', access.tenantId).eq('case_id', caseId).maybeSingle()
+    if (link.error || (link.data && (typeof link.data.project_number !== 'string' ||
+        !fortnoxDraftProjectPattern.test(link.data.project_number)))) billingFail('DRAFT_PROJECT')
+    linkedProject = link.data?.project_number ?? ''
+  }
   const selection = createHash('sha256').update(JSON.stringify([ctx.orgId, caseId, basisId, data.revision, data.contextHash,
     access.tenantId, data.billingCustomerId, remote.number, remote.name, prior?.reference, prior?.stage,
-    basis.recipient, data.recipient])).digest('hex')
+    basis.recipient, data.recipient, linkedProject])).digest('hex')
   if (payload.operation === 'preview') return {
     selection, customerName: remote.name, customerNumber: remote.number,
     companyName: access.companyName,
+    projectNumber: linkedProject || prior?.projectNumber || '', projectLinked: Boolean(linkedProject),
     previousRecipient: recipientChanged ? previous : undefined,
     description: prior?.description ?? [basis.projectTitle, basis.title].join(', ').replace(/\s+/gu, ' ').slice(0, 130) + ', enligt bifogad specifikation',
     retry: Boolean(prior), resume, ...totals, vatRate,
   }
   if (payload.operation !== (resume ? 'resume' : prior ? 'retry' : 'create') || payload.confirmed !== true || payload.selection !== selection) billingFail('STALE')
   if (recipientChanged && payload.confirmRecipient !== true) billingFail('DRAFT_CUSTOMER')
+  const projectNumber = payload.projectNumber === undefined ? linkedProject || prior?.projectNumber || '' : payload.projectNumber
+  if (typeof projectNumber !== 'string' || (projectNumber && !fortnoxDraftProjectPattern.test(projectNumber)) ||
+      (linkedProject && projectNumber !== linkedProject) || (prior && !resume && projectNumber !== (prior.projectNumber ?? ''))) {
+    billingFail('DRAFT_PROJECT')
+  }
   const flow = structuredClone(data.flow)
   const frozen = flow.bases.find(b => b.id === basisId)!
   let draft: BillingFortnoxDraft
@@ -87,6 +103,7 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
     if (draft.stage === 'creating' || resume) {
       draft.number = await api.find({ ...draft, ...totals, vatRate }, resume)
       draft.stage = draft.number ? 'attaching' : 'creating'
+      if (!draft.number) draft.projectNumber = projectNumber || undefined
     }
     // Consume a confirmed rejection under the revision lock before another POST can run.
     draft.busyUntil = lease()
@@ -100,6 +117,7 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
     const pdfBasis = recipientChanged ? { ...frozen, recipient: remote.name } : frozen
     pdfBytes = await renderBillingPdf(ctx, caseId, data, pdfBasis, originals)
     draft = { basisId, reference: 'GZ' + randomUUID().replaceAll('-', '').slice(0, 22), description: description.trim(),
+      projectNumber: projectNumber || undefined,
       customerNumber: remote.number, tenantId: access.tenantId, fileId: '', number: '', stage: 'uploading', busyUntil: lease() }
     flow.fortnoxDrafts ??= []
     flow.fortnoxDrafts.push(draft)
@@ -128,13 +146,13 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
     }
   }
   if (draft.stage === 'creating' && (!prior || resume)) {
-    // Only an explicit financial-year rejection is retryable. A lost response remains lookup-only.
+    // Only a known rejection is retryable. A lost response remains lookup-only.
     try {
       const number = await api.create({ ...draft, ...totals, vatRate })
       await advance('attaching', { number, busyUntil: lease() })
     } catch (error) {
-      if (error instanceof Error && error.message === 'BILLING_DRAFT_YEAR') {
-        await advance('year_rejected', { busyUntil: 0 })
+      if (error instanceof Error && (error.message === 'BILLING_DRAFT_YEAR' || error.message === 'BILLING_DRAFT_REJECTED')) {
+        await advance(error.message === 'BILLING_DRAFT_YEAR' ? 'year_rejected' : 'invoice_rejected', { busyUntil: 0 })
         throw error
       }
       await advance('creating', { busyUntil: 0 }).catch(() => undefined)
