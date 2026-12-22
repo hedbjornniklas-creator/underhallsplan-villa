@@ -45,7 +45,8 @@ function setup(flags = {}) {
     calls.push(opts.method + ' ' + pathname)
     if (pathname === '/3/inbox') {
       assert.equal(search, '?path=Inbox_kf')
-      assert.equal(await opts.body.get('file').text(), '%PDF-test')
+      const request = new Request(url, opts)
+      assert.equal(await (await request.formData()).get('file').text(), '%PDF-test')
       return Response.json({ File: { Id: 'file-1' } }, { status: flags.uploadFail ? 403 : 201 })
     }
     if (pathname === '/3/invoices' && opts.method === 'GET') {
@@ -90,6 +91,37 @@ function setup(flags = {}) {
   const confirm = async () => ({ ...await request('preview'), originals: ['selected'], confirmed: true })
   return { state, basisId, request, confirm, run, calls, writes, invoice: () => invoice, links: () => links }
 }
+
+test('Inbox upload has a fixed length, closing CRLF, and one unmodified binary PDF part', async () => {
+  const pdf = new Uint8Array([0, ...Buffer.from('%PDF-1.7\r\n'), 255, 0, 128, 1]).subarray(1, 14)
+  let request
+  const api = fortnoxInvoiceDraft('test', async (url, opts) => {
+    request = new Request(url, opts)
+    return Response.json({ File: { Id: 'saved-pdf' } }, { status: 201 })
+  })
+  assert.equal(await api.upload(pdf, 'e2ee4a06-' + id()), 'saved-pdf')
+  assert.equal(request.url, 'https://api.fortnox.se/3/inbox?path=Inbox_kf')
+  const bytes = Buffer.from(await request.clone().arrayBuffer())
+  assert.equal(request.headers.get('content-length'), String(bytes.length))
+  const boundary = request.headers.get('content-type').split('boundary=')[1]
+  assert.ok(boundary && bytes.toString('latin1').endsWith('--' + boundary + '--\r\n'))
+  const form = await request.formData()
+  assert.deepEqual([...form.keys()], ['file'])
+  const file = form.get('file')
+  assert.equal(file.name, 'Fakturaunderlag-e2ee4a06.pdf')
+  assert.equal(file.type, 'application/pdf')
+  assert.deepEqual(new Uint8Array(await file.arrayBuffer()), pdf)
+})
+
+test('upload rejection records only status, a numeric provider code and a fixed category', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const api = fortnoxInvoiceDraft('test', async () => Response.json({
+    ErrorInformation: { Code: 12345, Message: 'Ingen fil var uppladdad för kund Hemlig' }
+  }, { status: 400 }))
+  await assert.rejects(api.upload(new Uint8Array([1]), id()), /BILLING_DRAFT_UPLOAD/)
+  assert.deepEqual(warn.mock.calls[0].arguments, ['Fortnox draft rejected',
+    { stage: 'UPLOAD', status: 400, providerCode: '12345', reason: 'missing-file' }])
+})
 
 test('pilot uses exact consent, no existing supplier scope is added', () => {
   const scopes = domain.getFortnoxRequestedConnectionScopes(false, false, true)

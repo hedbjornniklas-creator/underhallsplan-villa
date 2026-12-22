@@ -16,20 +16,41 @@ function ore(n: unknown) {
   return Math.abs(cents - Math.round(cents)) < 0.0001 ? Math.round(cents) : NaN
 }
 
+// Never log the provider's raw response: it can contain customer and invoice data.
+async function reportRejection(response: Response, stage: string) {
+  const body = await boundedJson(response, 16 * 1024).catch(() => undefined)
+  const info = object(object(body).ErrorInformation)
+  const code = String(info.Code ?? '')
+  const message = typeof info.Message === 'string' ? info.Message.toLowerCase() : ''
+  const reason = /räkenskapsår|financial year|fiscal year/.test(message) ? 'financial-year'
+    : /behörighet|licens|permission|scope/.test(message) ? 'permission'
+    : /mapp|folder|sökväg|path/.test(message) ? 'folder'
+    : /filtyp|file type|filformat|format|pdf/.test(message) ? 'file-type'
+    : /ingen fil|no file|multipart|file missing/.test(message) ? 'missing-file'
+    : /storlek|för stor|too large|size/.test(message) ? 'size' : 'other'
+  console.warn('Fortnox draft rejected', { stage, status: response.status,
+    providerCode: /^\d{1,9}$/.test(code) ? code : null, reason })
+}
+
 // Deliberately no generic action endpoint, retries, delivery or bookkeeping operations.
 export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
   if (!token || /[\r\n]/.test(token)) fail('FAILED')
-  async function request(url: string, code: string, body?: FormData | object) {
+  async function request(url: string, code: string, body?: object, multipartType?: string) {
     try {
-      const multipart = body instanceof FormData
+      const upload = body instanceof ArrayBuffer
+      if (upload && !multipartType) return fail(code)
       const response = await send(url, {
         method: body ? 'POST' : 'GET', cache: 'no-store', redirect: 'error',
         signal: AbortSignal.timeout(15_000),
         headers: { Accept: 'application/json', Authorization: 'Bearer ' + token,
-          ...(!multipart && body && { 'Content-Type': 'application/json' }) },
-        body: multipart ? body : body ? JSON.stringify(body) : undefined,
+          ...(upload && multipartType ? { 'Content-Type': multipartType, 'Content-Length': String(body.byteLength) }
+            : body && { 'Content-Type': 'application/json' }) },
+        body: upload ? body : body ? JSON.stringify(body) : undefined,
       })
-      if (!response.ok) return fail(code)
+      if (!response.ok) {
+        await reportRejection(response, code)
+        return fail(code)
+      }
       const json = await boundedJson(response, 512 * 1024)
       if (json == null) return fail(code)
       return json
@@ -37,10 +58,18 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
   }
   return {
     async upload(pdf: Uint8Array, basisId: string) {
+      if (!/^[0-9a-f]{8}-/i.test(basisId) || !pdf.length) return fail('UPLOAD')
       const form = new FormData()
       form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }),
         'Fakturaunderlag-' + basisId.slice(0, 8) + '.pdf')
-      const result = await request(FORTNOX_API_BASE_URL + '/inbox?path=Inbox_kf', 'UPLOAD', form)
+      // Freeze the multipart boundary and byte count before Next's fetch forwards the upload.
+      const encoded = new Response(form)
+      const type = encoded.headers.get('content-type')
+      if (!type?.startsWith('multipart/form-data; boundary=')) return fail('UPLOAD')
+      const bytes = new Uint8Array(await encoded.arrayBuffer())
+      const data = bytes.at(-1) === 10 ? bytes : new Uint8Array(bytes.length + 2)
+      if (data !== bytes) { data.set(bytes); data.set([13, 10], bytes.length) }
+      const result = await request(FORTNOX_API_BASE_URL + '/inbox?path=Inbox_kf', 'UPLOAD', data.buffer, type)
       const id = object(object(result).File).Id
       return typeof id === 'string' && /^[a-zA-Z0-9._-]{1,200}$/.test(id) ? id : fail('UPLOAD')
     },
