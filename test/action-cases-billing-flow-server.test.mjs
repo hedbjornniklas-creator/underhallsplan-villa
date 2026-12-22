@@ -110,18 +110,42 @@ test('only eligible, current, project-scoped originals can be exported; split in
 })
 
 test('PDF export appends each distinct file once, including images, and never silently omits a failed file', async () => {
-  const { PDFDocument } = await import('pdf-lib')
+  const { PDFDocument, degrees } = await import('pdf-lib')
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
   const { appendInvoiceOriginals } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
   const sharp = (await import('sharp')).default
   const image = await sharp({ create: { width: 10, height: 20, channels: 3, background: 'white' } }).png().toBuffer()
   const pdf = await PDFDocument.create()
   pdf.addPage()
-  const basis = Buffer.from(await pdf.save())
   pdf.addPage()
+  const basis = Buffer.from(await pdf.save())
+  const rotated = pdf.addPage([650, 900])
+  rotated.setCropBox(30, 60, 560, 750)
+  rotated.setRotation(degrees(90))
   const bytes = await pdf.save()
+  const original = bytes.slice()
   const file = { download: async () => ({ bytes, contentType: 'application/pdf' }) }
   const joined = await appendInvoiceOriginals(basis, [file, file, { download: async () => ({ bytes: image, contentType: 'image/png' }) }])
-  assert.equal((await PDFDocument.load(joined)).getPageCount(), 4)
+  const task = getDocument({ data: new Uint8Array(joined), verbosity: 0 })
+  try {
+    const doc = await task.promise
+    assert.equal(doc.numPages, 6)
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i)
+      const marks = (await page.getTextContent()).items.filter(item => item.str === 'BILAGA – SKA INTE BETALAS AV KUNDEN')
+      assert.equal(marks.length, i <= 2 ? 0 : 1, 'Watermark only on attachments, including every page and the image')
+      if (marks.length) {
+        const { transform: [a, b, , , x, y], width } = marks[0]
+        const viewport = page.getViewport({ scale: 1 })
+        const scale = width / Math.hypot(a, b)
+        const start = viewport.convertToViewportPoint(x, y)
+        const end = viewport.convertToViewportPoint(x + a * scale, y + b * scale)
+        assert.ok(start[0] < end[0] && start[1] > end[1], 'Mark reads from bottom left to top right')
+        for (const [px, py] of [start, end]) assert.ok(px > 0 && px < viewport.width && py > 0 && py < viewport.height)
+      }
+    }
+  } finally { await task.destroy() }
+  assert.deepEqual(bytes, original)
   await assert.rejects(appendInvoiceOriginals(basis, [file, { download: async () => { throw Error('missing') } }]), /ORIGINAL_INVALID/)
 })
 

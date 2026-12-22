@@ -1,7 +1,7 @@
 import { createElement as h } from 'react'
 import { join } from 'node:path'
 import { Document, Font, Page, StyleSheet, Text, View, type DocumentProps } from '@react-pdf/renderer'
-import { PDFDocument, StandardFonts, rgb } from 'pdf-lib'
+import { PDFDocument, StandardFonts, radians, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import { createHash } from 'node:crypto'
 import sharp from 'sharp'
 // @ts-expect-error Shared with Node strip-types PDF tests.
@@ -86,8 +86,31 @@ export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectT
   return Buffer.from(await pdf.save())
 }
 
+function watermarkAttachment(page: PDFPage, font: PDFFont) {
+  const label = 'BILAGA – SKA INTE BETALAS AV KUNDEN'
+  const crop = page.getCropBox(), media = page.getMediaBox()
+  const left = Math.max(crop.x, media.x), bottom = Math.max(crop.y, media.y)
+  const width = Math.min(crop.x + crop.width, media.x + media.width) - left
+  const height = Math.min(crop.y + crop.height, media.y + media.height) - bottom
+  if (!(width > 0 && height > 0)) throw new Error('BILLING_ORIGINAL_INVALID')
+
+  // PDF viewers rotate the page clockwise. Fit the mark in the visible area, including scanned landscape pages.
+  const rotation = page.getRotation().angle
+  const slope = rotation % 180 === 0 ? Math.atan2(height, width) : Math.atan2(width, height)
+  const angle = rotation * Math.PI / 180 + slope * 0.65
+  const cos = Math.cos(angle), sin = Math.sin(angle)
+  const w = font.widthOfTextAtSize(label, 1), h = font.heightAtSize(1, { descender: false })
+  const size = 0.92 * Math.min(width / (w * Math.abs(cos) + h * Math.abs(sin)), height / (w * Math.abs(sin) + h * Math.abs(cos)))
+  page.drawText(label, {
+    font, size, rotate: radians(angle), color: rgb(0.72, 0.08, 0.09), opacity: 0.3,
+    x: left + (width - size * (w * cos - h * sin)) / 2,
+    y: bottom + (height - size * (w * sin + h * cos)) / 2,
+  })
+}
+
 export async function appendInvoiceOriginals(basis: Buffer, files: { download: () => Promise<{ bytes: Uint8Array; contentType: string }> }[]) {
   const pdf = await PDFDocument.load(basis)
+  const basisPages = pdf.getPageCount()
   const seen = new Set<string>()
   let pages = 0
   for (const file of files) {
@@ -116,6 +139,10 @@ export async function appendInvoiceOriginals(basis: Buffer, files: { download: (
       if (error instanceof Error && error.message === 'BILLING_ORIGINAL_LIMIT') throw error
       throw new Error('BILLING_ORIGINAL_INVALID')
     }
+  }
+  if (pages) {
+    const font = await pdf.embedFont(StandardFonts.HelveticaBold)
+    for (const page of pdf.getPages().slice(basisPages)) watermarkAttachment(page, font)
   }
   return Buffer.from(await pdf.save())
 }
