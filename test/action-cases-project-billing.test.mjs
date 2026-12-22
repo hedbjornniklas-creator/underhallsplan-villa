@@ -64,7 +64,7 @@ function harness(options = {}) {
     },
     async rpc(name, payload) { calls.push({ name, payload }); return { error: options.writeError } },
   }
-  const module = { exports: {} }
+  const serverModule = { exports: {} }
   new Function('require', 'module', 'exports', serverCode)((name) => {
     if (name === 'server-only') return {}
     if (name.includes('supabase/admin')) return { createSupabaseAdminClient: () => admin }
@@ -72,8 +72,8 @@ function harness(options = {}) {
     if (name.includes('customers/domain')) return { parseOrganizationCustomerInput }
     if (name === './customerOffers') return { offerId }
     throw new Error(name)
-  }, module, module.exports)
-  return { ...module.exports, calls, reads, registry }
+  }, serverModule, serverModule.exports)
+  return { ...serverModule.exports, calls, reads, registry }
 }
 const ctx = { orgId: org, userId: user }
 test('billing API scopes every read and degrades gracefully without migration', async () => {
@@ -109,6 +109,8 @@ before(async () => {
     create table organizations (id uuid primary key, name text);
     create table profiles (id uuid primary key);
     create table org_members (org_id uuid, profile_id uuid, role text, is_active boolean);
+    create table fortnox_connections (org_id uuid primary key, tenant_id text, status text, granted_scopes text[]);
+    insert into fortnox_connections values ('${org}', '123', 'connected', array['customer']);
     create function is_valid_swedish_organization_number(text) returns boolean language sql immutable as $$ select $1 ~ '^[0-9]{6}-[0-9]{4}$' $$;
     create table action_cases (id uuid primary key, org_id uuid references organizations(id), title text default 'Project', property_address text default 'Street 1', customer_name text, customer_email text, customer_phone text);
     create table action_case_participants (id uuid primary key default gen_random_uuid(), org_id uuid, action_case_id uuid references action_cases(id), role text, name text, email text, phone text, created_by uuid);
@@ -123,7 +125,8 @@ before(async () => {
   `)
   for (const name of ['2026-09-10_05_organization_customers.sql', '2026-09-29_01_action_case_customer_offers.sql',
     '2026-09-29_03_customer_offer_internal_costing.sql', '2026-09-29_04_customer_offer_planning.sql', '2026-10-01_04_action_case_schedule.sql',
-    '2026-10-07_01_action_case_billing.sql', '2026-10-07_01_action_case_billing.sql']) await db.exec(migration(name))
+    '2026-10-07_01_action_case_billing.sql', '2026-10-07_01_action_case_billing.sql',
+    '2026-09-10_06_fortnox_customer_binding.sql', '2026-12-22_01_action_case_fortnox_customer.sql']) await db.exec(migration(name))
 })
 after(() => db.close())
 async function project() {
@@ -140,6 +143,41 @@ async function write(id, data, mode = 'create', actor = user, organization = org
   await db.query('select write_action_case_billing($1,$2,$3,$4,$5::jsonb)', [organization, id, actor, mode, JSON.stringify(data)])
 }
 async function link(id) { return (await db.query('select * from action_case_billing where action_case_id=$1', [id])).rows[0] }
+
+async function connect(id, data, number, tenant = '123', actor = user) {
+  await db.query('select link_action_case_fortnox_customer($1,$2,$3,$4,$5,$6::jsonb)',
+    [org, id, actor, tenant, number, JSON.stringify(data)])
+}
+test('Fortnox connection reuses a local customer and is retryable without changing buyers', async () => {
+  const p = await project(), q = await project(), customerId = await registered()
+  const data = { revision: 0, requestId: randomUUID(), customerId, customerVersion: 1 }
+  await connect(p.id, data, '0042')
+  await connect(p.id, data, '0042')
+  await assert.rejects(connect(p.id, data, '0043'), /PROJECT_BILLING_STALE/)
+  assert.equal(Number((await link(p.id)).revision), 1)
+  const customer = (await db.query('select * from organization_customers where id=$1', [customerId])).rows[0]
+  assert.equal(customer.fortnox_customer_number, '0042')
+  assert.equal(customer.name, 'Invoice customer')
+  await connect(q.id, { ...data, requestId: randomUUID(), customerVersion: Number(customer.version) }, '0042')
+  assert.equal((await link(q.id)).customer_id, customerId)
+  assert.equal((await db.query('select customer_name from action_cases where id=$1', [p.id])).rows[0].customer_name, 'Buyer')
+})
+test('Fortnox import rolls back the project, customer card and event on any binding conflict', async () => {
+  const a = await project(), b = await project(), create = payload()
+  await connect(a.id, create, '200')
+  await connect(a.id, create, '200')
+  const count = async () => (await db.query('select count(*) from organization_customers')).rows[0].count
+  const before = await count()
+  await assert.rejects(connect(b.id, payload(), '200'), /FORTNOX_DIRECTORY_CONFLICT/)
+  await assert.rejects(connect(b.id, payload(), '201', '456'), /FORTNOX_DIRECTORY_CHANGED/)
+  await assert.rejects(connect(b.id, payload(), '201', '123', inspector), /FORBIDDEN/)
+  await assert.rejects(connect(b.id, payload({revision: 1}), '201'), /STALE/)
+  assert.equal(await count(), before)
+  assert.equal(await link(b.id), undefined)
+  assert.equal((await db.query('select * from action_case_events where action_case_id=$1', [b.id])).rows.length, 0)
+  const grants = await db.query("select has_function_privilege('authenticated','link_action_case_fortnox_customer(uuid,uuid,uuid,text,text,jsonb)','execute') as allowed")
+  assert.equal(grants.rows[0].allowed, false)
+})
 
 test('billing migration is repeatable, private and not executable by browser roles', async () => {
   const result = (await db.query("select has_function_privilege('authenticated','write_action_case_billing(uuid,uuid,uuid,text,jsonb)','execute') browser, has_function_privilege('service_role','write_action_case_billing(uuid,uuid,uuid,text,jsonb)','execute') server, has_table_privilege('authenticated','action_case_billing','select') readable")).rows[0]

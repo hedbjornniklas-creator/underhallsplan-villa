@@ -209,6 +209,18 @@ const FAILURE_DEFINITIONS: Readonly<Record<string, Omit<FortnoxFailure, 'code'>>
       message: 'Fortnox-anslutningen behöver godkännas på nytt innan kunder kan överföras.',
       status: 409,
     },
+    FORTNOX_DIRECTORY_CHANGED: {
+      message: 'Kunden eller anslutningen har ändrats. Sök i Fortnox igen.',
+      status: 409,
+    },
+    FORTNOX_DIRECTORY_CONFLICT: {
+      message: 'Kunderna stämmer inte överens eller har redan en annan koppling. Kontrollera kundvalet.',
+      status: 409,
+    },
+    FORTNOX_DIRECTORY_DUPLICATE: {
+      message: 'Kunden kan redan finnas i Gizmo. Välj kundkortet i Gizmo innan du kopplar.',
+      status: 409,
+    },
     FORTNOX_CUSTOMER_ID_INVALID: {
       message: 'Kunden är ogiltig.',
       status: 400,

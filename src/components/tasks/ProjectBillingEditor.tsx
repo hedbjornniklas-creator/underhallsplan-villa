@@ -1,11 +1,11 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, Copy, ExternalLink, Loader2, Pencil, Plus, RefreshCw, Save, Search, UserRoundCheck } from 'lucide-react'
+import { ArrowLeft, Copy, ExternalLink, Link2, Loader2, Pencil, Plus, RefreshCw, Save, Search, UserRoundCheck } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import type { ContractParties } from '@/lib/action-cases/customerContractParties'
 import type { OrganizationCustomerInput } from '@/lib/customers/domain'
-import { billingCustomerFromBuyer, billingCustomerInput, emptyBillingCustomer, type ProjectBillingWorkspace } from '@/lib/action-cases/projectBilling'
+import { billingCustomerFromBuyer, billingCustomerInput, emptyBillingCustomer, type FortnoxBillingMatch, type ProjectBillingWorkspace } from '@/lib/action-cases/projectBilling'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 
 const field = 'mt-1 block min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm'
@@ -24,11 +24,14 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
   const [mode, setMode] = useState<'existing' | 'create' | 'update'>('existing')
   const [selectedId, setSelectedId] = useState('')
   const [search, setSearch] = useState('')
+  const [results, setResults] = useState<FortnoxBillingMatch[] | null>(null)
+  const [choice, setChoice] = useState<FortnoxBillingMatch | null>(null)
+  const [target, setTarget] = useState('')
   const [draft, setDraft] = useState<OrganizationCustomerInput | null>(null)
   const pending = useRef<{ key: string; id: string } | null>(null)
   const running = useRef(false)
   const customer = workspace?.registry.customers.find((row) => row.id === workspace.customerId)
-  const dirty = (mode === 'create' ? JSON.stringify(draft) !== JSON.stringify(emptyBillingCustomer()) : mode === 'update' ? Boolean(customer && JSON.stringify(draft) !== JSON.stringify(billingCustomerInput(customer))) : Boolean(workspace && selectedId !== (workspace.customerId ?? '')))
+  const dirty = Boolean(choice) || (mode === 'create' ? JSON.stringify(draft) !== JSON.stringify(emptyBillingCustomer()) : mode === 'update' ? Boolean(customer && JSON.stringify(draft) !== JSON.stringify(billingCustomerInput(customer))) : Boolean(workspace && selectedId !== (workspace.customerId ?? '')))
   useProjectSaveProtection({ label: 'Betalning och fakturering · Fakturakund', pending: dirty || busy === 'save', view: 'payments', detail: saveFailed ? 'Fakturakunden kunde inte sparas.' : 'Ändrad fakturakund är inte sparad.' })
   useEffect(() => { if (active) setEnabled(true) }, [active])
   useEffect(() => { onDirtyChange(dirty || Boolean(busy)) }, [dirty, busy, onDirtyChange])
@@ -44,6 +47,7 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
         if (!response.ok) throw new Error(result.error || 'Faktureringsuppgifterna kunde inte hämtas.')
         if (!controller.signal.aborted) {
           setWorkspace(result)
+          setResults(null); setChoice(null); setSearch('')
           setSelectedId(result.customerId ?? '')
           setMode('existing')
           setDraft(null)
@@ -62,6 +66,7 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
     setAttempt((value) => value + 1)
   }
   function cancel() {
+    setChoice(null); setResults(null)
     setMode('existing'); setDraft(null); setSelectedId(workspace?.customerId ?? ''); setSaveFailed(false); pending.current = null
   }
   async function save() {
@@ -88,6 +93,7 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
   }
   async function exportCustomer() {
     if (!workspace || !customer || dirty || running.current) return
+    if (!window.confirm('Export kan skapa en ny kund i Fortnox. Om kunden redan finns, välj Sök i Fortnox i stället. Fortsätt med export?')) return
     running.current = true; setBusy('export')
     try {
       const response = await fetch(`/api/integrations/fortnox/customers/${customer.id}/export`, {
@@ -106,6 +112,42 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
   const matches = customers.filter((row) => [row.name, row.email, row.customerNumber, row.fortnoxCustomerNumber]
     .some((value) => value?.toLowerCase().includes(search.trim().toLowerCase())))
   const selected = customers.find((row) => row.id === selectedId)
+  const linked = choice && workspace?.registry.customers.find(row => row.fortnoxCustomerNumber === choice.number)
+  const targetCustomer = customers.find(row => row.id === target)
+  function chooseMatch(row: FortnoxBillingMatch) {
+    const saved = workspace?.registry.customers.find(c => c.fortnoxCustomerNumber === row.number)
+    setTarget(saved?.id ?? (selected && !selected.fortnoxCustomerNumber && selected.name.toLowerCase() === row.name.toLowerCase() ? selected.id : ''))
+    setChoice(row)
+  }
+  async function fortnox(operation: 'search' | 'link') {
+    if (running.current || !workspace || loading || (operation === 'link' && (!choice || (!targetCustomer && target !== 'new')))) return
+    const payload = operation === 'search' ? { operation, query: search.trim() } : {
+      operation, confirmed: true, number: choice!.number, selection: choice!.selection,
+      revision: workspace.revision, customerId: targetCustomer?.id ?? null, customerVersion: targetCustomer?.version,
+    }
+    if (operation === 'link') {
+      const key = JSON.stringify(payload)
+      if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() }
+    } else {
+      setResults(null); setChoice(null)
+    }
+    running.current = true; setBusy(operation === 'link' ? 'save' : 'search'); setSaveFailed(false)
+    try {
+      const response = await fetch(`/api/action-cases/${caseId}/billing/fortnox`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(45000),
+        body: JSON.stringify(operation === 'search' ? payload : { ...payload, requestId: pending.current?.id }),
+      })
+      const result = await response.json()
+      if (!response.ok) throw new Error(result.error || 'Kundkopplingen kunde inte kontrolleras.')
+      if (operation === 'search') { setResults(result.matches); return }
+      setWorkspace(result); setSelectedId(result.customerId); setSearch(''); setResults(null); setChoice(null)
+      pending.current = null
+      toast.success('Fakturakunden är kopplad. Ingen kund har skapats eller ändrats i Fortnox.')
+    } catch (error) {
+      setSaveFailed(operation === 'link')
+      toast.error(error, operation === 'search' ? 'Sökningen i Fortnox misslyckades.' : 'Kopplingen kunde inte bekräftas.')
+    } finally { running.current = false; setBusy('') }
+  }
   const duplicates = draft ? customers.filter((row) => row.id !== (mode === 'update' ? customer?.id : null) && (
     row.name.toLowerCase() === draft.name.trim().toLowerCase() || Boolean(draft.email && row.email?.toLowerCase() === draft.email.trim().toLowerCase()))) : []
   const input = (key: keyof OrganizationCustomerInput, label: string, type = 'text') => <label className="block min-w-0 text-sm" key={key}>
@@ -121,7 +163,7 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
     </div>
     <div role="status" className="flex h-10 items-center gap-2 text-sm text-slate-600">
       {(loading || busy) && <Loader2 size={16} className="animate-spin" />}
-      {loading ? 'Hämtar faktureringsuppgifter…' : busy === 'save' ? 'Sparar fakturakund…' : busy === 'export' ? 'Exporterar kund…' : saveFailed ? 'Kunde inte spara · Dina ändringar är kvar' : dirty ? 'Osparade faktureringsuppgifter' : workspace?.customerId ? 'Fakturakund kopplad' : 'Ingen fakturakund kopplad'}
+      {loading ? 'Hämtar faktureringsuppgifter…' : busy === 'search' ? 'Söker i Fortnox…' : busy === 'save' ? 'Sparar fakturakund…' : busy === 'export' ? 'Exporterar kund…' : saveFailed ? 'Kunde inte spara · Dina ändringar är kvar' : dirty ? 'Osparade faktureringsuppgifter' : workspace?.customerId ? 'Fakturakund kopplad' : 'Ingen fakturakund kopplad'}
     </div>
     {failed && <button className="gizmo-button" disabled={loading || Boolean(busy)} onClick={refresh}><RefreshCw size={16} /> Försök hämta igen</button>}
     {workspace && !workspace.available && <p className="text-sm text-amber-800">Fakturakopplingen behöver aktiveras av administratören.</p>}
@@ -142,19 +184,58 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
         <legend className="sr-only">Välj eller registrera fakturakund</legend>
         {mode === 'existing' ? <>
           <div className="grid gap-4 sm:grid-cols-2">
-            <label className="block text-sm"><span className="flex items-center gap-2"><Search size={16} /> Sök kund</span>
-              <input className={field} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Namn, e-post eller kundnummer" /></label>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="block min-w-0 flex-1 basis-48 text-sm"><span className="flex items-center gap-2"><Search size={16} /> Sök kund</span>
+                <input className={field} type="search" maxLength={100} value={search} disabled={Boolean(choice)}
+                  onChange={(event) => { setSearch(event.target.value); setResults(null) }} placeholder="Namn, e-post eller kundnummer" /></label>
+              {workspace.registry.organization.canManage && <button type="button" className="gizmo-button min-h-11"
+                disabled={!search.trim() || Boolean(choice)} onClick={() => void fortnox('search')}><Search size={16} /> Sök i Fortnox</button>}
+            </div>
             <label className="block text-sm">Fakturakund i kundregistret
-              <select className={field} value={selectedId} onChange={(event) => setSelectedId(event.target.value)}>
+              <select className={field} value={selectedId} disabled={Boolean(choice)} onChange={(event) => setSelectedId(event.target.value)}>
                 <option value="">{matches.length ? 'Välj kund…' : 'Inga matchande kunder'}</option>
                 {[...new Map([...(selected ? [selected] : []), ...matches].map((row) => [row.id, row])).values()].map((row) => <option key={row.id} value={row.id}>{row.customerNumber} · {row.name}</option>)}
               </select></label>
           </div>
-          <div className="flex flex-wrap gap-3">
+          {results && !choice && <div className="border-y border-slate-200 py-3 text-sm">
+            <h4 className="font-semibold">Fortnox · {workspace.registry.organization.name}</h4>
+            {!results.length && <p role="status" className="py-2">Ingen aktiv kund hittades i Fortnox.</p>}
+            {results.map(row => <button key={row.number} type="button" onClick={() => chooseMatch(row)}
+              className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-2 py-3 text-left hover:bg-blue-50">
+              <span className="min-w-0 break-words"><strong>{row.name} · Kund {row.number}</strong>
+                <span className="block text-slate-600">{[row.address, row.postalCode, row.city].filter(Boolean).join(' ')}</span></span>
+              <span className="text-blue-700">Välj</span>
+            </button>)}
+            {results.length === 25 && <p>Visar de första 25 träffarna. Förfina sökningen för att se fler.</p>}
+          </div>}
+          {choice ? <div className="space-y-3 border-y border-slate-200 py-4 text-sm">
+            <h4 className="break-words font-semibold">Fortnox · {workspace.registry.organization.name} · Kund {choice.number}</h4>
+            <p className="break-words">{[choice.name, choice.address, choice.postalCode, choice.city].filter(Boolean).join(' · ')}</p>
+            {linked ? <p>{linked.isActive ? 'Redan kopplad till' : 'Kopplad till inaktiv kund i'} Gizmo: {linked.name} · Kund {linked.customerNumber}</p>
+              : <label className="block">Kundkort i Gizmo
+                <select className={field} value={target} onChange={event => setTarget(event.target.value)}>
+                  <option value="">Välj kundkort…</option>
+                  {customers.filter(c => !c.fortnoxCustomerNumber).map(c => <option key={c.id} value={c.id}>{c.customerNumber} · {c.name}</option>)}
+                  <option value="new">Skapa nytt kundkort i Gizmo från Fortnox</option>
+                </select>
+              </label>}
+            {targetCustomer && !linked && <>
+              {targetCustomer.name.toLowerCase() !== choice.name.toLowerCase() &&
+                <p className="font-semibold text-amber-800" role="status">Olika kundnamn. Kontrollera att det är samma fakturamottagare.</p>}
+              <p>Kopplingen till {targetCustomer.name} gäller alla projekt som använder kundkortet.</p>
+            </>}
+            {customer && target && target !== customer.id && <p>Projektets nuvarande fakturakund {customer.name} ersätts.</p>}
+            <div className="flex flex-wrap gap-3">
+              <button type="button" className="gizmo-button gizmo-button-primary" disabled={!targetCustomer && target !== 'new'} onClick={() => void fortnox('link')}>
+                <Link2 size={16} />{linked ? 'Använd fakturakund' : target === 'new' ? 'Skapa i Gizmo och koppla' : 'Koppla till befintlig Fortnox-kund'}
+              </button>
+              <button type="button" className="gizmo-button" onClick={() => { setChoice(null); setSaveFailed(false) }}><ArrowLeft size={16} /> Tillbaka</button>
+            </div>
+          </div> : <div className="flex flex-wrap gap-3">
             <button className="gizmo-button" disabled={!selected || !dirty} onClick={() => void save()}><UserRoundCheck size={16} /> Koppla fakturakund</button>
             {workspace.registry.organization.canManage && <button className="gizmo-button" disabled={dirty} onClick={() => { setDraft(emptyBillingCustomer()); setMode('create') }}><Plus size={16} /> Ny fakturakund</button>}
             {dirty && <button className="gizmo-button" onClick={cancel}><ArrowLeft size={16} /> Avbryt</button>}
-          </div>
+          </div>}
         </> : draft && <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h4 className="font-semibold">{mode === 'create' ? 'Ny fakturakund' : 'Redigera fakturakund'}</h4>

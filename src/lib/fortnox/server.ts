@@ -633,6 +633,11 @@ async function requireFortnoxCustomerOperationAccess(
   }
 }
 
+export async function getFortnoxCustomerDirectoryAccess(orgId: string) {
+  const authorization = await requireFortnoxOrganizationAdmin(orgId)
+  return requireFortnoxCustomerOperationAccess(authorization, createSupabaseAdminClient())
+}
+
 function assertSupplierInvoiceConnection(connection: FortnoxVerifiableConnectionRow, organizationNumber: string | null) {
   const scopes = getFortnoxCurrentConnectionScopes(connection.granted_scopes)
   if (!scopes?.includes('supplierinvoice')) {

@@ -670,6 +670,60 @@ export async function fetchFortnoxSupplierInvoiceOriginal(
   return { bytes, contentType: originalContentType(bytes) }
 }
 
+function directoryFields(value: unknown) {
+  if (!isRecord(value)) throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  const number = normalizeFortnoxCustomerNumber(value.CustomerNumber)
+  const name = typeof value.Name === 'string' ? value.Name.trim() : ''
+  if (!number || number === '.' || number === '..' || !name || name.length > 200) {
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+  const field = (key: string) => typeof value[key] === 'string' ? value[key].trim() : ''
+  return { number, name, city: field('City'), postalCode: field('ZipCode'), address: field('Address1') }
+}
+
+export async function searchFortnoxDirectory(
+  token: string, query: string, fetchImplementation: FetchImplementation = fetch
+) {
+  const term = query.trim()
+  if (!term || term.length > 100 || /^[%*]+$/.test(term)) throw new Error('FORTNOX_REQUEST_INVALID')
+  const url = new URL(`${FORTNOX_API_BASE_URL}/customers`)
+  const filter = term.includes('@') ? 'email' : /^\d+$/.test(term) ? 'customernumber' : 'name'
+  url.searchParams.set(filter, term)
+  url.searchParams.set('filter', 'active')
+  url.searchParams.set('limit', '25')
+  const response = await fetchCustomerReadResponse(url.toString(), token, fetchImplementation)
+  if (!response.ok) throw providerReadFailure(response)
+  const payload = await boundedJson(response, CUSTOMER_LIST_RESPONSE_MAX_BYTES)
+  if (!isRecord(payload) || !Array.isArray(payload.Customers) || payload.Customers.length > 25) {
+    throw new Error('FORTNOX_INVALID_PROVIDER_RESPONSE')
+  }
+  return payload.Customers.filter(row => isRecord(row) && row.Active !== false).map(directoryFields)
+}
+
+export async function readFortnoxDirectoryCustomer(
+  token: string, number: string, fetchImplementation: FetchImplementation = fetch
+) {
+  if (!number || number === '.' || number === '..' || normalizeFortnoxCustomerNumber(number) !== number) {
+    throw new Error('FORTNOX_REQUEST_INVALID')
+  }
+  const response = await fetchCustomerReadResponse(
+    `${FORTNOX_API_BASE_URL}/customers/${encodeURIComponent(number)}`, token, fetchImplementation
+  )
+  if (response.status === 404) throw new Error('FORTNOX_DIRECTORY_CHANGED')
+  if (!response.ok) throw providerReadFailure(response)
+  const payload = await boundedJson(response, CUSTOMER_RESPONSE_MAX_BYTES)
+  const row = isRecord(payload) ? payload.Customer : null
+  if (!isRecord(row) || row.Active !== true || row.CustomerNumber !== number ||
+    (row.Type !== 'PRIVATE' && row.Type !== 'COMPANY')) throw new Error('FORTNOX_DIRECTORY_CHANGED')
+  const field = (key: string) => typeof row[key] === 'string' ? row[key].trim() || null : null
+  return {
+    ...directoryFields(row), private: row.Type === 'PRIVATE',
+    identity: field('OrganisationNumber'), reference: field('ExternalReference'),
+    addressLine2: field('Address2'), countryCode: field('CountryCode'),
+    email: field('EmailInvoice') ?? field('Email'),
+  }
+}
+
 export async function fetchFortnoxCustomer(
   accessToken: string,
   customerNumberValue: string,

@@ -1,6 +1,10 @@
 import type { OrganizationCustomerInput, OrganizationCustomerWorkspace } from '../customers/domain'
 import type { ContractParties } from './customerContractParties'
 
+export type FortnoxBillingMatch = {
+  number: string; name: string; address: string; postalCode: string; city: string; selection: string
+}
+
 export type ProjectBillingWorkspace = {
   available: boolean
   revision: number
