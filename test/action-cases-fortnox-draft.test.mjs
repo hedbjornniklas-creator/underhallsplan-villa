@@ -50,7 +50,13 @@ function setup(flags = {}) {
       assert.equal(search, '?folderid=customer-invoices')
       const request = new Request(url, opts)
       assert.equal(await (await request.formData()).get('file').text(), '%PDF-test')
-      return Response.json({ File: { Id: 'file-1' } }, { status: flags.uploadFail ? 403 : 201 })
+      return Response.json({ File: { Id: 'inbox-1', ArchiveFileId: 'file-1' } }, { status: flags.uploadFail ? 403 : 201 })
+    }
+    if (pathname === '/3/inbox/customer-invoices' && opts.method === 'GET') {
+      return Response.json({ Folder: { Id: 'customer-invoices', Files: [
+        { Id: 'other', Name: 'Fakturaunderlag-' + basisId.slice(0, 8) + '.pdf', ArchiveFileId: 'other-file' },
+        { Id: 'inbox-1', Name: flags.wrongName ? 'unrelated.pdf' : 'Fakturaunderlag-' + basisId.slice(0, 8) + '.pdf', ArchiveFileId: 'file-1' }
+      ] } })
     }
     if (pathname === '/3/invoices' && opts.method === 'GET') {
       assert.equal(new URLSearchParams(search).get('externalinvoicereference1'), invoice.ExternalInvoiceReference1)
@@ -107,9 +113,9 @@ test('Inbox upload has a fixed length, closing CRLF, and one unmodified binary P
   const api = fortnoxInvoiceDraft('test', async (url, opts) => {
     if (opts.method === 'GET') return Response.json({ Folder: { Folders: [{ Name: 'Kundfakturor', Id: 'test-kf' }] } })
     request = new Request(url, opts)
-    return Response.json({ File: { Id: 'saved-pdf' } }, { status: 201 })
+    return Response.json({ File: { Id: 'saved-pdf', ArchiveFileId: 'archived-pdf' } }, { status: 201 })
   })
-  assert.equal(await api.upload(pdf, 'e2ee4a06-' + id()), 'saved-pdf')
+  assert.deepEqual(await api.upload(pdf, 'e2ee4a06-' + id()), { fileId: 'saved-pdf', archiveFileId: 'archived-pdf' })
   assert.equal(request.url, 'https://api.fortnox.se/3/inbox?folderid=test-kf')
   const bytes = Buffer.from(await request.clone().arrayBuffer())
   assert.equal(request.headers.get('content-length'), String(bytes.length))
@@ -192,6 +198,24 @@ test('one summary line + PDF, no address overwrite, no duplicate on concurrent s
     externalNetOre: 0, note: '', confirmed: true, lines: s.state.flow.bases[0].lines.map(l => ({ basisId: s.basisId, lineId: l.id, netOre: l.netOre })) })
   assert.throws(() => register('124'), /DRAFT_LOCKED/)
   assert.equal(register('123').invoices.length, 1)
+})
+
+test('existing draft with only Inbox Id recovers ArchiveFileId by id and exact name, without another upload or invoice', async () => {
+  const flags = { wrongTotal: true, wrongName: true }
+  const s = setup(flags)
+  await assert.rejects(s.request('create', await s.confirm()), /MISMATCH/)
+  const old = s.state.flow.fortnoxDrafts[0]
+  assert.equal(old.fileId, 'inbox-1')
+  delete old.archiveFileId
+  flags.wrongTotal = false
+  await assert.rejects(s.request('retry', await s.confirm()), /DRAFT_ATTACHMENT/)
+  assert.deepEqual(s.links(), [])
+  flags.wrongName = false
+  await s.request('retry', await s.confirm())
+  assert.equal(s.state.flow.fortnoxDrafts[0].archiveFileId, 'file-1')
+  assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+  assert.equal(s.links()[0].fileId, 'file-1')
+  assert.deepEqual(s.calls.filter(v => v.startsWith('POST')), ['POST /3/inbox', 'POST /3/invoices', 'POST /api/fileattachments/attachments-v1'])
 })
 
 test('lost attachment response retries reading same invoice and existing attachment, no duplicate uploads', async () => {

@@ -48,7 +48,7 @@ export type BillingReview = { agreementKey: string; date: string; participants: 
 export type BillingFortnoxDraft = {
   basisId: string; reference: string; customerNumber: string; tenantId: string; description: string
   stage: 'uploading' | 'creating' | 'year_rejected' | 'attaching' | 'ready'
-  fileId: string; number: string; busyUntil: number
+  fileId: string; archiveFileId?: string; number: string; busyUntil: number
 }
 export type BillingFlow = {
   fortnoxDrafts?: BillingFortnoxDraft[]
@@ -752,6 +752,7 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
       text(draft.reference, 40, true); text(draft.tenantId, 32, true); text(draft.customerNumber, 100, true); text(draft.description, 200, true)
       if (!Number.isSafeInteger(draft.busyUntil) || !['uploading', 'creating', 'year_rejected', 'attaching', 'ready'].includes(draft.stage) ||
           (draft.stage === 'year_rejected' && draft.busyUntil !== 0) ||
+          (draft.archiveFileId !== undefined && (draft.stage === 'uploading' || typeof draft.archiveFileId !== 'string' || !/^[a-zA-Z0-9._-]{1,200}$/.test(draft.archiveFileId))) ||
           (draft.stage === 'uploading' ? draft.fileId !== '' : !text(draft.fileId, 200, true)) ||
           (['attaching', 'ready'].includes(draft.stage) ? !/^[1-9]\d{0,14}$/.test(draft.number) : draft.number !== '')) billingFail()
       for (const invoice of flow.invoices) {

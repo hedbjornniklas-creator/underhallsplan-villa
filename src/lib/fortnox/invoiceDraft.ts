@@ -3,10 +3,12 @@ import { FORTNOX_API_BASE_URL } from './domain'
 import { boundedBytes, boundedJson } from './provider'
 
 type Invoice = {
-  number: string; customerNumber: string; description: string; reference: string; fileId: string
+  number: string; customerNumber: string; description: string; reference: string; archiveFileId?: string
   netOre: number; vatOre: number; vatRate: number
 }
 const files = new URL('/api/fileattachments/attachments-v1', FORTNOX_API_BASE_URL).href
+const pdfName = (basisId: string) => 'Fakturaunderlag-' + basisId.slice(0, 8) + '.pdf'
+const isFileId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9._-]{1,200}$/.test(id)
 const fail = (code: string): never => { throw new Error('BILLING_DRAFT_' + code) }
 const object = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
@@ -72,21 +74,36 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       return json
     } catch { return fail(code) }
   }
+  async function customerInbox(code: string) {
+    const inbox = object(await request(FORTNOX_API_BASE_URL + '/inbox', code))
+    const folders = object(inbox.Folder).Folders
+    const matches = Array.isArray(folders) ? folders.map(object).filter(folder =>
+      typeof folder.Name === 'string' && /^(Inbox_kf|Kundfakturor|Customer invoices)$/i.test(folder.Name.trim())) : []
+    const folderId = matches.length === 1 ? matches[0].Id : null
+    if (!isFileId(folderId) || folderId === '.' || folderId === '..') return fail(code)
+    return { folderId, files: matches[0].Files }
+  }
+  // Older uploads only stored Inbox Id. The attachments endpoint uses ArchiveFileId.
+  async function resolveArchiveFileId(fileId: string, basisId: string, code = 'ATTACHMENT') {
+    const folder = await customerInbox(code)
+    const lookup = (items: unknown) => Array.isArray(items) ? items.map(object).filter(f => f.Id === fileId) : []
+    let matches = lookup(folder.files)
+    if (!matches.length || !matches[0].ArchiveFileId) {
+      const result = await request(FORTNOX_API_BASE_URL + '/inbox/' + folder.folderId, code)
+      const details = object(object(result).Folder)
+      if (details.Id !== folder.folderId) return fail(code)
+      matches = lookup(details.Files)
+    }
+    if (matches.length !== 1 || matches[0].Name !== pdfName(basisId) || !isFileId(matches[0].ArchiveFileId)) return fail(code)
+    return matches[0].ArchiveFileId
+  }
   return {
+    resolveArchiveFileId,
     async upload(pdf: Uint8Array, basisId: string) {
       if (!/^[0-9a-f]{8}-/i.test(basisId) || !pdf.length) return fail('UPLOAD')
-      const inbox = object(await request(FORTNOX_API_BASE_URL + '/inbox', 'UPLOAD'))
-      const folders = object(inbox.Folder).Folders
-      const matches = Array.isArray(folders) ? folders.map(object).filter(folder =>
-        typeof folder.Name === 'string' && /^(Inbox_kf|Kundfakturor|Customer invoices)$/i.test(folder.Name.trim())) : []
-      const folderId = matches.length === 1 ? matches[0].Id : null
-      if (typeof folderId !== 'string' || !/^[a-zA-Z0-9._-]{1,200}$/.test(folderId)) {
-        console.warn('Fortnox customer invoice inbox unavailable', { listed: Array.isArray(folders), matches: matches.length })
-        return fail('UPLOAD')
-      }
+      const { folderId } = await customerInbox('UPLOAD')
       const form = new FormData()
-      form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }),
-        'Fakturaunderlag-' + basisId.slice(0, 8) + '.pdf')
+      form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }), pdfName(basisId))
       // Freeze the multipart boundary and byte count before Next's fetch forwards the upload.
       const encoded = new Response(form)
       const type = encoded.headers.get('content-type')
@@ -96,8 +113,10 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       if (data !== bytes) { data.set(bytes); data.set([13, 10], bytes.length) }
       // The Inbox endpoint rejects the camel-case query key with Fortnox error 2000588.
       const result = await request(FORTNOX_API_BASE_URL + '/inbox?folderid=' + folderId, 'UPLOAD', data.buffer, type)
-      const id = object(object(result).File).Id
-      return typeof id === 'string' && /^[a-zA-Z0-9._-]{1,200}$/.test(id) ? id : fail('UPLOAD')
+      const file = object(object(result).File)
+      if (!isFileId(file.Id)) return fail('UPLOAD')
+      const archiveFileId = isFileId(file.ArchiveFileId) ? file.ArchiveFileId : await resolveArchiveFileId(file.Id, basisId, 'UPLOAD')
+      return { fileId: file.Id, archiveFileId }
     },
     async create(d: Invoice) {
       // Address and delivery settings belong to Fortnox, not the local customer mirror.
@@ -136,7 +155,8 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
           ore(invoice.Net) !== d.netOre || ore(invoice.TotalVAT) !== d.vatOre ||
           ore(invoice.Total) !== d.netOre + d.vatOre) return fail('MISMATCH')
 
-      const link = { entityId: Number(d.number), entityType: 'F', fileId: d.fileId, includeOnSend: true }
+      if (!isFileId(d.archiveFileId)) return fail('ATTACHMENT')
+      const link = { entityId: Number(d.number), entityType: 'F', fileId: d.archiveFileId, includeOnSend: true }
       async function linked() {
         const list = await request(files + '?entitytype=F&entityid=' + d.number, 'ATTACHMENT')
         const items = Array.isArray(list) ? list : [list]

@@ -30,7 +30,10 @@ styr mottagaren i Fortnox. Gizmo skriver inte över någon adress.
 Under Fakturering / Underlag och fakturor öppnar Skapa utkast i Fortnox en
 förhandsvisning. Kontrollera namn, kundnummer, radtext, moms och totalsumma.
 Välj eventuella original aktivt. En PDF med underlaget och valda original
-laddas upp till Inbox_kf. Kontrollera med ett faktiskt pilotprov att uppladdning,
+laddas upp till Inbox_kf. Inbox Id identifierar uppladdningen och ArchiveFileId
+används för kopplingen till kundfakturan. För en tidigare uppladdning som saknar
+arkiv-ID krävs en entydig match på inkorgs-ID och filnamn i kundfakturamappen.
+Kontrollera med ett faktiskt pilotprov att uppladdning,
 filidentifierare, enhetstyp F och includeOnSend fungerar och att inställningar
 för avrundning inte ändrar summan innan någon utökad utrullning övervägs.
 

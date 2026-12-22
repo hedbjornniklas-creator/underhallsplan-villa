@@ -55,6 +55,7 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   let pdfBytes: Uint8Array | undefined
   if (prior) {
     draft = flow.fortnoxDrafts!.find(d => d.basisId === basisId)!
+    draft.archiveFileId ??= await api.resolveArchiveFileId(draft.fileId, basisId)
     if (draft.stage === 'creating' || resume) {
       draft.number = await api.find({ ...draft, ...totals, vatRate }, resume)
       draft.stage = draft.number ? 'attaching' : 'creating'
@@ -90,8 +91,8 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   }
   if (!prior) {
     try {
-      const fileId = await api.upload(pdfBytes!, basisId)
-      await advance('creating', { fileId })
+      const upload = await api.upload(pdfBytes!, basisId)
+      await advance('creating', upload)
     } catch (error) {
       await advance('upload_failed')
       throw error
