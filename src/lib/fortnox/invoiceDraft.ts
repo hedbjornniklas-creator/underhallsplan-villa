@@ -28,13 +28,15 @@ async function reportRejection(response: Response, stage: string) {
   }
   const info = object(body.ErrorInformation ?? body.errorInformation ?? body.error ?? body)
   const code = String(info.Code ?? info.code ?? info.errorCode ?? raw.match(/<Code>(-?\d+)<\/Code>/i)?.[1] ?? '')
-  const message = raw.toLowerCase().replace(/_/g, ' ')
-  const reason = /räkenskapsår|financial year|fiscal year/.test(message) ? 'financial-year'
+  const message = (format === 'json' ? String(info.Message ?? info.message ?? info.detail ?? info.error ?? '') : raw)
+    .toLowerCase().replace(/_/g, ' ')
+  const reason = code === '2000588' ? 'invalid-parameter'
+    : /räkenskapsår|financial year|fiscal year/.test(message) ? 'financial-year'
     : /behörighet|licens|permission|scope|access denied|unauthorized/.test(message) ? 'permission'
     : /mapp|folder|sökväg|path|location/.test(message) ? 'folder'
     : /ingen fil|no file|multipart|file missing|boundary|bifoga/.test(message) ? 'missing-file'
     : /storlek|för stor|too large|size|too big/.test(message) ? 'size'
-    : /filtyp|file type|filformat|format|pdf|mime/.test(message) ? 'file-type'
+    : /filtyp|file type|filformat|\bformat\b|pdf|mime/.test(message) ? 'file-type'
     : /already exists|finns redan|duplicate/.test(message) ? 'duplicate'
     : /missing|saknas|required|parameter|obligatorisk/.test(message) ? 'missing-field'
     : /header|content.length|transfer.encoding/.test(message) ? 'headers' : 'other'
@@ -88,7 +90,8 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       const bytes = new Uint8Array(await encoded.arrayBuffer())
       const data = bytes.at(-1) === 10 ? bytes : new Uint8Array(bytes.length + 2)
       if (data !== bytes) { data.set(bytes); data.set([13, 10], bytes.length) }
-      const result = await request(FORTNOX_API_BASE_URL + '/inbox?folderId=' + folderId, 'UPLOAD', data.buffer, type)
+      // The Inbox endpoint rejects the camel-case query key with Fortnox error 2000588.
+      const result = await request(FORTNOX_API_BASE_URL + '/inbox?folderid=' + folderId, 'UPLOAD', data.buffer, type)
       const id = object(object(result).File).Id
       return typeof id === 'string' && /^[a-zA-Z0-9._-]{1,200}$/.test(id) ? id : fail('UPLOAD')
     },

@@ -47,7 +47,7 @@ function setup(flags = {}) {
       if (opts.method === 'GET') return Response.json({ Folder: { Folders: flags.folders ?? [
         { Name: 'Inbox_s', Id: 'not-this' }, { Name: 'Inbox_kf', Id: 'customer-invoices' }
       ] } })
-      assert.equal(search, '?folderId=customer-invoices')
+      assert.equal(search, '?folderid=customer-invoices')
       const request = new Request(url, opts)
       assert.equal(await (await request.formData()).get('file').text(), '%PDF-test')
       return Response.json({ File: { Id: 'file-1' } }, { status: flags.uploadFail ? 403 : 201 })
@@ -104,7 +104,7 @@ test('Inbox upload has a fixed length, closing CRLF, and one unmodified binary P
     return Response.json({ File: { Id: 'saved-pdf' } }, { status: 201 })
   })
   assert.equal(await api.upload(pdf, 'e2ee4a06-' + id()), 'saved-pdf')
-  assert.equal(request.url, 'https://api.fortnox.se/3/inbox?folderId=test-kf')
+  assert.equal(request.url, 'https://api.fortnox.se/3/inbox?folderid=test-kf')
   const bytes = Buffer.from(await request.clone().arrayBuffer())
   assert.equal(request.headers.get('content-length'), String(bytes.length))
   const boundary = request.headers.get('content-type').split('boundary=')[1]
@@ -125,6 +125,19 @@ test('upload rejection records only status, a numeric provider code and a fixed 
   await assert.rejects(api.upload(new Uint8Array([1]), id()), /BILLING_DRAFT_UPLOAD/)
   assert.deepEqual(warn.mock.calls[0].arguments, ['Fortnox draft rejected',
     { stage: 'UPLOAD', status: 400, providerCode: '12345', reason: 'missing-file', format: 'json' }])
+})
+
+test('parameter rejection is not mistaken for an unsupported PDF and never retried', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const calls = []
+  const api = fortnoxInvoiceDraft('test', async (url, opts) => {
+    calls.push(opts.method)
+    if (opts.method === 'GET') return Response.json({ Folder: { Folders: [{ Name: 'Inbox_kf', Id: 'Inbox_kf' }] } })
+    return Response.json({ ErrorInformation: { Code: 2000588, Message: 'Ogiltig parameter i anropet.' } }, { status: 400 })
+  })
+  await assert.rejects(api.upload(new Uint8Array([1]), id()), /BILLING_DRAFT_UPLOAD/)
+  assert.deepEqual(calls, ['GET', 'POST'])
+  assert.equal(warn.mock.calls[0].arguments[1].reason, 'invalid-parameter')
 })
 
 test('no upload or invoice when the customer invoice folder cannot be identified safely', async t => {
