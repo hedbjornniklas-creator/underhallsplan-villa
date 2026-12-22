@@ -41,17 +41,32 @@ export async function testBillingFlow(base, output) {
     // Isolate pilot state from the manual invoice registration tested below.
     const pilot = await context.newPage()
     await pilot.goto(base, { waitUntil: 'networkidle0' })
+    const originalWorkspace = await pilot.evaluate(() => localStorage.getItem('billing-fixture-server'))
     await pilot.evaluate(() => {
       const workspace = window.fixture.data()
       workspace.fortnoxDraftPilot = true
+      workspace.flow.bases[0].status = 'exported'
+      workspace.flow.costs[0].supplier = workspace.suppliers[0]
       localStorage.setItem('billing-fixture-server', JSON.stringify(workspace))
     })
-    await pilot.reload({ waitUntil: 'networkidle0' })
-    await pilot.evaluate(() => {
+    const setupPilot = () => pilot.evaluate(() => {
       const read = window.fetch
       window.drafts = []
+      const file = (key, supported = true) => ({ key, name: key + '.pdf', supported, href: '#' })
+      const option = (invoiceId, files, warning = '') => ({ invoiceId, title: 'Test / ' + invoiceId, warning, files })
+      window.options = [
+        option('481', [file('first')]), option('480', [file('second')]),
+        option('shared', [file('shared')], 'Delad faktura'), option('missing', []),
+        option('unsupported', [file('unsupported', false)]), option('multiple', [file('a'), file('b')]),
+      ]
+      // Keep the mock download out of the PDF fixture directory used below.
+      HTMLAnchorElement.prototype.click = () => {}
       window.fetch = async (url, opts) => {
-        if (url.endsWith('/pdf?options=1')) return Response.json({ options: [] })
+        if (url.endsWith('/pdf?options=1')) return Response.json({ options: window.options })
+        if (url.includes('/pdf?original=')) {
+          window.downloaded = new URL(url, location.href).searchParams.getAll('original')
+          return new Response('mock')
+        }
         if (url.endsWith('/fortnox-draft')) {
           const body = JSON.parse(opts.body)
           window.drafts.push(body)
@@ -62,9 +77,17 @@ export async function testBillingFlow(base, output) {
       }
       ;[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Underlag och fakturor').click()
     })
-    await pilot.waitForSelector('button.gbf-adjust-price')
-    await pilot.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skapa utkast i Fortnox').click())
-    await pilot.waitForSelector('[role=dialog] .gbf-check input')
+    const openDraft = async () => {
+      await pilot.waitForSelector('button.gbf-adjust-price')
+      await pilot.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skapa utkast i Fortnox').click())
+      await pilot.waitForSelector('.gbf-original input')
+    }
+    const selected = () => pilot.$$eval('.gbf-original input:checked', inputs => inputs.map(i => i.closest('label').querySelector('small').textContent))
+    await pilot.reload({ waitUntil: 'networkidle0' })
+    await setupPilot()
+    await openDraft()
+    assert.deepEqual(await selected(), ['first.pdf', 'second.pdf'])
+    assert.match(await pilot.$eval('[role=dialog]', el => el.innerText), /med 2 bilagor/)
     assert.equal(await pilot.$eval('[role=dialog] button.gizmo-button', b => b.disabled), true)
     for (const width of [1440, 390]) {
       await pilot.setViewport({ width, height: 900 })
@@ -72,10 +95,31 @@ export async function testBillingFlow(base, output) {
       assert.equal(await pilot.$eval('[role=dialog]', el => el.scrollWidth <= el.clientWidth + 1), true)
     }
     await pilot.click('[role=dialog] .gbf-check input')
+    await pilot.click('.gbf-original input')
+    assert.equal(await pilot.$eval('[role=dialog] .gbf-check input', el => el.checked), false)
+    await pilot.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Avbryt').click())
+    await pilot.click('button[aria-label="PDF Fakturaunderlag"]')
+    await pilot.waitForSelector('.gbf-original input')
+    assert.deepEqual(await selected(), ['first.pdf', 'second.pdf'], 'Cancelling does not change the selection')
+    await pilot.click('.gbf-original input')
+    await pilot.click('[role=dialog] button.gizmo-button')
+    await pilot.waitForFunction(() => window.downloaded && !document.querySelector('[role=dialog]'))
+    assert.deepEqual(await pilot.evaluate(() => window.downloaded), ['second'])
+    await pilot.reload({ waitUntil: 'networkidle0' })
+    await setupPilot()
+    await openDraft()
+    assert.deepEqual(await selected(), ['second.pdf'], 'The draft reuses the downloaded selection after reload')
+    await pilot.click('[role=dialog] .gbf-check input')
     await pilot.click('[role=dialog] button.gizmo-button')
     await pilot.waitForFunction(() => window.drafts.length === 2)
     assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['preview', 'create'])
-    await pilot.evaluate(() => { const workspace = window.fixture.data(); delete workspace.fortnoxDraftPilot; localStorage.setItem('billing-fixture-server', JSON.stringify(workspace)) })
+    assert.deepEqual(await pilot.evaluate(() => window.drafts[1].originals), ['second'])
+    await pilot.waitForFunction(() => !document.querySelector('[role=dialog]'))
+    await pilot.evaluate(() => { window.options[1].files[0].key = 'replacement' })
+    await openDraft()
+    assert.deepEqual(await selected(), [], 'No silent substitution after a file changes')
+    assert.match(await pilot.$eval('[role=dialog] [role=alert]', el => el.innerText), /Kontrollera bilagevalet/)
+    await pilot.evaluate(value => localStorage.setItem('billing-fixture-server', value), originalWorkspace)
     await pilot.close()
     const pdfResponse = page.waitForResponse(r => r.url().endsWith('/preview-pdf'))
     await page.click('button[aria-label="PDF Fakturaunderlag"]')

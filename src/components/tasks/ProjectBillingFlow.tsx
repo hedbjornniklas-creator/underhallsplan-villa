@@ -29,6 +29,25 @@ type Payload = { requestId: string; revision: number; contextHash: string; comma
 type Pane = { kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
 const amountText = (ore: number) => String(ore / 100).replace('.', ',')
+const originalSelectionKey = (userId: string, caseId: string, basisId: string) => `billing-originals:${userId}:${caseId}:${basisId}`
+
+function rememberOriginals(key: string, originals: string[]) {
+  try { sessionStorage.setItem(key, JSON.stringify(originals)) } catch { /* Storage is optional. */ }
+}
+
+function initialOriginals(key: string, options: OriginalOption[]) {
+  // Never restore a shared, ambiguous or replaced file from a previous export.
+  const eligible = options.flatMap(o => !o.warning && o.files.length === 1 && o.files[0].supported ? [o.files[0].key] : [])
+  try {
+    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null')
+    if (Array.isArray(saved) && saved.every(k => typeof k === 'string')) {
+      const selected = eligible.filter(k => saved.includes(k))
+      return { selected, needsReview: selected.length !== saved.length }
+    }
+  } catch { /* Use the same defaults in both dialogs. */ }
+  return { selected: eligible, needsReview: false }
+}
+
 function basisStatus(data: BillingWorkspace, basis: BillingBasis) {
   if (basis.historical) return 'Historisk registrering'
   if (basis.status === 'cancelled') return 'Makulerat'
@@ -164,6 +183,9 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
         body: JSON.stringify({ ...command, revision: data.revision, contextHash: data.contextHash }),
       }))
       if (preview) { setDraftPreview(result); setPdfBasisId(id) }
+      if (command.operation === 'create' && Array.isArray(command.originals)) {
+        rememberOriginals(originalSelectionKey(data.userId, caseId, id), command.originals)
+      }
     } catch (e) {
       failure = (e as { status?: number }).status ? (e as Error).message : 'Svaret saknas. Kontrollera statusen i Fortnox innan du fortsätter.'
     } finally {
@@ -174,16 +196,17 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       setError(failure); running.current = false; setBusy(false)
     }
   }
-  async function print(b: BillingBasis, originals: string[] = []) {
+  async function print(b: BillingBasis, originals?: string[]) {
     setError('')
     try {
       if (b.status !== 'exported') await perform({ operation: 'export_basis', id: b.id })
       setBusy(true)
-      const query = new URLSearchParams(originals.map(key => ['original', key]))
-      const response = await fetch(`/api/action-cases/${caseId}/billing-flow/${b.id}/pdf${originals.length ? '?' + query.toString() : ''}`, { cache: 'no-store', signal: AbortSignal.timeout(60_000) })
+      const query = new URLSearchParams(originals?.map(key => ['original', key]))
+      const response = await fetch(`/api/action-cases/${caseId}/billing-flow/${b.id}/pdf${originals?.length ? '?' + query.toString() : ''}`, { cache: 'no-store', signal: AbortSignal.timeout(60_000) })
       if (!response.ok) { await json(response); return }
       const url = URL.createObjectURL(await response.blob()), a = document.createElement('a')
       a.href = url; a.download = `Fakturaunderlag-${b.date.replaceAll('-', '')}-${b.id.slice(0, 8)}.pdf`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      if (originals && data) rememberOriginals(originalSelectionKey(data.userId, caseId, b.id), originals)
       setPdfBasisId('')
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
@@ -274,6 +297,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       </div>
       <div className="gbf-close"><button type="button" className="gizmo-text-button" disabled={!editable || flow.economyClosed} onClick={() => void tryCommand({ operation: 'close_economy', confirmed: true })}><Check size={16} />Bekräfta faktureringsavstämning klar</button></div>
       {pdfBasisId && active && <BillingPdfDrawer key={pdfBasisId} caseId={caseId} basisId={pdfBasisId} busy={busy || !!pending || readRequired}
+        selectionKey={originalSelectionKey(data.userId, caseId, pdfBasisId)}
         error={error} recovery={recovery} onClose={() => { if (!busy) { setPdfBasisId(''); setDraftPreview(null); setError('') } }}
         draft={draftPreview} onDraft={(description, originals, confirmRecipient) => void draftAction(pdfBasisId, {
           confirmRecipient,
@@ -367,12 +391,14 @@ function CostDrawer({ caseId, id, data, agreementId, supplierKey, perform, readR
   </Drawer>
 }
 
-function BillingPdfDrawer({ caseId, basisId, busy, error, recovery, onClose, onDownload, draft, onDraft }: {
+function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery, onClose, onDownload, draft, onDraft }: {
   draft: DraftPreview | null; onDraft: (description: string, keys: string[], confirmRecipient: boolean) => void
-  caseId: string; basisId: string; busy: boolean; error: string; recovery: ReactNode; onClose: () => void; onDownload: (keys: string[]) => void
+  caseId: string; basisId: string; selectionKey: string; busy: boolean; error: string; recovery: ReactNode; onClose: () => void; onDownload: (keys?: string[]) => void
 }) {
   const [options, setOptions] = useState<OriginalOption[] | null>(null)
   const [chosen, setChosen] = useState<string[]>([])
+  const [needsReview, setNeedsReview] = useState(false)
+  const attachmentText = chosen.length ? `med ${chosen.length} ${chosen.length === 1 ? 'bilaga' : 'bilagor'}` : 'utan bilagor'
   const [description, setDescription] = useState(draft?.description ?? '')
   const [confirmed, setConfirmed] = useState(false)
   const [confirmRecipient, setConfirmRecipient] = useState(false)
@@ -384,18 +410,21 @@ function BillingPdfDrawer({ caseId, basisId, busy, error, recovery, onClose, onD
     void fetch(`/api/action-cases/${caseId}/billing-flow/${basisId}/pdf?options=1`, { cache: 'no-store', signal })
       .then(json).then(({ options }: { options: OriginalOption[] }) => {
         if (controller.signal.aborted) return
-        setChosen(draft ? [] : options.flatMap(o => !o.warning && o.files.length === 1 && o.files[0].supported ? [o.files[0].key] : []))
+        const selection = initialOriginals(selectionKey, options)
+        setChosen(selection.selected)
+        setNeedsReview(selection.needsReview)
+        setConfirmed(false)
         setOptions(options)
       }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
-  }, [basisId, caseId, draft])
+  }, [basisId, caseId, draft, selectionKey])
   return <Drawer title={draft ? 'Fortnox-utkast · ' + (draft.projectPilot ? draft.companyName : 'Hushub 1') : 'Bilagor till fakturaunderlaget'} onClose={onClose} footer={<>
     <button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button>
     {draft ? <button type="button" className="gizmo-button" disabled={busy || !confirmed || !description.trim() || (!draft.retry && !options) || (!!draft.previousRecipient && !confirmRecipient)}
       onClick={() => onDraft(description, chosen, confirmRecipient)}>
       {busy ? 'Kontrollerar utkast…' : draft.retry && !draft.resume ? 'Koppla PDF igen' : 'Skapa utkast i Fortnox'}
-    </button> : <button type="button" className="gizmo-button" disabled={busy || (!options && !failed)} onClick={() => onDownload(chosen)}>
-      <FileDown size={16} />{busy ? 'Förbereder PDF…' : chosen.length ? `Hämta PDF med ${chosen.length} ${chosen.length === 1 ? 'bilaga' : 'bilagor'}` : 'Hämta PDF utan bilagor'}
+    </button> : <button type="button" className="gizmo-button" disabled={busy || (!options && !failed)} onClick={() => onDownload(options ? chosen : undefined)}>
+      <FileDown size={16} />{busy ? 'Förbereder PDF…' : `Hämta PDF ${attachmentText}`}
     </button>}
   </>}>
     {recovery}
@@ -412,8 +441,9 @@ function BillingPdfDrawer({ caseId, basisId, busy, error, recovery, onClose, onD
       <strong className="gbf-wide">Inkl. moms: {money(draft.grossOre)}</strong>
       <p className="gbf-wide">{draft.resume
         ? 'Den uppladdade PDF-filen återanvänds. Utkast skapas bara om det inte redan finns. Inget bokförs eller skickas.'
-        : draft.retry ? 'Samma utkast och uppladdade PDF. Ingen ny faktura.' : 'En PDF med fakturaunderlaget och valda original. Inget bokförs eller skickas.'}</p>
+        : draft.retry ? 'Samma utkast och uppladdade PDF. Ingen ny faktura.' : options && `Fakturaunderlag ${attachmentText}. Inget bokförs eller skickas.`}</p>
     </div>}
+    {needsReview && <p role="alert">Alla tidigare bilagor kunde inte förväljas. Kontrollera bilagevalet.</p>}
     {draft?.retry ? null : failed ? <p className="gbf-error" role="alert">Det gick inte att läsa bilagorna. Öppna bilagevalet igen.</p>
       : !options ? <p role="status">Hämtar bilageval…</p> : options.map(o => <fieldset disabled={busy} className="gbf-original" key={o.invoiceId}>
         <legend>{o.title}</legend>
@@ -427,7 +457,7 @@ function BillingPdfDrawer({ caseId, basisId, busy, error, recovery, onClose, onD
           <a href={f.href} target="_blank" rel="noopener noreferrer" aria-label={`Förhandsgranska ${f.name}`}>Förhandsgranska</a>
         </div>)}
       </fieldset>)}
-    {draft && <label className="gbf-check"><input type="checkbox" checked={confirmed} disabled={busy}
+    {draft && <label className="gbf-check"><input type="checkbox" checked={confirmed} disabled={busy || (!draft.retry && !options)}
       onChange={e => setConfirmed(e.target.checked)} /> Jag har kontrollerat {draft.projectPilot ? 'kunden' : 'testkunden'}, beloppen och bilagorna.</label>}
   </Drawer>
 }

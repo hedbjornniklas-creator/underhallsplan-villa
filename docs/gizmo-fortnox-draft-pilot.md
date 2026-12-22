@@ -45,7 +45,14 @@ styr mottagaren i Fortnox. Gizmo skriver inte över någon adress.
 
 Under Fakturering / Underlag och fakturor öppnar Skapa utkast i Fortnox en
 förhandsvisning. Kontrollera namn, kundnummer, radtext, moms och totalsumma.
-Välj eventuella original aktivt. En PDF med underlaget och valda original
+Hämta PDF och Skapa utkast i Fortnox har samma bilageval. Ett enda original
+i ett format som stöds förväljs för en hel vidarefakturerad leverantörsfaktura.
+Efter hämtning eller skapat utkast återanvänds urvalet för samma användare,
+projekt och underlag i samma flik. Även ett tomt urval sparas. Avbryt ändrar
+inte urvalet. Endast filnycklar sparas i flikens session, inte filerna.
+Delade fakturor och flera filer kräver alltid aktivt val. Kontrollera valet
+igen om ett tidigare valt original har ändrats eller inte längre är tillgängligt.
+En PDF med underlaget och valda original
 laddas upp till Inbox_kf. Inbox Id identifierar uppladdningen och ArchiveFileId
 används för kopplingen till kundfakturan. För en tidigare uppladdning som saknar
 arkiv-ID krävs en entydig match på inkorgs-ID och filnamn i kundfakturamappen.
