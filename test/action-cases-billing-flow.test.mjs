@@ -312,18 +312,66 @@ test('direct charging still requires a budget check when the chosen purchases cr
   assert.equal(reserved.reviews[0].reviewedForecastOre, 11500000)
   assert.equal(reserved.bases.length, 1)
 })
-test('running contract purchases require a registered agreement; credits are separate', () => {
+test('explicit running purchases enter the queue directly; credits stay separate', () => {
   const { context, command } = supplierBatch()
   context.candidates.push(running)
   context.suppliers[0].customerBilling = { version: 2, mode: 'agreement', agreementKey: running.key, fingerprint: running.fingerprint }
   context.suppliers[1].netOre *= -1
   command.lines[1].charge *= -1
-  assert.equal(billingSupplierQueue(emptyBillingFlow(), context)[0].ready, false)
+  assert.equal(billingSupplierQueue(emptyBillingFlow(), context)[0].ready, true)
   const flow = register(emptyBillingFlow(), running, context)
   assert.ok(billingSupplierQueue(flow, context).every(r => r.ready))
   assert.throws(() => run(flow, command, context), /CREDIT_SEPARATE/)
   const credit = run(flow, { ...command, lines: command.lines.slice(1), reason: 'Retur' }, context)
   assert.equal(credit.entries[0].netOre, -1609138)
+})
+
+test('reviewed purchases share one price basis without fabricating a customer approval', () => {
+  const { context } = supplierBatch()
+  const terms = { ...running, key: 'base:equipment:combined', group: 'base', title: '2.1 Ställning' }
+  context.candidates = [terms]
+  for (const s of context.suppliers) {
+    s.netOre = 3000000
+    s.targetKey = 'base:equipment'
+    s.customerBilling = { version: 2, mode: 'agreement', agreementKey: terms.key, fingerprint: terms.fingerprint }
+  }
+  const flow = emptyBillingFlow()
+  const rows = billingWorklist(flow, context).items
+  assert.deepEqual(rows.map(i => i.availableOre), [3450000, 3450000])
+  assert.deepEqual(flow, emptyBillingFlow())
+  const issue = directBasis(flow, context)
+  delete issue.supplierReview.approvedBy
+  delete issue.supplierReview.approvedOn
+  issue.supplierReview.supplierDecision = true
+  const booked = run(flow, issue, context)
+  assert.equal(booked.agreements.length, 1)
+  assert.equal(booked.agreements[0].approvedBy, undefined)
+  assert.equal(booked.agreements[0].approvedOn, undefined)
+  assert.deepEqual(booked.bases[0].lines.map(l => [l.netOre, l.vatRate]), [[3450000, 25], [3450000, 25]])
+  assert.ok(billingWorklist(booked, context).items.every(i => !i.availableOre))
+  assert.throws(() => run(booked, issue, context), /SOURCE_CHANGED/)
+  issue.supplierReview.rates = { [terms.key]: 0 }
+  assert.ok(run(flow, issue, context).bases[0].lines.every(l => l.vatRate === 0))
+  issue.supplierReview.rates = { [terms.key]: 22 }
+  assert.throws(() => run(flow, issue, context), /INVALID/)
+  for (const patch of [{ reviewed: false }, { original: false }, { customerBilling: { version: 2, mode: 'pending' } },
+    { customerBilling: { ...context.suppliers[0].customerBilling, fingerprint: 'changed' } }]) {
+    assert.equal(billingWorklist(flow, { ...context, suppliers: [{ ...context.suppliers[0], ...patch }] }).items.length, 0)
+  }
+})
+
+test('the first purchase on a budget uses the same threshold before and during reservation', () => {
+  const s = supplier('first', { targetKey: budget.key, netOre: 10000000,
+    customerBilling: { version: 2, mode: 'agreement', agreementKey: budget.key, fingerprint: budget.fingerprint } })
+  const context = { ...ctx, suppliers: [s] }
+  const f = emptyBillingFlow(), direct = directBasis(f, context)
+  const agreementId = direct.supplierReview.lines[0].agreementId
+  const checks = supplierBudgetChecks(f, billingSupplierQueue(f, context), new Map([[budget.key, agreementId]]))
+  assert.equal(checks[0].agreement.id, agreementId)
+  assert.equal(checks[0].budget.accruedOre, 11500000)
+  assert.throws(() => run(f, direct, context), /BUDGET_REVIEW/)
+  direct.budgetChecks = [{ agreementId, remainingOre: 0, participants: 'Test', decision: 'Klart', evidence: 'Test' }]
+  assert.equal(run(f, direct, context).reviews.length, 1)
 })
 
 test('one customer invoice cannot combine bases with different frozen recipients', () => {

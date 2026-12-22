@@ -14,7 +14,6 @@ type Props = {
   onSelect: (selection: Record<string, string>) => void
   onAction: (kind: 'waive' | 'basis' | 'credit', id?: string) => void
   onOpenSupplier?: (invoiceId: string) => void
-  onRegister: (key: string) => void
   onCost: (agreementId: string, supplierKey: string, costId?: string) => void
   onCommand: (command: Record<string, unknown>) => Promise<BillingWorkspace | null>
 }
@@ -25,7 +24,7 @@ function readAmount(value: string) {
 }
 
 export default function SupplierBillingQueue(props: Props) {
-  const { data, editable, selected, focusInvoice, onOpenSupplier, onCost, onRegister, onCommand, onAction, checked, onSelect } = props
+  const { data, editable, selected, focusInvoice, onOpenSupplier, onCost, onCommand, onAction, checked, onSelect } = props
   const rows = props.list.suppliers
   const incomplete = rows.filter(r => !r.excluded && !r.ready)
   const missing = data.incompleteInvoices ?? []
@@ -103,16 +102,13 @@ export default function SupplierBillingQueue(props: Props) {
     return onOpenSupplier ? <button type="button" className="gizmo-text-button gbf-source" disabled={!editable} title={s.title}
       onClick={() => onOpenSupplier(s.invoiceId)}><span>{s.title}</span><ArrowUpRight size={14} /></button> : <strong>{s.title}</strong>
   }
-  function pendingRow({ source, used, registered, candidate, issues }: QueueRow) {
+  function pendingRow({ source, used, registered, issues }: QueueRow) {
     const link = registered ?? (selected && billingMatchesTarget(source, selected) ? selected : undefined)
-    const register = candidate && !registered && candidate.group !== 'separate' && source.customerBilling?.mode === 'agreement' &&
-      source.customerBilling.version === 2 && source.customerBilling.fingerprint === candidate.fingerprint
     const caption = used ? used.waived ? 'Undantagen' : used.reviewed ? 'Hanterad' : 'Påbörjad kostnad' :
       source.customerBilling?.mode === 'fixed' ? 'Ingår i fast pris' : issues.join(' ')
     return <div key={source.key} className="gbf-supplier-row">
       <div>{invoice(source)}<small>{source.targetTitle ? source.targetTitle + ' · ' : ''}{money(source.netOre)} · {caption}</small></div>
       {used ? <button type="button" disabled={!editable} className="gizmo-text-button" onClick={() => onCost(used.agreementId, source.key, used.id)}>Öppna kopplad kostnad</button> :
-        register ? <button type="button" disabled={!editable} className="gizmo-text-button" onClick={() => onRegister(candidate.key)}>Registrera överenskommelse</button> :
         link && <button type="button" disabled={!editable} className="gizmo-text-button" onClick={() => onCost(link.id, source.key)}>Koppla kostnadsdel</button>}
     </div>
   }
@@ -142,9 +138,10 @@ export default function SupplierBillingQueue(props: Props) {
   </section>
 }
 
-export function SupplierConfirmation({ rows }: { rows: QueueRow[] }) {
+export function SupplierConfirmation({ rows, onRate }: { rows: QueueRow[]; onRate: (key: string, rate: BillingAgreement['vatRate']) => void }) {
   const credit = rows.some(r => r.source.netOre < 0)
-  const needsApproval = rows.some(r => !r.registered && !r.reuse)
+  const newTerms = new Map(rows.filter(r => !r.registered && r.candidate && r.candidate.customerVatRate === undefined)
+    .map(r => [r.candidate!.key, r]))
   const defaults = new Map<string, QueueRow>()
   for (const r of rows) {
     if (r.candidate?.group === 'separate' && !r.reuse && r.source.targetTitle && r.source.targetKey !== 'base:common' &&
@@ -163,17 +160,18 @@ export function SupplierConfirmation({ rows }: { rows: QueueRow[] }) {
           {before !== undefined && <span>Tidigare kundpris: {money(before)} exkl. moms</span>}
           <span>Kundpris före eventuell ny justering: {money(next)} exkl. moms</span>
           {!!r.replace?.waivedOre && !r.preview!.waivedOre && <strong>Tidigare rabatt kan inte föras över. Kontrollera slutpriset.</strong>}
-          <small>{approval ? approval.evidence + ' · ' + approval.approvedBy + ' · ' + approval.approvedOn : r.candidate?.conditions}</small>
+          <small>{approval ? [approval.evidence, approval.approvedBy, approval.approvedOn].filter(Boolean).join(' · ') : r.candidate?.conditions}</small>
         </div>
       })}
-      {needsApproval && <>
-        <label>Godkänt av beställare<input required name="name" maxLength={250} /></label>
-        <label>Datum för godkännande<input required name="date" type="date" /></label>
-      </>}
+      {[...newTerms].map(([key, r]) => <label key={key}>Kundmoms · {r.candidate!.title}
+        <select value={r.preview!.vatRate} onChange={e => onRate(key, Number(e.target.value) as BillingAgreement['vatRate'])}>
+          {[0, 6, 12, 25].map(rate => <option key={rate} value={rate}>{rate} %</option>)}
+        </select>
+      </label>)}
       {[...defaults.values()].map(row => <label key={row.source.key} className="gbf-review-check">
         <input type="checkbox" name={'remember:' + row.source.key} />Spara som förval för {row.source.targetTitle} i detta projekt
       </label>)}
       {credit && <label>Skäl till kreditering<input required name="reason" maxLength={2000} /></label>}
-      <label className="gbf-review-check"><input type="checkbox" name="confirm" required />Jag har kontrollerat valda kostnader, kundbelopp och överenskommelser.</label>
+      <label className="gbf-review-check"><input key={rows.map(r => r.preview!.vatRate).join(':')} type="checkbox" name="confirm" required />Jag har kontrollerat valda kostnader och kundbelopp.</label>
   </div>
 }

@@ -1,5 +1,5 @@
 // @ts-expect-error Shared with Node strip-types tests.
-import { billingBasisRemaining, billingCostCharge, billingEntryBalance, billingSameSource, type BillingFlow, type BillingSupplierSource } from '../action-cases/billingFlow.ts'
+import { billingBasisRemaining, billingCostCharge, billingEntryBalance, billingSameSource, type BillingFlow, type BillingSupplierSource, type SupplierQueueRow } from '../action-cases/billingFlow.ts'
 import type { SupplierInvoice, SupplierInvoiceBasisLink } from './contracts'
 
 export const supplierBillingLabels = {
@@ -13,6 +13,7 @@ export type SupplierBillingReference = { id: string; title: string; invoices: { 
 export type SupplierBillingProgress = {
   status: SupplierBillingStatus; needsHandling: boolean; availableOre: number | null; reservedOre: number; invoicedOre: number
   hasCredits: boolean; hasReserved: boolean; bases: SupplierBillingReference[]
+  hasAvailable?: boolean; issue?: string
 }
 export type SupplierInvoiceBillingProgress = SupplierBillingProgress & { rows: Record<string, SupplierBillingProgress> }
 
@@ -27,7 +28,7 @@ function progress(status: SupplierBillingStatus, patch: Partial<SupplierBillingP
 
 /** Read-only projection. Unknown prices and old PDF links are never treated as invoice registrations. */
 export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId: string, flow: BillingFlow,
-  links: SupplierInvoiceBasisLink[] = [], sources?: BillingSupplierSource[]): SupplierInvoiceBillingProgress {
+  links: SupplierInvoiceBasisLink[] = [], sources?: BillingSupplierSource[], queue?: ReadonlyMap<string, SupplierQueueRow>): SupplierInvoiceBillingProgress {
   const rows: Record<string, SupplierBillingProgress> = {}
   const origin = (entryId: string): string | null => {
     const seen = new Set<string>()
@@ -47,6 +48,12 @@ export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId:
     const legacy = links.filter(l => l.invoiceId === invoice.id && l.allocationId === row.id)
     if (legacy.length) {
       rows[key] = progress(flow.legacyConfirmed ? 'historical' : 'legacy', { bases: [...new Set(legacy.map(l => l.basisId))].map(id => ({ id, title: `Äldre underlag ${id.slice(0, 8)}`, invoices: [] })) })
+      continue
+    }
+    const queued = row.id ? queue?.get(invoice.id + ':' + row.id) : undefined
+    if (queued?.preview && queued.source.revision === invoice.revision) {
+      const availableOre = queued.preview.netOre - queued.preview.waivedOre
+      rows[key] = progress('ready', { availableOre, hasAvailable: true, hasCredits: availableOre < 0 })
       continue
     }
     const cost = row.id ? flow.costs.find(c => c.supplier?.invoiceId === invoice.id && c.supplier.allocationId === row.id) : undefined
@@ -76,7 +83,8 @@ export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId:
       : balances.some(b => b.reservedOre !== 0) ? 'reserved'
       : incomplete ? cost || row.customerBilling?.mode === 'pending' ? 'review' : 'unhandled'
       : balances.some(b => b.availableOre !== 0) ? 'ready' : entries.some(e => e.waivedOre !== 0) ? 'waived' : 'settled'
-    rows[key] = progress(status, { availableOre: incomplete ? null : availableOre, reservedOre, invoicedOre, hasCredits, hasReserved: balances.some(b => b.reservedOre !== 0), bases })
+    rows[key] = progress(status, { availableOre: incomplete ? null : availableOre, reservedOre, invoicedOre, hasCredits, hasReserved: balances.some(b => b.reservedOre !== 0), bases,
+      hasAvailable: !incomplete && balances.some(b => b.availableOre !== 0), issue: incomplete ? queued?.issues[0] : undefined })
   }
   const parts = Object.values(rows), relevant = parts.filter(p => !['fixed', 'excluded', 'waived', 'settled', 'void'].includes(p.status))
   const posted = parts.some(p => p.bases.some(b => b.invoices.length)), needsHandling = parts.some(p => p.needsHandling)

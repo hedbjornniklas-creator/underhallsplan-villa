@@ -105,13 +105,22 @@ export async function testProjectInvoiceList(base, output) {
     await page.waitForSelector('.psi-open')
     assert.equal(await page.$eval('.psi-summary div:last-child dd', el => el.textContent), '1 faktura')
     assert.equal(await page.$$eval('.psi-invoice-list [aria-label="Original finns"]', els => els.length), 1)
-    await page.click('.sir-tools button[data-status="all"]:nth-child(5)')
+    await page.select('select[aria-label="Fler fakturafilter"]', 'missing')
     await page.waitForFunction(() => document.querySelectorAll('.psi-open').length === 1)
     assert.equal(await page.$eval('.psi-open', el => el.textContent), 'Skyddad Fortnox-faktura')
-    await page.click('.sir-tools button:first-child')
+    await page.select('select[aria-label="Fler fakturafilter"]', 'all')
     await page.type('.sir-search input', '340')
     assert.deepEqual(await page.$$eval('.psi-open', els => els.map(el => el.textContent)), ['Kopplad från Fortnox'])
     await page.goto(base + '?scenario=list', { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.psi-open')
+    assert.deepEqual(await page.$$eval('.sir-tools [role=group] button', buttons => buttons.map(b => b.textContent)), ['Alla', 'Att granska', 'Att fakturera', 'I underlag', 'Klar'])
+    assert.deepEqual(await page.$$eval('.psi-invoice-list th[aria-sort] button', buttons => buttons.map(b => b.getAttribute('aria-label'))),
+      ['Löpnr', 'Leverantör', 'Fakturanr', 'Fakturadatum', 'Moment / val / ÄTA', 'Kostnad exkl. moms', 'Status'])
+    for (const stage of ['review', 'ready', 'done']) {
+      await page.click('.sir-tools button[data-status="' + stage + '"]')
+      assert.deepEqual(await page.$$eval('.psi-invoice-list tbody tr', rows => [...new Set(rows.map(row => row.dataset.status))]), [stage])
+    }
+    await page.click('.sir-tools button:first-child')
     await page.select('.sir-footer select', '100')
     await page.waitForFunction(() => document.querySelectorAll('.psi-open').length === 100)
     for (const width of [1440, 1100, 768, 390, 320]) {

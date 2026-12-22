@@ -74,8 +74,11 @@ test('only an attached file or a completed archive for the same invoice counts a
   assert.deepEqual(sortProjectInvoices([first, second], { field: 'given', direction: 'asc' }, 'project', [], undefined, imports), [second, first])
 })
 test('customer billing sorts by handling state without changing the invoices or saved amounts', () => {
-  const invoices = [invoice('3'), invoice('1'), invoice('2')], before = structuredClone(invoices)
-  const progress = { '1': { status: 'invoiced' }, '2': { status: 'reserved' }, '3': { status: 'unhandled' } }
+  const invoices = ['3', '1', '2'].map(id => invoice(id, { approvalStatus: 'approved', allocations: [allocation(10000, 'item', null, 'case')] }))
+  const before = structuredClone(invoices)
+  const progress = { '1': { status: 'invoiced', rows: { a: { status: 'invoiced' } } },
+    '2': { status: 'reserved', hasReserved: true, rows: { b: { status: 'reserved' } } },
+    '3': { status: 'unhandled', rows: { c: { status: 'unhandled' } } } }
   assert.deepEqual(sortProjectInvoices(invoices, { field: 'billing', direction: 'asc', pageSize: 50 }, 'case', [], progress).map(i => i.id), ['3', '2', '1'])
   assert.deepEqual(sortProjectInvoices(invoices, { field: 'billing', direction: 'desc', pageSize: 50 }, 'case', [], progress).map(i => i.id), ['1', '2', '3'])
   assert.equal(readInvoiceListView({ field: 'billing' }).field, 'billing')

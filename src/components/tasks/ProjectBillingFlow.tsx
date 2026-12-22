@@ -6,7 +6,7 @@ import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
 import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, X } from 'lucide-react'
 import { billingBasisSuppliers, billingDraftEligible, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingPosted, billingSameSource, billingTotals,
-  billingSupplierLabel, billingWorklist, supplierBudgetChecks, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
+  billingSupplierLabel, billingWorklist, supplierBudgetChecks, type BillingRate, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import ProjectInvoiceBasis from './ProjectInvoiceBasis'
 import { billingPendingBases } from '@/lib/supplier-invoices/billingProgress'
@@ -243,7 +243,6 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
         <SupplierBillingQueue key={data.contextHash + ':' + data.revision} data={data} editable={editable && !flow.economyClosed}
           selected={agreement} focusInvoice={supplierInvoiceId} onOpenSupplier={onOpenSupplier}
           list={list} checked={checked} onSelect={setChecked} onAction={open}
-          onRegister={key => setPane({ kind: 'agreement', id: crypto.randomUUID(), candidateKey: key })}
           onCost={(agreementId, supplierKey, costId) => {
             setSelected(agreementId)
             setPane({ kind: 'cost', id: costId ?? crypto.randomUUID(), supplierKey: costId ? undefined : supplierKey })
@@ -468,11 +467,14 @@ function BillingCommandDrawer({ pane, data, agreement, selection, list, busy, er
   const [invoiceAmounts, setInvoiceAmounts] = useState<Record<string, string>>({}), [localError, setLocalError] = useState(''), [confirmed, setConfirmed] = useState(false), [rebill, setRebill] = useState(false)
   const [ids] = useState(() => ({ action: crypto.randomUUID(), replacement: crypto.randomUUID(), basis: crypto.randomUUID() }))
   const field = (key: string, label: string, props: { type?: string; multiline?: boolean; required?: boolean; readOnly?: boolean } = {}) => <label className={props.multiline ? 'gbf-wide' : ''}>{label}{props.multiline ? <textarea rows={3} maxLength={2000} required={props.required} value={form[key] || ''} onChange={e => setForm(s => ({ ...s, [key]: e.target.value }))} /> : <input type={props.type || 'text'} maxLength={2000} required={props.required} readOnly={props.readOnly} value={form[key] || ''} onChange={e => setForm(s => ({ ...s, [key]: e.target.value }))} />}</label>
-  const adjustment = pane.kind === 'waive' ? list.items.find(i => i.entry.id === pane.id) : undefined
+  const [rates, setRates] = useState<Record<string, BillingRate>>({})
+  const items = useMemo(() => Object.keys(rates).length ? billingWorklist(data.flow, data, rates).items : list.items, [list, data, rates])
+  const adjustment = pane.kind === 'waive' ? items.find(i => i.entry.id === pane.id) : undefined
   const priceEntry = adjustment?.entry
-  const selectedItems = adjustment ? [adjustment] : pane.kind === 'basis' ? list.items.filter(i => i.entry.id in selection) : []
+  const selectedItems = adjustment ? [adjustment] : pane.kind === 'basis' ? items.filter(i => i.entry.id in selection) : []
   const supplierRows = selectedItems.flatMap(i => i.draft && i.supplier ? [i.supplier] : [])
-  const budgetChecks = pane.kind === 'basis' ? supplierBudgetChecks(data.flow, supplierRows) : []
+  const [agreementIds] = useState(() => new Map(supplierRows.map(r => [r.candidate!.key, crypto.randomUUID()])))
+  const budgetChecks = pane.kind === 'basis' ? supplierBudgetChecks(data.flow, supplierRows, agreementIds) : []
   const previewBase = adjustment?.draft && adjustment.supplier ? {
     baseOre: adjustment.supplier.source.netOre, markupBps: Math.round(adjustment.supplier.candidate!.markupPercent! * 100),
   } : undefined
@@ -493,10 +495,10 @@ function BillingCommandDrawer({ pane, data, agreement, selection, list, busy, er
       const fields = new FormData(e.currentTarget)
       const entries = new Map(supplierRows.map(r => [r.preview!.id, crypto.randomUUID()]))
       const supplierReview = supplierRows.length ? {
-        confirmed: fields.has('confirm'), date: today(), approvedBy: fields.get('name'), approvedOn: fields.get('date'), reason: fields.get('reason'),
+        confirmed: fields.has('confirm'), date: today(), supplierDecision: true, rates, reason: fields.get('reason'),
         lines: supplierRows.map(r => ({
           key: r.source.key, revision: r.source.revision, charge: r.charge, availableOre: r.charge! - r.preview!.waivedOre,
-          costId: r.used?.id ?? crypto.randomUUID(), agreementId: crypto.randomUUID(), entryId: entries.get(r.preview!.id),
+          costId: r.used?.id ?? crypto.randomUUID(), agreementId: agreementIds.get(r.candidate!.key), entryId: entries.get(r.preview!.id),
           replaces: r.replace?.id, remember: fields.has('remember:' + r.source.key),
         })),
       } : undefined
@@ -527,7 +529,7 @@ function BillingCommandDrawer({ pane, data, agreement, selection, list, busy, er
     {(localError || error) && <p className="gbf-error" role="alert">{localError || error}</p>}
     {recovery}
     <form id={formId} onSubmit={e => void submit(e)}><fieldset disabled={busy} className="gbf-fields">
-      {!!supplierRows.length && <SupplierConfirmation rows={supplierRows} />}
+      {!!supplierRows.length && <SupplierConfirmation rows={supplierRows} onRate={(key, value) => setRates(s => ({ ...s, [key]: value }))} />}
       {budgetChecks.map(({ agreement: a, budget }) => <div key={a.id} className="gbf-wide gbf-fields">
         <strong className="gbf-wide">Budgetavstämning: {a.title} · {money(budget.accruedOre)} av {money(budget.budgetOre)} exkl. moms</strong>
         {field('remaining:' + a.id, 'Återstående arbete exkl. moms', { required: true })}

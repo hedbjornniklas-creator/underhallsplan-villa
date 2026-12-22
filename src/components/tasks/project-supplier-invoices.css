@@ -25,19 +25,20 @@
 .psi-invoice-list th[data-field="supplier"] { width: 18%; }
 .psi-invoice-list th[data-field="number"] { width: 120px; }
 .psi-invoice-list th[data-field="date"] { width: 136px; }
-.psi-invoice-list th[data-field="review"] { width: 123px; }
-.psi-invoice-list th[data-field="billing"] { width: 160px; }
+.psi-invoice-list th[data-field="billing"] { width: 322px; }
+.psi.sir [data-status="ready"] { --row: #bceafb; --hover: #8cdbf8; }
+.psi.sir [data-status="reserved"] { --row: #e8e1fa; --hover: #d7cdf0; }
+.psi-stage-detail { color: #384551; }
 .psi-invoice-list th[data-field="amount"] { width: 179px; }
-.psi-invoice-list th[data-field="distribution"] { width: 132px; }
 .psi-invoice-list th:last-child { width: 34px; }
 .psi-invoice-list th:last-child svg { margin-inline: auto; }
 .psi-invoice-list .psi-sort span, .psi-list-truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .psi-invoice-list .psi-sort .psi-short, .psi-invoice-list td .psi-short { display: none; }
 .psi-sort svg { flex-shrink: 0; }
 .psi-invoice-list:focus-visible { outline: 2px solid #16416f; outline-offset: -2px; }
-.psi-invoice-list .psi-review-disputed { color: #752024; font-weight: 700; }
-@container (max-width: 1340px) {
-  .psi-invoice-list tr > :nth-child(6) { display: none; }
+@container (max-width: 1300px) {
+  .psi-invoice-list th[data-field="billing"] { width: 146px; }
+  .psi-stage-detail { display: none; }
 }
 @container (max-width: 1160px) {
   .psi-invoice-list tr > :nth-child(4) { display: none; }
@@ -47,7 +48,8 @@
   .psi-invoice-list th[data-field="supplier"] { width: auto; }
 }
 @container (max-width: 850px) {
-  .psi-invoice-list tr > :nth-child(7) { display: none; }
+  .psi-invoice-list th[data-field="amount"] { width: 151px; }
+  .psi-invoice-list th[data-field="billing"] { width: 119px; }
 }
 @container (max-width: 690px) {
   .psi-invoice-list tr > :nth-child(3) { display: none; }
@@ -58,7 +60,7 @@
 @container (max-width: 560px) {
   .psi-invoice-list tr > :first-child { display: none; }
   .psi-invoice-list th[data-field="amount"] { width: 128px; }
-  .psi-invoice-list th[data-field="distribution"] { width: 105px; }
+  .psi-invoice-list th[data-field="billing"] { width: 108px; }
   .psi-invoice-list .psi-sort span { white-space: normal; }
   .psi-invoice-list .psi-sort svg { display: none; }
   .psi-invoice-list td span:has(+ .psi-short) { display: none; }
@@ -67,7 +69,7 @@
 @container (max-width: 380px) {
   .psi-invoice-list tr > :last-child { display: none; }
   .psi-invoice-list th[data-field="amount"] { width: 112px; }
-  .psi-invoice-list th[data-field="distribution"] { width: 74px; }
+  .psi-invoice-list th[data-field="billing"] { width: 95px; }
   .psi-invoice-list .psi-sort span:has(+ .psi-short) { display: none; }
   .psi-invoice-list .psi-sort .psi-short { display: block; }
 }

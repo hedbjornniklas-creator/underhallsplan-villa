@@ -38,8 +38,12 @@ etapp. Äldre fakturaunderlags beräkningssätt ändras inte.
 
 ### Överblick över kundfakturering
 
-Leverantörsfakturalistan visar kundfaktureringsstatus separat från fördelning
-och granskning. Filtret **Kvar att hantera** omfattar både sådant som behöver
+Projektets leverantörsfakturor har en gemensam status: **Att granska**,
+**Att fakturera**, **I underlag** eller **Klar**. En faktura som delats
+bedöms bara för det aktuella projektets del. Inköp som inte ska debiteras
+eller som ingår i fast pris ger ingen rest. En verklig ofakturerad rest
+visas under **Att fakturera** utan ett eget delstatusläge.
+Filtret **Kvar att hantera** omfattar både sådant som behöver
 bedömas, fakturerbara belopp och reserverade underlag som väntar på registrering.
 Fördelningsradens informationsvy visar kvar att debitera, i underlag och
 fakturerat netto, inklusive avtalat arvode men exklusive kundmoms. Underlags- och
@@ -52,13 +56,20 @@ underlag, inte att kundfakturan är utfärdad. Återstående del efter delfaktur
 ligger kvar tills den registreras eller uttryckligen frigörs. Krediter och
 omfakturering följer ursprungskostnaden; nettning till noll döljer inte öppna poster.
 
-Äldre manuella underlag visas som **Stäm av äldre underlag**, eller **Äldre
+I detaljvyn visas äldre manuella underlag som **Stäm av äldre underlag**, eller **Äldre
 underlag avstämt** efter projektets uttryckliga historikavstämning. Detta
 uppfinner inga fakturanummer eller fakturerade belopp. Status är en läsande
 sammanställning, inte ett nytt redigerbart faktureringsfält. Inga befintliga
 fakturor, priser, avtal eller reservationer migreras.
 
 **Att fakturera** visar granskade leverantörsrader med fullständiga villkor direkt.
+**Välj kunddebitering** är en uppmaning, inte ett debiteringsbeslut.
+Ett uttryckligt val av löpande pris eller separat vidarefakturering kräver
+ingen dubbelregistrering. Vid första prisjusteringen eller reservationen sparas
+prisgrunden som ett internt val, utan att ange en påhittad beställare eller
+ett godkännandedatum. Befintliga prisgrunder behåller sin kundmoms. För en
+ny löpande prisgrund kan förvalet 25 % ändras i samma dialog. Överenskommelser
+för manuella kostnader registreras som tidigare.
 När leverantörsfakturan är sparad visas de aktuella beloppen nästa gång vyn öppnas.
 Rader som behöver kompletteras länkar till fakturan. Att öppna listan skapar
 varken kostnader, godkännanden eller reservationer. Granskningen av nya eller

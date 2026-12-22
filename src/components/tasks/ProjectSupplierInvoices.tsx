@@ -14,7 +14,7 @@ import { useQuestionAutosave } from './useQuestionAutosave'
 import { supplierCustomerBillingIssues, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
 import { SupplierRowBillingSelect, SupplierRowBillingDetails } from './SupplierAllocationBilling'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
-import { DEFAULT_INVOICE_LIST_VIEW, distributionLabels, invoiceApprovalLabels, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceGivenNumber, projectInvoiceHasOriginal, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
+import { DEFAULT_INVOICE_LIST_VIEW, invoiceWorkLabels, projectInvoiceWorkStatus, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceGivenNumber, projectInvoiceHasOriginal, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
 import './supplier-invoice-register.css'
 import './project-supplier-invoices.css'
 
@@ -61,7 +61,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   function sortHeading(key: InvoiceSortField, label: string) {
     const sorted = listView.field === key
     const Icon = sorted ? listView.direction === 'asc' ? ArrowUp : ArrowDown : ArrowUpDown
-    const short = key === 'distribution' ? 'Status' : key === 'supplier' ? 'Lev.' : key === 'amount' ? 'Exkl. moms' : null
+    const short = key === 'supplier' ? 'Lev.' : key === 'amount' ? 'Exkl. moms' : null
     return <th data-field={key} scope="col" aria-sort={sorted ? listView.direction === 'asc' ? 'ascending' : 'descending' : 'none'}>
       <button type="button" className="psi-sort" onClick={() => sortBy(key)} aria-label={label} title={`Sortera efter ${label.toLocaleLowerCase('sv')}`}>
         <span>{label}</span>{short && <span className="psi-short">{short}</span>}<Icon size={13} aria-hidden="true" />
@@ -135,24 +135,27 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const total = live.reduce((sum, i) => sum + cost(i), 0)
   const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId).reduce((s, a) => s + a.amountOre, 0)), 0)
   const pendingDistribution = live.filter(i => ['unassigned', 'partial'].includes(projectInvoiceDistribution(i, caseId).status)).length
-  const pendingBilling = live.filter(i => data?.billingProgress?.[i.id]?.needsHandling).length
+  const stages = new Map(data?.invoices.map(i => [i.id, projectInvoiceWorkStatus(i, caseId, data.billingProgress?.[i.id])]))
+  const pendingBilling = live.filter(i => stages.get(i.id)?.key !== 'done').length
   const hasOriginal = (invoice: SupplierInvoice) => projectInvoiceHasOriginal(invoice, data?.invoiceImports)
   const givenNumber = (invoice: SupplierInvoice) => projectInvoiceGivenNumber(invoice, data?.invoiceImports)
   const missingCount = live.filter(i => !hasOriginal(i)).length
   const filterOptions = [
     { key: 'all', label: 'Alla', status: 'all' },
-    { key: 'unassigned', label: 'Kvar att fördela', status: 'allocate' },
-    { key: 'assigned', label: 'Fördelade', status: 'done' },
-    { key: 'partial', label: 'Delvis fördelade', status: 'allocate' },
-    { key: 'missing', label: 'Original saknas', status: 'all' },
-    { key: 'credit', label: 'Kreditfakturor', status: 'all' },
+    ...Object.entries(invoiceWorkLabels).map(([key, label]) => ({ key, label, status: key })),
   ]
   const list = sortProjectInvoices(data?.invoices.filter(i => {
     const distribution = projectInvoiceDistribution(i, caseId).status
-    const billing = data?.billingProgress?.[i.id]
-    return (billingFilter === 'all' || billingFilter === 'todo' && billing?.needsHandling || billingFilter === 'reserved' && billing?.hasReserved || billingFilter === 'invoiced' && (billing?.status === 'invoiced' || billing?.status === 'finished')) && `${i.supplierName} ${i.invoiceNumber} ${givenNumber(i)}`.toLocaleLowerCase('sv').includes(search.trim().toLocaleLowerCase('sv')) &&
-      (filter === 'all' || filter === 'unassigned' && i.approvalStatus !== 'void' && ['unassigned', 'partial'].includes(distribution) || filter === 'partial' && i.approvalStatus !== 'void' && distribution === 'partial'
-        || filter === 'assigned' && i.approvalStatus !== 'void' && distribution === 'assigned' || filter === 'missing' && i.approvalStatus !== 'void' && !hasOriginal(i) || filter === 'credit' && i.documentKind === 'credit')
+    const stage = stages.get(i.id)!.key
+    if (filter !== 'all' && filter !== stage) return false
+    if (!`${i.supplierName} ${i.invoiceNumber} ${givenNumber(i)}`.toLocaleLowerCase('sv').includes(search.trim().toLocaleLowerCase('sv'))) return false
+    if (billingFilter === 'all') return true
+    if (billingFilter === 'credit') return i.documentKind === 'credit'
+    if (i.approvalStatus === 'void') return false
+    if (billingFilter === 'todo') return stage !== 'done'
+    if (billingFilter === 'missing') return !hasOriginal(i)
+    if (billingFilter === 'unassigned') return distribution === 'unassigned' || distribution === 'partial'
+    return distribution === billingFilter
   }) ?? [], listView, caseId, targets, data?.billingProgress, data?.invoiceImports)
   const lastPage = Math.max(0, Math.ceil(list.length / listView.pageSize) - 1), currentPage = Math.min(page, lastPage)
   const closed = data?.status === 'completed' || data?.status === 'cancelled'
@@ -214,11 +217,14 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         <input type="search" aria-label="Sök leverantör, löpnummer eller fakturanummer" placeholder="Leverantör, löpnr eller fakturanr" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} />
       </label>
       <label className="sir-project">
-        <select aria-label="Filtrera kundfakturering" disabled={!data?.billingProgress} value={billingFilter} onChange={e => { setBillingFilter(e.target.value); setPage(0) }}>
-          <option value="all">All kundfakturering</option>
+        <select aria-label="Fler fakturafilter" value={billingFilter} onChange={e => { setBillingFilter(e.target.value); setPage(0) }}>
+          <option value="all">Alla fakturor</option>
           <option value="todo">Kvar att hantera ({pendingBilling})</option>
-          <option value="reserved">Belopp i underlag</option>
-          <option value="invoiced">Färdigfakturerade</option>
+          <option value="unassigned">Kvar att fördela</option>
+          <option value="partial">Delvis fördelade</option>
+          <option value="assigned">Fördelade</option>
+          <option value="missing">Original saknas</option>
+          <option value="credit">Kreditfakturor</option>
         </select>
       </label>
       <div className="psi-list-actions">
@@ -267,14 +273,15 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         <caption className="sr-only">Projektets leverantörsfakturor, belopp exklusive moms</caption>
         <thead><tr>
           {sortHeading('given', 'Löpnr')}{sortHeading('supplier', 'Leverantör')}{sortHeading('number', 'Fakturanr')}{sortHeading('date', 'Fakturadatum')}
-          {sortHeading('target', 'Moment / val / ÄTA')}{sortHeading('review', 'Granskning')}{sortHeading('billing', 'Kundfakturering')}
-          {sortHeading('amount', 'Kostnad exkl. moms')}{sortHeading('distribution', 'Fördelning')}
+          {sortHeading('target', 'Moment / val / ÄTA')}{sortHeading('amount', 'Kostnad exkl. moms')}{sortHeading('billing', 'Status')}
           <th scope="col" title="Fakturans original"><FileText size={15} aria-hidden="true" /><span className="sr-only">Original</span></th>
         </tr></thead>
         <tbody>{list.slice(currentPage * listView.pageSize, (currentPage + 1) * listView.pageSize).map(i => {
-        const distribution = projectInvoiceDistribution(i, caseId), targetLabel = projectInvoiceTargetLabel(i, caseId, targets)
-        const status = i.approvalStatus === 'void' ? 'void' : i.approvalStatus === 'disputed' ? 'attention'
-          : distribution.status === 'assigned' ? 'done' : distribution.status === 'excluded' ? 'outside' : 'allocate'
+        const targetLabel = projectInvoiceTargetLabel(i, caseId, targets)
+        const stage = stages.get(i.id)!, status = i.approvalStatus === 'void' ? 'void' : i.approvalStatus === 'disputed' ? 'attention' : stage.key
+        const billing = data.billingProgress?.[i.id]
+        const detail = stage.key === 'ready' && billing?.availableOre && !billing.hasCredits
+          ? money(billing.availableOre) + ' kvar exkl. moms' : stage.detail
         const original = hasOriginal(i)
         return <tr key={i.id} data-status={status} data-invoice-id={i.id} onClick={() => { if (!detaching) { setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) } }}>
           <td>{givenNumber(i) || '–'}</td>
@@ -282,12 +289,9 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
           <td title={`${i.documentKind === 'credit' ? 'Kreditfaktura ' : ''}${i.invoiceNumber}`}><span className="psi-list-truncate">{i.invoiceNumber}</span></td>
           <td>{i.invoiceDate}</td>
           <td title={targetLabel}><span className="psi-list-truncate">{targetLabel}</span></td>
-          <td className={`psi-review-${i.approvalStatus}`}>{invoiceApprovalLabels[i.approvalStatus]}</td>
-          <td><SupplierBillingStatus value={data.billingProgress?.[i.id]} /></td>
           <td className="psi-money" title={money(cost(i))}>{money(cost(i))}</td>
-          <td title={`${money(invoiceSignedAmount(i, distribution.remainingOre))} exkl. moms saknar moment, val/tillval eller ÄTA i detta projekt. Fördelning är inte granskning eller kunddebitering.`}>
-            <span>{distributionLabels[distribution.status]}</span>
-            <span className="psi-short">{{ assigned: 'Fördelad', partial: 'Delvis', unassigned: 'Kvar', excluded: 'Ej projekt' }[distribution.status]}</span>
+          <td title={[invoiceWorkLabels[stage.key], stage.detail, detail !== stage.detail && detail].filter(Boolean).join(' · ')}>
+            <span className="psi-list-truncate">{invoiceWorkLabels[stage.key]}{detail && <span className="psi-stage-detail"> · {detail}</span>}</span>
           </td>
           <td title={original ? 'Original finns' : 'Original saknas'}>{original ? <FileText size={15} aria-label="Original finns" /> : <span aria-label="Original saknas">–</span>}</td>
         </tr>
@@ -531,7 +535,9 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
     {onDetach && financialLocked && <p className="psi-muted" id={`psi-detach-unavailable-${id}`}>Projektkopplingen kan inte tas bort eftersom fakturan används i kundfaktureringen.</p>}
     {recoveryLabel && <button type="button" className="gizmo-text-button" disabled={autosave.busy || uploading || basisBusy} onClick={() => void reloadSaved()}><RefreshCw size={17} />{recoveryLabel}</button>}
     <section className="psi-result" aria-label="Sammanfattning och nästa steg">
-      <p>{projectAmount === 0 && excluded !== 0 ? 'Fakturan belastar inte detta projekt och ger inget fakturaunderlag här.' : rows.every(row => row.customerBilling?.mode === 'none') ? 'Kostnaden följs upp i projektet men ska inte kunddebiteras.' : rows.some(row => row.customerBilling?.mode === 'separate') ? 'Separat vidarefakturering granskas mot överenskommelsen i Fakturering. Grundavtalets priser ändras inte.' : fixedOnly ? 'Kostnaden ingår i en fastprisdel och ger inte extra kunddebitering. Fakturering följer den avtalade betalningsplanen.' : 'Kostnaden är intern. Kunddebitering och uppföljning mot kundens budget sker separat i Fakturering, efter kontroll av överenskommelsen.'}</p>
+      {projectAmount === 0 && excluded !== 0 ? <p>Fakturan belastar inte detta projekt.</p>
+        : rows.every(row => row.customerBilling?.mode === 'none') ? <p>Intern projektkostnad utan kunddebitering.</p>
+        : fixedOnly ? <p>Kostnaden ingår i fast pris och ger ingen extra kunddebitering.</p> : null}
       <label className="psi-check"><input type="checkbox" disabled={readOnly || financialLocked || basisBusy || !formValid || ['void', 'disputed'].includes(form.approvalStatus)} checked={form.approvalStatus === 'approved'} onChange={e => edit({ ...form, approvalStatus: e.target.checked ? 'approved' : 'registered' })} />{imported && form.rows.some(r => r.caseId !== caseId) ? 'Hela fakturan och fördelningen för alla projekt är granskade' : 'Fakturauppgifter och kostnadsfördelning är granskade'}</label>
       <p className="psi-muted">Granskning skapar ingen kundfaktura eller betalning.</p>
       {blockers && <p id={`psi-next-${id}`} className="psi-next-status">{blockers}</p>}

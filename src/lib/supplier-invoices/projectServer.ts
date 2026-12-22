@@ -5,7 +5,7 @@ import { getSupplierInvoiceWorkspace } from './server'
 import type { ProjectInvoiceWorkspace, SupplierInvoiceBasisLink } from './contracts'
 import { projectInvoiceCustomerPrices } from './economy'
 import { billingSourceContext } from '../action-cases/billingFlowSources'
-import { billingSupplierDefaults, billingValidateFlow, emptyBillingFlow } from '../action-cases/billingFlow'
+import { billingSupplierDefaults, billingSupplierQueue, billingValidateFlow, emptyBillingFlow } from '../action-cases/billingFlow'
 import { supplierInvoiceBillingProgress } from './billingProgress'
 
 type Context = { orgId: string; userId: string }
@@ -24,14 +24,13 @@ export async function getProjectSupplierInvoices(ctx: Context, caseId: string): 
   const project = await getProjectSupplierInvoiceContext(ctx, caseId), all = await getSupplierInvoiceWorkspace(ctx), db = createSupabaseAdminClient()
   let customerPrices: ProjectInvoiceWorkspace['customerPrices']
   let billingCandidates: ProjectInvoiceWorkspace['billingCandidates']
-  let billingSources: ReturnType<typeof billingSourceContext>['suppliers'] | undefined
+  let billing: ReturnType<typeof billingSourceContext> | undefined
   if (project.projectExclusionsAvailable) {
     const pricing = await db.rpc('read_project_billing_flow', { p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId })
     if (pricing.error && !['42P01', '42883', 'PGRST202', 'PGRST205'].includes(pricing.error.code || '')) checked(pricing.error)
     if (!pricing.error) {
       customerPrices = projectInvoiceCustomerPrices(project.targets, pricing.data?.source)
-      const billing = billingSourceContext(pricing.data?.source, ctx.userId)
-      billingSources = billing.suppliers
+      billing = billingSourceContext(pricing.data?.source, ctx.userId)
       if (project.rowBillingAvailable) billingCandidates = billing.candidates.filter(c => c.group !== 'separate')
     }
   }
@@ -58,7 +57,8 @@ export async function getProjectSupplierInvoices(ctx: Context, caseId: string): 
   const invoices = all.invoices.filter(i => i.allocations.some(a => a.caseId === caseId) || i.projectExclusions?.some(e => e.caseId === caseId))
   const ledger: unknown = flow.error ? null : flow.data ? flow.data.body : emptyBillingFlow()
   if (ledger !== null) billingValidateFlow(ledger)
-  const billingProgress = ledger ? Object.fromEntries(invoices.map(i => [i.id, supplierInvoiceBillingProgress(i, caseId, ledger, links, billingSources)])) : undefined
+  const queue = ledger && billing ? new Map(billingSupplierQueue(ledger, billing).map(row => [row.source.key, row])) : undefined
+  const billingProgress = ledger ? Object.fromEntries(invoices.map(i => [i.id, supplierInvoiceBillingProgress(i, caseId, ledger, links, billing?.suppliers, queue)])) : undefined
   const billingDefaults = ledger && project.rowBillingAvailable ? Object.fromEntries([...billingSupplierDefaults(ledger)]
     .map(([key, a]) => [key, { markupPercent: a.markupPercent!, vatRate: a.vatRate, evidence: a.evidence }])) : undefined
   return { ...project, billingDefaults, ...(customerPrices ? { customerPrices } : {}), ...(billingCandidates ? { billingCandidates } : {}), ...(billingProgress ? { billingProgress } : {}), invoices, links, billingFlowActive: Boolean(flow.data?.revision), billingClaims }

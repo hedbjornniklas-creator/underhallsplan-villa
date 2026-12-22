@@ -8,6 +8,30 @@ const fields: InvoiceSortField[] = ['given', 'supplier', 'number', 'date', 'amou
 const collator = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
 export const distributionLabels = { unassigned: 'Ej fördelad', partial: 'Delvis fördelad', assigned: 'Fördelad', excluded: 'Utanför projektet' }
 export const invoiceApprovalLabels = { registered: 'Registrerad', approved: 'Granskad', disputed: 'Bestridd', void: 'Makulerad' }
+export const invoiceWorkLabels = { review: 'Att granska', ready: 'Att fakturera', reserved: 'I underlag', done: 'Klar' }
+type InvoiceWorkStatus = { key: keyof typeof invoiceWorkLabels; detail: string }
+
+export function projectInvoiceWorkStatus(invoice: SupplierInvoice, caseId: string, billing?: SupplierInvoiceBillingProgress): InvoiceWorkStatus {
+  const distribution = projectInvoiceDistribution(invoice, caseId).status
+  if (invoice.approvalStatus === 'void') return { key: 'done', detail: 'Makulerad' }
+  if (invoice.approvalStatus === 'disputed') return { key: 'review', detail: 'Bestridd' }
+  if (distribution === 'excluded') return { key: 'done', detail: 'Ej projekt' }
+  if (distribution !== 'assigned') return { key: 'review', detail: distributionLabels[distribution] }
+  if (invoice.approvalStatus !== 'approved') return { key: 'review', detail: 'Kontrollera fakturan' }
+  if (!billing) return { key: 'review', detail: 'Kundstatus saknas' }
+  const parts = Object.values(billing.rows)
+  const pending = parts.find(p => ['unhandled', 'review', 'legacy'].includes(p.status) || p.status === 'partial' && p.availableOre === null)
+  if (pending) return { key: 'review', detail: pending.issue || (pending.status === 'legacy' ? 'Stäm av äldre underlag' : 'Kontrollera kunddebitering') }
+  // An invoice can have both reserved and unreserved lines, even at zero net.
+  if (parts.some(p => p.hasAvailable || p.availableOre || p.status === 'ready')) {
+    return { key: 'ready', detail: billing.hasCredits ? 'Kredit' : '' }
+  }
+  if (billing.hasReserved) return { key: 'reserved', detail: '' }
+  if (billing.needsHandling) return { key: 'review', detail: 'Kontrollera kunddebitering' }
+  if (billing.status === 'historical') return { key: 'done', detail: 'Äldre underlag avstämt' }
+  const posted = billing.status === 'invoiced' || billing.status === 'finished'
+  return { key: 'done', detail: posted ? 'Fakturerad' : 'Ingen extra debitering' }
+}
 type InvoiceImports = ProjectInvoiceWorkspace['invoiceImports']
 export function projectInvoiceHasOriginal(invoice: SupplierInvoice, imports: InvoiceImports) {
   return invoice.attachments.length > 0 || imports?.[invoice.id]?.original === true
@@ -48,7 +72,7 @@ export function sortProjectInvoices(invoices: SupplierInvoice[], view: InvoiceLi
     : view.field === 'target' ? projectInvoiceTargetLabel(i, caseId, targets) : view.field === 'review' ? invoiceApprovalLabels[i.approvalStatus] : i.invoiceDate
   const amount = (i: SupplierInvoice) => projectInvoiceDistribution(i, caseId).totalOre * (i.documentKind === 'credit' ? -1 : 1)
   const rank = (i: SupplierInvoice) => ['unassigned', 'partial', 'assigned', 'excluded'].indexOf(projectInvoiceDistribution(i, caseId).status)
-  const billingRank = (i: SupplierInvoice) => ['unhandled', 'review', 'legacy', 'ready', 'partial', 'reserved', 'invoiced', 'finished', 'historical', 'fixed', 'excluded', 'waived', 'settled', 'void'].indexOf(billing?.[i.id]?.status ?? 'unhandled')
+  const billingRank = (i: SupplierInvoice) => Object.keys(invoiceWorkLabels).indexOf(projectInvoiceWorkStatus(i, caseId, billing?.[i.id]).key)
   return [...invoices].sort((a, b) => {
     const comparison = view.field === 'amount' ? amount(a) - amount(b) : view.field === 'distribution' ? rank(a) - rank(b) : view.field === 'billing' ? billingRank(a) - billingRank(b) : collator.compare(text(a), text(b))
     // Editing notes, allocation or billing must not move otherwise equal rows.

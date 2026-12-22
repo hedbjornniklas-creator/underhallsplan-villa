@@ -6,7 +6,7 @@ import ProjectBudget from '../../src/components/tasks/ProjectBudget'
 import { contractPricingForEditing } from '../../src/lib/action-cases/contractPricing'
 import { emptyCustomerOffer } from '../../src/lib/action-cases/customerOffers'
 import type { ActionCaseItemView } from '../../src/lib/action-cases/contracts'
-import { applyBillingCommand, billingBasisSuppliers, billingPdfDetails, billingSupplierDefaults, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
+import { applyBillingCommand, billingBasisSuppliers, billingPdfDetails, billingSupplierDefaults, billingSupplierQueue, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
 import { supplierInvoiceBillingProgress } from '../../src/lib/supplier-invoices/billingProgress'
@@ -45,7 +45,12 @@ const listScenario = { ...initial, invoices: Array.from({ length: 107 }, (_, ind
   else if (index % 3 === 1) {
     i.allocations[0].amountOre = 600000
     i.allocations.push({ ...i.allocations[0], id: id(4000 + index), itemId: null, amountOre: 400000 })
-  } else { i.allocations[0].itemId = null; i.allocations[0].changeId = id(14) }
+  } else {
+    i.approvalStatus = 'approved'
+    i.allocations[0].itemId = null; i.allocations[0].changeId = id(12)
+    i.allocations[0].customerBilling = index % 2 ? { version: 2, mode: 'none' }
+      : { version: 2, mode: 'agreement', agreementKey: 'change:' + id(12) + ':running', fingerprint: 'c'.repeat(64) }
+  }
   return i
 }) }
 const fortnoxInvoice = (n: number, title: string): SupplierInvoice => ({ ...sample(n, title), source: 'fortnox' })
@@ -76,6 +81,15 @@ const candidates: BillingWorkspace['candidates'] = [
   { key: `base:${id(13)}:material`, title: 'Golvmaterial', group: 'base', mode: 'running', fixedGrossOre: null, budgetGrossOre: null, markupPercent: 15, hourlyGrossOre: null, reference: 'Låst testavtal version 1', conditions: 'Redovisad självkostnad', fingerprint: 'e'.repeat(64) },
 ]
 data.billingCandidates = candidates
+if (params.get('scenario') === 'scaffolding' && !localStorage.getItem('psi-fixture')) {
+  const invoice = sample(580, 'Fiktiv ställningshyra')
+  invoice.approvalStatus = 'approved'
+  invoice.netAmountOre = invoice.allocations[0].amountOre = 3000000
+  invoice.vatAmountOre = 750000
+  invoice.allocations[0].itemId = id(13)
+  invoice.allocations[0].category = 'other'
+  data.invoices = [invoice]
+}
 if (params.get('scenario') === 'batch' && !localStorage.getItem('psi-fixture')) {
   data.invoices = [4798760, 1399250, 30000, 100000].map((net, index) => {
     const i = sample(610 + index, 'Fiktiv VVS AB')
@@ -171,7 +185,8 @@ window.fetch = async (url, options) => {
     data.billingDefaults = Object.fromEntries([...billingSupplierDefaults(billing.flow)].map(([key, a]) =>
       [key, { markupPercent: a.markupPercent, vatRate: a.vatRate, evidence: a.evidence }]))
     billingContext()
-    data.billingProgress = Object.fromEntries(data.invoices.map((i: SupplierInvoice) => [i.id, supplierInvoiceBillingProgress(i, caseId, billing.flow, data.links, billing.suppliers)]))
+    const queue = new Map(billingSupplierQueue(billing.flow, billing).map(row => [row.source.key, row]))
+    data.billingProgress = Object.fromEntries(data.invoices.map((i: SupplierInvoice) => [i.id, supplierInvoiceBillingProgress(i, caseId, billing.flow, data.links, billing.suppliers, queue)]))
     const protectedEntries = new Set(billing.flow.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.map(l => l.entryId)))
     data.billingClaims = billing.flow.costs.filter(c => c.supplier).map(c => ({ invoiceId: c.supplier!.invoiceId, allocationId: c.supplier!.allocationId,
       protected: billing.flow.entries.some(e => e.costId === c.id && protectedEntries.has(e.id)) }))

@@ -20,9 +20,8 @@ export function SupplierRowBillingSelect({ row, candidates, available, disabled,
       } else if (selection === 'fixed' || selection === 'pending') onChange({ version: 2, mode: selection })
       else if (selection === 'separate') onChange(row.customerBilling?.mode === 'separate' ? row.customerBilling : { version, mode: 'separate', description: defaultDescription, markupPercent: null, vatRate: null, evidence: '' })
       else if (selection === 'none') onChange(version === 2 ? { version: 2, mode: 'none' } : { version: 1, mode: 'none' })
-      else if (selection === 'legacy') onChange({ version: 1, mode: 'agreement' })
     }}>
-      {selected === 'legacy' && <option value="legacy">Enligt avtal · ej preciserat</option>}
+      {selected === 'legacy' && <option value="legacy" disabled>Välj kunddebitering</option>}
       {(available || selected === 'fixed') && <option value="fixed">Ingår i fast pris</option>}
       {available && choices.map(c => <option key={c.key} value={choiceValue(c)}>{invoiceRunningLabel(c, choices.length > 1)}</option>)}
       {missing && <option value={selected}>Tidigare prisgrund · kontrollera</option>}
@@ -41,8 +40,8 @@ export function SupplierRowBillingDetails({ row, candidates, disabled, notice, o
       : value?.mode === 'pending' ? <p>Kostnaden finns kvar i projektets ekonomi. Prisgrunden behöver bedömas innan kostnadsdelen kan kunddebiteras.</p>
       : value?.mode === 'none' ? <p>Intern projektkostnad utan kunddebitering.</p>
       : value?.mode === 'separate' ? <SupplierSeparateBillingFields value={value} disabled={disabled} onChange={onChange} />
-      : value?.version === 2 ? source ? <><p><strong>{source.title}</strong> · {source.reference}</p><p>{source.mode === 'budget' ? 'Löpande räkning mot planeringsbudget. ' : ''}Redovisad självkostnad + {source.markupPercent} % exkl. moms. {source.conditions}</p><p>Kundöverenskommelsen kontrolleras i Fakturering innan kostnadsdelen görs fakturerbar.</p></> : <p className="psi-error">Den tidigare prisgrunden är ändrad eller passar inte längre momentet. Välj prisgrund på nytt eller markera Behöver bedömas. Ingen ny kunddebitering kan skapas med den gamla kopplingen.</p>
-      : <p>Tidigare val enligt avtal eller ÄTA behålls oförändrat. Välj en uttrycklig prisgrund för att skilja fast pris från löpande debitering. Kundens överenskommelse kontrolleras i Fakturering.</p>}
+      : value?.version === 2 ? source ? <><p><strong>{source.title}</strong> · {source.reference}</p><p>{source.mode === 'budget' ? 'Löpande räkning mot planeringsbudget. ' : ''}Redovisad självkostnad + {source.markupPercent} % exkl. moms. {source.conditions}</p></> : <p className="psi-error">Den tidigare prisgrunden är ändrad eller passar inte längre momentet. Välj prisgrund på nytt eller markera Behöver bedömas. Ingen ny kunddebitering kan skapas med den gamla kopplingen.</p>
+      : <p>Kunddebitering är inte vald.</p>}
   </section>
 }
 
