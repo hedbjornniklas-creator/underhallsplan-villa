@@ -66,6 +66,7 @@ export type BillingContext = {
 }
 export type BillingWorkspace = BillingContext & {
   fortnoxDraftPilot?: boolean
+  fortnoxDraftBasisId?: string
   billingCustomerId?: string
   available: boolean; revision: number; contextHash: string; userId: string; title: string; flow: BillingFlow
   history: { id: string; operation: string; actor: string; at: string }[]
@@ -853,7 +854,7 @@ export const billingErrors: Record<string, string> = {
   BILLING_DRAFT_LOCKED: 'Utkastet är reserverat i Fortnox. Registrera hela underlaget med rätt fakturanummer först efter bokföring.',
   BILLING_DRAFT_INVALID: 'Välj ett helt, ofakturerat underlag med en positiv momssats och utan kreditrader.',
   BILLING_DRAFT_CUSTOMER: 'Kontrollera att rätt fakturakund är kopplad till projektet och att underlaget gäller samma kund.',
-  BILLING_DRAFT_SCOPE: 'Aktivera PDF-bilagor för kundfakturor i testbolagets Fortnox-anslutning först.',
+  BILLING_DRAFT_SCOPE: 'Aktivera PDF-bilagor för kundfakturor i företagets Fortnox-anslutning först.',
   BILLING_DRAFT_UPLOAD: 'PDF-filen kunde inte laddas upp. Inget fakturautkast har skapats.',
   BILLING_DRAFT_YEAR: 'Fortnox nekade utkastet eftersom räkenskapsår saknas. Lägg upp året i Fortnox och försök sedan igen med samma PDF.',
   BILLING_DRAFT_UNKNOWN: 'Fortnox har inte bekräftat utkastet. Kontrollera i Fortnox innan du fortsätter. Ingen ny faktura skapas automatiskt.',

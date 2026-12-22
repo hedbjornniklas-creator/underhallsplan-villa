@@ -16,14 +16,22 @@ export async function getBillingFlow(ctx: Context, caseId: string): Promise<Bill
   checked(result.error)
   const raw = result.data, flow: BillingFlow = raw.body ?? emptyBillingFlow()
   billingValidateFlow(flow)
+  const pilot = ctx.orgId === process.env.FORTNOX_DRAFT_PILOT_ORG_ID
+  let fortnoxDraftBasisId: string | undefined
+  if (!pilot && raw.source.customer?.id && flow.bases.length && ctx.userId === raw.source.manager) {
+    const target = await createSupabaseAdminClient().from('fortnox_draft_projects').select('basis_id')
+      .eq('org_id', ctx.orgId).eq('case_id', caseId).eq('customer_id', raw.source.customer.id).maybeSingle()
+    if (!target.error) fortnoxDraftBasisId = target.data?.basis_id
+  }
   return { ...billingSourceContext(raw.source, ctx.userId), available: true, revision: raw.revision, contextHash: raw.contextHash, userId: ctx.userId, title: raw.source.title,
-    flow, history: raw.history, ...(ctx.orgId === process.env.FORTNOX_DRAFT_PILOT_ORG_ID &&
-      { fortnoxDraftPilot: true, billingCustomerId: raw.source.customer?.id }) }
+    flow, history: raw.history, ...((pilot || fortnoxDraftBasisId) &&
+      { fortnoxDraftPilot: true, fortnoxDraftBasisId, billingCustomerId: raw.source.customer?.id }) }
 }
 // Draft changes never pass through the client command parser. The same
 // project lock, compare-and-set revision and immutable history apply.
 export async function saveFortnoxDraftStep(ctx: Context, caseId: string, data: BillingWorkspace, flow: BillingFlow, basisId: string, step: string) {
-  if (!data.canManage || data.cancelled || !data.fortnoxDraftPilot) billingFail('FORBIDDEN')
+  if (!data.canManage || data.cancelled || !data.fortnoxDraftPilot ||
+      (data.fortnoxDraftBasisId && data.fortnoxDraftBasisId !== basisId)) billingFail('FORBIDDEN')
   billingValidateFlow(flow)
   const result = await createSupabaseAdminClient().rpc('write_project_billing_flow', {
     p_org: ctx.orgId, p_case: caseId, p_actor: ctx.userId, p_revision: data.revision,

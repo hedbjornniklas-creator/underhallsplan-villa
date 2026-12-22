@@ -9,6 +9,7 @@ import {
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import {
   FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES,
+  FORTNOX_COMBINED_CONNECTION_SCOPES,
   FORTNOX_DRAFT_CONNECTION_SCOPES,
   buildFortnoxCustomerDraft,
   buildFortnoxCustomerIdentity,
@@ -17,6 +18,7 @@ import {
   getFortnoxRequestedConnectionScopes,
   hasAllowedFortnoxConnectionScopes,
   hasExactFortnoxScopes,
+  hasRequiredFortnoxScopes,
   normalizeFortnoxOrganizationNumber,
   normalizeFortnoxScopes,
 } from './domain'
@@ -354,6 +356,12 @@ export async function getFortnoxSettings(): Promise<{
     ])
   )
 
+  const projectOrgs = new Set<string>()
+  for (const connection of connectionsByOrgId.values()) {
+    if (!isStyr(connection.company_name)) continue
+    const pilot = await admin.from('fortnox_draft_projects').select('org_id').eq('org_id', connection.org_id).maybeSingle()
+    if (pilot.data && !pilot.error) projectOrgs.add(connection.org_id)
+  }
   return {
     configured: isFortnoxConfigured(),
     organizations: memberships.flatMap((membership) => {
@@ -371,7 +379,7 @@ export async function getFortnoxSettings(): Promise<{
             membership.role === 'admin' &&
             hasNormalizedOrganizationAdminAccess(context, organization.id),
           connection: connection ? mapConnection(connection) : null,
-          ...(organization.id === process.env.FORTNOX_DRAFT_PILOT_ORG_ID && { draftPilot: true }),
+          ...((organization.id === process.env.FORTNOX_DRAFT_PILOT_ORG_ID || projectOrgs.has(organization.id)) && { draftPilot: true }),
         },
       ]
     }),
@@ -429,9 +437,12 @@ export async function createFortnoxAuthorization(orgId: string, supplierInvoices
   const oauthState = newOAuthState()
   const expiresAt = new Date(Date.now() + OAUTH_STATE_TTL_MS).toISOString()
   if (customerDrafts) {
-    if (orgId !== process.env.FORTNOX_DRAFT_PILOT_ORG_ID) throw new Error('FORTNOX_REQUEST_INVALID')
-    const current = await loadFortnoxOperationConnection(createSupabaseAdminClient(), orgId)
-    if (!isDraftPilotCompany(current.company_name) || current.granted_scopes.includes('supplierinvoice')) throw new Error('FORTNOX_REQUEST_INVALID')
+    const admin = createSupabaseAdminClient()
+    const current = await loadFortnoxOperationConnection(admin, orgId)
+    const combined = await checkDraftGrant(admin, current)
+    // Derive the consent set from the existing connection, not browser-supplied flags.
+    supplierInvoices = combined
+    supplierInvoiceOriginals = combined
   }
   const requestedScopes = getFortnoxRequestedConnectionScopes(supplierInvoices, supplierInvoiceOriginals, customerDrafts)
   const authorizationUrl = buildFortnoxAuthorizationUrl({
@@ -591,18 +602,44 @@ async function loadFortnoxOperationConnection(
 }
 
 const isDraftPilotCompany = (name: string) => /^hushub\s*1$/i.test(name.trim())
+const isStyr = (name: string | null) => /^styr projekt stockholm ab$/i.test(name?.trim() ?? '')
+type DraftTarget = { caseId: string; basisId: string; customerId: string; customerNumber: string }
+type Admin = ReturnType<typeof createSupabaseAdminClient>
+
+async function draftProject(admin: Admin, current: { org_id: string; tenant_id: string }) {
+  const { data, error } = await admin.from('fortnox_draft_projects')
+    .select('case_id,basis_id,customer_id,customer_number')
+    .eq('org_id', current.org_id).eq('tenant_id', current.tenant_id).maybeSingle()
+  return error ? null : data
+}
+
+async function checkDraftGrant(admin: Admin, current: FortnoxVerifiableConnectionRow) {
+  if (current.org_id === process.env.FORTNOX_DRAFT_PILOT_ORG_ID && isDraftPilotCompany(current.company_name)
+    && !current.granted_scopes.includes('supplierinvoice')) return false
+  if (isStyr(current.company_name) && hasRequiredFortnoxScopes(current.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)
+    && await draftProject(admin, current)) return true
+  throw new Error('FORTNOX_REQUEST_INVALID')
+}
 
 async function requireFortnoxCustomerOperationAccess(
   authorization: Awaited<ReturnType<typeof requireFortnoxOrganizationAdmin>>,
   admin: ReturnType<typeof createSupabaseAdminClient>,
-  draft = false
+  draft?: DraftTarget
 ) {
   const orgId = authorization.organization.id
   const connection = await loadFortnoxOperationConnection(admin, orgId)
   const required = draft ? FORTNOX_DRAFT_CONNECTION_SCOPES : FORTNOX_CUSTOMER_OPERATION_SCOPES
+  const test = orgId === process.env.FORTNOX_DRAFT_PILOT_ORG_ID
+  const consent = test ? FORTNOX_DRAFT_CONNECTION_SCOPES : FORTNOX_COMBINED_CONNECTION_SCOPES
   if (draft) {
-    if (orgId !== process.env.FORTNOX_DRAFT_PILOT_ORG_ID || !isDraftPilotCompany(connection.company_name)) throw new Error('BILLING_FORBIDDEN')
-    if (!hasExactFortnoxScopes(connection.granted_scopes, required)) throw new Error('BILLING_DRAFT_SCOPE')
+    if (test) {
+      if (!isDraftPilotCompany(connection.company_name)) throw new Error('BILLING_FORBIDDEN')
+    } else {
+      const target = await draftProject(admin, connection)
+      if (!isStyr(connection.company_name) || !target || target.case_id !== draft.caseId || target.basis_id !== draft.basisId ||
+        target.customer_id !== draft.customerId || target.customer_number !== draft.customerNumber) throw new Error('BILLING_FORBIDDEN')
+    }
+    if (!hasExactFortnoxScopes(connection.granted_scopes, consent)) throw new Error('BILLING_DRAFT_SCOPE')
   }
   if (
     !authorization.organization.organization_number ||
@@ -632,8 +669,8 @@ async function requireFortnoxCustomerOperationAccess(
 
   const currentAuthorization = await requireFortnoxOrganizationAdmin(orgId)
   const currentConnection = await loadFortnoxOperationConnection(admin, orgId)
-  if (draft && (!isDraftPilotCompany(company.companyName) || currentConnection.connection_version !== connection.connection_version ||
-    !hasExactFortnoxScopes(currentConnection.granted_scopes, required))) throw new Error('BILLING_DRAFT_FAILED')
+  if (draft && (!(test ? isDraftPilotCompany : isStyr)(company.companyName) || currentConnection.connection_version !== connection.connection_version ||
+    !hasExactFortnoxScopes(currentConnection.granted_scopes, consent))) throw new Error('BILLING_DRAFT_FAILED')
   if (
     currentAuthorization.context.identity.profileId !==
       authorization.context.identity.profileId ||
@@ -647,6 +684,7 @@ async function requireFortnoxCustomerOperationAccess(
 
   return {
     accessToken: token.accessToken,
+    companyName: company.companyName,
     profileId: authorization.context.identity.profileId,
     tenantId: connection.tenant_id,
   }
@@ -657,8 +695,8 @@ export async function getFortnoxCustomerDirectoryAccess(orgId: string) {
   return requireFortnoxCustomerOperationAccess(authorization, createSupabaseAdminClient())
 }
 
-export async function getFortnoxDraftAccess(orgId: string) {
-  return requireFortnoxCustomerOperationAccess(await requireFortnoxOrganizationAdmin(orgId), createSupabaseAdminClient(), true)
+export async function getFortnoxDraftAccess(orgId: string, target: DraftTarget) {
+  return requireFortnoxCustomerOperationAccess(await requireFortnoxOrganizationAdmin(orgId), createSupabaseAdminClient(), target)
 }
 
 function assertSupplierInvoiceConnection(connection: FortnoxVerifiableConnectionRow, organizationNumber: string | null) {
@@ -697,7 +735,7 @@ export async function getFortnoxSupplierInvoiceAccess(orgId: string, originals =
   const connection = await loadFortnoxOperationConnection(admin, orgId)
   const organizationNumber = authorization.organization.organization_number
   const connectionVersion = assertSupplierInvoiceConnection(connection, organizationNumber)
-  if (originals && !hasExactFortnoxScopes(connection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) {
+  if (originals && !hasRequiredFortnoxScopes(connection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) {
     throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONSENT_REQUIRED')
   }
   const scopes = originals ? FORTNOX_SUPPLIER_INVOICE_ORIGINAL_OPERATION_SCOPES : FORTNOX_SUPPLIER_INVOICE_OPERATION_SCOPES
@@ -744,7 +782,7 @@ export async function getLeasedFortnoxSupplierInvoiceToken(
     ) {
       throw new Error('FORTNOX_IMPORT_CONNECTION_STALE')
     }
-    if (originals && !hasExactFortnoxScopes(connection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) {
+    if (originals && !hasRequiredFortnoxScopes(connection.granted_scopes, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) {
       throw new Error('FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONSENT_REQUIRED')
     }
     return data.organization_number as string
@@ -1274,6 +1312,12 @@ export async function completeFortnoxAuthorization(input: {
     assertExactConnectionScopes(authorizationGrant.scopes, requestedScopes)
 
     const initialCompany = await fetchFortnoxCompanyInformation(authorizationGrant.accessToken)
+    if (requestedScopes.includes('inbox')) {
+      const current = await loadFortnoxOperationConnection(admin, consumed.org_id)
+      const combined = await checkDraftGrant(admin, current)
+      if (combined !== requestedScopes.includes('supplierinvoice') || current.tenant_id !== initialCompany.tenantId ||
+          !(combined ? isStyr : isDraftPilotCompany)(initialCompany.companyName)) throw new Error('FORTNOX_ORGANIZATION_MISMATCH')
+    }
     if (
       !authorization.organization.organization_number ||
       initialCompany.organizationNumber !== authorization.organization.organization_number
@@ -1293,6 +1337,7 @@ export async function completeFortnoxAuthorization(input: {
     )
     if (
       verifiedCompany.tenantId !== initialCompany.tenantId ||
+      (requestedScopes.includes('inbox') && verifiedCompany.companyName !== initialCompany.companyName) ||
       verifiedCompany.organizationNumber !== initialCompany.organizationNumber ||
       verifiedCompany.organizationNumber !== authorization.organization.organization_number
     ) {

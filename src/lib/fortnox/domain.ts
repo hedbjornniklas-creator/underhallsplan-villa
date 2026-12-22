@@ -18,6 +18,9 @@ export const FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES = Object.freeze
   'connectfile',
   'archive',
 ] as const)
+export const FORTNOX_COMBINED_CONNECTION_SCOPES = Object.freeze([
+  ...FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES, 'inbox',
+] as const)
 
 const ORGANIZATION_NUMBER_PATTERN = /^(\d{6})-?(\d{4})$/
 const SCOPE_PATTERN = /^[a-z][a-z0-9_-]{0,63}$/
@@ -266,6 +269,7 @@ export function hasExactFortnoxScopes(
 
 /** Only explicitly supported consent sets can activate an organization connection. */
 export function getFortnoxCurrentConnectionScopes(value: unknown): readonly string[] | null {
+  if (hasExactFortnoxScopes(value, FORTNOX_COMBINED_CONNECTION_SCOPES)) return FORTNOX_COMBINED_CONNECTION_SCOPES
   if (hasExactFortnoxScopes(value, FORTNOX_DRAFT_CONNECTION_SCOPES)) return FORTNOX_DRAFT_CONNECTION_SCOPES
   if (hasExactFortnoxScopes(value, FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES)) {
     return FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES
@@ -287,6 +291,7 @@ export function hasAllowedFortnoxConnectionScopes(value: unknown) {
 
 export function getFortnoxRequestedConnectionScopes(supplierInvoices: boolean, supplierInvoiceOriginals: boolean, customerDrafts = false) {
   if (customerDrafts) {
+    if (supplierInvoices && supplierInvoiceOriginals) return FORTNOX_COMBINED_CONNECTION_SCOPES
     if (supplierInvoices || supplierInvoiceOriginals) throw new Error('FORTNOX_REQUEST_INVALID')
     return FORTNOX_DRAFT_CONNECTION_SCOPES
   }

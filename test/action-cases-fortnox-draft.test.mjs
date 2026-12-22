@@ -87,10 +87,14 @@ function setup(flags = {}) {
   const server = load('action-cases/fortnoxDraftServer', {
     'node:crypto': crypto, './billingFlow': flow, './projectCompletion': completion,
     '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({ from: () => q }) },
-    '@/lib/fortnox/server': { getFortnoxDraftAccess: async () => ({ profileId: ctx.userId, tenantId: '42', accessToken: 'test' }) },
+    '@/lib/fortnox/server': { getFortnoxDraftAccess: async (_, target) => {
+      assert.deepEqual(target, { caseId, basisId, customerId: state.billingCustomerId, customerNumber: '0007' })
+      return { profileId: ctx.userId, tenantId: '42', accessToken: 'test', companyName: 'Testbolag' }
+    } },
     '@/lib/fortnox/invoiceDraft': { fortnoxInvoiceDraft: token => fortnoxInvoiceDraft(token, send) },
-    '@/lib/fortnox/provider': { readFortnoxDirectoryCustomer: async () => ({ name: 'Test Kund', number: '0007' }) },
+    '@/lib/fortnox/provider': { readFortnoxDirectoryCustomer: async () => ({ name: 'Test Kund', number: flags.wrongNumber ? '8' : '0007' }) },
     './billingPdfServer': { renderBillingPdf: async (_, __, ___, b, keys) => {
+      assert.equal(b.recipient, 'Test Kund')
       assert.equal(b.status, 'exported'); assert.deepEqual(keys, ['selected']); return Buffer.from('%PDF-test')
     } },
     './billingFlowServer': { getBillingFlow: async () => structuredClone(state),
@@ -177,6 +181,30 @@ test('pilot uses exact consent, no existing supplier scope is added', () => {
   assert.deepEqual(scopes, ['companyinformation', 'customer', 'invoice', 'inbox'])
   assert.deepEqual(domain.getFortnoxCurrentConnectionScopes(scopes), scopes)
   assert.throws(() => domain.getFortnoxRequestedConnectionScopes(true, false, true))
+  const combined = domain.getFortnoxRequestedConnectionScopes(true, true, true)
+  assert.deepEqual(combined, [...domain.getFortnoxRequestedConnectionScopes(true, true), 'inbox'])
+  assert.deepEqual(domain.getFortnoxCurrentConnectionScopes(combined), combined)
+})
+
+test('pinned project requires matching number and explicit confirmation of the older recipient name', async () => {
+  const bad = setup({ wrongNumber: true })
+  await assert.rejects(bad.confirm(), /DRAFT_CUSTOMER/)
+  const s = setup()
+  s.state.fortnoxDraftBasisId = id()
+  await assert.rejects(s.confirm(), /FORBIDDEN/)
+  s.state.fortnoxDraftBasisId = s.basisId
+  s.state.recipient = 'Test Kund\nProjektgatan 1'
+  s.state.flow.bases[0].recipient = 'Alias (Annan Kund)'
+  await assert.rejects(s.confirm(), /DRAFT_CUSTOMER/)
+  s.state.flow.bases[0].recipient = 'Alias (Test Kund)'
+  const preview = await s.confirm()
+  assert.equal(preview.previousRecipient, 'Alias (Test Kund)')
+  assert.equal(preview.companyName, 'Testbolag')
+  assert.equal(preview.projectPilot, true)
+  await assert.rejects(s.request('create', preview), /DRAFT_CUSTOMER/)
+  assert.equal(s.writes.length, 0)
+  await s.request('create', { ...preview, confirmRecipient: true })
+  assert.equal(s.state.flow.bases[0].recipient, 'Alias (Test Kund)')
 })
 
 test('one summary line + PDF, no address overwrite, no duplicate on concurrent submit, reserved not posted', async () => {

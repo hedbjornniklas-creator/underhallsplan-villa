@@ -253,11 +253,21 @@ test('supplier invoice consent adds one optional exact grant without any connect
     const current = (await db.query('select * from fortnox_connections')).rows
     await db.exec(inboxMigration)
     await db.exec(inboxMigration)
+    const projectMigration = readFileSync(new URL('../docs/db/2026-12-22_03_fortnox_project_draft.sql', import.meta.url), 'utf8')
+    await db.exec(projectMigration)
+    await db.exec(projectMigration)
+    assert.deepEqual((await db.query("select has_table_privilege('authenticated','fortnox_draft_projects','select') as exposed, has_table_privilege('service_role','fortnox_draft_projects','insert') as writable")).rows,
+      [{ exposed: false, writable: false }])
+    assert.deepEqual((await db.query('select * from fortnox_draft_projects')).rows, [])
     assert.deepEqual((await db.query('select * from fortnox_connections')).rows, current)
+    const combined = [...withOriginals, 'inbox']
+    await db.query('update fortnox_connections set granted_scopes=$1::text[]', [combined])
+    await db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [combined])
     const draft = [...original, 'inbox']
     await db.query('update fortnox_connections set granted_scopes=$1::text[]', [draft])
     await db.query('update fortnox_oauth_states set requested_scopes=$1::text[]', [draft])
     for (const invalid of [
+      [...combined, 'order'],
       [...extended, 'inbox'],
       [...draft, 'inbox'],
       ['companyinformation', 'invoice', 'inbox'],

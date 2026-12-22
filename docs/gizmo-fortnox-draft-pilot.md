@@ -1,6 +1,6 @@
-# Kundfakturautkast i Hushub 1
+# Kundfakturautkast i Fortnox
 
-Lokal pilot, avstängd som standard. Ingen kundfaktura skapas vid öppning
+Avgränsad pilot, avstängd som standard. Ingen kundfaktura skapas vid öppning
 eller PDF-hämtning. Fakturaunderlaget hör till Gizmo. Endast när en
 administratör som ansvarar för projektet uttryckligen bekräftar valet
 förbereds en obokförd kundfaktura i Fortnox. Bokföring och utskick sker
@@ -18,6 +18,22 @@ uteslutande i Fortnox.
   ersätter aldrig en leverantörsfakturaanslutning.
 - Använd en fiktiv kund och ett separat testprojekt i samma bolag. Kontrollera
   kopplingen under Ekonomi / Fakturakund. Testa inte med riktiga original.
+
+## Projektpilot i STYR
+
+Efter godkänt test i Hushub 1: installera `docs/db/2026-12-22_03_fortnox_project_draft.sql`.
+Ingen anslutning aktiveras av migreringen. Bara en administrativt godkänd rad
+i `fortnox_draft_projects` för rätt organisation, tenant, projekt, underlag,
+kundkort och Fortnox-kundnummer kan ge åtkomst till just det underlaget.
+Ändra inte testbolagets miljövariabel. Administratören godkänner inkorgen
+i Fortnox tillsammans med anslutningens sex befintliga behörigheter.
+Vid utkast används bara de fyra utkastbehörigheterna. Leverantörsimporten
+använder fortfarande bara sina egna behörigheter.
+
+Om underlaget skapades före kundkopplingen måste det tidigare mottagarnamnet
+eller det fullständiga namnet inom parentes matcha det verifierade kundkortet.
+Bekräfta i förhandsvisningen att det är samma mottagare. Bara den överförda
+PDF-kopian använder då kundkortets namn. Spara inte om originalunderlaget.
 
 ## Flöde och kontroll
 

@@ -842,9 +842,10 @@ export default function FortnoxConnectionCard({
                   onSubmit={() => setLeaving(true)}
                 >
                   <input type="hidden" name="orgId" value={selectedOrganization.id} />
-                  {supplierInvoiceScopeGranted && <input type="hidden" name="supplierInvoices" value="1" />}
-                  {supplierInvoiceOriginalsGranted && <input type="hidden" name="supplierInvoiceOriginals" value="1" />}
-                  {selectedOrganization.draftPilot && connection?.grantedScopes.includes('inbox') && <input type="hidden" name="customerDrafts" value="1" />}
+                  {connection?.grantedScopes.includes('inbox') ? <input type="hidden" name="customerDrafts" value="1" /> : <>
+                    {supplierInvoiceScopeGranted && <input type="hidden" name="supplierInvoices" value="1" />}
+                    {supplierInvoiceOriginalsGranted && <input type="hidden" name="supplierInvoiceOriginals" value="1" />}
+                  </>}
                   <button
                     type="submit"
                     disabled={!canSubmitConnection}
@@ -859,7 +860,7 @@ export default function FortnoxConnectionCard({
                         : 'Anslut Fortnox'}
                   </button>
                 </form>
-                {selectedOrganization.draftPilot && connection && !supplierInvoiceScopeGranted && !connection.grantedScopes.includes('inbox') && (
+                {selectedOrganization.draftPilot && connection && (!supplierInvoiceScopeGranted || supplierInvoiceOriginalsGranted) && !connection.grantedScopes.includes('inbox') && (
                   <form method="post" action="/api/integrations/fortnox/connect" onSubmit={() => setLeaving(true)}>
                     <input type="hidden" name="orgId" value={selectedOrganization.id} />
                     <input type="hidden" name="customerDrafts" value="1" />
