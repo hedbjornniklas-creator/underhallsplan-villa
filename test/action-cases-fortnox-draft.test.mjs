@@ -54,10 +54,16 @@ function setup(flags = {}) {
     }
     if (pathname === '/3/invoices' && opts.method === 'GET') {
       assert.equal(new URLSearchParams(search).get('externalinvoicereference1'), invoice.ExternalInvoiceReference1)
+      if (flags.year && !flags.found && calls.filter(c => c === 'POST /3/invoices').length === 1) {
+        return Response.json({ Invoices: [], MetaInformation: { '@TotalResources': flags.total ?? 0 } })
+      }
       return Response.json({ Invoices: [{ ...invoice, DocumentNumber: '123' }] })
     }
     if (pathname === '/3/invoices') {
       invoice = JSON.parse(opts.body).Invoice
+      if (flags.year && calls.filter(c => c === 'POST /3/invoices').length === 1) {
+        return Response.json({ ErrorInformation: { Code: 2001358 } }, { status: flags.yearStatus ?? 400 })
+      }
       if (flags.unknown) throw Error('lost')
       return Response.json({ Invoice: { DocumentNumber: '123' } }, { status: 201 })
     }
@@ -208,6 +214,43 @@ test('inbox failure leaves no invoice, unknown invoice outcome never retries POS
   await s.request('retry', preview)
   assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
   assert.equal(s.calls.filter(v => v === 'POST /3/invoices').length, 1)
+})
+
+test('confirmed year rejection reuses the upload once, only after a new confirmation and empty lookup', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const s = setup({ year: true })
+  await assert.rejects(s.request('create', await s.confirm()), /BILLING_DRAFT_YEAR/)
+  const rejected = s.state.flow.fortnoxDrafts[0]
+  assert.equal(rejected.stage, 'year_rejected')
+  const confirmed = await s.confirm()
+  assert.equal(confirmed.resume, true)
+  await assert.rejects(s.request('retry', confirmed), /STALE/)
+  const results = await Promise.allSettled([s.request('resume', confirmed), s.request('resume', confirmed)])
+  assert.equal(results.filter(a => a.status === 'fulfilled').length, 1)
+  const final = s.state.flow.fortnoxDrafts[0]
+  assert.equal(final.stage, 'ready')
+  assert.equal(final.reference, rejected.reference)
+  assert.equal(final.fileId, rejected.fileId)
+  assert.deepEqual(s.calls.filter(v => v.startsWith('POST')), [
+    'POST /3/inbox', 'POST /3/invoices', 'POST /3/invoices', 'POST /api/fileattachments/attachments-v1'
+  ])
+})
+
+test('existing invoice is reused; conflicting count and uncertain errors cannot authorize another invoice', async t => {
+  t.mock.method(console, 'warn', () => {})
+  for (const flags of [{ found: true }, { total: 1 }, { yearStatus: 500 }, { unknown: true }]) {
+    const s = setup({ year: true, ...flags })
+    await assert.rejects(s.request('create', await s.confirm()), flags.yearStatus ? /DRAFT_UNKNOWN/ : /DRAFT_YEAR/)
+    if (flags.found) await s.request('resume', await s.confirm())
+    else await assert.rejects(s.request('resume', await s.confirm()), flags.yearStatus ? /STALE/ : /DRAFT_UNKNOWN/)
+    if (flags.unknown) {
+      assert.equal((await s.confirm()).resume, false)
+      await assert.rejects(s.request('resume', await s.confirm()), /STALE/)
+      await s.request('retry', await s.confirm())
+    }
+    assert.equal(s.calls.filter(c => c === 'POST /3/invoices').length, flags.unknown ? 2 : 1)
+    assert.equal(s.calls.filter(c => c === 'POST /3/inbox').length, 1)
+  }
 })
 
 test('only an expired pre-invoice upload can be replaced; an active claim stays locked', async () => {

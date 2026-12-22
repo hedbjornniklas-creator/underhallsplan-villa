@@ -47,7 +47,7 @@ export type BillingInvoice = {
 export type BillingReview = { agreementKey: string; date: string; participants: string; decision: string; evidence: string; reviewedForecastOre: number; remainingOre: number }
 export type BillingFortnoxDraft = {
   basisId: string; reference: string; customerNumber: string; tenantId: string; description: string
-  stage: 'uploading' | 'creating' | 'attaching' | 'ready'
+  stage: 'uploading' | 'creating' | 'year_rejected' | 'attaching' | 'ready'
   fileId: string; number: string; busyUntil: number
 }
 export type BillingFlow = {
@@ -750,7 +750,8 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
           flow.releases.some(r => r.basisId === basis.id)) billingFail('DRAFT_LOCKED')
       seen.add(basis.id)
       text(draft.reference, 40, true); text(draft.tenantId, 32, true); text(draft.customerNumber, 100, true); text(draft.description, 200, true)
-      if (!Number.isSafeInteger(draft.busyUntil) || !['uploading', 'creating', 'attaching', 'ready'].includes(draft.stage) ||
+      if (!Number.isSafeInteger(draft.busyUntil) || !['uploading', 'creating', 'year_rejected', 'attaching', 'ready'].includes(draft.stage) ||
+          (draft.stage === 'year_rejected' && draft.busyUntil !== 0) ||
           (draft.stage === 'uploading' ? draft.fileId !== '' : !text(draft.fileId, 200, true)) ||
           (['attaching', 'ready'].includes(draft.stage) ? !/^[1-9]\d{0,14}$/.test(draft.number) : draft.number !== '')) billingFail()
       for (const invoice of flow.invoices) {
@@ -853,6 +854,7 @@ export const billingErrors: Record<string, string> = {
   BILLING_DRAFT_CUSTOMER: 'Kontrollera att rätt fakturakund är kopplad till projektet och att underlaget gäller samma kund.',
   BILLING_DRAFT_SCOPE: 'Aktivera PDF-bilagor för kundfakturor i testbolagets Fortnox-anslutning först.',
   BILLING_DRAFT_UPLOAD: 'PDF-filen kunde inte laddas upp. Inget fakturautkast har skapats.',
+  BILLING_DRAFT_YEAR: 'Fortnox nekade utkastet eftersom räkenskapsår saknas. Lägg upp året i Fortnox och försök sedan igen med samma PDF.',
   BILLING_DRAFT_UNKNOWN: 'Fortnox har inte bekräftat utkastet. Kontrollera i Fortnox innan du fortsätter. Ingen ny faktura skapas automatiskt.',
   BILLING_DRAFT_MISMATCH: 'Kontrollera kund, belopp, moms och status i Fortnox. Utkastet stämmer inte med underlaget.',
   BILLING_DRAFT_ATTACHMENT: 'Utkastet finns i Fortnox. Försök koppla PDF-filen igen på samma utkast.',

@@ -39,14 +39,15 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
 
   const totals = billingTotals(basis.lines)
   const vatRate = basis.lines[0].vatRate
+  const resume = prior?.stage === 'year_rejected'
   const selection = createHash('sha256').update(JSON.stringify([ctx.orgId, caseId, basisId, data.revision, data.contextHash,
-    access.tenantId, data.billingCustomerId, remote.number, remote.name, prior?.reference])).digest('hex')
+    access.tenantId, data.billingCustomerId, remote.number, remote.name, prior?.reference, prior?.stage])).digest('hex')
   if (payload.operation === 'preview') return {
     selection, customerName: remote.name, customerNumber: remote.number,
     description: prior?.description ?? [basis.projectTitle, basis.title].join(', ').replace(/\s+/gu, ' ').slice(0, 130) + ', enligt bifogad specifikation',
-    retry: Boolean(prior), ...totals, vatRate,
+    retry: Boolean(prior), resume, ...totals, vatRate,
   }
-  if (payload.operation !== (prior ? 'retry' : 'create') || payload.confirmed !== true || payload.selection !== selection) billingFail('STALE')
+  if (payload.operation !== (resume ? 'resume' : prior ? 'retry' : 'create') || payload.confirmed !== true || payload.selection !== selection) billingFail('STALE')
   const api = fortnoxInvoiceDraft(access.accessToken)
   const flow = structuredClone(data.flow)
   const frozen = flow.bases.find(b => b.id === basisId)!
@@ -54,12 +55,13 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
   let pdfBytes: Uint8Array | undefined
   if (prior) {
     draft = flow.fortnoxDrafts!.find(d => d.basisId === basisId)!
-    if (draft.stage === 'creating') {
-      draft.number = await api.find({ ...draft, ...totals, vatRate })
-      draft.stage = 'attaching'
+    if (draft.stage === 'creating' || resume) {
+      draft.number = await api.find({ ...draft, ...totals, vatRate }, resume)
+      draft.stage = draft.number ? 'attaching' : 'creating'
     }
+    // Consume a confirmed rejection under the revision lock before another POST can run.
     draft.busyUntil = lease()
-    await saveFortnoxDraftStep(ctx, caseId, data, flow, basisId, 'retry')
+    await saveFortnoxDraftStep(ctx, caseId, data, flow, basisId, draft.stage === 'creating' ? 'creating' : 'retry')
   } else {
     const { description, originals } = payload
     if (typeof description !== 'string' || !description.trim() || description.length > 200 || /[\r\n]/.test(description) ||
@@ -94,11 +96,17 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
       await advance('upload_failed')
       throw error
     }
-    // A lost response must never result in a second POST /invoices.
+  }
+  if (draft.stage === 'creating' && (!prior || resume)) {
+    // Only an explicit financial-year rejection is retryable. A lost response remains lookup-only.
     try {
       const number = await api.create({ ...draft, ...totals, vatRate })
       await advance('attaching', { number, busyUntil: lease() })
-    } catch {
+    } catch (error) {
+      if (error instanceof Error && error.message === 'BILLING_DRAFT_YEAR') {
+        await advance('year_rejected', { busyUntil: 0 })
+        throw error
+      }
       await advance('creating', { busyUntil: 0 }).catch(() => undefined)
       billingFail('DRAFT_UNKNOWN')
     }

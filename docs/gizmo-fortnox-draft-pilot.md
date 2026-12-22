@@ -42,6 +42,13 @@ i inkorgen. En avbruten uppladdning kan startas om efter två minuter.
 Vid bilagefel kontrolleras samma utkast och samma fil på nytt, utan ny
 faktura. Ingen automatisk radering, makulering eller omsändning utförs.
 
+Endast ett uttryckligt avslag på fakturaskapandet (HTTP 400, Fortnox 2001358,
+saknat räkenskapsår) ger valet Försök igen. Efter att året lagts upp och
+administratören bekräftat på nytt söker Gizmo på samma kund och referens.
+En entydig träff återanvänds. Bara en tom lista med noll träffar tillåter
+ett nytt försök att skapa utkastet med samma PDF. Vid osäkert svar gäller
+fortfarande spärren ovan.
+
 Kontrollera att rätt PDF visas på det obokförda, oskickade utkastet i
 Fortnox. Avsluta pilotprovet där. Utkastet är reserverat, inte intäkt eller
 registrerad fakturering. En senare manuell registrering efter bokföring måste

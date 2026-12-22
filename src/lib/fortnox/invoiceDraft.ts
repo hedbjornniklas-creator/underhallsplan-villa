@@ -42,6 +42,7 @@ async function reportRejection(response: Response, stage: string) {
     : /header|content.length|transfer.encoding/.test(message) ? 'headers' : 'other'
   console.warn('Fortnox draft rejected', { stage, status: response.status,
     providerCode: /^-?\d{1,10}$/.test(code) ? code : null, reason, format })
+  return String(object(body.ErrorInformation).Code ?? '')
 }
 
 // Deliberately no generic action endpoint, retries, delivery or bookkeeping operations.
@@ -60,7 +61,10 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
         body: upload ? body : body ? JSON.stringify(body) : undefined,
       })
       if (!response.ok) {
-        await reportRejection(response, code)
+        const errorCode = await reportRejection(response, code)
+        if (url === FORTNOX_API_BASE_URL + '/invoices' && body && response.status === 400 && errorCode === '2001358') {
+          return null
+        }
         return fail(code)
       }
       const json = await boundedJson(response, 512 * 1024)
@@ -102,13 +106,16 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
         Currency: 'SEK', VATIncluded: false, InvoiceType: 'INVOICE',
         InvoiceRows: [{ Description: d.description, DeliveredQuantity: '1', Price: d.netOre / 100, VAT: d.vatRate }],
       } })
+      if (result === null) return fail('YEAR')
       const number = String(object(object(result).Invoice).DocumentNumber)
       return /^[1-9]\d{0,14}$/.test(number) ? number : fail('UNKNOWN')
     },
-    async find(d: Invoice) {
+    async find(d: Invoice, allowEmpty = false) {
       const filter = new URLSearchParams({ externalinvoicereference1: d.reference, customernumber: d.customerNumber, limit: '2' })
       const response = await request(FORTNOX_API_BASE_URL + '/invoices?' + filter, 'UNKNOWN')
       const rows = object(response).Invoices
+      const count = object(object(response).MetaInformation)['@TotalResources']
+      if (allowEmpty && Array.isArray(rows) && rows.length === 0 && (count === 0 || count === '0')) return ''
       if (!Array.isArray(rows) || rows.length !== 1) return fail('UNKNOWN')
       const invoice = object(rows[0]), number = String(invoice.DocumentNumber)
       if (invoice.ExternalInvoiceReference1 !== d.reference || invoice.CustomerNumber !== d.customerNumber ||

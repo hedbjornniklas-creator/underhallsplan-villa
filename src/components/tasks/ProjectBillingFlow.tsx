@@ -16,12 +16,13 @@ type Command = Record<string, unknown>
 const draftEvents: Record<string, string> = {
   fortnox_draft_uploading: 'PDF förbereds för Fortnox', fortnox_draft_upload_failed: 'PDF kunde inte laddas upp',
   fortnox_draft_creating: 'Utkast inväntar bekräftelse', fortnox_draft_attaching: 'Fortnox-utkast skapat',
+  fortnox_draft_year_rejected: 'Fortnox nekade utkastet: räkenskapsår saknades',
   fortnox_draft_retry: 'Utkast kontrolleras på nytt', fortnox_draft_attachment_failed: 'Bilagan behöver kontrolleras',
   fortnox_draft_ready: 'Fortnox-utkast med PDF bekräftat',
 }
 type DraftPreview = {
   selection: string; customerName: string; customerNumber: string; description: string
-  retry: boolean; netOre: number; vatOre: number; grossOre: number; vatRate: number
+  retry: boolean; resume: boolean; netOre: number; vatOre: number; grossOre: number; vatRate: number
 }
 type Payload = { requestId: string; revision: number; contextHash: string; command: Command }
 type Pane = { kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
@@ -37,6 +38,7 @@ function basisStatus(data: BillingWorkspace, basis: BillingBasis) {
   const draft = data.flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
   if (draft) return {
     uploading: 'Förbereder PDF i Fortnox', creating: 'Inväntar bekräftelse från Fortnox',
+    year_rejected: 'Räkenskapsår saknades · PDF uppladdad',
     attaching: 'Utkast ' + draft.number + ' · Kontrollera bilaga', ready: 'Fortnox-utkast ' + draft.number + ' · PDF bifogad',
   }[draft.stage]
   return posted ? 'Delvis fakturerat' : basis.status === 'exported' ? 'PDF skapad / reserverat' : 'Reserverat'
@@ -257,7 +259,8 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
           }}><FileDown size={17} /></button>
           {data.fortnoxDraftPilot && (billingDraftEligible(flow, b) || flow.fortnoxDrafts?.some(d => d.basisId === b.id && d.stage !== 'ready')) &&
             <button type="button" className="gizmo-text-button gbf-adjust-price" disabled={!editable} onClick={() => void draftAction(b.id, { operation: 'preview' })}>
-              {billingDraftEligible(flow, b) ? 'Skapa utkast i Fortnox' : 'Kontrollera utkast'}
+              {billingDraftEligible(flow, b) ? 'Skapa utkast i Fortnox' :
+                flow.fortnoxDrafts?.some(d => d.basisId === b.id && d.stage === 'year_rejected') ? 'Försök igen' : 'Kontrollera utkast'}
             </button>}
           <button type="button" className="gizmo-text-button" title="Makulera ofakturerat underlag" aria-label={`Makulera ${b.title}`} disabled={!editable || b.status === 'cancelled' || flow.fortnoxDrafts?.some(d => d.basisId === b.id) || flow.invoices.some(i => i.lines.some(l => l.basisId === b.id))} onClick={() => open('cancel', b.id)}><X size={16} /></button></div></td>
         </tr>)}</tbody></table></div>
@@ -271,7 +274,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       {pdfBasisId && active && <BillingPdfDrawer key={pdfBasisId} caseId={caseId} basisId={pdfBasisId} busy={busy || !!pending || readRequired}
         error={error} recovery={recovery} onClose={() => { if (!busy) { setPdfBasisId(''); setDraftPreview(null); setError('') } }}
         draft={draftPreview} onDraft={(description, originals) => void draftAction(pdfBasisId, {
-          operation: draftPreview?.retry ? 'retry' : 'create', selection: draftPreview?.selection, confirmed: true, description, originals,
+          operation: draftPreview?.resume ? 'resume' : draftPreview?.retry ? 'retry' : 'create', selection: draftPreview?.selection, confirmed: true, description, originals,
         })}
         onDownload={keys => { const basis = flow.bases.find(b => b.id === pdfBasisId); if (basis) void print(basis, keys) }} />}
       {pane?.kind === 'cost' && <CostDrawer key={pane.id} caseId={caseId} id={pane.id} data={data} agreementId={selected} supplierKey={pane.supplierKey} perform={perform} recovery={recovery} readRequired={readRequired} onReload={load} onDirty={setCostDirty} onClose={() => { setPane(null); setCostDirty(false); void load().catch(e => setError(e.message)) }} />}
@@ -386,7 +389,7 @@ function BillingPdfDrawer({ caseId, basisId, busy, error, recovery, onClose, onD
     <button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button>
     {draft ? <button type="button" className="gizmo-button" disabled={busy || !confirmed || !description.trim() || (!draft.retry && !options)}
       onClick={() => onDraft(description, chosen)}>
-      {busy ? 'Kontrollerar utkast…' : draft.retry ? 'Koppla PDF igen' : 'Skapa utkast i Fortnox'}
+      {busy ? 'Kontrollerar utkast…' : draft.retry && !draft.resume ? 'Koppla PDF igen' : 'Skapa utkast i Fortnox'}
     </button> : <button type="button" className="gizmo-button" disabled={busy || (!options && !failed)} onClick={() => onDownload(chosen)}>
       <FileDown size={16} />{busy ? 'Förbereder PDF…' : chosen.length ? `Hämta PDF med ${chosen.length} ${chosen.length === 1 ? 'bilaga' : 'bilagor'}` : 'Hämta PDF utan bilagor'}
     </button>}
@@ -399,7 +402,9 @@ function BillingPdfDrawer({ caseId, basisId, busy, error, recovery, onClose, onD
         onChange={ev => { setDescription(ev.target.value); setConfirmed(false) }} /></label>
       <span>Exkl. moms: {money(draft.netOre)}</span><span>Moms {draft.vatRate} %: {money(draft.vatOre)}</span>
       <strong className="gbf-wide">Inkl. moms: {money(draft.grossOre)}</strong>
-      <p className="gbf-wide">{draft.retry ? 'Samma utkast och uppladdade PDF. Ingen ny faktura.' : 'En PDF med fakturaunderlaget och valda original. Inget bokförs eller skickas.'}</p>
+      <p className="gbf-wide">{draft.resume
+        ? 'Den uppladdade PDF-filen återanvänds. Utkast skapas bara om det inte redan finns. Inget bokförs eller skickas.'
+        : draft.retry ? 'Samma utkast och uppladdade PDF. Ingen ny faktura.' : 'En PDF med fakturaunderlaget och valda original. Inget bokförs eller skickas.'}</p>
     </div>}
     {draft?.retry ? null : failed ? <p className="gbf-error" role="alert">Det gick inte att läsa bilagorna. Öppna bilagevalet igen.</p>
       : !options ? <p role="status">Hämtar bilageval…</p> : options.map(o => <fieldset disabled={busy} className="gbf-original" key={o.invoiceId}>
