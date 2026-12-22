@@ -348,7 +348,7 @@ export async function fetchFortnoxCompanyInformation(
   return company
 }
 
-async function boundedBytes(response: Response, maxBytes: number, onTooLarge?: () => never): Promise<Uint8Array<ArrayBuffer> | undefined> {
+export async function boundedBytes(response: Response, maxBytes: number, onTooLarge?: () => never): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const declaredLength = response.headers.get('content-length')
   if (declaredLength !== null) {
     const length = Number(declaredLength)

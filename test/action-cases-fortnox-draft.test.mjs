@@ -44,7 +44,10 @@ function setup(flags = {}) {
     assert.equal(opts.redirect, 'error')
     calls.push(opts.method + ' ' + pathname)
     if (pathname === '/3/inbox') {
-      assert.equal(search, '?path=Inbox_kf')
+      if (opts.method === 'GET') return Response.json({ Folder: { Folders: flags.folders ?? [
+        { Name: 'Inbox_s', Id: 'not-this' }, { Name: 'Inbox_kf', Id: 'customer-invoices' }
+      ] } })
+      assert.equal(search, '?folderId=customer-invoices')
       const request = new Request(url, opts)
       assert.equal(await (await request.formData()).get('file').text(), '%PDF-test')
       return Response.json({ File: { Id: 'file-1' } }, { status: flags.uploadFail ? 403 : 201 })
@@ -96,11 +99,12 @@ test('Inbox upload has a fixed length, closing CRLF, and one unmodified binary P
   const pdf = new Uint8Array([0, ...Buffer.from('%PDF-1.7\r\n'), 255, 0, 128, 1]).subarray(1, 14)
   let request
   const api = fortnoxInvoiceDraft('test', async (url, opts) => {
+    if (opts.method === 'GET') return Response.json({ Folder: { Folders: [{ Name: 'Kundfakturor', Id: 'test-kf' }] } })
     request = new Request(url, opts)
     return Response.json({ File: { Id: 'saved-pdf' } }, { status: 201 })
   })
   assert.equal(await api.upload(pdf, 'e2ee4a06-' + id()), 'saved-pdf')
-  assert.equal(request.url, 'https://api.fortnox.se/3/inbox?path=Inbox_kf')
+  assert.equal(request.url, 'https://api.fortnox.se/3/inbox?folderId=test-kf')
   const bytes = Buffer.from(await request.clone().arrayBuffer())
   assert.equal(request.headers.get('content-length'), String(bytes.length))
   const boundary = request.headers.get('content-type').split('boundary=')[1]
@@ -120,7 +124,27 @@ test('upload rejection records only status, a numeric provider code and a fixed 
   }, { status: 400 }))
   await assert.rejects(api.upload(new Uint8Array([1]), id()), /BILLING_DRAFT_UPLOAD/)
   assert.deepEqual(warn.mock.calls[0].arguments, ['Fortnox draft rejected',
-    { stage: 'UPLOAD', status: 400, providerCode: '12345', reason: 'missing-file' }])
+    { stage: 'UPLOAD', status: 400, providerCode: '12345', reason: 'missing-file', format: 'json' }])
+})
+
+test('no upload or invoice when the customer invoice folder cannot be identified safely', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const good = { Name: 'Inbox_kf', Id: 'folder-id' }
+  for (const folders of [[], [{ Name: 'Inbox_s', Id: 'other' }], [good, good], [{ ...good, Id: 'other&path=root' }]]) {
+    const s = setup({ folders })
+    await assert.rejects(s.request('create', await s.confirm()), /BILLING_DRAFT_UPLOAD/)
+    assert.deepEqual(s.calls, ['GET /3/inbox'])
+    assert.deepEqual(s.state.flow.fortnoxDrafts, [])
+  }
+})
+
+test('non-JSON inbox rejections do not leak the response body', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const api = fortnoxInvoiceDraft('test', async () => new Response(
+    '<ErrorInformation><Code>32</Code><Message>Mapp saknas för Hemlig</Message></ErrorInformation>', { status: 400 }))
+  await assert.rejects(api.upload(new Uint8Array([1]), id()), /BILLING_DRAFT_UPLOAD/)
+  assert.deepEqual(warn.mock.calls[0].arguments[1],
+    { stage: 'UPLOAD', status: 400, providerCode: '32', reason: 'folder', format: 'xml' })
 })
 
 test('pilot uses exact consent, no existing supplier scope is added', () => {
@@ -163,7 +187,7 @@ test('lost attachment response retries reading same invoice and existing attachm
 test('inbox failure leaves no invoice, unknown invoice outcome never retries POST', async () => {
   const a = setup({ uploadFail: true })
   await assert.rejects(a.request('create', await a.confirm()), /DRAFT_UPLOAD/)
-  assert.deepEqual(a.calls, ['POST /3/inbox']); assert.deepEqual(a.state.flow.fortnoxDrafts, [])
+  assert.deepEqual(a.calls, ['GET /3/inbox', 'POST /3/inbox']); assert.deepEqual(a.state.flow.fortnoxDrafts, [])
   const s = setup({ unknown: true })
   await assert.rejects(s.request('create', await s.confirm()), /DRAFT_UNKNOWN/)
   const preview = await s.confirm()

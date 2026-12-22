@@ -1,6 +1,6 @@
 import 'server-only'
 import { FORTNOX_API_BASE_URL } from './domain'
-import { boundedJson } from './provider'
+import { boundedBytes, boundedJson } from './provider'
 
 type Invoice = {
   number: string; customerNumber: string; description: string; reference: string; fileId: string
@@ -18,18 +18,28 @@ function ore(n: unknown) {
 
 // Never log the provider's raw response: it can contain customer and invoice data.
 async function reportRejection(response: Response, stage: string) {
-  const body = await boundedJson(response, 16 * 1024).catch(() => undefined)
-  const info = object(object(body).ErrorInformation)
-  const code = String(info.Code ?? '')
-  const message = typeof info.Message === 'string' ? info.Message.toLowerCase() : ''
+  const bytes = await boundedBytes(response, 16 * 1024).catch(() => undefined)
+  const raw = new TextDecoder().decode(bytes).trim()
+  let body: Record<string, unknown> = {}
+  let format = !bytes ? 'unreadable' : !raw ? 'empty' : /<html|<!doctype html/i.test(raw) ? 'html'
+    : raw.startsWith('<') ? 'xml' : 'text'
+  if (raw.startsWith('{') || raw.startsWith('[')) {
+    try { body = object(JSON.parse(raw)); format = 'json' } catch { format = 'invalid-json' }
+  }
+  const info = object(body.ErrorInformation ?? body.errorInformation ?? body.error ?? body)
+  const code = String(info.Code ?? info.code ?? info.errorCode ?? raw.match(/<Code>(-?\d+)<\/Code>/i)?.[1] ?? '')
+  const message = raw.toLowerCase().replace(/_/g, ' ')
   const reason = /räkenskapsår|financial year|fiscal year/.test(message) ? 'financial-year'
-    : /behörighet|licens|permission|scope/.test(message) ? 'permission'
-    : /mapp|folder|sökväg|path/.test(message) ? 'folder'
-    : /filtyp|file type|filformat|format|pdf/.test(message) ? 'file-type'
-    : /ingen fil|no file|multipart|file missing/.test(message) ? 'missing-file'
-    : /storlek|för stor|too large|size/.test(message) ? 'size' : 'other'
+    : /behörighet|licens|permission|scope|access denied|unauthorized/.test(message) ? 'permission'
+    : /mapp|folder|sökväg|path|location/.test(message) ? 'folder'
+    : /ingen fil|no file|multipart|file missing|boundary|bifoga/.test(message) ? 'missing-file'
+    : /storlek|för stor|too large|size|too big/.test(message) ? 'size'
+    : /filtyp|file type|filformat|format|pdf|mime/.test(message) ? 'file-type'
+    : /already exists|finns redan|duplicate/.test(message) ? 'duplicate'
+    : /missing|saknas|required|parameter|obligatorisk/.test(message) ? 'missing-field'
+    : /header|content.length|transfer.encoding/.test(message) ? 'headers' : 'other'
   console.warn('Fortnox draft rejected', { stage, status: response.status,
-    providerCode: /^\d{1,9}$/.test(code) ? code : null, reason })
+    providerCode: /^-?\d{1,10}$/.test(code) ? code : null, reason, format })
 }
 
 // Deliberately no generic action endpoint, retries, delivery or bookkeeping operations.
@@ -59,6 +69,15 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
   return {
     async upload(pdf: Uint8Array, basisId: string) {
       if (!/^[0-9a-f]{8}-/i.test(basisId) || !pdf.length) return fail('UPLOAD')
+      const inbox = object(await request(FORTNOX_API_BASE_URL + '/inbox', 'UPLOAD'))
+      const folders = object(inbox.Folder).Folders
+      const matches = Array.isArray(folders) ? folders.map(object).filter(folder =>
+        typeof folder.Name === 'string' && /^(Inbox_kf|Kundfakturor|Customer invoices)$/i.test(folder.Name.trim())) : []
+      const folderId = matches.length === 1 ? matches[0].Id : null
+      if (typeof folderId !== 'string' || !/^[a-zA-Z0-9._-]{1,200}$/.test(folderId)) {
+        console.warn('Fortnox customer invoice inbox unavailable', { listed: Array.isArray(folders), matches: matches.length })
+        return fail('UPLOAD')
+      }
       const form = new FormData()
       form.append('file', new Blob([new Uint8Array(pdf)], { type: 'application/pdf' }),
         'Fakturaunderlag-' + basisId.slice(0, 8) + '.pdf')
@@ -69,7 +88,7 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       const bytes = new Uint8Array(await encoded.arrayBuffer())
       const data = bytes.at(-1) === 10 ? bytes : new Uint8Array(bytes.length + 2)
       if (data !== bytes) { data.set(bytes); data.set([13, 10], bytes.length) }
-      const result = await request(FORTNOX_API_BASE_URL + '/inbox?path=Inbox_kf', 'UPLOAD', data.buffer, type)
+      const result = await request(FORTNOX_API_BASE_URL + '/inbox?folderId=' + folderId, 'UPLOAD', data.buffer, type)
       const id = object(object(result).File).Id
       return typeof id === 'string' && /^[a-zA-Z0-9._-]{1,200}$/.test(id) ? id : fail('UPLOAD')
     },
