@@ -30,7 +30,8 @@ test('only the billable project share moves through the four visible stages', ()
   const queue = new Map(billingSupplierQueue(flow, { ...ctx, suppliers: [source] }).map(r => [r.source.key, r]))
   const initial = summary(mixed, caseId, flow, [], [source], queue)
   assert.equal(initial.availableOre, 1100000)
-  assert.equal(projectInvoiceWorkStatus({ ...mixed, approvalStatus: 'registered' }, caseId, initial).key, 'review')
+  assert.equal(projectInvoiceWorkStatus({ ...mixed, approvalStatus: 'registered' }, caseId, initial).key, 'ready')
+  assert.equal(projectInvoiceWorkStatus({ ...mixed, approvalStatus: 'disputed' }, caseId, initial).key, 'review')
   assert.equal(projectInvoiceWorkStatus(mixed, caseId, initial).key, 'ready')
   const reserved = reserve(ready())
   const stage = f => projectInvoiceWorkStatus(mixed, caseId, summary(mixed, caseId, f)).key
@@ -39,7 +40,7 @@ test('only the billable project share moves through the four visible stages', ()
   assert.equal(stage(post(reserved, 600000)), 'reserved')
   const released = run(post(reserved, 600000), 'release_basis', { id: reserved.bases[0].id, confirmed: true, reason: 'Ersätt rest', date: day, releaseIds: [uuid()] })
   assert.equal(stage(released), 'ready')
-  const excluded = { ...mixed, allocations: mixed.allocations.slice(1) }
+  const excluded = { ...mixed, approvalStatus: 'registered', allocations: mixed.allocations.slice(1) }
   assert.equal(projectInvoiceWorkStatus(excluded, caseId, summary(excluded, caseId, flow)).key, 'done')
 })
 

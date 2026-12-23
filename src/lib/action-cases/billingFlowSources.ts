@@ -8,7 +8,7 @@ import { normalizePaymentPlan } from './customerPaymentPlan.ts'
 // @ts-expect-error Node strip-types tests.
 import { normalizeChoiceOffer } from './choiceOffer.ts'
 // @ts-expect-error Shared Node strip-types tests require the extension.
-import { normalizeSupplierCustomerBilling, supplierCustomerBillingIssues } from '../supplier-invoices/customerBilling.ts'
+import { normalizeSupplierCustomerBilling, supplierCustomerBillingIssues, supplierProjectDistributionReady } from '../supplier-invoices/customerBilling.ts'
 import type { BillingCandidate, BillingContext, BillingSupplierSource } from './billingFlow'
 
 type Json = Record<string, unknown>
@@ -80,11 +80,14 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
     ...list(raw.choices).map(i => ['change:' + i.id, str(i.title)] as const)])
   for (const invoice of list(raw.invoices)) {
     const b = obj(invoice.body), legacy = Array.isArray(invoice.legacyAllocations) ? invoice.legacyAllocations : []
-    if (b.approvalStatus !== 'void' && list(b.allocations).some(a => a.caseId === raw.caseId && !a.id)) {
+    if (b.approvalStatus === 'void') continue
+    const allocations = list(b.allocations).filter(a => a.caseId === raw.caseId)
+    const reviewed = supplierProjectDistributionReady(b.approvalStatus, allocations)
+    if (allocations.some(a => !a.id)) {
       incompleteInvoices.push({ invoiceId: str(invoice.id), title: str(b.supplierName) + ' / ' + str(b.invoiceNumber) })
     }
-    for (const a of list(b.allocations)) {
-      if (a.caseId !== raw.caseId || typeof a.id !== 'string' || b.approvalStatus === 'void') continue
+    for (const a of allocations) {
+      if (typeof a.id !== 'string') continue
       const customerBilling = a.customerBilling === undefined ? undefined : normalizeSupplierCustomerBilling(a.customerBilling)
       const supplierKey = `${invoice.id}:${a.id}`
       if (customerBilling?.mode === 'separate' && !supplierCustomerBillingIssues(customerBilling).length) {
@@ -97,7 +100,7 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
         targetTitle: targets.get(targetKey), supplierName: str(b.supplierName), invoiceNumber: str(b.invoiceNumber),
         ...(customerBilling ? { customerBilling } : {}),
         title: `${str(b.supplierName)} / ${str(b.invoiceNumber)}${a.description ? ` / ${a.description}` : ''}`, date: str(b.invoiceDate), netOre: Number(a.amountOre) * (b.documentKind === 'credit' ? -1 : 1),
-        reviewed: b.approvalStatus === 'approved', original: invoice.hasOriginal === true, legacy: legacy.includes(a.id),
+        reviewed, original: invoice.hasOriginal === true, legacy: legacy.includes(a.id),
         fingerprint: createHash('sha256').update(JSON.stringify({ header: Object.fromEntries(Object.entries(b).filter(([k]) => !['notes', 'sourceText', 'allocations', 'paymentStatus', 'paidOn'].includes(k))), allocation: a, original: invoice.hasOriginal === true })).digest('hex') })
     }
   }

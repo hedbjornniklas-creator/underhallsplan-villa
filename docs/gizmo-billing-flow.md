@@ -40,7 +40,9 @@ etapp. Äldre fakturaunderlags beräkningssätt ändras inte.
 
 Projektets leverantörsfakturor har en gemensam status: **Att granska**,
 **Att fakturera**, **I underlag** eller **Klar**. En faktura som delats
-bedöms bara för det aktuella projektets del. Inköp som inte ska debiteras
+bedöms bara för det aktuella projektets del. Listan visar endast statusnamnet.
+Originalikonen öppnar filen för läsning utan att öppna fakturaredigeringen.
+Inköp som inte ska debiteras
 eller som ingår i fast pris ger ingen rest. En verklig ofakturerad rest
 visas under **Att fakturera** utan ett eget delstatusläge.
 Filtret **Kvar att hantera** omfattar både sådant som behöver
@@ -62,7 +64,12 @@ uppfinner inga fakturanummer eller fakturerade belopp. Status är en läsande
 sammanställning, inte ett nytt redigerbart faktureringsfält. Inga befintliga
 fakturor, priser, avtal eller reservationer migreras.
 
-**Att fakturera** visar granskade leverantörsrader med fullständiga villkor direkt.
+**Att fakturera** visar leverantörsrader med fullständiga villkor direkt när
+projektets andel är fördelad på moment, val eller ÄTA. Ingen separat granskningsruta
+eller ändring av fakturans registreringsstatus behövs. Bestridda och makulerade
+fakturor kan inte gå vidare. Tidigare uttryckliga granskningar bevaras.
+I projektvyn kan det föreslagna beloppet ändras direkt. En ny tom rad följer
+den sista fördelningen och blir en del av utkastet först när den fylls i.
 **Välj kunddebitering** är en uppmaning, inte ett debiteringsbeslut.
 Ett uttryckligt val av löpande pris eller separat vidarefakturering kräver
 ingen dubbelregistrering. Vid första prisjusteringen eller reservationen sparas
@@ -97,8 +104,7 @@ För övriga poster och manuell registrering:
    kunddebitering.
 3. För löpande arbete: **Lägg till kostnad**. Registrera faktisk kostnad eller
    arbetstid, alternativt välj en fördelad leverantörsfakturarad. Endast den
-   aktuella projekt-/ÄTA-andelen används. Leverantörsfakturan ska vara granskad
-   före kunddebitering. Kostnadsformuläret autosparar giltiga uppgifter.
+   aktuella projekt-/ÄTA-andelen används. Kostnadsformuläret autosparar giltiga uppgifter.
 4. **Granska och gör fakturerbart** använder den dokumenterade prisversionens
    timpris eller påslag. Det är ett uttryckligt steg, inte autosparning av ett
    godkännande. Saknat påslag eller timpris förblir okänt, aldrig automatiskt 0.

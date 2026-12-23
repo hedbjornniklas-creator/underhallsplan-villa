@@ -16,6 +16,22 @@ type Props = {
   footer?: ReactNode
 }
 
+export function InvoiceReviewHeader({ reference, supplier, navigation, onClose, blocked, titleId = 'sir-heading' }:
+  Pick<Props, 'reference' | 'supplier' | 'navigation' | 'onClose' | 'blocked'> & { titleId?: string }) {
+  return <header>
+    <div><p>{reference}</p><h2 id={titleId}>{supplier || 'Leverantör saknas'}</h2></div>
+    {navigation}
+    <button type="button" aria-label="Stäng faktura" title="Stäng faktura" onClick={onClose} disabled={blocked}><X size={18} /></button>
+  </header>
+}
+
+export function InvoiceReviewFields({ fields }: Pick<Props, 'fields'>) {
+  return <>
+    <h3>Fakturauppgifter</h3>
+    <dl>{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || '–'}</dd></div>)}</dl>
+  </>
+}
+
 export default function InvoiceReviewFrame({ reference, supplier, navigation, onClose, onCancel,
   blocked, fields, children, preview, footer }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -31,15 +47,10 @@ export default function InvoiceReviewFrame({ reference, supplier, navigation, on
     if (onCancel) onCancel()
     else if (!blocked) onClose()
   }}>
-    <header>
-      <div><p>{reference}</p><h2 id="sir-heading">{supplier || 'Leverantör saknas'}</h2></div>
-      {navigation}
-      <button type="button" aria-label="Stäng faktura" onClick={onClose} disabled={blocked}><X size={18} /></button>
-    </header>
+    <InvoiceReviewHeader {...{ reference, supplier, navigation, onClose, blocked }} />
     <div className="sir-split-view">
       <div className="sir-review-body">
-        <h3>Fakturauppgifter</h3>
-        <dl>{fields.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || '–'}</dd></div>)}</dl>
+        <InvoiceReviewFields fields={fields} />
         {children}
       </div>
       {preview}

@@ -3,12 +3,37 @@ import assert from 'node:assert/strict'
 import { randomUUID as id } from 'node:crypto'
 import { normalizeSupplierCustomerBilling as normalize, supplierCustomerBillingIssues as issues } from '../src/lib/supplier-invoices/customerBilling.ts'
 import { billingSourceContext } from '../src/lib/action-cases/billingFlowSources.ts'
-import { applyBillingCommand as apply, emptyBillingFlow, billingMatchesTarget, billingTotals, billingValidateFlow } from '../src/lib/action-cases/billingFlow.ts'
+import { applyBillingCommand as apply, emptyBillingFlow, billingMatchesTarget, billingSupplierQueue, billingTotals, billingValidateFlow } from '../src/lib/action-cases/billingFlow.ts'
 
 const caseId = id(), manager = id(), invoiceId = id(), allocationId = id(), day = '2026-11-30'
 const terms = { version: 1, mode: 'separate', description: 'Garanti - fiktivt test', markupPercent: 0, vatRate: 0, evidence: 'Fiktiv kundöverenskommelse - ej verklig debitering' }
 const raw = () => ({ caseId, manager, title: 'TEST - ej för fakturering', status: 'in_progress', customerName: 'Fiktiv kund', draft: { issuerName: 'Testbolag' }, invoices: [{ id: invoiceId, revision: 1, hasOriginal: true, body: { supplierName: 'Nordic Guarantee TEST', invoiceNumber: '4193-TEST', invoiceDate: day, documentKind: 'invoice', approvalStatus: 'approved', netAmountOre: 1251200, vatAmountOre: 0, allocations: [{ id: allocationId, caseId, itemId: null, changeId: null, category: 'other', description: '', amountOre: 1251200, customerBilling: terms }] } }] })
 const context = value => billingSourceContext(value, manager)
+test('a registered purchase needs a complete local distribution and explicit billing, not an invoice-wide checkbox', () => {
+  const value = raw(), { body } = value.invoices[0], row = body.allocations[0]
+  body.approvalStatus = 'registered'
+  const ready = () => billingSupplierQueue(emptyBillingFlow(), context(value)).some(r => r.ready)
+  assert.equal(ready(), false)
+  row.itemId = id()
+  assert.equal(reserve(charge(context(value)), context(value)).bases.length, 1)
+  row.amountOre -= 100
+  const other = { ...row, caseId: id(), id: id(), amountOre: 100, itemId: null }
+  body.allocations.push(other)
+  assert.equal(ready(), true)
+  assert.equal(body.approvalStatus, 'registered')
+  other.caseId = caseId
+  assert.equal(ready(), false)
+  other.changeId = id()
+  assert.equal(ready(), true)
+  other.caseId = id()
+  row.customerBilling = { version: 2, mode: 'pending' }
+  assert.equal(ready(), false)
+  row.customerBilling = terms
+  body.approvalStatus = 'disputed'
+  assert.equal(ready(), false)
+  body.approvalStatus = 'void'
+  assert.equal(ready(), false)
+})
 const run = (f, op, body, ctx) => apply(f, { operation: op, ...body }, ctx, `${day}T12:00:00Z`)
 function charge(ctx) {
   const a = ctx.candidates[0], s = ctx.suppliers[0]

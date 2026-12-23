@@ -1,7 +1,7 @@
 'use client'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Check, Download, ExternalLink, FileText, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, Trash2, Unlink, Upload } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Check, Download, ExternalLink, FileText, PanelRightClose, PanelRightOpen, Plus, RefreshCw, Search, Trash2, Unlink, Upload, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import { formatInvoiceAmount as money, parseInvoiceAmount, parseSignedInvoiceAmount, invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
@@ -14,6 +14,7 @@ import { useQuestionAutosave } from './useQuestionAutosave'
 import { supplierCustomerBillingIssues, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
 import { SupplierRowBillingSelect, SupplierRowBillingDetails } from './SupplierAllocationBilling'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
+import { InvoiceReviewFields, InvoiceReviewHeader } from './InvoiceReviewFrame'
 import { DEFAULT_INVOICE_LIST_VIEW, invoiceWorkLabels, projectInvoiceWorkStatus, invoiceTargetKind, projectInvoiceDistribution, projectInvoiceGivenNumber, projectInvoiceHasOriginal, projectInvoiceTargetLabel, readInvoiceListView, sortProjectInvoices, type InvoiceListView, type InvoiceSortField } from '@/lib/supplier-invoices/listView'
 import './supplier-invoice-register.css'
 import './project-supplier-invoices.css'
@@ -69,6 +70,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     </th>
   }
   const [recovery, setRecovery] = useState<string | null>(null)
+  const [originalInvoice, setOriginalInvoice] = useState<SupplierInvoice | null>(null)
   const [editor, setEditor] = useState<{ id: string; invoice: SupplierInvoice | null; file: File | null } | null>(null), [queued, setQueued] = useState<File[]>([])
   useEffect(() => {
     if (!active || !data || editor || recovery || loading || openInvoiceId) return
@@ -279,9 +281,6 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         <tbody>{list.slice(currentPage * listView.pageSize, (currentPage + 1) * listView.pageSize).map(i => {
         const targetLabel = projectInvoiceTargetLabel(i, caseId, targets)
         const stage = stages.get(i.id)!, status = i.approvalStatus === 'void' ? 'void' : i.approvalStatus === 'disputed' ? 'attention' : stage.key
-        const billing = data.billingProgress?.[i.id]
-        const detail = stage.key === 'ready' && billing?.availableOre && !billing.hasCredits
-          ? money(billing.availableOre) + ' kvar exkl. moms' : stage.detail
         const original = hasOriginal(i)
         return <tr key={i.id} data-status={status} data-invoice-id={i.id} onClick={() => { if (!detaching) { setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) } }}>
           <td>{givenNumber(i) || '–'}</td>
@@ -290,10 +289,13 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
           <td>{i.invoiceDate}</td>
           <td title={targetLabel}><span className="psi-list-truncate">{targetLabel}</span></td>
           <td className="psi-money" title={money(cost(i))}>{money(cost(i))}</td>
-          <td title={[invoiceWorkLabels[stage.key], stage.detail, detail !== stage.detail && detail].filter(Boolean).join(' · ')}>
-            <span className="psi-list-truncate">{invoiceWorkLabels[stage.key]}{detail && <span className="psi-stage-detail"> · {detail}</span>}</span>
-          </td>
-          <td title={original ? 'Original finns' : 'Original saknas'}>{original ? <FileText size={15} aria-label="Original finns" /> : <span aria-label="Original saknas">–</span>}</td>
+          <td>{invoiceWorkLabels[stage.key]}</td>
+          <td className="psi-original-cell">{original
+            ? <button type="button" aria-label={`Visa original för ${i.supplierName}, faktura ${i.invoiceNumber}`} aria-haspopup="dialog"
+                title="Visa original" onClick={event => { event.stopPropagation(); setOriginalInvoice(i) }}>
+                <FileText size={16} aria-hidden="true" />
+              </button>
+            : <span title="Original saknas" aria-label="Original saknas">–</span>}</td>
         </tr>
       })}</tbody></table></div>
       <footer className="sir-footer">
@@ -317,6 +319,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         return <tr key={`${t.kind}:${t.id}`}><th>{t.kind === 'change' ? 'ÄTA · ' : t.kind === 'choice' ? 'Val/tillval · ' : ''}{t.title}</th><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre)}</td><td className="psi-money" title={price?.label}>{price?.netOre == null ? price?.label || 'Pris saknas' : <>{money(price.netOre)}<small className="psi-price-source">{price.label}</small></>}</td><td className="psi-money">{money(actual)}</td><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre - actual)}</td><td className="psi-money">{contribution.contributionOre === null ? '—' : money(contribution.contributionOre)}</td><td className="psi-money">{contribution.marginPercent === null ? '—' : `${contribution.marginPercent.toLocaleString('sv-SE', { maximumFractionDigits: 1 })} %`}</td></tr>
       })}<tr><th>Gemensamt / ej momentfördelat</th><td /><td /><td className="psi-money">{money(common)}</td><td /><td /><td /></tr><tr><th>Summa projektkostnad</th><td /><td /><td className="psi-money">{money(total)}</td><td /><td /><td /></tr></tbody></table></div><p className="psi-muted">Bidrag och marginal jämför kundpriset med hittills registrerade leverantörskostnader, exklusive moms. Eget arbete och framtida kostnader ingår inte; detta är inte slutvinst. Saknade eller löpande kundpriser ger ingen marginal. Alternativa kundförslag summeras inte till ett gemensamt kundpris.</p></details>
     </>}
+    {originalInvoice && <InvoiceOriginalDialog invoice={originalInvoice} entry={data?.invoiceImports?.[originalInvoice.id]} onClose={() => setOriginalInvoice(null)} />}
     {editor && data && <ProjectSupplierInvoicePanel key={editor.id} {...editor} navigation={navigation} caseId={caseId} workspace={{ ...data, targets }} more={queued.length} basisBlocked={basisBlocked}
       onDetach={canDetach && editorFortnox && editorFortnox.canMove !== false ? () => detach(editorFortnox) : undefined} detaching={detaching} detachError={detachError}
       onDirty={value => { dirty.current = value; onDirty(value) }}
@@ -325,6 +328,51 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       onClose={() => { setEditor(null); dirty.current = false; onDirty(false); setDetachError(''); refresh() }}
       onNext={() => { const next = queued[0]; setQueued(q => q.slice(1)); setEditor({ id: crypto.randomUUID(), invoice: null, file: next }) }} />}
   </section>
+}
+
+function InvoiceOriginalImage({ source, name }: { source: string; name: string }) {
+  const [failed, setFailed] = useState(false)
+  if (!source) return null
+  if (failed) return <p role="alert">Bilden kunde inte visas. Prova att öppna originalet igen.</p>
+  // eslint-disable-next-line @next/next/no-img-element -- Local blobs and private attachments require the user's browser session.
+  return <img src={source} alt={name} onError={() => setFailed(true)} />
+}
+
+function InvoiceOriginalDialog({ invoice, entry, onClose }: {
+  invoice: SupplierInvoice; entry?: NonNullable<ProjectInvoiceWorkspace['invoiceImports']>[string]; onClose: () => void
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [fileId, setFileId] = useState('')
+  const files = invoice.attachments
+  const file = files.find(f => f.id === fileId) ?? files.find(f => f.contentType === 'application/pdf') ?? files[0]
+  const source = file ? `/api/supplier-invoices/${invoice.id}/attachments/${file.id}?inline=1` : ''
+  useEffect(() => {
+    const node = dialog.current!
+    const previous = document.activeElement
+    node.showModal()
+    return () => {
+      node.close()
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true })
+    }
+  }, [])
+  return <dialog ref={dialog} className="psi-original-dialog" aria-labelledby="psi-original-title"
+    onCancel={event => { event.preventDefault(); onClose() }} onKeyDown={event => event.stopPropagation()}
+    onDrop={event => { event.preventDefault(); event.stopPropagation() }}
+    onClick={event => { if (event.target === event.currentTarget) onClose() }}>
+    <div className="psi-original-body">
+      <header>
+        <h3 id="psi-original-title">{invoice.supplierName} · {invoice.invoiceNumber}</h3>
+        <button type="button" className="gizmo-text-button" aria-label="Stäng original" title="Stäng original" onClick={onClose}><X size={19} /></button>
+      </header>
+      {entry?.original ? <FortnoxSupplierInvoiceOriginals entry={entry} /> : file ? <>
+        {files.length > 1 && <select aria-label="Välj original" className={field} value={file.id} onChange={event => setFileId(event.target.value)}>
+          {files.map(f => <option key={f.id} value={f.id}>{f.fileName}</option>)}
+        </select>}
+        {file.contentType === 'application/pdf' ? <SupplierInvoicePdfPreview key={file.id} source={source} />
+          : <InvoiceOriginalImage key={file.id} source={source} name={file.fileName} />}
+      </> : <p role="alert">Original saknas.</p>}
+    </div>
+  </dialog>
 }
 
 function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, more, basisBlocked, onDirty, onSaved, onClose, onNext, onBasis, navigation, onDetach, detaching, detachError }: {
@@ -338,7 +386,8 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   const [pendingFile, setPendingFile] = useState<File | null>(file), [uploading, setUploading] = useState(false), [uploadError, setUploadError] = useState(''), [error, setError] = useState('')
   const [preview, setPreview] = useState(''), [basisBusy, setBasisBusy] = useState(false)
   const [navigating, setNavigating] = useState(false)
-  const [originalOpen, setOriginalOpen] = useState(true), [editShare, setEditShare] = useState(46)
+  const [originalOpen, setOriginalOpen] = useState(true), [editShare, setEditShare] = useState(48)
+  const [emptyId, setEmptyId] = useState(() => crypto.randomUUID())
   const [billingDetailsId, setBillingDetailsId] = useState<string | null>(null)
   const body = useRef<HTMLDivElement>(null)
   const navigationBusy = useRef(false)
@@ -367,7 +416,7 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   }, [autosave.dirty, caseId, id, workspace.userId])
   useEffect(() => {
     const old = document.body.style.overflow, focus = document.activeElement as HTMLElement | null
-    document.body.style.overflow = 'hidden'; panel.current?.querySelector<HTMLElement>('button')?.focus()
+    document.body.style.overflow = 'hidden'; panel.current?.querySelector<HTMLElement>('[aria-label="Stäng faktura"]')?.focus()
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.preventDefault(); close.current() }
       if (e.key !== 'Tab') return
@@ -438,10 +487,26 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   const net = parseInvoiceAmount(form.net), vat = parseInvoiceAmount(form.vat)
   const missing = [!form.supplierName.trim() && 'leverantör', !form.invoiceNumber.trim() && 'fakturanummer', !form.invoiceDate && 'datum', net === null && 'belopp exkl. moms', vat === null && 'momsbelopp'].filter(Boolean)
   const excluded = parseSignedInvoiceAmount(form.excluded ?? '0') ?? 0
-  const remaining = invoiceSignedAmount(form, net ?? 0) - form.rows.reduce((sum, r) => sum + (parseSignedInvoiceAmount(r.amount) ?? 0), 0) - excluded
     - (form.projectExclusions ?? []).filter(e => e.caseId !== caseId).reduce((sum, e) => sum + invoiceSignedAmount(form, e.amountOre), 0)
   const rows = form.rows.filter(r => r.caseId === caseId)
   const projectAmount = rows.reduce((s, r) => s + (parseSignedInvoiceAmount(r.amount) ?? 0), 0)
+  const share = parseSignedInvoiceAmount(projectInvoiceWholeAmount(form, caseId))
+  const remaining = share === null ? null : share - projectAmount
+  const empty: Row = { id: emptyId, caseId, itemId: null, changeId: null, category: 'other', description: '', amount: '' }
+  const visibleRows = readOnly || form.rows.length >= 100 || rows.every(r => protectedIds.has(r.id)) ? rows : [...rows, empty]
+  function updateRow(row: Row, patch: Partial<Row>) {
+    if (protectedIds.has(row.id)) return
+    // The trailing row only joins the draft on input. Keep its key so focus stays in the edited cell.
+    if (row === empty) {
+      if (patch.amount !== undefined && !patch.amount.trim()) return
+      setEmptyId(crypto.randomUUID())
+      const amount = remaining && rows.every(r => parseSignedInvoiceAmount(r.amount) !== null) ? amountText(remaining) : ''
+      edit({ ...form, distribution: 'split', rows: [...form.rows, { ...row, amount, ...patch }] })
+    } else {
+      edit({ ...form, distribution: patch.amount === undefined ? form.distribution : 'split',
+        rows: form.rows.map(r => r.id === row.id ? { ...r, ...patch } : r) })
+    }
+  }
   const target = (row: Row) => workspace.targets.find(t => t.id === (row.changeId || row.itemId))
   const formValid = valid(form)
   const recoveryLabel = projectInvoiceRecoveryLabel(autosave.error, autosave.dirty, formValid)
@@ -453,8 +518,8 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
   }
   function changeTarget(row: Row, value: string) {
     const [kind, id] = value.split(':')
-    const next = { ...row, itemId: kind === 'item' ? id : null, changeId: kind === 'change' ? id : null }
-    const defaults = billingDefault(next), previous = billingDefault(row), choice = row.customerBilling
+    const next: Pick<Row, 'itemId' | 'changeId' | 'customerBilling'> = { itemId: kind === 'item' ? id : null, changeId: kind === 'change' ? id : null }
+    const defaults = billingDefault({ ...row, ...next }), previous = billingDefault(row), choice = row.customerBilling
     const wasPreset = previous && choice?.mode === 'separate' && choice.evidence === previous.evidence &&
       choice.vatRate === previous.vatRate && choice.markupPercent === previous.markupPercent
     if (defaults && (!choice || choice.mode === 'agreement' && choice.version === 1 || wasPreset)) {
@@ -464,18 +529,19 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
       next.customerBilling = { version: 2, mode: 'pending' }
       setBillingDetailsId(row.id)
     }
-    edit({ ...form, rows: form.rows.map(r => r.id === row.id ? next : r) })
+    updateRow(row, next)
   }
   function changeBilling(row: Row, customerBilling: SupplierCustomerBilling) {
     if (customerBilling.mode === 'separate') {
       if (row.customerBilling?.mode !== 'separate') customerBilling = { ...customerBilling, ...billingDefault(row) }
       setBillingDetailsId(row.id)
     }
-    edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, customerBilling } : r) })
+    updateRow(row, { customerBilling })
   }
   const billingIssues = rows.flatMap(row => supplierCustomerBillingIssues(row.customerBilling))
   const blockers = missing.length ? `Fyll i ${missing.join(', ')}.` : excluded !== 0 && !form.exclusionDescription?.trim() ? 'Beskriv den del som inte avser projektet.' : !formValid ? 'Projektets fördelning och belopp utanför projektet ska tillsammans stämma med fakturans netto.' : billingIssues[0] || uploadError || autosave.error || (uploading ? 'Originalet laddas upp.' : autosave.busy || autosave.dirty ? 'Vänta tills fakturan är sparad.' : pendingFile ? 'Originalet väntar på uppladdning.' : !files.length && !importedFile?.original ? 'Lägg till fakturans original före kunddebitering.' : basisBlocked ? 'Spara pågående ändringar i faktureringen först.' : '')
-  const registrationStatus = form.approvalStatus === 'approved' ? 'Granskad' : form.approvalStatus === 'void' ? 'Makulerad' : form.approvalStatus === 'disputed' ? 'Bestridd' : 'Registrerad'
+  const reference = [importedFile && `Löpnr ${importedFile.givenNumber}`, form.invoiceNumber ? `Faktura ${form.invoiceNumber}` : 'Leverantörsfaktura',
+    form.approvalStatus === 'void' ? 'Makulerad' : form.approvalStatus === 'disputed' ? 'Bestridd' : '', more && `${more} filer i kö`].filter(Boolean).join(' · ')
   async function reviewBasis(basisId?: string) {
     if (basisBlocked) { setError('Spara eller återställ pågående ändringar i Fakturaunderlag först.'); return }
     setBasisBusy(true); setError('')
@@ -493,7 +559,7 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
     {originalOpen && <FortnoxSupplierInvoiceOriginals entry={importedFile} />}
   </aside> : <aside className="psi-original" id={`psi-original-${id}`} aria-label="Fakturans original" hidden={!originalOpen}>
       <header><strong>Fakturans original</strong><div>{original && <><a href={files[0] && !pendingFile ? `/api/supplier-invoices/${id}/attachments/${files[0].id}` : original} download={pendingFile?.name} className="gizmo-text-button" title="Ladda ner original" aria-label="Ladda ner original"><Download size={17} /></a><a href={original} target="_blank" rel="noreferrer" className="gizmo-text-button" title="Öppna original" aria-label="Öppna original"><ExternalLink size={17} /></a></>}</div></header>
-      {pendingFile || original ? originalPdf ? <SupplierInvoicePdfPreview source={pendingFile || original} /> : <img src={original} alt="Fakturans original" /> : <div className="psi-no-original"><FileText size={32} /><p>Original saknas</p></div>}
+      {pendingFile || original ? originalPdf ? <SupplierInvoicePdfPreview source={pendingFile || original} /> : <InvoiceOriginalImage key={original} source={original} name="Fakturans original" /> : <div className="psi-no-original"><FileText size={32} /><p>Original saknas</p></div>}
       <input type="file" ref={fileInput} accept=".pdf,.jpg,.jpeg,.png,.webp" hidden onChange={e => { const f = e.target.files?.[0]; if (f && fileValid(f)) { setPendingFile(f); setUploadError('') } else if (f) setUploadError('Välj PDF eller bild, högst 4 MB.'); e.target.value = '' }} />
       <button type="button" className="gizmo-text-button" disabled={readOnly || uploading || files.length >= 20} onClick={() => fileInput.current?.click()}><Upload size={17} />{files.length ? 'Lägg till bilaga' : 'Välj original'}</button>
       {pendingFile && <p role="status">{pendingFile.name} · {uploading ? 'Laddar upp…' : 'Vald fil, inte uppladdad'}{!uploading && <span className="psi-pending-details">{missing.length > 0 ? `Fyll i ${missing.join(', ')}. ` : ''}Originalet laddas upp när fakturauppgifterna och fördelningen är sparade.</span>}</p>}
@@ -501,34 +567,58 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
       {uploadError && <p role="alert" className="psi-error">{uploadError}<button type="button" className="gizmo-text-button" disabled={uploading || autosave.busy} onClick={() => void upload()}>Försök ladda upp igen</button></p>}
       {files.map(f => <a key={f.id} href={`/api/supplier-invoices/${id}/attachments/${f.id}`} target="_blank" rel="noreferrer">{f.fileName}</a>)}
     </aside>
-  return createPortal(<div className="psi-overlay uppdrag-scope"><div ref={panel} className="psi-panel gizmo-workspace" role="dialog" aria-modal="true" aria-labelledby={`psi-title-${id}`}>
-    <header className="psi-panel-header"><button type="button" className="gizmo-text-button psi-back" aria-label="Stäng faktura" title="Till fakturalistan" onClick={() => void leave()} disabled={uploading || basisBusy || navigating}><ArrowLeft size={19} /><span>Fakturalista</span></button><div className="psi-invoice-title"><small>Gizmo · Leverantörsfaktura{form.invoiceNumber ? ` · ${form.invoiceNumber}` : ''}{more ? ` · ${more} filer i kö` : ''}</small><h2 id={`psi-title-${id}`}>{form.supplierName || pendingFile?.name || 'Ny faktura'}</h2></div><span className="psi-registration-status">{autosave.revision() ? registrationStatus : 'Nytt utkast'}</span><div className="psi-invoice-navigation">{navigation && <nav aria-label="Bläddra mellan leverantörsfakturor"><button type="button" className="gizmo-text-button" aria-label="Föregående faktura" title="Föregående faktura" disabled={!navigation.previous || navigating || uploading || basisBusy || !!pendingFile || more > 0} onClick={() => void navigate(navigation.previous)}><ChevronLeft size={20} /></button><span aria-live="polite">{navigation.position} / {navigation.total}</span><button type="button" className="gizmo-text-button" aria-label="Nästa faktura" title="Nästa faktura" disabled={!navigation.next || navigating || uploading || basisBusy || !!pendingFile || more > 0} onClick={() => void navigate(navigation.next)}><ChevronRight size={20} /></button></nav>}<button type="button" className="gizmo-text-button" aria-label={originalOpen ? 'Dölj original' : 'Visa original'} title={originalOpen ? 'Dölj original' : 'Visa original'} aria-expanded={originalOpen} aria-controls={`psi-original-${id}`} onClick={() => setOriginalOpen(value => !value)}>{originalOpen ? <PanelRightClose size={19} /> : <PanelRightOpen size={19} />}<span>Original</span></button></div></header>
+  return createPortal(<div className="psi-overlay uppdrag-scope sir"><div ref={panel} className="psi-panel gizmo-workspace sir-review" role="dialog" aria-modal="true" aria-labelledby={`psi-title-${id}`}>
+    <InvoiceReviewHeader reference={reference} supplier={form.supplierName || pendingFile?.name || 'Ny faktura'}
+      titleId={`psi-title-${id}`} onClose={() => void leave()} blocked={uploading || basisBusy || navigating || detaching}
+      navigation={<section className="psi-invoice-navigation">{navigation && <nav aria-label="Bläddra mellan leverantörsfakturor"><button type="button" className="gizmo-text-button" aria-label="Föregående faktura" title="Föregående faktura" disabled={!navigation.previous || navigating || uploading || basisBusy || !!pendingFile || more > 0} onClick={() => void navigate(navigation.previous)}><ChevronLeft size={20} /></button><span aria-live="polite">{navigation.position} / {navigation.total}</span><button type="button" className="gizmo-text-button" aria-label="Nästa faktura" title="Nästa faktura" disabled={!navigation.next || navigating || uploading || basisBusy || !!pendingFile || more > 0} onClick={() => void navigate(navigation.next)}><ChevronRight size={20} /></button></nav>}<button type="button" className="gizmo-text-button" aria-label={originalOpen ? 'Dölj original' : 'Visa original'} title={originalOpen ? 'Dölj original' : 'Visa original'} aria-expanded={originalOpen} aria-controls={`psi-original-${id}`} onClick={() => setOriginalOpen(value => !value)}>{originalOpen ? <PanelRightClose size={19} /> : <PanelRightOpen size={19} />}<span>Original</span></button></section>} />
     <div ref={body} className={`psi-panel-body${originalOpen ? '' : ' psi-original-hidden'}`} style={{ '--psi-edit-share': `${editShare}%` } as CSSProperties}>
-    <div className="psi-edit"><fieldset disabled={readOnly || basisBusy || navigating}><legend>Fakturauppgifter</legend><fieldset disabled={imported} className="psi-fields"><label>Leverantör<input className={field} maxLength={200} disabled={financialLocked} value={form.supplierName} onChange={e => edit({ ...form, supplierName: e.target.value })} /></label><label>Fakturanummer<input className={field} maxLength={100} disabled={financialLocked} value={form.invoiceNumber} onChange={e => edit({ ...form, invoiceNumber: e.target.value })} /></label><label>Fakturadatum<input className={field} type="date" disabled={financialLocked} value={form.invoiceDate} onChange={e => edit({ ...form, invoiceDate: e.target.value })} /></label><label>Belopp exkl. moms<input className={field} inputMode="decimal" disabled={financialLocked} value={imported && form.documentKind === 'credit' ? '-' + form.net : form.net} onChange={e => edit({ ...form, net: e.target.value })} /></label><label>Momsbelopp<input className={field} inputMode="decimal" disabled={financialLocked} value={imported && form.documentKind === 'credit' && vat ? '-' + form.vat : form.vat} onChange={e => edit({ ...form, vat: e.target.value })} /></label><div className="psi-gross"><small>Totalt inkl. moms</small><strong>{net === null || vat === null ? 'Belopp saknas' : money(importedFile?.grossOre ?? invoiceSignedAmount(form, net + vat))}</strong></div></fieldset>
+    <div className="psi-edit">
+      {imported && <section className="sir-review-body psi-facts"><InvoiceReviewFields fields={[
+        ['Fakturadatum', form.invoiceDate], ['Förfallodatum', form.dueDate], ['Fakturanummer', form.invoiceNumber],
+        ['Exkl. moms', net === null ? null : money(invoiceSignedAmount(form, net))],
+        ['Moms', vat === null ? null : money(invoiceSignedAmount(form, vat))],
+        ['Totalt inkl. moms', net === null || vat === null ? null : money(importedFile?.grossOre ?? invoiceSignedAmount(form, net + vat))],
+      ]} /></section>}
+      <fieldset disabled={readOnly || basisBusy || navigating}>
+      <legend className={imported ? 'sr-only' : undefined}>Fakturauppgifter</legend>
+      {!imported && <fieldset className="psi-fields"><label>Leverantör<input className={field} maxLength={200} disabled={financialLocked} value={form.supplierName} onChange={e => edit({ ...form, supplierName: e.target.value })} /></label><label>Fakturanummer<input className={field} maxLength={100} disabled={financialLocked} value={form.invoiceNumber} onChange={e => edit({ ...form, invoiceNumber: e.target.value })} /></label><label>Fakturadatum<input className={field} type="date" disabled={financialLocked} value={form.invoiceDate} onChange={e => edit({ ...form, invoiceDate: e.target.value })} /></label><label>Belopp exkl. moms<input className={field} inputMode="decimal" disabled={financialLocked} value={form.net} onChange={e => edit({ ...form, net: e.target.value })} /></label><label>Momsbelopp<input className={field} inputMode="decimal" disabled={financialLocked} value={form.vat} onChange={e => edit({ ...form, vat: e.target.value })} /></label><div className="psi-gross"><small>Totalt inkl. moms</small><strong>{net === null || vat === null ? 'Belopp saknas' : money(invoiceSignedAmount(form, net + vat))}</strong></div></fieldset>}
       {!imported && <details><summary>Fakturatyp och rättning</summary><label>Typ<select className={field} value={form.documentKind} disabled={financialLocked} onChange={e => edit({ ...form, documentKind: e.target.value as Form['documentKind'], creditReferenceInvoiceId: null })}><option value="invoice">Faktura</option><option value="credit">Kreditfaktura</option></select></label>{form.documentKind === 'credit' && <label>Krediterar faktura<select className={field} disabled={financialLocked} value={form.creditReferenceInvoiceId ?? ''} onChange={e => edit({ ...form, creditReferenceInvoiceId: e.target.value || null })}><option value="">Ingen referens vald</option>{workspace.invoices.filter(i => i.id !== id && i.documentKind === 'invoice' && i.approvalStatus !== 'void').map(i => <option key={i.id} value={i.id}>{i.supplierName} · {i.invoiceNumber}</option>)}</select></label>}<label>Granskning<select className={field} disabled={financialLocked} value={form.approvalStatus} onChange={e => edit({ ...form, approvalStatus: e.target.value as Form['approvalStatus'] })}><option value="registered">Registrerad</option><option value="approved">Granskad</option><option value="disputed">Bestridd</option><option value="void">Makulerad</option></select></label></details>}
-      <div className="psi-allocation-heading"><h3>Fördelning <small>exkl. moms</small></h3><div className="psi-segment" role="group" aria-label="Fördelningssätt">{(['whole', 'split'] as const).map(value => <button type="button" key={value} aria-pressed={form.distribution === value} disabled={financialLocked || value === 'whole' && rows.length > 1} onClick={() => edit({ ...form, distribution: value })}>{value === 'whole' ? 'Hela projektbeloppet' : 'Dela upp beloppet'}</button>)}</div></div>
+      <div className="psi-allocation-heading"><h3>Momentfördelning <small>exkl. moms</small></h3></div>
       {!imported && (workspace.projectExclusionsAvailable || form.projectExclusions?.length) ? <details className="psi-exclusion"><summary>Avser inte detta projekt{excluded !== 0 ? ` · ${money(excluded)}` : ''}</summary><div className="psi-fields"><label>Belopp utanför projektet exkl. moms<input className={field} inputMode="text" disabled={financialLocked || !workspace.projectExclusionsAvailable} value={form.excluded ?? '0'} onChange={e => edit({ ...form, excluded: e.target.value || '0' })} /></label><label>Vad avser beloppet?<input className={field} maxLength={500} disabled={financialLocked || !workspace.projectExclusionsAvailable} value={form.exclusionDescription ?? ''} onChange={e => edit({ ...form, exclusionDescription: e.target.value })} /></label></div></details> : null}
       {excluded !== 0 && <p className="psi-muted">{money(excluded)} ligger utanför projektets kostnader och kunddebitering. Ingen fördelning till ett annat projekt görs.</p>}
       {!assigned && projectAmount !== 0 && <p className="psi-muted">Gemensam kostnad räknas i projektets utfall, men inte på ett särskilt moment eller ÄTA.</p>}
       {form.rows.some(r => r.caseId !== caseId) && <p className="psi-muted">{money(form.rows.filter(r => r.caseId !== caseId).reduce((sum, r) => sum + (parseSignedInvoiceAmount(r.amount) ?? 0), 0))} är fördelat till andra projekt och lämnas oförändrat.</p>}
-      <table className="psi-allocation-table" aria-label="Kostnadsfördelning exklusive moms"><colgroup><col className="psi-description-column" /><col className="psi-target-column" /><col className="psi-category-column" /><col className="psi-amount-column" /><col className="psi-billing-column" /><col className="psi-progress-column" /><col className="psi-action-column" /></colgroup><thead><tr><th scope="col">Beskrivning</th><th scope="col">Moment / val / ÄTA</th><th scope="col">Kostnadsslag</th><th scope="col">Belopp</th><th scope="col">Kunddebitering</th><th scope="col">Kundfakturering</th><th scope="col"><span className="sr-only">Åtgärder</span></th></tr></thead><tbody>{rows.map(row => {
+      <div className="psi-allocation-wrap"><table className="psi-allocation-table" aria-label="Kostnadsfördelning exklusive moms"><colgroup><col className="psi-description-column" /><col className="psi-target-column" /><col className="psi-category-column" /><col className="psi-amount-column" /><col className="psi-billing-column" /><col className="psi-progress-column" /><col className="psi-action-column" /></colgroup><thead><tr><th scope="col">Beskrivning</th><th scope="col">Moment / val / ÄTA</th><th scope="col">Kostnadsslag</th><th scope="col">Belopp</th><th scope="col">Kunddebitering</th><th scope="col">Kundfakturering</th><th scope="col"><span className="sr-only">Åtgärder</span></th></tr></thead><tbody>{visibleRows.map((row, index) => {
+        const placeholder = row === empty
         const oldLink = linked.find(l => l.allocationId === row.id)
         const progress = workspace.billingProgress?.[id]?.rows[row.id]
         const notice = oldLink ? `Ingår i fakturaunderlag · ${money(oldLink.customerNetOre)} exkl. moms` : protectedIds.has(row.id) ? 'Kopplad till granskad fakturering. Rättning hanteras under Fakturering.' : target(row)?.kind === 'choice' ? 'Val/tillval · kostnadsfördelningen godkänner inte kunddebitering.' : undefined
-        return <Fragment key={row.id}><tr className="psi-allocation">
-          <td className="psi-description-cell"><label><span className="psi-cell-label">Beskrivning</span><input className={field} maxLength={500} disabled={protectedIds.has(row.id)} value={row.description} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, description: e.target.value } : r) })} /></label></td>
-          <td><label><span className="psi-cell-label">Moment, val eller ÄTA</span><select className={field} value={row.changeId ? `change:${row.changeId}` : row.itemId ? `item:${row.itemId}` : ''} disabled={protectedIds.has(row.id)} onChange={e => changeTarget(row, e.target.value)}><option value="">Gemensamt / ej momentfördelat</option>{row.itemId && !target(row) && <option value={`item:${row.itemId}`}>Tidigare moment</option>}{row.changeId && !target(row) && <option value={`change:${row.changeId}`}>Tidigare val/tillval eller ÄTA</option>}{([['item', 'Moment'], ['choice', 'Val och tillval'], ['change', 'ÄTA-arbeten']] as const).map(([kind, label]) => workspace.targets.some(t => t.kind === kind) && <optgroup key={kind} label={label}>{workspace.targets.filter(t => t.kind === kind).map(t => <option key={t.id} value={`${kind === 'item' ? 'item' : 'change'}:${t.id}`}>{t.title}</option>)}</optgroup>)}</select></label>
+        return <Fragment key={row.id}><tr className="psi-allocation" data-empty={placeholder || undefined}>
+          <td className="psi-description-cell"><label><span className="psi-cell-label">Beskrivning</span><input className={field} maxLength={500} disabled={protectedIds.has(row.id)} value={row.description} onChange={e => updateRow(row, { description: e.target.value })} /></label></td>
+          <td><label><span className="psi-cell-label">Moment, val eller ÄTA</span><select className={field} value={row.changeId ? `change:${row.changeId}` : row.itemId ? `item:${row.itemId}` : ''} disabled={protectedIds.has(row.id)} onChange={e => changeTarget(row, e.target.value)}><option value="">{placeholder ? '' : 'Gemensamt / ej momentfördelat'}</option>{row.itemId && !target(row) && <option value={`item:${row.itemId}`}>Tidigare moment</option>}{row.changeId && !target(row) && <option value={`change:${row.changeId}`}>Tidigare val/tillval eller ÄTA</option>}{([['item', 'Moment'], ['choice', 'Val och tillval'], ['change', 'ÄTA-arbeten']] as const).map(([kind, label]) => workspace.targets.some(t => t.kind === kind) && <optgroup key={kind} label={label}>{workspace.targets.filter(t => t.kind === kind).map(t => <option key={t.id} value={`${kind === 'item' ? 'item' : 'change'}:${t.id}`}>{t.title}</option>)}</optgroup>)}</select></label>
           </td>
-          <td><label><span className="psi-cell-label">Kostnadsslag</span><select className={field} value={row.category} disabled={protectedIds.has(row.id)} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, category: e.target.value as Row['category'] } : r) })}>{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></td>
-          <td><label><span className="psi-cell-label">Belopp exkl. moms</span><input className={field} inputMode="text" value={row.amount} disabled={form.distribution === 'whole' || protectedIds.has(row.id)} onChange={e => edit({ ...form, rows: form.rows.map(r => r.id === row.id ? { ...r, amount: e.target.value } : r) })} /></label></td>
-          <td className="psi-billing-cell"><SupplierRowBillingSelect row={row} candidates={workspace.billingCandidates || []} available={!!workspace.rowBillingAvailable} disabled={protectedIds.has(row.id)} expanded={billingDetailsId === row.id} defaultDescription={row.description || `${form.supplierName} / ${form.invoiceNumber}`} onToggle={() => setBillingDetailsId(billingDetailsId === row.id ? null : row.id)} onChange={value => changeBilling(row, value)} /></td>
-          <td className="psi-progress-cell"><button type="button" className="gizmo-text-button" title="Visa sparad kundfakturering" aria-label={`Visa kundfakturering för ${row.description || 'kostnadsdelen'}`} aria-expanded={billingDetailsId === row.id} onClick={() => setBillingDetailsId(billingDetailsId === row.id ? null : row.id)}><SupplierBillingStatus value={progress} /></button></td>
-          <td>{form.distribution === 'split' && <button type="button" className="gizmo-text-button" title="Ta bort fördelning" aria-label="Ta bort fördelning" disabled={protectedIds.has(row.id) || rows.length === 1} onClick={() => edit({ ...form, rows: form.rows.filter(r => r.id !== row.id) })}><Trash2 size={17} /></button>}</td>
+          <td><label><span className="psi-cell-label">Kostnadsslag</span><select className={field} value={placeholder ? '' : row.category} disabled={protectedIds.has(row.id)} onChange={e => updateRow(row, { category: e.target.value as Row['category'] })}>{placeholder && <option value="" disabled />}{Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label></td>
+          <td><label><span className="psi-cell-label">Belopp exkl. moms</span><input className={field} inputMode="text" value={row.amount}
+            disabled={protectedIds.has(row.id)} onChange={e => updateRow(row, { amount: e.target.value })}
+            onKeyDown={event => {
+              if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+              event.preventDefault()
+              if (!row.amount.trim() && remaining && rows.every(r => r === row || parseSignedInvoiceAmount(r.amount) !== null)) {
+                updateRow(row, { amount: amountText(remaining) })
+              } else event.currentTarget.closest('tbody')?.querySelectorAll<HTMLSelectElement>('.psi-allocation td:nth-child(2) select')[index + 1]?.focus()
+            }} /></label></td>
+          <td className="psi-billing-cell">{!placeholder && <SupplierRowBillingSelect row={row} candidates={workspace.billingCandidates || []} available={!!workspace.rowBillingAvailable} disabled={protectedIds.has(row.id)} expanded={billingDetailsId === row.id} defaultDescription={row.description || `${form.supplierName} / ${form.invoiceNumber}`} onToggle={() => setBillingDetailsId(billingDetailsId === row.id ? null : row.id)} onChange={value => changeBilling(row, value)} />}</td>
+          <td className="psi-progress-cell">{!placeholder && <button type="button" className="gizmo-text-button" title="Visa sparad kundfakturering" aria-label={`Visa kundfakturering för ${row.description || 'kostnadsdelen'}`} aria-expanded={billingDetailsId === row.id} onClick={() => setBillingDetailsId(billingDetailsId === row.id ? null : row.id)}><SupplierBillingStatus value={progress} /></button>}</td>
+          <td>{!placeholder && rows.length > 1 && <button type="button" className="gizmo-text-button" title="Ta bort fördelning" aria-label="Ta bort fördelning" disabled={protectedIds.has(row.id)} onClick={() => edit({ ...form, rows: form.rows.filter(r => r.id !== row.id) })}><Trash2 size={17} /></button>}</td>
         </tr>{billingDetailsId === row.id && <tr className="psi-billing-detail-row"><td colSpan={7}><SupplierRowBillingDetails row={row} candidates={workspace.billingCandidates || []} disabled={protectedIds.has(row.id)} notice={notice} onChange={value => changeBilling(row, value)} />{progress && <section className="psi-billing-progress" aria-label={`Sparad kundfakturering för ${row.description || 'kostnadsdelen'}`}><dl><div><dt>Kvar att debitera</dt><dd>{progress.availableOre === null ? 'Ej fastställt' : money(progress.availableOre)}</dd></div><div><dt>I underlag</dt><dd>{money(progress.reservedOre)}</dd></div><div><dt>Fakturerat netto</dt><dd>{money(progress.invoicedOre)}</dd></div></dl><small>Kundbelopp inklusive arvode, exklusive moms. PDF-underlag är inte en registrerad kundfaktura.</small>{progress.bases.map(b => <div key={b.id} className="psi-billing-reference"><button type="button" className="gizmo-text-button" disabled={!saved || basisBlocked || basisBusy} onClick={() => void reviewBasis(oldLink ? undefined : b.id)}><FileText size={14} />{b.title}</button>{b.invoices.map((i, n) => <span key={`${i.number}:${n}`}>{i.kind === 'credit' ? 'Kredit ' : 'Kundfaktura '}{i.number} · {i.date}</span>)}</div>)}</section>}</td></tr>}</Fragment>
-      })}</tbody></table>
-      {form.distribution === 'split' && <button type="button" className="gizmo-text-button" disabled={form.rows.length >= 100} onClick={() => edit({ ...form, rows: [...form.rows, { id: crypto.randomUUID(), caseId, itemId: null, changeId: null, category: 'other', description: '', amount: remaining !== 0 ? amountText(remaining) : '', ...(workspace.rowBillingAvailable ? { customerBilling: { version: 2 as const, mode: 'pending' as const } } : {}) }] })}><Plus size={17} />Lägg till fördelning</button>}
-      <p className="psi-balance">Projektets andel exkl. moms: <strong>{money(projectAmount)}</strong></p>
-      <p className={remaining !== 0 ? 'psi-error' : 'psi-balance'}>Kvar att fördela: <strong>{money(remaining)}</strong></p><details className="psi-notes"><summary>Intern anteckning{form.notes.trim() ? ' · finns' : ''}</summary><label>Intern anteckning<textarea className={field} rows={2} maxLength={5000} disabled={imported} value={form.notes} onChange={e => edit({ ...form, notes: e.target.value })} /></label></details>
+      })}</tbody>
+        <tfoot>
+          <tr><th colSpan={3} scope="row">Summa</th><td colSpan={4}>{money(projectAmount)}</td></tr>
+          <tr data-remainder={remaining !== null && remaining !== 0}><th colSpan={3} scope="row">Differens</th><td colSpan={4}>{remaining === null ? '–' : money(remaining)}</td></tr>
+        </tfoot>
+      </table></div>
+      {share !== null && (form.rows.some(r => r.caseId !== caseId) || excluded !== 0) && <p className="psi-muted">Projektets andel exkl. moms: {money(share)}</p>}
+      <details className="psi-notes"><summary>Intern anteckning{form.notes.trim() ? ' · finns' : ''}</summary><label>Intern anteckning<textarea className={field} rows={2} maxLength={5000} disabled={imported} value={form.notes} onChange={e => edit({ ...form, notes: e.target.value })} /></label></details>
     </fieldset>
     {error && <p role="alert" className="psi-error">{error}</p>}
     {detachError && <p role="alert" className="psi-error">{detachError}</p>}
@@ -538,8 +628,6 @@ function ProjectSupplierInvoicePanel({ id, invoice, file, caseId, workspace, mor
       {projectAmount === 0 && excluded !== 0 ? <p>Fakturan belastar inte detta projekt.</p>
         : rows.every(row => row.customerBilling?.mode === 'none') ? <p>Intern projektkostnad utan kunddebitering.</p>
         : fixedOnly ? <p>Kostnaden ingår i fast pris och ger ingen extra kunddebitering.</p> : null}
-      <label className="psi-check"><input type="checkbox" disabled={readOnly || financialLocked || basisBusy || !formValid || ['void', 'disputed'].includes(form.approvalStatus)} checked={form.approvalStatus === 'approved'} onChange={e => edit({ ...form, approvalStatus: e.target.checked ? 'approved' : 'registered' })} />{imported && form.rows.some(r => r.caseId !== caseId) ? 'Hela fakturan och fördelningen för alla projekt är granskade' : 'Fakturauppgifter och kostnadsfördelning är granskade'}</label>
-      <p className="psi-muted">Granskning skapar ingen kundfaktura eller betalning.</p>
       {blockers && <p id={`psi-next-${id}`} className="psi-next-status">{blockers}</p>}
     </section>
     </div>

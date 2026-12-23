@@ -342,7 +342,7 @@ export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext, rat
     const reuse = separate && preset && preset.evidence === choice.evidence && preset.vatRate === choice.vatRate &&
       preset.markupPercent === choice.markupPercent ? preset : undefined
     const issues = supplierCustomerBillingIssues(choice)
-    if (!source.reviewed) issues.push('Granska fakturauppgifter och fördelning.')
+    if (!source.reviewed) issues.push('Kontrollera fakturans status och momentfördelning.')
     if (!source.original) issues.push('Original saknas.')
     if (!invoiceBasisDate(source.date)) issues.push('Kontrollera fakturadatum.')
     if (!source.netOre) issues.push('Beloppet är noll.')

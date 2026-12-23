@@ -10,6 +10,7 @@ import { applyBillingCommand, billingBasisSuppliers, billingPdfDetails, billingS
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
 import { supplierInvoiceBillingProgress } from '../../src/lib/supplier-invoices/billingProgress'
+import { supplierProjectDistributionReady } from '../../src/lib/supplier-invoices/customerBilling'
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT, type FortnoxSupplierInvoiceInboxWorkspace } from '../../src/lib/supplier-invoices/fortnoxImportContracts'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userId, status: 'in_progress', projectExclusionsAvailable: true, rowBillingAvailable: true,
@@ -83,7 +84,6 @@ const candidates: BillingWorkspace['candidates'] = [
 data.billingCandidates = candidates
 if (params.get('scenario') === 'scaffolding' && !localStorage.getItem('psi-fixture')) {
   const invoice = sample(580, 'Fiktiv ställningshyra')
-  invoice.approvalStatus = 'approved'
   invoice.netAmountOre = invoice.allocations[0].amountOre = 3000000
   invoice.vatAmountOre = 750000
   invoice.allocations[0].itemId = id(13)
@@ -109,7 +109,11 @@ if (params.get('scenario') === 'row-billing' && !localStorage.getItem('psi-fixtu
 }
 const billing: BillingWorkspace = JSON.parse(localStorage.getItem('psi-fixture-billing') || 'null') || { available: true, userId, title: 'Fiktivt testprojekt', revision: 0, contextHash: '0123456789abcdef0123456789abcdef', canManage: true, cancelled: false, issuer: adminInitial.defaults.issuer, recipient: adminInitial.defaults.recipient, legacyCount: 0, openQuestions: 0, baseFixedGrossOre: 2500000, candidates, suppliers: [], flow: emptyBillingFlow(), history: [] }
 function billingContext() {
-  billing.suppliers = data.invoices.filter((i: SupplierInvoice) => i.approvalStatus !== 'void').flatMap((i: SupplierInvoice) => i.allocations.filter(a => a.caseId === caseId && a.id).map(a => ({ key: `${i.id}:${a.id}`, invoiceId: i.id, allocationId: a.id!, revision: i.revision, targetTitle: data.targets.find((t: { id: string }) => t.id === (a.itemId || a.changeId))?.title, targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common', title: `${i.supplierName} / ${i.invoiceNumber}`, date: i.invoiceDate, netOre: a.amountOre * (i.documentKind === 'credit' ? -1 : 1), reviewed: i.approvalStatus === 'approved', original: i.attachments.length > 0, legacy: data.links.some((l: { allocationId: string }) => l.allocationId === a.id), ...(a.customerBilling ? { customerBilling: a.customerBilling } : {}), fingerprint: JSON.stringify({ ...i, allocations: [a], notes: '', paymentStatus: '', paidOn: '' }) })))
+  billing.suppliers = data.invoices.filter((i: SupplierInvoice) => i.approvalStatus !== 'void').flatMap((i: SupplierInvoice) => {
+    const rows = i.allocations.filter(a => a.caseId === caseId)
+    const reviewed = supplierProjectDistributionReady(i.approvalStatus, rows)
+    return rows.filter(a => a.id).map(a => ({ key: `${i.id}:${a.id}`, invoiceId: i.id, allocationId: a.id!, revision: i.revision, targetTitle: data.targets.find((t: { id: string }) => t.id === (a.itemId || a.changeId))?.title, targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common', title: `${i.supplierName} / ${i.invoiceNumber}`, date: i.invoiceDate, netOre: a.amountOre * (i.documentKind === 'credit' ? -1 : 1), reviewed, original: i.attachments.length > 0, legacy: data.links.some((l: { allocationId: string }) => l.allocationId === a.id), ...(a.customerBilling ? { customerBilling: a.customerBilling } : {}), fingerprint: JSON.stringify({ ...i, allocations: [a], notes: '', paymentStatus: '', paidOn: '' }) }))
+  })
   billing.candidates = [...candidates, ...billing.suppliers.flatMap(s => {
     const b = s.customerBilling
     return b?.mode === 'separate' && b.description && b.markupPercent !== null && b.vatRate !== null && b.evidence ? [{ key: `separate:${s.key}`, supplierKey: s.key, customerVatRate: b.vatRate, title: b.description, group: 'separate' as const, mode: 'running' as const, fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null, markupPercent: b.markupPercent, reference: `Separat vidarefakturering: ${s.title}`, conditions: b.evidence, fingerprint: JSON.stringify(b) }] : []

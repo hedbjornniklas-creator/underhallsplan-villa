@@ -24,6 +24,13 @@ export function normalizeSupplierCustomerBilling(value: unknown): SupplierCustom
   return { version: v.version as 1 | 2, mode: 'separate', description: (v.description as string).trim(), evidence: (v.evidence as string).trim(), markupPercent: v.markupPercent as number | null, vatRate: v.vatRate as 0 | 6 | 12 | 25 | null }
 }
 
+// Only pass this project's allocations. An explicit legacy review remains valid
+// for older common costs. The queue checks each row's billing choice separately.
+export function supplierProjectDistributionReady(status: unknown, rows: ReadonlyArray<{ id?: unknown; itemId?: unknown; changeId?: unknown }>) {
+  return status === 'approved' || (status === 'registered' && rows.length > 0 &&
+    rows.every(row => typeof row.id === 'string' && row.id.length > 0 && Boolean(row.itemId || row.changeId)))
+}
+
 export function supplierCustomerBillingIssues(value: SupplierCustomerBilling | undefined): string[] {
   if (value?.mode !== 'separate') return []
   return [!value.description && 'Ange kundtext.', value.markupPercent === null && 'Ange entreprenörsarvode, även om det är 0 %.',
