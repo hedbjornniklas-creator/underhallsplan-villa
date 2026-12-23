@@ -72,7 +72,8 @@ I projektvyn kan det föreslagna beloppet ändras direkt. En ny tom rad följer
 den sista fördelningen och blir en del av utkastet först när den fylls i.
 **Välj kunddebitering** är en uppmaning, inte ett debiteringsbeslut.
 Ett uttryckligt val av löpande pris eller separat vidarefakturering kräver
-ingen dubbelregistrering. Vid första prisjusteringen eller reservationen sparas
+ingen dubbelregistrering. Vid separat vidarefakturering är hänvisningen till
+kundens överenskommelse frivillig för leverantörsfakturan. Vid första prisjusteringen eller reservationen sparas
 prisgrunden som ett internt val, utan att ange en påhittad beställare eller
 ett godkännandedatum. Befintliga prisgrunder behåller sin kundmoms. För en
 ny löpande prisgrund kan förvalet 25 % ändras i samma dialog. Överenskommelser

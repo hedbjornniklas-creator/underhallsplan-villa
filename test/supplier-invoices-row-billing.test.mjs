@@ -5,7 +5,7 @@ import { separatePricePreview, invoiceRunningChoices, invoiceBillingSelection, i
 import { billingMatchesTarget, applyBillingCommand, emptyBillingFlow } from '../src/lib/action-cases/billingFlow.ts'
 import { randomUUID } from 'node:crypto'
 
-test('a separate price is visible before a reference is supplied, without authorizing the row', () => {
+test('a separate price is visible without a reference, but still requires a customer description to bill', () => {
   const choice = { version: 2, mode: 'separate', description: 'Arbete', markupPercent: 15, vatRate: 25, evidence: '' }
   assert.equal(separatePricePreview(1000000, choice), 1437500)
   assert.equal(separatePricePreview(-1399250, choice), -2011423)
@@ -13,7 +13,8 @@ test('a separate price is visible before a reference is supplied, without author
   assert.equal(separatePricePreview(1000000, { ...choice, markupPercent: -1 }), undefined)
   assert.equal(separatePricePreview(1000000, { ...choice, vatRate: null }), undefined)
   assert.equal(separatePricePreview(1000000, { version: 2, mode: 'fixed' }), undefined)
-  assert.match(supplierCustomerBillingIssues(choice)[0], /hänvisning/)
+  assert.deepEqual(supplierCustomerBillingIssues(choice), [])
+  assert.match(supplierCustomerBillingIssues({ ...choice, description: '' })[0], /kundtext/)
 })
 
 const itemId = randomUUID(), targetKey = `base:${itemId}`, fixed = { key: `${targetKey}:labour`, group: 'base', mode: 'fixed', fingerprint: 'f'.repeat(64), title: 'Arbete och lim', fixedGrossOre: 12500000, markupPercent: null, budgetGrossOre: null, hourlyGrossOre: null, reference: 'Låst avtal', conditions: '' }

@@ -148,7 +148,7 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
     const pickAll = 'input[aria-label="Välj alla klara kostnader"]'
     await page.waitForSelector(pickAll, { visible: true })
     assert.equal(await page.$$eval('.gbf-ready tbody tr', rows => rows.length), 2)
-    assert.match(await page.$eval('.gbf-supplier-handoff details', el => el.textContent), /Ange hänvisning/)
+    assert.match(await page.$eval('.gbf-supplier-handoff details', el => el.textContent), /Ange entreprenörsarvode/)
     const queueSearch = '[aria-label="Sök faktureringsposter"]'
     await page.type(queueSearch, 'F-610')
     assert.equal(await page.$$eval('.gbf-ready tbody tr', rows => rows.length), 1)
@@ -212,6 +212,7 @@ export async function testSupplierInvoiceChain(base, output, originalPdf) {
     await click('Bekräfta'); await closeDrawer(); await saved()
     const batch = await page.evaluate(() => window.fixture.billing().flow)
     assert.deepEqual(batch.bases[0].lines.map(l => l.netOre).sort(), [1609138, 3951760])
+    assert.deepEqual(batch.agreements.map(a => a.evidence).sort(), ['', 'VVS enligt offert'])
     assert.equal(batch.bases.length, 1)
     assert.equal(batch.invoices.length, 0)
     await click('Underlag och fakturor')

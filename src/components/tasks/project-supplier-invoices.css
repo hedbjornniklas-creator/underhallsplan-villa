@@ -240,7 +240,7 @@
   .psi-allocation td:nth-child(6) { grid-column: 1 / -1; grid-row: 4; }
   .psi-allocation td:last-child { grid-column: 3; grid-row: 3; align-self: end; }
   .psi-billing-detail-row { display: block; }
-  .psi-billing-detail-row td { display: block; padding: 0; }
+  .psi-billing-detail-row td { display: block; height: auto; padding: 0; }
   .psi-cell-label { position: static; display: block; width: auto; height: auto; margin: 0; overflow: visible; clip: auto; white-space: normal; }
 }
 @media(max-width:960px) {

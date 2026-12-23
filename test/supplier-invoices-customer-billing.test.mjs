@@ -47,7 +47,8 @@ const reserve = (f, ctx) => run(f, 'reserve_basis', { id: id(), title: 'TEST - E
 test('explicit zero fee/VAT, incomplete drafts and strict input validation', () => {
   assert.deepEqual(normalize(terms), terms); assert.deepEqual(issues(terms), [])
   const draft = normalize({ ...terms, description: '', markupPercent: null, vatRate: null, evidence: '' })
-  assert.equal(issues(draft).length, 4)
+  assert.equal(issues(draft).length, 3)
+  assert.deepEqual(issues(normalize({ ...terms, evidence: '  ' })), [])
   for (const patch of [{ mode: 'invalid' }, { vatRate: '0' }, { markupPercent: -1 }, { markupPercent: 2.111 }, { vatRate: undefined }, { foo: true }]) assert.throws(() => normalize({ ...terms, ...patch }), /INVOICE_INVALID/)
 })
 
@@ -64,8 +65,16 @@ test('fictitious Nordic invoice reaches a frozen basis without an ÄTA or change
   assert.throws(() => run(f, 'save_cost', { id: id(), agreementId: f.agreements[0].id, kind: 'purchase', description: terms.description, date: day, supplierKey: ctx.suppliers[0].key, evidence: '', missingEvidenceReason: '' }, ctx), /SOURCE_IN_USE/)
 })
 
+test('a blank supplier reference yields a billable candidate with no invented reference', () => {
+  const source = raw()
+  source.invoices[0].body.allocations[0].customerBilling = { ...terms, evidence: '' }
+  const ctx = context(source)
+  assert.equal(ctx.candidates[0].conditions, '')
+  assert.equal(billingSupplierQueue(emptyBillingFlow(), ctx)[0].ready, true)
+})
+
 test('no billing and incomplete separate terms remain costs but never become billable candidates', () => {
-  for (const billing of [{ version: 1, mode: 'none' }, { ...terms, evidence: '' }, { ...terms, markupPercent: null }, { ...terms, vatRate: null }]) {
+  for (const billing of [{ version: 1, mode: 'none' }, { ...terms, description: '' }, { ...terms, markupPercent: null }, { ...terms, vatRate: null }]) {
     const source = raw(); source.invoices[0].body.allocations[0].customerBilling = billing
     const ctx = context(source)
     assert.equal(ctx.suppliers.length, 1); assert.equal(ctx.candidates.length, 0)

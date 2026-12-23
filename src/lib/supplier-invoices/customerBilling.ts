@@ -34,5 +34,5 @@ export function supplierProjectDistributionReady(status: unknown, rows: Readonly
 export function supplierCustomerBillingIssues(value: SupplierCustomerBilling | undefined): string[] {
   if (value?.mode !== 'separate') return []
   return [!value.description && 'Ange kundtext.', value.markupPercent === null && 'Ange entreprenörsarvode, även om det är 0 %.',
-    value.vatRate === null && 'Välj kundmoms.', !value.evidence && 'Ange hänvisning till överenskommelsen med kunden.'].filter((v): v is string => Boolean(v))
+    value.vatRate === null && 'Välj kundmoms.'].filter((v): v is string => Boolean(v))
 }

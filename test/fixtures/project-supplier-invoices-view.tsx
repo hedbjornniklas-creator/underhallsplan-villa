@@ -10,7 +10,7 @@ import { applyBillingCommand, billingBasisSuppliers, billingPdfDetails, billingS
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
 import { supplierInvoiceBillingProgress } from '../../src/lib/supplier-invoices/billingProgress'
-import { supplierProjectDistributionReady } from '../../src/lib/supplier-invoices/customerBilling'
+import { supplierCustomerBillingIssues, supplierProjectDistributionReady } from '../../src/lib/supplier-invoices/customerBilling'
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT, type FortnoxSupplierInvoiceInboxWorkspace } from '../../src/lib/supplier-invoices/fortnoxImportContracts'
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const caseId = id(1), userId = id(2), initial: ProjectInvoiceWorkspace = { userId, status: 'in_progress', projectExclusionsAvailable: true, rowBillingAvailable: true,
@@ -97,7 +97,7 @@ if (params.get('scenario') === 'batch' && !localStorage.getItem('psi-fixture')) 
     i.netAmountOre = i.allocations[0].amountOre = net
     i.allocations[0].category = index === 1 ? 'subcontractor' : 'material'
     if (index < 3) i.allocations[0].customerBilling = { version: 2, mode: 'separate', description: 'VVS ' + i.invoiceNumber,
-      markupPercent: 15, vatRate: 25, evidence: index === 2 ? '' : 'VVS enligt offert' }
+      markupPercent: index === 2 ? null : 15, vatRate: 25, evidence: index === 0 ? 'VVS enligt offert' : '' }
     else i.allocations[0].customerBilling = { version: 2, mode: 'fixed' }
     return i
   })
@@ -116,7 +116,7 @@ function billingContext() {
   })
   billing.candidates = [...candidates, ...billing.suppliers.flatMap(s => {
     const b = s.customerBilling
-    return b?.mode === 'separate' && b.description && b.markupPercent !== null && b.vatRate !== null && b.evidence ? [{ key: `separate:${s.key}`, supplierKey: s.key, customerVatRate: b.vatRate, title: b.description, group: 'separate' as const, mode: 'running' as const, fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null, markupPercent: b.markupPercent, reference: `Separat vidarefakturering: ${s.title}`, conditions: b.evidence, fingerprint: JSON.stringify(b) }] : []
+    return b?.mode === 'separate' && !supplierCustomerBillingIssues(b).length ? [{ key: `separate:${s.key}`, supplierKey: s.key, customerVatRate: b.vatRate!, title: b.description, group: 'separate' as const, mode: 'running' as const, fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null, markupPercent: b.markupPercent, reference: `Separat vidarefakturering: ${s.title}`, conditions: b.evidence, fingerprint: JSON.stringify(b) }] : []
   })]
   return billing
 }

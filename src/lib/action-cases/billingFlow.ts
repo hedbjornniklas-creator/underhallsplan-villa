@@ -356,6 +356,7 @@ export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext, rat
     if (!source.netOre) issues.push('Beloppet är noll.')
     if (choice?.mode === 'pending') issues.push('Bedöm kunddebitering.')
     else if (!key) issues.push('Välj kunddebitering.')
+    else if (separate && candidate && candidate.conditions !== choice.evidence) issues.push('Kontrollera ändrade villkor.')
     else if (!separate && (!candidate || choice?.version !== 2 || choice.mode !== 'agreement' || candidate.fingerprint !== choice.fingerprint ||
       !billingTargetCompatible(source.targetKey, candidate))) issues.push('Kontrollera vald prisgrund.')
     else if (!candidate && !issues.length) issues.push('Kontrollera överenskommelsen.')
@@ -405,8 +406,8 @@ export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext, rat
 export type SupplierQueueRow = ReturnType<typeof billingSupplierQueue>[number]
 
 function supplierTerms(candidate: BillingCandidate, id: string, version: number, vatRate: BillingRate): BillingAgreement {
-  const evidence = candidate.group === 'separate' ? candidate.conditions : candidate.reference + ' · ' + candidate.title
-  return { ...candidate, id, version, vatRate, evidence: proof(evidence), supplierDecision: true }
+  const evidence = candidate.group === 'separate' ? text(candidate.conditions, 2000) : proof(candidate.reference + ' · ' + candidate.title)
+  return { ...candidate, id, version, vatRate, evidence, supplierDecision: true }
 }
 
 export function supplierBudgetChecks(flow: BillingFlow, rows: SupplierQueueRow[], newIds = new Map<string, string>()) {
@@ -828,7 +829,8 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
     if (ids.has(id(v.id))) billingFail('DUPLICATE'); ids.add(v.id)
   }
   for (const a of flow.agreements) {
-    text(a.key, 250, true); text(a.title, 1500, true); proof(a.evidence); rate(a.vatRate)
+    text(a.key, 250, true); text(a.title, 1500, true); rate(a.vatRate)
+    text(a.evidence, 2000, a.group !== 'separate' || a.supplierDecision !== true)
     if (a.supplierDecision === true) {
       if (a.mode === 'fixed' || a.markupPercent === null || a.approvedBy !== undefined || a.approvedOn !== undefined) billingFail()
     } else { proof(a.approvedBy); date(a.approvedOn) }

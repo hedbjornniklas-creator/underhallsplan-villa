@@ -20,8 +20,9 @@ staplas samma fält. Autosparning, radidentiteter och källspärrar återanvänd
   något genom kostnadsfördelningen.
 - **Behöver bedömas** sparar kostnaden men spärrar kunddebitering. Kostnadsdelen
   kan granskas senare utan att registreras på nytt.
-- **Ingen kunddebitering** och **Separat vidarefakturering** finns kvar. Den
-  separata överenskommelsen måste fortfarande kompletteras och granskas.
+- **Separat vidarefakturering** kräver kundtext, entreprenörsarvode och kundmoms.
+  **Överenskommelse med kunden** är en frivillig hänvisning. En tom hänvisning
+  sparas som tom text, utan antaganden om kundens godkännande.
 - Kostnadsslag avgör inte prisform: två materialrader på samma moment kan avse
   exempelvis lim inom fast pris och golvmaterial på löpande räkning.
 - Befintliga V1-val och rader utan uttryckligt val visas som tidigare val enligt
@@ -37,8 +38,8 @@ inte befintliga fakturor, priser eller avtal.
 2. Välj kunddebitering för respektive del:
    - Enligt avtal eller ÄTA: befintlig prisgrund används. Fastpriskostnader ger
      inte en extra debitering.
-   - Separat vidarefakturering: ange kundtext, entreprenörsarvode, kundmoms och
-     hänvisning till kundens överenskommelse. Noll procent måste anges uttryckligen.
+   - Separat vidarefakturering: ange kundtext, entreprenörsarvode och kundmoms.
+     Noll procent måste anges uttryckligen. Lägg till en hänvisning vid behov.
    - Ingen kunddebitering: kostnaden finns kvar i projektets ekonomi.
 3. Kontrollera och spara leverantörsfakturan. Gå till Fakturering → Att fakturera.
    Färdiga rader visas direkt. Gå tillbaka till leverantörsfakturan för att ändra villkoren.

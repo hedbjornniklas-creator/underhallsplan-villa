@@ -155,7 +155,7 @@ export default function SupplierBillingQueue(props: Props) {
     {!!presets.size && <details><summary>Förval per moment ({presets.size})</summary>
       {[...presets].map(([key, a]) => <div key={key} className="gbf-supplier-row"><div>
         <strong>{rows.find(r => r.source.targetKey === key)?.source.targetTitle || a.title}</strong>
-        <small>{a.markupPercent} % arvode · {a.vatRate} % moms · {a.evidence}</small></div>
+        <small>{a.markupPercent} % arvode · {a.vatRate} % moms{a.evidence && ' · ' + a.evidence}</small></div>
         <button type="button" className="gizmo-text-button" disabled={!editable}
           onClick={() => void onCommand({ operation: 'forget_supplier_default', targetKey: key, agreementId: a.id })}><X size={15} />Ta bort förval</button>
       </div>)}

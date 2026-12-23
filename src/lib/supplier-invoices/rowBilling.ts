@@ -2,7 +2,7 @@
 import { billingPurchaseNet, billingTargetCompatible, billingTotals, type BillingCandidate } from '../action-cases/billingFlow.ts'
 import type { SupplierCustomerBilling } from './customerBilling'
 
-// Display only: a missing reference must not hide the arithmetic or authorize billing.
+// Display only: a price preview does not authorize billing.
 export function separatePricePreview(net: number | null, choice?: SupplierCustomerBilling) {
   if (!net || choice?.mode !== 'separate' || choice.markupPercent == null || choice.vatRate == null) return
   const markup = choice.markupPercent

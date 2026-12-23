@@ -312,10 +312,10 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
     await page.waitForSelector('.psi-separate-fields', { visible: true, timeout: 5000 })
     await page.type('.psi-separate-fields input[type=number]', '15')
     await page.select('.psi-separate-fields select', '25')
-    await page.waitForSelector('.psi-price-cell .psi-estimate', { visible: true, timeout: 5000 })
-    assert.match(await page.$eval('.psi-price-cell', el => el.innerText), /14\s?375,00/)
-    assert.equal(await page.$('.psi-price-cell button'), null, 'A price preview does not authorize an adjustment')
-    assert.equal(await page.$eval('.psi-edit', el => el.innerText.match(/hänvisning/g)?.length), 1)
+    await page.waitForSelector('.psi-price-cell button', { visible: true, timeout: 6000 })
+    assert.match(await page.$eval('.psi-price-cell button', el => el.textContent), /14\s?375,00/)
+    assert.ok(await page.$eval('.psi-separate-fields textarea', el => !el.required && !el.value && !el.hasAttribute('aria-required')))
+    assert.doesNotMatch(await page.$eval('.psi-edit', el => el.innerText), /Ange hänvisning/)
     for (const width of [1280, 390]) {
       await page.setViewport({ width, height: 900 })
       await page.$eval('.psi-separate-fields', el => el.scrollIntoView({ block: 'center' }))
@@ -323,6 +323,11 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
         const css = getComputedStyle(field)
         return field.getBoundingClientRect().width > 80 && parseFloat(css.borderLeftWidth) >= 1 && css.backgroundColor === 'rgb(255, 255, 255)'
       })))
+      assert.ok(await page.$eval('.psi-billing-detail-row', row => {
+        const next = row.nextElementSibling || row.closest('table').tFoot
+        const end = row.querySelector('td').getBoundingClientRect().bottom
+        return row.scrollHeight <= row.clientHeight + 1 && end <= next.getBoundingClientRect().top + 1
+      }), 'Customer billing controls must not overlap the next allocation or the totals')
       await page.screenshot({ path: resolve(output, 'separate-' + width + '.png') })
     }
     await page.type('.psi-separate-fields textarea', 'Fiktiv beställning')

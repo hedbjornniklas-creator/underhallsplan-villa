@@ -170,6 +170,22 @@ function directBasis(flow, context) {
     supplierReview: { lines: reviews, confirmed: true, date: day, approvedBy: 'Testkund', approvedOn: day } })
 }
 
+test('separate supplier billing reserves with and without a reference without inventing approvals', () => {
+  const { context } = supplierBatch()
+  context.suppliers[0].customerBilling.evidence = context.candidates[0].conditions = ''
+  const empty = emptyBillingFlow()
+  const command = directBasis(empty, context)
+  command.supplierReview = { lines: command.supplierReview.lines, confirmed: true, date: day, supplierDecision: true }
+  const flow = run(empty, command, context)
+  assert.equal(billingTotals(flow.bases[0].lines).netOre, 7127712)
+  assert.deepEqual(flow.agreements.map(a => a.evidence), ['', 'VVS enligt offert'])
+  assert.ok(flow.agreements.every(a => a.supplierDecision && !a.approvedBy && !a.approvedOn))
+  billingValidateFlow(structuredClone(flow))
+  assert.ok(billingSupplierQueue(flow, context).every(r => !r.ready))
+  flow.agreements[0].evidence = 'x'.repeat(2001)
+  assert.throws(() => billingValidateFlow(flow))
+})
+
 test('a single confirmation creates the basis directly and rechecks every supplier first', () => {
   const { context } = supplierBatch()
   const empty = emptyBillingFlow()
