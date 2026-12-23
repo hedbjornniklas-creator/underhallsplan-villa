@@ -9,7 +9,7 @@ export const supplierBillingLabels = {
   waived: 'Debitering avstådd', settled: 'Ingen debitering kvar', void: 'Makulerad',
 }
 export type SupplierBillingStatus = keyof typeof supplierBillingLabels
-export type SupplierBillingReference = { id: string; title: string; invoices: { number: string; date: string; kind: 'invoice' | 'credit' }[] }
+export type SupplierBillingReference = { id: string; title: string; reserved?: boolean; invoices: { number: string; date: string; kind: 'invoice' | 'credit' }[] }
 export type SupplierBillingProgress = {
   status: SupplierBillingStatus; needsHandling: boolean; availableOre: number | null; reservedOre: number; invoicedOre: number
   hasCredits: boolean; hasReserved: boolean; bases: SupplierBillingReference[]
@@ -78,6 +78,7 @@ export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId:
     const availableOre = balances.reduce((s, b) => s + b.availableOre, 0)
     const entryIds = new Set(entries.map(e => e.id))
     const bases = flow.bases.filter(b => b.status !== 'cancelled' && b.lines.some(l => entryIds.has(l.entryId))).map(b => ({
+      reserved: b.lines.some(l => entryIds.has(l.entryId) && billingBasisRemaining(flow, b.id, l.id) !== 0),
       id: b.id, title: b.title, invoices: flow.invoices.filter(i => i.lines.some(l => l.basisId === b.id && b.lines.some(bl => bl.id === l.lineId && entryIds.has(bl.entryId))))
         .map(i => ({ number: i.number, date: i.date, kind: i.kind })),
     }))
@@ -109,7 +110,12 @@ export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId:
     : relevant.some(p => p.status === 'ready') ? 'ready' : parts.every(p => p.status === 'fixed') ? 'fixed'
     : relevant.some(p => p.status === 'historical') ? 'historical' : parts.every(p => p.status === 'waived') ? 'waived'
     : parts.every(p => p.status === 'settled') ? 'settled' : 'excluded'
+  const references = new Map<string, SupplierBillingReference>()
+  for (const b of parts.flatMap(p => p.bases)) {
+    const previous = references.get(b.id)
+    if (!previous || b.reserved) references.set(b.id, b)
+  }
   return { ...progress(status), needsHandling, availableOre: parts.some(p => p.availableOre === null) ? null : parts.reduce((s, p) => s + p.availableOre!, 0),
     reservedOre: parts.reduce((s, p) => s + p.reservedOre, 0), invoicedOre: parts.reduce((s, p) => s + p.invoicedOre, 0), hasCredits: parts.some(p => p.hasCredits), hasReserved: parts.some(p => p.hasReserved),
-    bases: [...new Map(parts.flatMap(p => p.bases).map(b => [b.id, b])).values()], rows }
+    bases: [...references.values()], rows }
 }

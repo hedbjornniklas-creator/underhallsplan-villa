@@ -316,7 +316,7 @@ test('auto check resolves a lost receipt and respects the replacement in Fortnox
   s.links().push(replacement)
   s.invoice().InvoiceRows[0].Description = 'Redigerad i Fortnox'
   const before = s.calls.length, version = s.state.revision
-  const check = { number: '123', attachment: 'external', state: 'draft', amountChanged: false }
+  const check = { number: '123', attachment: 'external', state: 'draft', amountChanged: false, booked: false, sent: false }
   assert.deepEqual(await s.request('reconcile'), { ...check, updated: true })
   assert.deepEqual(await s.request('reconcile'), check)
   assert.equal(s.state.revision, version + 1)
@@ -337,6 +337,9 @@ test('invoice status and external edits are informational, not a request to repa
   flags.wrongTotal = true
   assert.equal((await s.request('reconcile')).amountChanged, true)
   flags.wrongTotal = false
+  flags.remote = { Net: 1245.67, Sent: true }
+  assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'sent', booked: false, sent: true,
+    attachment: 'original', amountChanged: true, netOre: 124567 })
   flags.remote = { Cancelled: true }
   assert.equal((await s.request('reconcile')).state, 'cancelled')
   flags.remote = { Booked: true }
@@ -344,12 +347,12 @@ test('invoice status and external edits are informational, not a request to repa
   assert.equal((await s.request('reconcile')).attachment, 'excluded')
   assert.equal(s.state.revision, version)
   s.links()[0].includeOnSend = true
-  assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'booked', attachment: 'original', amountChanged: false, updated: true })
+  assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'booked', attachment: 'original', amountChanged: false, booked: true, sent: false, updated: true })
   flags.remote.Sent = true
   s.links()[0].fileId = 'changed'
   assert.equal((await s.request('reconcile')).attachment, 'external')
   s.links().pop()
-  assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'sent', attachment: 'missing', amountChanged: false })
+  assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'sent', attachment: 'missing', amountChanged: false, booked: true, sent: true })
   assert.equal(s.state.flow.invoices.length, 0)
   assert.ok(s.calls.slice(before).every(c => c.startsWith('GET ')))
 })

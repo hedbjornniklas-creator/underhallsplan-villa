@@ -11,6 +11,7 @@ import { extractInvoiceText, formatInvoiceAmount, normalizeSupplierInvoiceDraft,
 import type { FortnoxSupplierInvoiceInboxEntry } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import FortnoxSupplierInvoiceOriginals from './FortnoxSupplierInvoiceOriginals'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
+import { InvoiceSplitView } from './InvoiceReviewFrame'
 
 const field = 'mt-1 min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-950 disabled:bg-slate-50'
 const secondary = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50'
@@ -190,7 +191,7 @@ export default function SupplierInvoiceEditor({ initial, entry, invoices, cases,
         <button type="button" onClick={onClose} disabled={busy} aria-label="Stäng faktura" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 disabled:opacity-50"><X size={20} /></button>
       </header>
       {navigate && <div className="sir-editor-nav">{navigate(busy || changed || allocations !== originalAllocations || files.length > 0 || draft !== initial || Boolean(error))}</div>}
-      <div className="sir-split-view">
+      <InvoiceSplitView preview={<RegisteredPreview id={id} attachments={savedAttachments} files={files} entry={entry} />}>
       <form onChangeCapture={() => setChanged(true)} onSubmit={(event) => void submit(event)} className="flex min-h-0 min-w-0 flex-1 flex-col">
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-6 sm:px-7">
           <fieldset disabled={busy || isFortnox} className="space-y-7 disabled:opacity-75">
@@ -258,8 +259,7 @@ export default function SupplierInvoiceEditor({ initial, entry, invoices, cases,
           <p className="max-w-sm text-xs leading-5 text-slate-500">{isFortnox ? 'Fakturauppgifterna kommer från Fortnox.' : !canSave ? 'Fyll i leverantör, fakturanummer, datum och giltiga belopp. Fördelningen får inte överstiga nettobeloppet.' : files.length ? 'Fakturan sparas först, därefter laddas bilagorna upp.' : 'Fakturan sparas i organisationens interna register.'}</p><div className="flex gap-2"><button type="button" disabled={busy} onClick={onClose} className={secondary}>{isFortnox ? 'Stäng' : 'Avbryt'}</button><ActionButton type="submit" busy={busy} busyLabel={isFortnox ? 'Sparar bilagor…' : files.length ? 'Sparar faktura och bilagor…' : 'Sparar faktura…'} disabled={!canSave} icon={<Save size={17} />} tone="slate" className="min-h-11 rounded-lg px-4 py-2 text-sm font-semibold">{isFortnox ? 'Spara bilagor' : 'Spara faktura'}</ActionButton></div>
         </footer>
       </form>
-      <RegisteredPreview id={id} attachments={savedAttachments} files={files} entry={entry} />
-      </div>
+      </InvoiceSplitView>
     </div>
   </div>
 }

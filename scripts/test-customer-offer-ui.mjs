@@ -94,7 +94,7 @@ const { css: base } = await postcss([tailwind(process.argv.includes('--contract-
   process.argv.includes('--project-overview') || process.argv.includes('--contract-work') || process.argv.includes('--offer-alternatives') ? (await readFile('src/app/globals.css', 'utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../components/ui";\n@source "../../test/fixtures/customer-offer-view.tsx";') : await readFile('src/app/globals.css', 'utf8'),
   { from: resolve('src/app/globals.css') }
 )
-const theme = (await readFile('src/components/tasks/uppdrag-theme.css', 'utf8')) + (await readFile('src/components/tasks/project-questions.css', 'utf8')) + (await readFile('src/components/tasks/action-case-costs.css', 'utf8')) + (await readFile('src/components/tasks/action-case-purchase-list.css', 'utf8')) + (await readFile('src/components/tasks/customer-choice-costs.css', 'utf8')) + (await readFile('src/components/tasks/customer-sharing.css', 'utf8')) + (await readFile('src/components/tasks/project-overview.css', 'utf8')),
+const theme = (await readFile('src/components/tasks/uppdrag-theme.css', 'utf8')) + (await readFile('src/components/tasks/project-questions.css', 'utf8')) + (await readFile('src/components/tasks/action-case-costs.css', 'utf8')) + (await readFile('src/components/tasks/action-case-purchase-list.css', 'utf8')) + (await readFile('src/components/tasks/customer-choice-costs.css', 'utf8')) + (await readFile('src/components/tasks/customer-sharing.css', 'utf8')) + (await readFile('src/components/tasks/project-overview.css', 'utf8')) + (await readFile('src/components/tasks/project-billing-flow.css', 'utf8')),
   js = await readFile(resolve(output, 'view.js')),
   img = await readFile('public/landing/besiktning-editorial-v2.png')
 let state = process.argv.includes('--itemized') ? itemizedWorkspace() : structuredClone(workspace),
@@ -557,6 +557,13 @@ const server = createServer(async (req, res) => {
     json({ ok: true }); return
   }
   if (path.endsWith('/billing') && req.method === 'GET') { json(billing); return }
+  if (path.endsWith('/billing-flow') && req.method === 'GET' && process.argv.includes('--economy-navigation')) {
+    const { emptyBillingFlow } = await import('../src/lib/action-cases/billingFlow.ts')
+    json({ available: true, revision: 0, contextHash: 'test', userId: id(90), canManage: true, cancelled: false,
+      flow: emptyBillingFlow(), history: [], candidates: [], suppliers: [], legacyCount: 0,
+      billingCustomerName: registry.customers.find(c => c.id === billing.customerId)?.name })
+    return
+  }
   if (path.endsWith('/schedule') && req.method === 'GET') { json(schedule); return }
   if (path === '/api/action-cases' && req.method === 'GET') { updateContractWorkView(); json({ workspace: projects }); return }
   if (req.method === 'POST') {
@@ -1099,6 +1106,39 @@ else {
       )
       assert.deepEqual(errors, [], label)
     }
+    if (process.argv.includes('--economy-navigation')) {
+      const url = origin + '/uppdrag/' + projects.cases[0].id + '?view=payments'
+      const originalRecipient = structuredClone(state.recipient)
+      const customer = '.gizmo-project-properties [aria-label="Fakturakund"]'
+      for (const width of [1440, 390]) {
+        await page.setViewport({ width, height: 980 })
+        await page.goto(url, { waitUntil: 'networkidle0' })
+        await page.waitForSelector('[data-payment-tab=plan]', { visible: true, timeout: 5000 })
+        assert.deepEqual(await page.$$eval('[data-payment-tab]', tabs => tabs.filter(t => t.getClientRects().length).map(t => t.innerText.trim())),
+          ['Betalningsplan', 'Inköp', 'Fakturering', 'Budget'])
+        await page.focus('[data-payment-tab=plan]')
+        await page.keyboard.press('ArrowRight')
+        await page.waitForSelector('[data-payment-tab=supplier][aria-selected=true]', { timeout: 5000 })
+        await page.keyboard.press('ArrowRight')
+        await page.waitForSelector('[data-payment-tab=basis][aria-selected=true]', { timeout: 5000 })
+        await page.waitForSelector('.gbf-customer button', { visible: true, timeout: 5000 })
+        assert.match(await page.$eval('.gbf-customer', el => el.innerText), billing.customerId ? /Anna Test/ : /Välj fakturakund/)
+        await page.click('.gbf-customer button')
+        await page.waitForSelector(customer + ' select', { visible: true, timeout: 5000 })
+        assert.equal(new URL(page.url()).searchParams.get('view'), 'properties')
+        if (!billing.customerId) {
+          await page.select(customer + ' select', registry.customers[0].id)
+          await click('Koppla fakturakund')
+          await page.waitForFunction(() => document.querySelector('[aria-label="Faktureringsuppgifter"]').innerText.includes('Anna Test'))
+        }
+        await page.screenshot({ path: resolve(output, 'billing-customer-' + width + '.png') })
+        await layout('Fakturakund ' + width)
+      }
+      assert.equal(billing.revision, 1)
+      assert.deepEqual(state.recipient, originalRecipient)
+      assert.deepEqual(external, [])
+      console.log('PASS economy tabs, keyboard order, customer link and independent billing customer on desktop and mobile')
+    } else {
     await page.setViewport({ width: 1440, height: 980 })
     await page.goto(origin + '/intern', { waitUntil: 'networkidle0' })
     await page.waitForSelector('h1')
@@ -1370,6 +1410,7 @@ else {
     console.log(
       'PASS real component click flow: edit, decimal prices, failed save/retry, preview scroll/focus, unsaved text preserved, missing recipient, send base only, code error/retry, server receipt, reload/locked, empty/expired, files; four viewport widths; no external traffic'
     )
+    }
   } finally {
     await browser.close()
     await new Promise((done) => server.close(done))

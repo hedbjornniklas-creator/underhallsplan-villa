@@ -47,10 +47,9 @@ export function SupplierRowBillingDetails({ row, candidates, disabled, notice, o
 
 function SupplierSeparateBillingFields({ value, disabled, onChange }: { value: Extract<SupplierCustomerBilling, { mode: 'separate' }>; disabled: boolean; onChange: (value: SupplierCustomerBilling) => void }) {
   return <fieldset disabled={disabled} className="psi-separate-fields">
-    <label className="psi-billing-wide">Kundtext<input className="psi-field" maxLength={1500} value={value.description} onChange={e => onChange({ ...value, description: e.target.value })} /></label>
+    <label className="psi-billing-wide">Kundtext<span aria-hidden="true"> *</span><input aria-required="true" className="psi-field" maxLength={1500} value={value.description} onChange={e => onChange({ ...value, description: e.target.value })} /></label>
     <label>Entreprenörsarvode (%)<input className="psi-field" type="number" inputMode="decimal" min={0} max={1000} step="0.01" value={value.markupPercent ?? ''} onChange={e => onChange({ ...value, markupPercent: e.target.value && Number.isFinite(e.target.valueAsNumber) && e.target.valueAsNumber >= 0 && e.target.valueAsNumber <= 1000 ? e.target.valueAsNumber : null })} /></label>
     <label>Kundmoms<select className="psi-field" value={value.vatRate ?? ''} onChange={e => onChange({ ...value, vatRate: e.target.value === '' ? null : Number(e.target.value) as 0 | 6 | 12 | 25 })}><option value="">Välj kundmoms</option>{[0, 6, 12, 25].map(rate => <option key={rate} value={rate}>{rate} %</option>)}</select></label>
-    <label className="psi-billing-wide">Överenskommelse med kunden<textarea className="psi-field" rows={2} maxLength={2000} value={value.evidence} onChange={e => onChange({ ...value, evidence: e.target.value })} /></label>
-    <p className="psi-muted psi-billing-wide">Separat debitering utanför fastpriset. Kundmoms och entreprenörsarvode anges var för sig. Hänvisa till avtal, beställning eller mejl.</p>
+    <label className="psi-billing-wide">Överenskommelse med kunden<span aria-hidden="true"> *</span><textarea aria-required="true" className="psi-field" rows={2} maxLength={2000} value={value.evidence} onChange={e => onChange({ ...value, evidence: e.target.value })} /></label>
   </fieldset>
 }

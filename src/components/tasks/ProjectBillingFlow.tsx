@@ -2,10 +2,11 @@
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import Drawer from './BillingDrawer'
+import BillingBasisRegister, { type DraftStatus } from './BillingBasisRegister'
 import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
-import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, X } from 'lucide-react'
-import { billingBasisSuppliers, billingDraftEligible, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingPosted, billingSameSource, billingTotals,
+import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, Undo2, X } from 'lucide-react'
+import { billingBasisSuppliers, billingDraftEligible, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingSameSource,
   billingSupplierLabel, billingWorklist, supplierBudgetChecks, type DraftCheck, type BillingRate, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import ProjectInvoiceBasis from './ProjectInvoiceBasis'
@@ -51,31 +52,6 @@ function initialOriginals(key: string, options: OriginalOption[]) {
   return { selected: eligible, needsReview: false }
 }
 
-type DraftStatus = DraftCheck | 'checking' | 'unavailable'
-function basisStatus(data: BillingWorkspace, basis: BillingBasis, check?: DraftStatus) {
-  if (basis.historical) return 'Historisk registrering'
-  if (basis.status === 'cancelled') return 'Makulerat'
-  const remaining = basis.lines.some(l => billingBasisRemaining(data.flow, basis.id, l.id))
-  const posted = basis.lines.some(l => billingPosted(data.flow, basis.id, l.id))
-  const released = data.flow.releases.some(r => r.basisId === basis.id)
-  if (!remaining) return released ? posted ? 'Delfakturerat / rest frigjord' : 'Frigjort' : 'Fakturerat'
-  const draft = data.flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
-  if (draft && check === 'checking') return 'Stämmer av med Fortnox…'
-  if (draft && check === 'unavailable') return 'Fortnox · Avstämning ej bekräftad'
-  if (draft && check && typeof check !== 'string') {
-    const state = { draft: 'Fortnox-utkast', sent: 'Skickad i Fortnox', booked: 'Bokförd i Fortnox', cancelled: 'Makulerad i Fortnox' }[check.state]
-    const attachment = { original: 'PDF bifogad', external: 'Bilaga i Fortnox', excluded: 'Bilaga ej vald för utskick', missing: 'Utan bilaga' }[check.attachment]
-    return [state + ' ' + check.number, check.amountChanged && 'Annat belopp i Fortnox', attachment].filter(Boolean).join(' · ')
-  }
-  if (draft) return {
-    uploading: 'Förbereder PDF i Fortnox', creating: 'Inväntar bekräftelse från Fortnox',
-    year_rejected: 'Räkenskapsår saknades · PDF uppladdad',
-    invoice_rejected: 'Utkast avvisat (2002378) · PDF uppladdad',
-    attaching: 'Utkast ' + draft.number + ' · Kontrollera bilaga',
-    ready: 'Fortnox-utkast ' + draft.number + (draft.externalAttachment ? ' · Bilaga i Fortnox' : ' · PDF bifogad'),
-  }[draft.stage]
-  return posted ? 'Delvis fakturerat' : basis.status === 'exported' ? 'PDF skapad / reserverat' : 'Reserverat'
-}
 function draftActionLabel(data: BillingWorkspace, basis: BillingBasis, check?: DraftStatus) {
   if (!data.fortnoxDraftEnabled || data.cancelled || data.flow.economyClosed) return
   if (billingDraftEligible(data.flow, basis)) return 'Skapa utkast i Fortnox'
@@ -122,12 +98,14 @@ export async function saveBillingCommand(caseId: string, userId: string, payload
   }
 }
 
-export default function ProjectBillingFlow({ caseId, active, onDirty, onActivated, supplierInvoiceId, basisId, onOpenSupplier }: {
-  caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string; onOpenSupplier?: (invoiceId: string) => void
+export default function ProjectBillingFlow({ caseId, active, onDirty, onActivated, supplierInvoiceId, basisId, onBillingCustomer, onOpenSupplier }: {
+  caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string | string[]; onBillingCustomer?: () => void; onOpenSupplier?: (invoiceId: string) => void
 }) {
   const [data, setData] = useState<BillingWorkspace | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [unavailable, setUnavailable] = useState(false)
   const [tab, setTab] = useState(basisId ? 'bases' : 'queue'), [selected, setSelected] = useState(''), [checked, setChecked] = useState<Record<string, string>>({}), [pane, setPane] = useState<Pane | null>(null)
   const [basisFilter, setBasisFilter] = useState(basisId ? 'selected' : 'all')
+  const [basisSearch, setBasisSearch] = useState('')
+  const [historySearch, setHistorySearch] = useState('')
   const [pdfBasisId, setPdfBasisId] = useState('')
   const [draftPreview, setDraftPreview] = useState<DraftPreview | null>(null)
   const [draftChecks, setDraftChecks] = useState<Record<string, DraftStatus>>({})
@@ -197,7 +175,11 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   if (active !== wasActive) {
     setWasActive(active)
     // Keep a direct basis link on first open, then return to the project queue.
-    if (active && visited && !pane && !pending && !costDirty) setTab('queue')
+    if (active && visited && !pane && !pending && !costDirty) {
+      setTab('queue')
+      setBasisFilter('all')
+      setBasisSearch('')
+    }
     if (active) setVisited(true)
   }
   useEffect(() => {
@@ -231,6 +213,10 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const tryCommand = async (command: Command) => {
     try {
       const fresh = await perform(command)
+      if (command.operation === 'cancel_basis' || command.operation === 'reserve_basis') {
+        setBasisFilter('all')
+        setBasisSearch('')
+      }
       setPane(null)
       if (command.operation === 'waive_entry') {
         const updated = fresh.flow.entries.find(e => e.id === command.id)
@@ -297,12 +283,16 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const editable = !!data?.canManage && !data.cancelled && !busy && !pending && !costDirty && !legacyDirty && !readRequired
   const costs = flow?.costs.filter(c => c.agreementId === selected) ?? []
   const pendingBases = flow ? billingPendingBases(flow) : []
-  const visibleBases = flow?.bases.filter(b => basisFilter === 'all' || basisFilter === 'selected' && b.id === basisId || basisFilter === 'pending' && pendingBases.some(p => p.id === b.id)) ?? []
+  const canNavigate = !busy && !pending && !costDirty && !legacyDirty
   const budget = agreement && flow ? billingBudget(flow, agreement.key) : null
   const recovery = pending && pending.command.operation !== 'save_cost' ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).then(() => { setPane(null); setCostDirty(false) }).catch(() => undefined)}>Bekräfta tidigare försök</button> : readRequired && !pending ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void load().catch(e => setError(e.message))}>Hämta aktuella uppgifter</button> : null
   const note = (operation: string) => ({ review_suppliers: 'Leverantörskostnader granskade tillsammans', forget_supplier_default: 'Förval för moment borttaget', register_agreement: 'Överenskommelse registrerad', save_cost: 'Kostnad sparad', review_cost: 'Kostnad granskad', create_entry: 'Faktureringspost skapad', reserve_basis: 'Underlag reserverat', register_invoice: 'Faktura registrerad', record_opening_invoice: 'Tidigare kundfaktura registrerad', match_supplier: 'Leverantörsfaktura kopplad', credit_entry: 'Kreditpost skapad', confirm_legacy: 'Tidigare fakturering avstämd', budget_review: 'Budgetavstämning', close_economy: 'Faktureringsavstämning klar', reopen_economy: 'Faktureringsavstämning återöppnad', cancel_basis: 'Underlag makulerat', export_basis: 'PDF-underlag fryst', waive_entry: 'Debitering avstådd', waive_cost: 'Kostnad undantagen från debitering', unreview_cost: 'Kostnad öppnad för rättning' }[operation] || operation)
   return <section className="gbf" aria-label="Projektets fakturering">
-    <header className="gbf-toolbar"><h3>Fakturering</h3><button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load().catch(e => setError(e.message))}><RefreshCw size={17} /></button></header>
+    <header className="gbf-toolbar"><h3>Fakturering</h3>
+      {data && <div className="gbf-customer"><span>Fakturakund: <strong>{data.billingCustomerName || 'Inte vald'}</strong></span>
+        {onBillingCustomer && <button className="gizmo-text-button" type="button" disabled={!canNavigate} onClick={onBillingCustomer}>
+          {data.billingCustomerName ? 'Ändra fakturakund' : 'Välj fakturakund'}</button>}</div>}
+      <button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load().catch(e => setError(e.message))}><RefreshCw size={17} /></button></header>
     {error && <div role="alert" className="gbf-error">{error}{pending && <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).catch(() => undefined)}>Försök igen</button>}{readRequired && !pending && <button type="button" className="gizmo-text-button" onClick={() => void load().catch(e => setError(e.message))}>Hämta aktuellt</button>}</div>}
     {pending && !error && <p role="status">{busy ? 'Sparar…' : 'En tidigare sparning behöver bekräftas.'}{!busy && <button type="button" className="gizmo-text-button" onClick={() => void perform(pending.command, pending).catch(() => undefined)}>Försök igen</button>}</p>}
     {!data && !error && <p role="status">Hämtar fakturering…</p>}
@@ -311,7 +301,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       {flow.economyClosed && <div className="gbf-status"><LockKeyhole size={16} />Faktureringsavstämning klar{editable && <button type="button" className="gizmo-text-button" onClick={() => open('reopen')}>Öppna avstämningen igen</button>}</div>}
       {data.legacyCount > 0 && !flow.legacyConfirmed && <div className="gbf-warning">{data.legacyCount} tidigare fakturaunderlag behöver stämmas av.{editable && <button type="button" className="gizmo-button" onClick={() => open('legacy')}>Stäm av tidigare fakturering</button>}</div>}
       <dl className="gbf-summary"><div><dt>Att debitera exkl. moms</dt><dd>{money(available.reduce((s, e) => s + Math.max(0, e.availableOre), 0))}</dd></div><div><dt>Att kreditera exkl. moms</dt><dd>{money(-available.reduce((s, e) => s + Math.min(0, e.availableOre), 0))}</dd></div><div><dt>Fakturerat netto exkl. moms</dt><dd>{money(available.reduce((s, e) => s + e.invoicedOre, 0))}</dd></div></dl>
-      {pendingBases.length > 0 && <div className="gbf-pending" role="status"><span><strong>{pendingBases.length} underlag</strong> väntar på fullständig Fortnox-registrering.</span><button type="button" className="gizmo-text-button" onClick={() => { setTab('bases'); setBasisFilter('pending') }}>Visa väntande underlag</button></div>}
+      {pendingBases.length > 0 && <div className="gbf-pending" role="status"><span><strong>{pendingBases.length} underlag</strong> väntar på fullständig Fortnox-registrering.</span><button type="button" className="gizmo-text-button" onClick={() => { setTab('bases'); setBasisSearch(''); setBasisFilter('pending') }}>Visa väntande underlag</button></div>}
       <div role="tablist" aria-label="Faktureringsvyer" className="gizmo-register-tabs gizmo-payment-tabs gbf-tabs" onKeyDown={e => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
         const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]')], index = buttons.indexOf(document.activeElement as HTMLButtonElement)
@@ -354,27 +344,51 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       </>}
       {tab === 'bases' && <>
         <div className="gbf-toolbar"><h4>Fakturaunderlag</h4><div><button type="button" className="gizmo-text-button" disabled={!editable || !flow.agreements.some(a => a.mode === 'fixed') || flow.economyClosed} onClick={() => open('opening')}>Registrera tidigare fastprisfaktura</button><button type="button" className="gizmo-button" disabled={!editable || flow.economyClosed || !flow.bases.some(b => b.lines.some(l => billingBasisRemaining(flow, b.id, l.id)))} onClick={() => open('invoice')}>Registrera Fortnox-faktura</button></div></div>
-        <div className="gbf-toolbar"><label>Visa underlag <select aria-label="Filtrera fakturaunderlag" value={basisFilter} onChange={e => setBasisFilter(e.target.value)}><option value="all">Alla</option><option value="pending">Väntar på Fortnox-registrering ({pendingBases.length})</option>{basisId && <option value="selected">Valt underlag</option>}</select></label></div>
-        <div className="gbf-table"><table><thead><tr><th>Underlag</th><th>Datum</th><th>Exkl. moms</th><th>Återstår exkl. moms</th><th>Läge</th><th /></tr></thead><tbody>{visibleBases.map(b => {
+        <div className="gbf-filters">
+          <input type="search" aria-label="Sök fakturaunderlag" placeholder="Sök underlag, inköp eller kundfaktura" value={basisSearch} onChange={e => setBasisSearch(e.target.value)} />
+          <select aria-label="Filtrera fakturaunderlag" value={basisFilter} onChange={e => setBasisFilter(e.target.value)}>
+            <option value="all">Alla aktiva</option>
+            <option value="pending">Väntar på Fortnox-registrering ({pendingBases.length})</option>
+            {basisId && <option value="selected">{typeof basisId === 'string' ? 'Valt underlag' : 'Inköpets underlag'}</option>}
+          </select>
+        </div>
+        <BillingBasisRegister data={data} checks={draftChecks} selection={basisId} filter={basisFilter} search={basisSearch}
+          onOpenSupplier={canNavigate ? onOpenSupplier : undefined} actions={b => {
           const action = draftActionLabel(data, b, draftChecks[b.id])
-          return <tr key={b.id}>
-          <td>{b.title}<small>{b.id.slice(0, 8)}</small></td><td>{b.date}</td><td>{money(billingTotals(b.lines).netOre)}</td><td>{money(b.lines.reduce((s, l) => s + billingBasisRemaining(flow, b.id, l.id), 0))}</td><td>{basisStatus(data, b, draftChecks[b.id])}</td>
-          <td><div className="gbf-row-actions"><button type="button" className="gizmo-text-button" title="Hämta PDF" aria-label={`PDF ${b.title}`} disabled={busy || !!pending || costDirty || b.historical || b.status === 'cancelled' || !data.canManage && b.status !== 'exported'} onClick={() => {
-            if (data.canManage && billingBasisSuppliers(flow, b).size) { setError(''); setPdfBasisId(b.id) }
-            else void print(b)
-          }}><FileDown size={17} /></button>
-          {action &&
-            <button type="button" className="gizmo-text-button gbf-adjust-price" disabled={!editable}
-              onClick={() => action === 'Stäm av igen' ? void load().catch(e => setError(e.message)) : void draftAction(b.id, { operation: 'preview' })}>
-              {action}
-            </button>}
-          <button type="button" className="gizmo-text-button" title="Makulera ofakturerat underlag" aria-label={`Makulera ${b.title}`} disabled={!editable || b.status === 'cancelled' || flow.fortnoxDrafts?.some(d => d.basisId === b.id) || flow.invoices.some(i => i.lines.some(l => l.basisId === b.id))} onClick={() => open('cancel', b.id)}><X size={16} /></button></div></td>
-        </tr>})}</tbody></table></div>
-        {!visibleBases.length && <p className="gbf-empty">{basisFilter === 'pending' ? 'Inga underlag väntar på Fortnox-registrering.' : 'Inga underlag i urvalet.'}</p>}
-        <div className="gbf-toolbar"><span>Ofakturerade rester kan återföras till Att fakturera.</span>{flow.bases.filter(b => !b.historical && !flow.fortnoxDrafts?.some(d => d.basisId === b.id) && b.lines.some(l => billingBasisRemaining(flow, b.id, l.id))).map(b => <button type="button" key={b.id} className="gizmo-text-button" disabled={!editable} onClick={() => open('release', b.id)}>Frigör rest: {b.title}</button>)}</div>
-        <h4>Registrerade kundfakturor</h4><div className="gbf-table"><table><thead><tr><th>Fakturanummer</th><th>Datum</th><th>Gizmo-poster exkl. moms</th><th>Övrigt på fakturan exkl. moms</th></tr></thead><tbody>{flow.invoices.map(i => <tr key={i.id}><td>{i.kind === 'credit' ? 'Kredit ' : ''}{i.number}</td><td>{i.date}</td><td>{money(i.lines.reduce((s, l) => s + l.netOre, 0))}</td><td>{money(i.externalNetOre)}</td></tr>)}</tbody></table></div>
+          return <div className="gbf-row-actions"><button type="button" className="gizmo-text-button" title="Hämta PDF" aria-label={`PDF ${b.title}`} disabled={busy || !!pending || costDirty || b.historical || b.status === 'cancelled' || !data.canManage && b.status !== 'exported'} onClick={() => {
+              if (data.canManage && billingBasisSuppliers(flow, b).size) { setError(''); setPdfBasisId(b.id) }
+              else void print(b)
+            }}><FileDown size={17} /></button>
+            {action &&
+              <button type="button" className="gizmo-text-button gbf-adjust-price" disabled={!editable}
+                onClick={() => action === 'Stäm av igen' ? void load().catch(e => setError(e.message)) : void draftAction(b.id, { operation: 'preview' })}>
+                {action}
+              </button>}
+            {!flow.fortnoxDrafts?.some(d => d.basisId === b.id) && b.lines.some(l => billingBasisRemaining(flow, b.id, l.id)) &&
+              <button type="button" className="gizmo-text-button" disabled={!editable} title="Frigör rest"
+                aria-label={`Frigör rest: ${b.title}`} onClick={() => open('release', b.id)}><Undo2 size={16} /></button>}
+            <button type="button" className="gizmo-text-button" title="Makulera ofakturerat underlag" aria-label={`Makulera ${b.title}`} disabled={!editable || b.status === 'cancelled' || flow.fortnoxDrafts?.some(d => d.basisId === b.id) || flow.invoices.some(i => i.lines.some(l => l.basisId === b.id))} onClick={() => open('cancel', b.id)}><X size={16} /></button></div>
+        }} />
+        {!!flow.invoices.length && <details className="gbf-other"><summary>Registrerade kundfakturor ({flow.invoices.length})</summary>
+          <div className="gbf-table"><table><thead><tr><th>Fakturanummer</th><th>Datum</th><th>Gizmo-poster exkl. moms</th><th>Övrigt på fakturan exkl. moms</th></tr></thead><tbody>{flow.invoices.map(i => <tr key={i.id}><td>{i.kind === 'credit' ? 'Kredit ' : ''}{i.number}</td><td>{i.date}</td><td>{money(i.lines.reduce((s, l) => s + l.netOre, 0))}</td><td>{money(i.externalNetOre)}</td></tr>)}</tbody></table></div>
+        </details>}
       </>}
-      {tab === 'history' && <div className="gbf-table"><table><thead><tr><th>Händelse</th><th>Utförd av</th><th>Tid</th></tr></thead><tbody>{data.history.map(e => <tr key={e.id}><td>{draftEvents[e.operation] || note(e.operation)}</td><td>{e.actor}</td><td>{new Date(e.at).toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' })}</td></tr>)}</tbody></table></div>}
+      {tab === 'history' && <>
+        <div className="gbf-filters">
+          <input type="search" aria-label="Sök i historik" placeholder="Sök underlag, faktura eller händelse" value={historySearch} onChange={e => setHistorySearch(e.target.value)} />
+        </div>
+        <h4>Äldre och makulerade underlag</h4>
+        <BillingBasisRegister data={data} checks={draftChecks} filter="history" search={historySearch}
+          onOpenSupplier={canNavigate ? onOpenSupplier : undefined} />
+        <h4>Händelser</h4>
+        <div className="gbf-table gbf-register"><table><thead><tr><th>Händelse</th><th>Utförd av</th><th>Tid</th></tr></thead>
+          <tbody>{data.history.map(e => {
+            const event = draftEvents[e.operation] || note(e.operation)
+            const at = new Date(e.at).toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' })
+            return [event, e.actor, at].join(' ').toLocaleLowerCase('sv-SE').includes(historySearch.trim().toLocaleLowerCase('sv-SE'))
+              ? <tr key={e.id}><td>{event}</td><td>{e.actor}</td><td>{at}</td></tr> : null
+          })}</tbody></table></div>
+      </>}
       </div>
       <div className="gbf-close"><button type="button" className="gizmo-text-button" disabled={!editable || flow.economyClosed} onClick={() => void tryCommand({ operation: 'close_economy', confirmed: true })}><Check size={16} />Bekräfta faktureringsavstämning klar</button></div>
       {pdfBasisId && active && <BillingPdfDrawer key={pdfBasisId} caseId={caseId} basisId={pdfBasisId} busy={busy || !!pending || readRequired}

@@ -45,6 +45,7 @@ export async function testBillingFlow(base, output) {
     await pilot.evaluate(() => {
       const workspace = window.fixture.data()
       workspace.fortnoxDraftEnabled = true
+      workspace.billingCustomerName = 'Fiktiv fakturakund'
       workspace.flow.bases[0].status = 'exported'
       workspace.flow.costs[0].supplier = workspace.suppliers[0]
       localStorage.setItem('billing-fixture-server', JSON.stringify(workspace))
@@ -78,7 +79,9 @@ export async function testBillingFlow(base, output) {
               Object.assign(draft, { number: '123', stage: 'ready', externalAttachment: true })
               data.revision++
             }
-            return Response.json({ number: '123', attachment: 'external', state: 'draft', updated, amountChanged: window.newAmount ?? false })
+            return Response.json({ number: '123', attachment: 'external', state: window.newAmount ? 'sent' : 'draft',
+              updated, booked: false, sent: !!window.newAmount, amountChanged: !!window.newAmount,
+              ...(window.newAmount && { netOre: 1140000 }) })
           }
           return Response.json({ companyName: 'Exempelbygg AB', customerName: 'Test Kund', customerNumber: '0007', description: 'Testarbete, enligt bifogad specifikation',
             projectNumber: window.projectLink ?? '', projectLinked: Boolean(window.projectLink),
@@ -142,7 +145,13 @@ export async function testBillingFlow(base, output) {
       window.drafts = []
       document.querySelector('[aria-label="Uppdatera fakturering"]').click()
     })
-    await pilot.waitForFunction(() => document.body.textContent.includes('Fortnox-utkast 123 · Bilaga i Fortnox'))
+    await pilot.waitForFunction(() => document.body.textContent.includes('Fortnox-utkast · Bilaga i Fortnox'))
+    assert.match(await pilot.$eval('.gbf-customer', el => el.innerText), /Fiktiv fakturakund/)
+    const verifyFlags = async (sent) => assert.deepEqual(await pilot.$$eval('.gbf-bases tbody tr:first-child td',
+      cells => cells.slice(3, 6).map(el => el.textContent)), ['123', 'Nej', sent])
+    await verifyFlags('Nej')
+    await pilot.click('[aria-label="Kundfaktura i Fortnox 123"]')
+    await pilot.waitForSelector('.gbf-basis-details')
     assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['reconcile'])
     assert.equal(await pilot.$eval('.gbf', e => /Kontrollera utkast|Koppla PDF|Skapa utkast i Fortnox/.test(e.innerText)), false)
     assert.equal(await pilot.evaluate(() => window.fixture.data().flow.invoices.length), 0)
@@ -151,6 +160,14 @@ export async function testBillingFlow(base, output) {
       document.querySelector('[aria-label="Uppdatera fakturering"]').click()
     })
     await pilot.waitForFunction(() => document.body.textContent.includes('Annat belopp i Fortnox'))
+    await verifyFlags('Ja')
+    assert.match(await pilot.$eval('.gbf-bases', e => e.innerText), /11\s?400,00/)
+    assert.match(await pilot.$eval('.gbf-bases', e => e.innerText), /11\s?500,00/)
+    for (const width of [1440, 390, 320]) {
+      await pilot.setViewport({ width, height: 900 })
+      await pilot.screenshot({ path: resolve(output, 'billing-bases-' + width + '.png'), fullPage: true })
+      assert.ok(await pilot.$eval('.gbf-bases', e => e.scrollWidth <= e.clientWidth + 1))
+    }
     assert.equal(await pilot.$('.gbf [role=alert]'), null)
     assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['reconcile', 'reconcile'])
     await pilot.evaluate(value => localStorage.setItem('billing-fixture-server', value), originalWorkspace)
@@ -204,7 +221,7 @@ export async function testBillingFlow(base, output) {
     await page.click('input[aria-label="Fakturera Grundarbete"]')
     await page.evaluate(() => { const input = document.querySelector('input[aria-label="Fakturerat belopp Grundarbete"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '10000'); input.dispatchEvent(new Event('input', { bubbles: true })) })
     await page.evaluate(() => [...document.querySelectorAll('[role=dialog] input[type=checkbox]')].at(-1).click()); await click('Bekräfta fakturering'); await saved()
-    await click('Frigör rest: Test delbetalning'); await fill('Skäl', 'Resten ska faktureras senare')
+    await page.click('button[aria-label="Frigör rest: Test delbetalning"]'); await fill('Skäl', 'Resten ska faktureras senare')
     await page.evaluate(() => document.querySelector('[role=dialog] input[type=checkbox]').click()); await click('Bekräfta'); await saved()
     assert.equal(await page.evaluate(() => window.fixture.data().flow.releases[0].netOre), 500000)
     await click('Att fakturera'); assert.match(await page.$eval('[role=tabpanel]', e => e.textContent), /5\s?000,00/)

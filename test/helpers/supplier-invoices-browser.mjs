@@ -73,13 +73,13 @@ export async function testSupplierInvoices(base, output) {
       await page.focus('[data-invoice-id] td button')
       await page.keyboard.press('Enter')
       await page.waitForSelector('dialog.sir-review .sir-moments')
-      assert.match(await page.$eval('dialog header', el => el.textContent), /F-100/)
+      assert.match(await page.$eval('dialog .sir-review-body > dl', el => el.textContent), /FakturanummerF-100/)
       assert.equal(await page.$$('dialog .sir-distribution, dialog .psi-allocation-table').then(items => items.length), 2)
       await noOverflow('Manual review')
       assert.equal(await page.$$eval('.sir-project-link', links => links.length), 2)
       assert.match(await page.$eval('.sir-project-link', link => link.href), /view=payments&supplierInvoice=.+010$/)
       await page.click('[aria-label="Nästa faktura"]')
-      assert.match(await page.$eval('dialog header', el => el.textContent), /K-101/)
+      assert.match(await page.$eval('dialog .sir-review-body > dl', el => el.textContent), /FakturanummerK-101/)
       await page.click('[aria-label="Föregående faktura"]')
       await click('Redigera', 'dialog button')
       await page.waitForSelector('[role=dialog]')
@@ -425,6 +425,11 @@ export async function testSupplierInvoices(base, output) {
     const moment = '[aria-label="Moment eller ÄTA rad 1"]'
     await page.waitForSelector(moment)
     await noOverflow('Saved allocation on mobile')
+    const momentTop = () => page.$eval('.sir-moments', el =>
+      el.getBoundingClientRect().top - el.closest('.sir-review-body').getBoundingClientRect().top)
+    const beforeMomentSave = await momentTop()
+    assert.match(await page.$eval('.sir-distribution-heading .sir-project-save', el => el.textContent.trim()), /^Sparat$/)
+    assert.equal(await page.$('.sir-project-section form > p[role=status]'), null)
     assert.equal(await page.$eval('[aria-label="Momentbelopp rad 1"]', el => el.value), '500')
     await page.select(moment, 'item:' + projectId(2))
     await page.click('[aria-label="Momentbelopp rad 1"]', { clickCount: 3 })
@@ -436,7 +441,11 @@ export async function testSupplierInvoices(base, output) {
     assert.match(await page.$eval('.sir-moments .sir-difference td', el => el.textContent), /^0,00/)
     await page.focus('[aria-label="Momentbelopp rad 2"]')
     await page.keyboard.press('Enter')
-    await page.waitForFunction(() => document.querySelector('.sir-moments [role=status]')?.textContent === 'Fördelad')
+    await page.waitForFunction(() => window.__invoiceTest.saves.length > 0 &&
+      document.querySelector('.sir-distribution-heading button')?.textContent.includes('Lås upp') &&
+      !document.querySelector('.sir-moments [role=status]'))
+    assert.equal(await momentTop(), beforeMomentSave, 'Locking project shares keeps the moment table in place')
+    assert.doesNotMatch(await page.$eval('.sir-moments', el => el.innerText), /Fördelad|Sparat/)
     assert.equal(await page.$eval('[aria-label="Momentbelopp rad 3"]', el => el.value), '')
     const allocated = await page.evaluate(() => window.__invoiceTest.saves.at(-1).invoice.allocations)
     assert.deepEqual(allocated.map(a => [a.caseId, a.itemId, a.changeId ?? null, a.amountOre]), [
@@ -460,6 +469,18 @@ export async function testSupplierInvoices(base, output) {
     assert.equal(await page.$(projectField(1)), null)
     await noOverflow('Reopened invoice with moment table')
     await page.setViewport({ width: 1440, height: 900 })
+    const header = await page.$eval('dialog.sir-review > header', el => {
+      const name = el.querySelector('h2').textContent
+      const arrows = [...el.querySelectorAll('nav button')].map(button => [
+        button.offsetWidth, button.offsetHeight, button.querySelector('svg').getBoundingClientRect().width,
+      ])
+      return { name, height: el.offsetHeight, arrows }
+    })
+    assert.equal(header.name, 'Kontrollerad Test AB')
+    assert.ok(header.height <= 56, JSON.stringify(header))
+    assert.doesNotMatch(await page.$eval('dialog header', el => el.textContent), /1701/)
+    assert.match(await page.$eval('dialog .sir-review-body > dl', el => el.textContent), /Löpnummer1701FakturanummerTEST-1701/)
+    assert.deepEqual(header.arrows, [[44, 44, 26], [44, 44, 26]])
     await page.screenshot({ path: resolve(output, 'fortnox-moments.png') })
     await click('Lås upp', '.sir-distribution-heading button')
     await click('Lås upp och återställ', '.sir-discard button')
@@ -548,6 +569,13 @@ export async function testSupplierInvoices(base, output) {
     assert.equal(await page.$eval(amountField, el => el.value), '1000,00')
     await page.waitForFunction(() => document.querySelector('dialog')?.textContent.includes('Sparat'))
     assert.equal(await difference(), '0,00')
+    await page.evaluate(() => {
+      const close = document.querySelector('dialog [aria-label="Stäng faktura"]')
+      const rect = close.getBoundingClientRect()
+      if (!close.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))) {
+        throw new Error('Batch confirmation obscures the invoice close button')
+      }
+    })
     await page.click('dialog [aria-label="Stäng faktura"]')
     await page.waitForSelector('dialog', { hidden: true })
     const [, , route] = await page.evaluate(() => window.__invoiceTest.routes)
@@ -605,7 +633,7 @@ export async function testSupplierInvoices(base, output) {
     await page.waitForSelector('[data-invoice-id="00000000-0000-4000-8000-000000000090"] td button')
     await page.click('[data-invoice-id="00000000-0000-4000-8000-000000000090"] td button')
     await page.waitForSelector('dialog.sir-review')
-    assert.match(await page.$eval('dialog', (node) => node.textContent), /Fortnox löpnummer 1560/)
+    assert.match(await page.$eval('dialog .sir-review-body > dl', node => node.textContent), /Löpnummer1560/)
     await click('Bilagor', 'dialog button')
     await page.waitForSelector('[role=dialog]')
     assert.equal(await page.$eval('[role=dialog] fieldset', (node) => node.disabled), true)

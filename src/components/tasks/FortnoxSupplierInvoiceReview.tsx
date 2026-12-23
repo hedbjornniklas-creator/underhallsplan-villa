@@ -57,8 +57,8 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
   const nextId = useRef(Math.max(2, parts.length))
   const [pending, setPending] = useState<Change | null>(null)
   const [momentBlocked, setMomentBlocked] = useState(false)
+  const [keepSpareRow, setKeepSpareRow] = useState(false)
   const [momentCase, setMomentCase] = useState(projectContext?.caseId ?? '')
-  const [expanded, setExpanded] = useState(!projectContext)
   const [detail, setDetail] = useState<Amounts | null>(null)
   const [amountError, setAmountError] = useState(false)
   const [discard, setDiscard] = useState(false)
@@ -221,6 +221,7 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
       }
       setParts([blankPart(nextId.current++)])
       setMomentCase('')
+      setKeepSpareRow(false)
       onChange({ ...entry, ...next, reviewDraft: null })
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Läs om fakturan och försök igen.')
@@ -230,7 +231,7 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
     }
   }
 
-  return <InvoiceReviewFrame reference={`Löpnr ${entry.givenNumber} · Faktura ${entry.invoiceNumber}`}
+  return <InvoiceReviewFrame
     supplier={entry.supplierName || ''} navigation={navigate(busy || dirty || confirmUnlock)}
     blocked={busy || momentBlocked} onClose={requestClose} onCancel={() => {
     if (confirmUnlock) { if (!busy) setConfirmUnlock(false) }
@@ -238,9 +239,10 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
     else requestClose()
     }}
     fields={[
-      ['Fakturadatum', entry.invoiceDate], ['Förfallodatum', entry.dueDate], ['Fortnox-projekt', entry.projectNumber],
+      ['Löpnummer', entry.givenNumber], ['Fakturanummer', entry.invoiceNumber], ['Fortnox-projekt', entry.projectNumber],
+      ['Fakturadatum', entry.invoiceDate], ['Förfallodatum', entry.dueDate], ['Leverantörsnr', entry.supplierNumber],
       ['Exkl. moms', money(net)], ['Moms', money(totals.vatAmountOre)], ['Totalt inkl. moms', money(totals.amountOre)],
-      ['Leverantörsnr', entry.supplierNumber], ['OCR', entry.ocr],
+      ['OCR', entry.ocr],
       ...(entry.roundingOre ? [['Öresutjämning', money(entry.roundingOre)] as [string, string]] : []),
     ]}
     preview={<FortnoxSupplierInvoiceOriginals key={entry.id} entry={entry} />}
@@ -248,8 +250,8 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
       <button type="button" onClick={() => setDiscard(false)}>Fortsätt granska</button>
       <button type="button" onClick={onClose}>Stäng utan att spara</button>
     </div>}>
-        <details className="sir-project-section" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
-          <summary>Projektfördelning exkl. moms</summary>
+        <section className="sir-project-section">
+          <h3>Projektfördelning exkl. moms</h3>
         {entry.cancelled ? <p role="alert">Fakturan är makulerad i Fortnox.</p>
           : entry.detailStatus === 'pending' ? <p>Väntar på fakturauppgifter från importen. Projektkostnaden är inte bekräftad.</p>
           : entry.detailIssue ? <p>{entry.detailIssue}</p>
@@ -269,14 +271,18 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
           <fieldset disabled={Boolean(committing) || discard || momentBlocked}>
             <legend className="sr-only">Projektfördelning exkl. moms</legend>
             <div className="sir-actions sir-distribution-heading">
-              <span>{project?.caseId && cases.find(c => c.id === project.caseId)?.title}</span>
+              <span role="status" className="sir-project-save">
+                {!error && (pending || busy ? 'Sparar…' : showSaved || entry.reviewedAt
+                  ? <><Check size={15} aria-hidden /> Sparat</>
+                  : entry.reviewDraft ? 'Utkast sparat · Att granska' : 'Att granska')}
+              </span>
               {canUnlock ? <button type="button" disabled={busy || dirty} aria-expanded={confirmUnlock}
                 onClick={() => { setError(''); setConfirmUnlock(!confirmUnlock) }}>
                 <LockKeyholeOpen size={15} aria-hidden /> Lås upp
               </button> : lockedByDistribution ? <span role="status" title="Projektvalet är låst av en sparad fördelning, granskning eller kunddebitering.">
                 <LockKeyhole size={15} aria-hidden /> Låst
-              </span> : showSaved && !editable ? <span role="status"><Check size={15} aria-hidden /> Sparat</span>
-                : <button type="button" className="sir-outside" aria-pressed={outside} onClick={toggleOutside}>
+              </span> : (!showSaved || editable) &&
+                <button type="button" className="sir-outside" aria-pressed={outside} onClick={toggleOutside}>
                   {outside && <Check size={15} aria-hidden />}Ej projekt
                 </button>}
             </div>
@@ -289,10 +295,14 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
             </div>}
             {canAssign && !active.length && <p>Det finns inga aktiva projekt att välja.</p>}
             {showSaved && !editable ? <InvoiceDistributionTable net={net} total={savedParts.reduce((sum, p) => sum + p.amountOre, 0)}>
-              {savedParts.map(p => <tr key={p.caseId ?? 'outside'}>
-                <td>{p.caseId ? cases.find(c => c.id === p.caseId)?.title || 'Projekt' : 'Ej projekt'}</td>
-                <td>{amounts.format(p.amountOre / 100)}</td><td />
-              </tr>)}
+              {savedParts.map(p => {
+                const name = p.caseId ? cases.find(c => c.id === p.caseId)?.title || 'Projekt' : 'Ej projekt'
+                return <tr key={p.caseId ?? 'outside'}>
+                  <td className={keepSpareRow ? 'sir-saved-project' : undefined} title={name}>{name}</td>
+                  <td>{amounts.format(p.amountOre / 100)}</td><td />
+                </tr>
+              })}
+              {keepSpareRow && <tr aria-hidden="true"><td /><td /><td /></tr>}
             </InvoiceDistributionTable> : canAssign && active.length > 0 && (!canSplit ? <InvoiceProjectPicker
               label="Välj projekt" projects={active} value={pending && 'caseId' in pending ? pending.caseId : ''}
               onSearch={setSearching} onPick={caseId => queue({ caseId, confirmReview: true })} /> : net === null ? <div className="sir-actions">
@@ -339,14 +349,11 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
             </InvoiceDistributionTable>)}
           </fieldset>
           {canManage && reviewNote && <p>{reviewNote}</p>}
-          {error ? <div role="alert" className="sir-actions">{error}
+          {error && <div role="alert" className="sir-actions">{error}
             <button type="button" onClick={() => setError('')}>{pending ? 'Försök igen' : 'Stäng meddelande'}</button>
-          </div> : (!showSaved || editable) && <p role="status" className="sir-actions">
-            {pending || busy ? 'Sparar…' : showSaved || entry.reviewedAt ? <><Check size={16} /> Sparat</>
-              : entry.reviewDraft ? 'Utkast sparat · Att granska' : 'Att granska'}
-          </p>}
+          </div>}
         </form>}
-        </details>
+        </section>
         {showSaved && !pending && project?.caseId && entry.invoiceId && workspace.canManage && entry.canMove !== false &&
           !entry.cancelled && !entry.needsAttention && <section className="sir-moments" aria-label="Momentfördelning" inert={confirmUnlock}>
             <div className="sir-actions">
@@ -358,7 +365,12 @@ export default function FortnoxSupplierInvoiceReview({ projectContext, cases, wo
             </div>
             <InvoiceMomentDistribution key={project.caseId + ':' + entry.revision} caseId={project.caseId} share={project.amountOre}
               invoiceId={entry.invoiceId} entryId={entry.id} basisBlocked={projectContext?.basisBlocked}
-              onBasis={project.caseId === projectContext?.caseId ? projectContext.onBasis : undefined} onSaved={onMomentSaved} onBlocked={setMomentBlocked} />
+              onBasis={project.caseId === projectContext?.caseId ? projectContext.onBasis : undefined}
+              onSaved={saved => {
+                // Keep the moment controls still when the editable project table becomes read-only.
+                if (editable) setKeepSpareRow(rows.some(row => !hasInput(row)))
+                onMomentSaved(saved)
+              }} onBlocked={setMomentBlocked} />
           </section>}
         {openRegistered && <div className="sir-actions"><button type="button" disabled={busy || dirty || confirmUnlock} onClick={openRegistered}>Öppna registrerad faktura</button></div>}
   </InvoiceReviewFrame>

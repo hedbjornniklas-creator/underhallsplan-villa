@@ -28,6 +28,7 @@
 .psi-invoice-list th[data-field="billing"] { width: 146px; }
 .psi.sir [data-status="ready"] { --row: #bceafb; --hover: #8cdbf8; }
 .psi.sir [data-status="reserved"] { --row: #e8e1fa; --hover: #d7cdf0; }
+.psi.sir .psi-basis-link { padding: 0; min-height: 26px; font: inherit; color: inherit; background: none; border: 0; text-decoration: underline; text-underline-offset: 3px; }
 .psi-invoice-list th[data-field="amount"] { width: 179px; }
 .psi-invoice-list th:last-child { width: 38px; }
 .psi-invoice-list th:last-child svg { margin-inline: auto; }
@@ -92,8 +93,6 @@
 .psi-panel { width: 100%; height: 100dvh; background: white; display: flex; flex-direction: column; color: #252A2D; font-family: 'Uppdrag Manrope',Manrope,Arial,sans-serif; font-size: 14px; letter-spacing: 0; }
 .psi-panel.sir-review > header { flex-shrink: 0; }
 .uppdrag-scope .psi-panel.sir-review > header h2 { font-size: 17px; font-weight: 700; margin: 0; }
-.psi-panel.sir-review > header > button { display: grid; place-items: center; width: 36px; height: 36px; cursor: pointer; }
-.psi-panel.sir-review > header > button:hover { background: #edf1f3; }
 .psi-panel .psi-facts { padding: 0; }
 .psi-panel .psi-facts h3 { font-weight: 700; font-size: 16px; margin: 0 0 10px; }
 .psi-panel .psi-facts dd { font-weight: 700; }
@@ -112,9 +111,9 @@
 .psi-separate-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 12px; margin-top: 8px; }
 .psi-billing-wide { grid-column: 1 / -1; }
 .psi-original .psi-linked { display: flex; gap: 6px; align-items: center; }
-.psi-panel-body { overflow: hidden; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,var(--psi-edit-share,46%)) 8px minmax(0,1fr); }
-.psi-panel-body.psi-original-hidden { grid-template-columns: minmax(0,1fr); }
-.psi-splitter { cursor: col-resize; touch-action: none; background: #EDF1F1; border-inline: 1px solid #D5DCDD; }
+.psi-panel-body { overflow: hidden; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,var(--psi-edit-share,46%)) 26px minmax(0,1fr); }
+.psi-panel-body.psi-original-hidden { grid-template-columns: minmax(0,1fr) 26px; }
+.psi-splitter { grid-area: 1 / 2; width: 8px; justify-self: center; cursor: col-resize; touch-action: none; background: #EDF1F1; border-inline: 1px solid #D5DCDD; }
 .psi-splitter:hover,.psi-splitter:focus-visible { background: #A7BBB6; outline: 2px solid #206961; outline-offset: -2px; }
 .psi-original { padding: 12px; background: #F3F5F5; min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
 .psi-original[hidden] { display: none; }
@@ -154,10 +153,10 @@
 .psi-allocation-table tfoot [data-remainder=true] { color: #984109; }
 .psi-allocation-table tfoot :is(th,td), .psi-allocation-table thead th:nth-child(4) { text-align: right; padding: 0 8px; }
 .psi-target-column { width: 20%; } .psi-category-column { width: 15%; } .psi-description-column { width: 14%; } .psi-amount-column { width: 112px; } .psi-price-column { width: 140px; } .psi-action-column { width: 36px; }
-.uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation-table .psi-field { min-height: 36px; height: 36px; font-size: 13px; padding: 0 6px; border: 0; border-radius: 0; background: transparent; color: inherit; text-overflow: ellipsis; outline-offset: -2px; }
+.uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation .psi-field { min-height: 36px; height: 36px; font-size: 13px; padding: 0 6px; border: 0; border-radius: 0; background: transparent; color: inherit; text-overflow: ellipsis; outline-offset: -2px; }
 .psi-allocation-table .psi-field:disabled { opacity: .75; }
 @media (hover: hover) {
-  .psi-allocation-table select:not(:hover,:focus) { appearance: none; }
+  .psi-allocation select:not(:hover,:focus) { appearance: none; }
 }
 .psi-allocation:hover { background: #F5F7F6; }
 .psi-row-billing { display: flex; align-items: center; gap: 2px; min-width: 0; }
@@ -184,6 +183,9 @@
 .psi-billing-reference { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; font-size: 12px; }
 .psi-billing-reference button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
 .psi-row-billing-details .psi-separate-fields { margin-top: 0; }
+.psi-billing-detail-row .psi-field { display: block; margin-top: 4px; background: #fff; border: 1px solid #aeb8b9; }
+.psi-billing-detail-row textarea.psi-field { min-height: 64px; resize: vertical; }
+.psi-price-cell .psi-estimate small { display: block; font-size: 11px; color: #596368; }
 .psi-cell-label { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 .psi-allocation td p { font-size: 12px; line-height: 1.4; padding: 0; margin: 5px 0 0; }
 .psi-allocation td:last-child .gizmo-text-button { padding: 6px; min-width: 32px; min-height: 36px; }
@@ -225,7 +227,7 @@
   .psi-allocation-table tfoot :is(th,td) { line-height: 37px; }
   .psi-allocation-table tbody tr > :not(:first-child) { border-left: none; }
   .psi-allocation-table .psi-allocation td { height: auto; }
-  .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation-table .psi-field { border: 1px solid #d5dadf; }
+  .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation .psi-field { border: 1px solid #d5dadf; }
   .psi-allocation[data-empty] td:empty { display: none; }
   .psi-allocation-table colgroup,.psi-allocation-table thead { display: none; }
   .psi-allocation { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr) 36px; padding-block: 6px; border-bottom: 1px solid #D5DCDD; }
@@ -244,6 +246,8 @@
 @media(max-width:960px) {
   .psi-panel-body { display: block; overflow-y: auto; }
   .psi-splitter { display: none; }
+  .psi-panel-body button.sir-original-toggle { width: 56px; height: 32px; margin: 4px auto; }
+  .psi-panel-body .sir-original-toggle svg { transform: rotate(-90deg); }
   .psi-original,.psi-edit { overflow-y: visible; }
   .psi-original > .sir-original { flex: none; }
   .psi-original .supplier-pdf-preview { flex: none; height: 65dvh; }
@@ -254,7 +258,7 @@
   .psi-panel.sir-review > header,.psi-panel-footer,.psi-edit,.psi-original { padding: 8px 12px; }
   .psi-facts.sir-review-body > dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-field { font-size: 16px; min-height: 44px; }
-  .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation-table .psi-field { font-size: 16px; min-height: 44px; height: 44px; }
+  .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation .psi-field { font-size: 16px; min-height: 44px; height: 44px; }
   .psi-row-billing .gizmo-text-button { min-width: 44px; min-height: 44px; flex-basis: 44px; }
   .uppdrag-scope .psi-panel.gizmo-workspace .psi-allocation .gizmo-text-button { min-width: 44px; min-height: 44px; height: 44px; }
   .psi-invoice-navigation button,.psi-panel.sir-review > header > button,.psi-allocation td:last-child .gizmo-text-button { min-height: 44px; min-width: 44px; }
@@ -265,6 +269,6 @@
   .psi-economy th,.psi-economy td { padding-inline: 4px; }
 }
 @media(pointer:coarse) {
-  .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation-table .psi-field { min-height: 44px; height: 44px; font-size: 16px; }
+  .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation .psi-field { min-height: 44px; height: 44px; font-size: 16px; }
   .uppdrag-scope .psi-panel.gizmo-workspace .psi-allocation .gizmo-text-button { min-height: 44px; height: 44px; min-width: 44px; }
 }

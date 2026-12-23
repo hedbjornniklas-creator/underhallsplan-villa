@@ -150,11 +150,30 @@
 .sir-review { margin: 0; width: 100%; max-width: none; height: 100dvh; max-height: none; padding: 0; border: 0; color: #252a2d; background: white; font-size: 14px; }
 .sir-review[open] { display: flex; flex-direction: column; overflow: hidden; }
 .sir-review::backdrop { background: #0c162b70; }
-.sir-review > header { padding: 12px 18px; border-bottom: var(--sir-line); flex-wrap: wrap; background: #fff; }
-.sir-review > header > div { flex: 1; min-width: 132px; overflow-wrap: anywhere; }
-.sir-review > header > div p { font-size: 12px; }
+.sir-review > header { padding: 4px 18px; border-bottom: var(--sir-line); flex-wrap: wrap; row-gap: 4px; background: #fff; }
+.sir-review > header > h2 { flex: 1; min-width: 132px; margin: 0; overflow-wrap: anywhere; }
+.sir-review > header > button {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px;
+  padding: 0; border-radius: 5px;
+}
+.sir-review > header > button:not(:disabled):hover { background: #edf5fa; }
+.sir-review > header nav.sir-pages { font-size: 13px; gap: 6px; }
+:is(#supplier-register, .psi.sir, .psi-overlay.sir) .sir-review > header nav button {
+  display: grid; place-items: center; padding: 0; width: 44px; height: 44px; border-radius: 5px;
+}
+:is(#supplier-register, .psi.sir, .psi-overlay.sir) .sir-review > header nav button svg { width: 26px; height: 26px; }
 .sir-review h2 { font-size: 17px; font-weight: 700; }
-.sir-split-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); flex: 1; min-height: 0; }
+.sir-split-view { display: grid; grid-template-columns: minmax(0, 1fr) 26px minmax(0, 1.08fr); flex: 1; min-height: 0; }
+.sir-split-view[data-original=false] { grid-template-columns: minmax(0, 1fr) 26px; }
+.sir-preview-pane:not([hidden]) { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.sir-preview-pane > .sir-original { flex: 1; }
+:is(.sir-review,.sir-registered) button.sir-original-toggle {
+  grid-area: 1 / 2; align-self: center; justify-self: center; z-index: 1;
+  display: grid; place-items: center; width: 26px; height: 56px; padding: 0;
+  color: #fff; background: #16416f; border: 0; border-radius: 4px; cursor: pointer;
+}
+:is(.sir-review,.sir-registered) button.sir-original-toggle:hover { background: #0e3056; }
+:is(.sir-review,.sir-registered) button.sir-original-toggle:focus-visible { outline: 2px solid #16416f; outline-offset: 2px; }
 .sir-review-body { min-width: 0; overflow: auto; padding: 20px 24px; }
 .sir-review-body > dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px; border-bottom: var(--sir-line); margin-bottom: 12px; padding-bottom: 18px; }
 .sir-review-body dt { font-size: 12px; color: #59636b; }
@@ -203,10 +222,17 @@
 }
 :is(#supplier-register, .psi.sir) .sir-part .sir-amount { text-align: right; font-variant-numeric: tabular-nums; }
 .sir-moments { margin-top: 20px; }
-.sir-project-section > summary { cursor: pointer; font-size: 16px; font-weight: 700; padding-block: 8px; }
+.sir-project-section > h3 { margin: 0; font-size: 16px; font-weight: 700; padding-block: 8px; }
 .sir-project-section > form { margin-top: 0; }
-.sir-review .sir-project-section[open] { border-bottom: 1px solid #d5dadf; padding-bottom: 8px; }
-.sir-review .sir-distribution-heading > span:first-child { overflow-wrap: anywhere; }
+.sir-review .sir-project-section { border-bottom: 1px solid #d5dadf; padding-bottom: 8px; }
+.sir-review .sir-distribution-heading > .sir-project-save {
+  display: flex; align-items: center; justify-content: flex-start; gap: 5px;
+  min-height: 36px; overflow-wrap: anywhere;
+}
+/* Allow 36px controls plus the collapsed borders at either end of the body. */
+.sir-project-section .sir-distribution tbody td { height: 38px; }
+.sir-distribution .sir-saved-project { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sir-review .sir-distribution-heading > button:only-child { grid-column: -2; justify-self: end; }
 .sir-review .psi-embedded .psi-allocation-table .psi-field { width: 100%; max-width: 100%; }
 .sir-moments .sir-actions { justify-content: space-between; }
 .sir-moments .sir-actions select { width: auto; min-width: 0; flex: 1 1 140px; }
@@ -269,7 +295,10 @@
 @media (max-width: 900px) {
   .sir-split-view { display: flex; flex-direction: column; overflow-y: auto; }
   .sir-split-view > form, .sir-split-view > .sir-review-body { flex: none; overflow: visible; }
-  .sir-split-view > .sir-original { flex: none; border: 0; border-top: var(--sir-line); }
+  .sir-preview-pane > .sir-original { flex: none; border: 0; border-top: var(--sir-line); }
+  .sir-preview-pane:not([hidden]) { flex: none; }
+  .sir-split-view button.sir-original-toggle { flex: none; height: 32px; width: 56px; margin: 4px auto; }
+  .sir-split-view .sir-original-toggle svg { transform: rotate(-90deg); }
   .sir-review-body { padding: 16px; }
   .sir-review-body > dl { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .sir-original .supplier-pdf-preview { flex: none; height: 66dvh; }
@@ -293,6 +322,6 @@
   .sir-table th[data-column="amount"] { width: 112px; }
   .sir-tools .sir-pages:has(button:first-child:disabled):has(button:last-child:disabled) { display:none; }
 
-  .sir-review > header > div { flex-basis: 100%; }
+  .sir-review > header > h2 { flex-basis: 100%; }
   .sir-review > header > button { margin-left: auto; }
 }

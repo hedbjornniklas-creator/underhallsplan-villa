@@ -173,8 +173,11 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       const invoice = await readInvoice(d)
       const links = await readLinks(d.number)
       const included = links.filter(item => item.includeOnSend)
+      const netOre = ore(invoice.Net)
       return {
         number: d.number, amountChanged: !sameAmounts(invoice, d),
+        booked: invoice.Booked === true, sent: invoice.Sent === true,
+        ...(invoice.Currency === 'SEK' && Number.isSafeInteger(netOre) && netOre !== d.netOre && { netOre }),
         state: invoice.Cancelled ? 'cancelled' : invoice.Sent ? 'sent' : invoice.Booked ? 'booked' : 'draft',
         attachment: !links.length ? 'missing' : !included.length ? 'excluded'
           : included.length === 1 && included[0].fileId === d.archiveFileId ? 'original' : 'external',

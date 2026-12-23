@@ -1,6 +1,16 @@
 // @ts-expect-error Shared with Node strip-types tests.
-import { billingTargetCompatible, type BillingCandidate } from '../action-cases/billingFlow.ts'
+import { billingPurchaseNet, billingTargetCompatible, billingTotals, type BillingCandidate } from '../action-cases/billingFlow.ts'
 import type { SupplierCustomerBilling } from './customerBilling'
+
+// Display only: a missing reference must not hide the arithmetic or authorize billing.
+export function separatePricePreview(net: number | null, choice?: SupplierCustomerBilling) {
+  if (!net || choice?.mode !== 'separate' || choice.markupPercent == null || choice.vatRate == null) return
+  const markup = choice.markupPercent
+  if (markup < 0 || markup > 1000 || Math.abs(markup * 100 - Math.round(markup * 100)) > 0.0001) return
+  try {
+    return billingTotals([{ netOre: billingPurchaseNet(net, markup), vatRate: choice.vatRate }]).grossOre
+  } catch { return undefined }
+}
 
 export function invoiceRunningChoices(row: { itemId: string | null; changeId?: string | null }, candidates: BillingCandidate[]) {
   const targetKey = row.changeId ? `change:${row.changeId}` : row.itemId ? `base:${row.itemId}` : 'base:common'

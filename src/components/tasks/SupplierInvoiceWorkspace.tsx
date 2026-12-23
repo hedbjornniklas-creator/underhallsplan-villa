@@ -147,6 +147,7 @@ export function SupplierInvoiceProjectEconomy({ actionCase, invoices }: { action
 
 export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoices, canImportFortnox }: Props) {
   const toast = useToast()
+  const batchNotice = useRef('')
   const withInbox = Boolean(canImportFortnox && !caseId)
   const [invoices, setInvoices] = useState(initialInvoices ?? [])
   const [work, setWork] = useState<RegisterWork>({})
@@ -233,8 +234,8 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     }
     if (changes.some(row => row.entry?.projectCaseId)) refresh()
     else setInbox(prev => prev && ({ ...prev, entries: prev.entries.map(e => saved.has(e.id) ? { ...e, ...saved.get(e.id) } : e) }))
-    toast.success((changes.length === 1 ? 'En faktura markerad' : changes.length + ' fakturor markerade') +
-      ' som ' + (reviewed ? 'Ej projekt.' : 'Att granska.'))
+    batchNotice.current = toast.success((changes.length === 1 ? 'En faktura markerad' : changes.length + ' fakturor markerade') +
+      ' som ' + (reviewed ? 'Ej projekt.' : 'Att granska.'), { dedupeKey: 'supplier-invoice-batch' })
   }
   const freshInvoice = current?.entry && detail?.updated?.[current.entry.id]
   const currentInvoice = freshInvoice ?? current?.invoice
@@ -242,6 +243,15 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     current.entry.invoiceId === currentInvoice.id
   const registered = detail?.registered || (current?.invoice && current.entry?.status !== 'review' && !fortnoxDetail)
   const closeMenu = () => { if (menu.current) menu.current.open = false }
+  function openInvoice(key: string, order: string[]) {
+    // The batch confirmation would otherwise cover the invoice controls on small screens.
+    if (batchNotice.current) {
+      toast.dismiss(batchNotice.current)
+      batchNotice.current = ''
+    }
+    setNotice('')
+    setDetail({ key, order })
+  }
   function changeFilter(value: RegisterFilter) { setFilter(value); setPage(0); closeMenu() }
   function openPanel(value: 'fetch' | 'projects') { setPanel(panel === value ? null : value); closeMenu() }
   function sortBy(field: RegisterSort['field']) {
@@ -305,7 +315,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
         onKeyDown={event => { if (event.key === 'Escape') { closeMenu(); menu.current?.querySelector('summary')?.focus() } }}>
         <summary>Mer <Ellipsis size={15} /></summary>
         <div>
-          <button type="button" disabled={loading || Boolean(error)} onClick={() => { closeMenu(); setDetail({ key: 'new', order: [] }) }}><Plus /> Registrera manuellt</button>
+          <button type="button" disabled={loading || Boolean(error)} onClick={() => { closeMenu(); openInvoice('new', []) }}><Plus /> Registrera manuellt</button>
           <button type="button" disabled={loading} onClick={() => { closeMenu(); setNotice(''); refresh() }}><RefreshCw /> Läs om listan</button>
           {withInbox && <>
             <button type="button" aria-expanded={panel === 'fetch'} onClick={() => openPanel('fetch')}><Download /> Hämta från Fortnox</button>
@@ -341,7 +351,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
       {shown.length ? <InvoiceTable rows={shown.slice(start, start + pageSize)} scoped={Boolean(selectedProjectId)}
         key={JSON.stringify([search, filter, showOutside, selectedProjectId, sort, pageSize, currentPage])}
         onBatch={withInbox && inbox?.canManage && !error ? applyBatch : undefined}
-        sort={sort} onSort={sortBy} onOpen={row => { setNotice(''); setDetail({ key: row.key, order: shown.map(r => r.key) }) }} />
+        sort={sort} onSort={sortBy} onOpen={row => openInvoice(row.key, shown.map(r => r.key))} />
         : !error && <p className="sir-message">{rows.length || search || filter !== 'all' || selectedProjectId ? 'Inga fakturor matchar urvalet' : 'Inga leverantörsfakturor'}</p>}
       <footer className="sir-footer">
         <span aria-live="polite">Visar {shown.length ? start + 1 : 0}–{Math.min(start + pageSize, shown.length)} av {shown.length}</span>

@@ -1,5 +1,6 @@
 'use client'
 
+import { useState } from 'react'
 import { ArrowUpRight, Pencil, Undo2, X } from 'lucide-react'
 import { billingMatchesTarget, billingMoney as money, billingParseAmount, billingSupplierDefaults,
   billingTotals, type billingWorklist, type SupplierQueueRow as QueueRow, type BillingAgreement, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
@@ -25,6 +26,9 @@ function readAmount(value: string) {
 
 export default function SupplierBillingQueue(props: Props) {
   const { data, editable, selected, focusInvoice, onOpenSupplier, onCost, onCommand, onAction, checked, onSelect } = props
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState('all')
+  const search = query.trim().toLocaleLowerCase('sv-SE')
   const rows = props.list.suppliers
   const incomplete = rows.filter(r => !r.excluded && !r.ready)
   const missing = data.incompleteInvoices ?? []
@@ -39,19 +43,30 @@ export default function SupplierBillingQueue(props: Props) {
     const valid = !!amount && Math.sign(amount) === Math.sign(availableOre) && Math.abs(amount) <= Math.abs(availableOre)
     return { ...item, selected, amount, valid }
   }).sort((a, b) => (b.supplier?.source.date ?? b.entry.date).localeCompare(a.supplier?.source.date ?? a.entry.date))
+  // Keep the entire selection visible, including rows picked before the filter changed.
+  const visible = items.filter(({ entry, selected, supplier, availableOre, stale }) => {
+    if (selected) return true
+    if (filter === 'open' && (!availableOre || stale)) return false
+    if (filter === 'debit' && entry.netOre < 0 || filter === 'credit' && entry.netOre >= 0) return false
+    if (!search) return true
+    const source = supplier?.source
+    const agreement = data.flow.agreements.find(a => a.id === entry.agreementId)
+    return [entry.description, source?.title, source?.targetTitle, source?.invoiceNumber, agreement?.title]
+      .join(' ').toLocaleLowerCase('sv-SE').includes(search)
+  })
   const chosen = items.filter(r => r.selected)
   const sign = Math.sign(chosen[0]?.availableOre ?? 0)
   const valid = chosen.length > 0 && chosen.length <= 100 && chosen.length === Object.keys(checked).length &&
     chosen.every(r => r.valid && Math.sign(r.availableOre) === sign)
   const total = valid ? chosen.reduce((sum, r) => sum + r.amount!, 0) : 0
   const group = (credit: boolean) => {
-    const list = items.filter(r => (r.entry.netOre < 0) === credit)
+    const list = visible.filter(r => (r.entry.netOre < 0) === credit)
     if (!list.length) return null
     const otherKind = !!sign && (sign < 0) !== credit
     const canPick = list.filter(r => r.availableOre && !r.stale)
     const all = !otherKind && canPick.length > 0 && canPick.every(r => r.selected)
     const title = credit ? 'Att kreditera' : 'Att fakturera'
-    return <div key={title} className="gbf-table gbf-ready">
+    return <div key={title} className="gbf-table gbf-ready gbf-register">
       <table aria-label={title}><thead><tr>
         <th><input type="checkbox" aria-label={credit ? 'Välj alla returer' : 'Välj alla klara kostnader'}
           checked={all} disabled={blocked || otherKind || !canPick.length || canPick.length > 100}
@@ -113,12 +128,22 @@ export default function SupplierBillingQueue(props: Props) {
     </div>
   }
   return <section className="gbf-supplier-handoff" aria-label="Projektets faktureringsposter">
-    <div className="gbf-toolbar"><div className="gbf-selection"><span role="status">{valid ? chosen.length + ' valda · ' + money(total) + ' exkl. moms' :
+    <div className="gbf-toolbar">
+      <div className="gbf-filters">
+        <input type="search" aria-label="Sök faktureringsposter" placeholder="Sök inköp, moment eller fakturanummer" value={query} onChange={e => setQuery(e.target.value)} />
+        <select aria-label="Filtrera faktureringsposter" value={filter} onChange={e => setFilter(e.target.value)}>
+          <option value="all">Alla poster</option>
+          <option value="open">Kvar att hantera</option>
+          <option value="debit">Debiteringar</option>
+          <option value="credit">Krediteringar</option>
+        </select>
+      </div>
+      <div className="gbf-selection"><span role="status">{valid ? chosen.length + ' valda · ' + money(total) + ' exkl. moms' :
       chosen.length ? 'Kontrollera markerade belopp.' : 'Inga poster valda'}</span></div>
       <button type="button" className="gizmo-button gizmo-primary" disabled={blocked || !valid} onClick={() => onAction('basis')}>Skapa fakturaunderlag</button>
     </div>
     {group(false)}{group(true)}
-    {!items.length && <p className="gbf-empty">Inga poster att fakturera.</p>}
+    {!visible.length && <p className="gbf-empty">{items.length ? 'Inga poster i urvalet.' : 'Inga poster att fakturera.'}</p>}
     {items.length > 100 && <p>Högst 100 poster per underlag.</p>}
     {!!incompleteCount && <details open={!items.some(i => i.availableOre) || incomplete.some(r => r.source.invoiceId === focusInvoice || r.changed)}>
       <summary>Behöver kompletteras ({incompleteCount})</summary>{incomplete.map(pendingRow)}

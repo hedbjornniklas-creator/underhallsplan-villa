@@ -56,6 +56,9 @@ export type BillingFortnoxDraft = {
 }
 export type DraftCheck = {
   number: string
+  booked: boolean
+  sent: boolean
+  netOre?: number
   state: 'draft' | 'booked' | 'sent' | 'cancelled'
   attachment: 'original' | 'external' | 'missing' | 'excluded'
   amountChanged: boolean
@@ -76,6 +79,7 @@ export type BillingContext = {
   legacyCount: number; openQuestions: number; baseFixedGrossOre: number | null; issuer: string; recipient: string; projectTitle?: string
 }
 export type BillingWorkspace = BillingContext & {
+  billingCustomerName?: string
   fortnoxDraftEnabled?: boolean
   billingCustomerId?: string
   projectCustomerName?: string
@@ -214,6 +218,10 @@ export function billingEntryBalance(flow: BillingFlow, e: BillingEntry): { reser
   const blocked = dependency ? billingEntryBalance(flow, dependency).invoicedOre !== dependency.netOre : false
   return { reservedOre, invoicedOre, availableOre: blocked || e.superseded ? 0 : e.netOre - e.waivedOre - (e.adjustedOre ?? 0) - reservedOre - invoicedOre, blocked }
 }
+export function billingPurchaseNet(internalNetOre: number, markupPercent: number) {
+  return billingRound(BigInt(internalNetOre) * BigInt(10000 + Math.round(markupPercent * 100)), BigInt(10000))
+}
+
 export function billingCostCharge(c: BillingCost, a: BillingAgreement): number {
   if (a.mode === 'fixed') return billingFail('FIXED_COST')
   if (c.kind === 'hours') {
@@ -221,7 +229,7 @@ export function billingCostCharge(c: BillingCost, a: BillingAgreement): number {
     return billingRound(BigInt(c.hoursUnits) * BigInt(a.hourlyGrossOre) * BigInt(100), BigInt(10000) * BigInt(100 + a.vatRate))
   }
   if (c.internalNetOre === null || a.markupPercent === null) return billingFail('TERMS_REQUIRED')
-  return billingRound(BigInt(c.internalNetOre) * BigInt(10000 + Math.round(a.markupPercent * 100)), BigInt(10000))
+  return billingPurchaseNet(c.internalNetOre, a.markupPercent)
 }
 export function billingBudget(flow: BillingFlow, key: string, remainingOre?: number) {
   const a = [...flow.agreements].reverse().find(v => v.key === key)
@@ -355,7 +363,7 @@ export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext, rat
     if (candidate && (candidate.mode === 'fixed' || markup == null)) issues.push('Löpande pris saknas.')
     let charge: number | null = null
     if (markup != null) {
-      try { charge = billingRound(BigInt(source.netOre) * BigInt(10000 + Math.round(markup * 100)), BigInt(10000)) }
+      try { charge = billingPurchaseNet(source.netOre, markup) }
       catch { issues.push('Kontrollera belopp och påslag.') }
     }
     // Only a single, wholly unused supplier charge can follow changed terms.

@@ -25,7 +25,6 @@ export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose
 }) {
   const [blocked, setBlocked] = useState(false)
   const [selected, setSelected] = useState(projectContext?.caseId ?? '')
-  const [expanded, setExpanded] = useState(!projectContext)
   const shares = invoiceProjectShares(invoice)
   const projects = shares.filter(p => p.caseId)
   const current = projects.find(p => p.caseId === selected) ?? projects[0]
@@ -38,18 +37,19 @@ export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose
   const manual = invoice.source === 'manual'
   const rows = invoice.allocations.filter(a => a.caseId === current?.caseId)
 
-  return <InvoiceReviewFrame reference={(manual ? '' : 'Fortnox löpnummer ' + invoice.externalId?.split(':').at(-1) + ' · ') +
-      (invoice.documentKind === 'credit' ? 'Kreditfaktura ' : 'Faktura ') + invoice.invoiceNumber}
+  const givenNumber = entry?.givenNumber || (!manual && invoice.externalId?.split(':').at(-1))
+  return <InvoiceReviewFrame
     supplier={invoice.supplierName} navigation={navigate(blocked)} onClose={onClose} blocked={blocked}
     fields={[
+      ...(givenNumber ? [['Löpnummer', givenNumber] as [string, string]] : []),
+      ['Fakturanummer', invoice.invoiceNumber], ['Fakturatyp', invoice.documentKind === 'credit' ? 'Kreditfaktura' : 'Faktura'],
       ['Fakturadatum', invoice.invoiceDate], ['Förfallodatum', invoice.dueDate], ['Organisationsnummer', invoice.supplierOrgNumber],
       ['Exkl. moms', money(net)], ['Moms', money(vat)], ['Totalt inkl. moms', money(net + vat)],
     ]}
     preview={<RegisteredPreview id={invoice.id} attachments={invoice.attachments} files={[]} entry={entry} />}>
-    <details className="sir-project-section" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
-      <summary>Projektfördelning exkl. moms</summary>
+    <section className="sir-project-section">
+      <h3>Projektfördelning exkl. moms</h3>
       <div className="sir-actions sir-distribution-heading">
-        <span>{name(current?.caseId ?? null)}</span>
         <button type="button" disabled={blocked || projectContext?.locked} onClick={edit}>
           <Pencil size={15} aria-hidden />{manual ? 'Redigera' : 'Bilagor'}
         </button>
@@ -59,7 +59,7 @@ export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose
           <td>{name(p.caseId)}</td><td>{amounts.format(p.amountOre / 100)}</td><td />
         </tr>)}
       </InvoiceDistributionTable>
-    </details>
+    </section>
     {current?.caseId && <section className="sir-moments" aria-label="Momentfördelning">
       <div className="sir-actions">
         <h3>Momentfördelning exkl. moms</h3>

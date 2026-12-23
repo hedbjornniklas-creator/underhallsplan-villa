@@ -32,7 +32,8 @@ export async function getBillingFlow(ctx: Context, caseId: string): Promise<Bill
       getFortnoxCurrentConnectionScopes(connection.data.granted_scopes)?.includes('inbox') === true
   }
   return { ...billingSourceContext(raw.source, ctx.userId), available: true, revision: raw.revision, contextHash: raw.contextHash, userId: ctx.userId, title: raw.source.title,
-    flow, history: raw.history, ...(fortnoxDraftEnabled &&
+    flow, history: raw.history, ...(billingCustomerId && { billingCustomerName: raw.source.customer.name }),
+    ...(fortnoxDraftEnabled &&
       { fortnoxDraftEnabled, billingCustomerId, projectCustomerName: raw.source.customerName }) }
 }
 // Draft changes never pass through the client command parser. The same

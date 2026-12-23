@@ -14,7 +14,8 @@ import { parseProjectView, projectFilePilotView, projectStatus as statusLabels, 
 import type { CustomerEditorView } from './CustomerOfferEditor'
 import ProjectScheduleEditor from './ProjectScheduleEditor'
 import type { ProjectSchedule, ProjectScheduleRow } from '@/lib/action-cases/projectSchedule'
-import type { ContractContractor } from '@/lib/action-cases/customerContractParties'
+import { emptyContractParties, type ContractContractor } from '@/lib/action-cases/customerContractParties'
+import ProjectBillingEditor from './ProjectBillingEditor'
 import { activeSigningVersion } from '@/lib/action-cases/contractSigning'
 import ProjectQuestions, { type QuestionOpenRequest } from './ProjectQuestions'
 import ProjectOverview from './ProjectOverview'
@@ -168,6 +169,9 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
   const [senderPending, setSenderPending] = useState(false), [senderReset, setSenderReset] = useState(0)
   const [customerSelectionPending, setCustomerSelectionPending] = useState(false), [customerSelectionDirty, setCustomerSelectionDirty] = useState(false)
   const [offerDirty, setOfferDirty] = useState(false)
+  const [billingDirty, setBillingDirty] = useState(false)
+  const billingSection = useRef<HTMLDivElement>(null)
+  const focusBilling = useRef(false)
   const [workBusy, setWorkBusy] = useState(false)
   const [pilotFilesBusy, setPilotFilesBusy] = useState(false)
   const [workDirty, setWorkDirty] = useState(false)
@@ -260,6 +264,9 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
   const keyboardTabChange = useRef(false)
   // A late response from an already-running work save cannot restore the old header name.
   const project = { ...storedProject, title: renamedTitle ?? storedProject.title, status: projectStatus ?? storedProject.status }
+  const customer = offer?.recipient ?? project.participants.find(p => p.role === 'customer')
+  const billingParties = offer?.draft.contractParties ?? emptyContractParties(customer?.name ?? project.customerName,
+    customer?.email ?? '', customer?.phone ?? '', { companyName: issuerName, email: replyEmail, ...contractorSource })
   const renameDirty = renameOpen && nameDraft.trim() !== project.title
   useEffect(() => {
     if (renameOpen) { wasRenaming.current = true; nameInput.current?.focus(); nameInput.current?.select() }
@@ -284,11 +291,12 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
     } catch (error) { setRenameError(error instanceof Error ? error.message : 'Projektnamnet kunde inte sparas.') }
     finally { renameRunning.current = false; setRenameBusy(false) }
   }
-  const navigate = useCallback((next: ProjectView, source?: 'arrows' | 'menu') => {
+  const navigate = useCallback((next: ProjectView, source?: 'arrows' | 'menu' | 'billing') => {
     if (senderPending || customerSelectionPending) return
     next = availableProjectView(next, fileLibraryPilot, isBuildingProject)
     const change = () => {
       keyboardTabChange.current = source === 'arrows' && next !== displayedView.current
+      focusBilling.current = source === 'billing'
       setView(next)
       if (source === 'menu' && !compactViewport) setDesktopMenuOpen(false)
       setMobileMenuOpen(false)
@@ -317,6 +325,12 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
     if (previousView.current === view) return
     previousView.current = view
     if (keyboardTabChange.current) { keyboardTabChange.current = false; return }
+    if (focusBilling.current && view === 'properties') {
+      focusBilling.current = false
+      billingSection.current?.focus({ preventScroll: true })
+      billingSection.current?.scrollIntoView({ block: 'center' })
+      return
+    }
     heading.current?.focus({ preventScroll: true })
     header.current?.scrollIntoView({ block: 'start', behavior: 'instant' })
   }, [view])
@@ -324,7 +338,7 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
   const published = offer?.offers.find((item) => item.status === 'published')
   const paper = activeSigningVersion(offer?.signingVersions)
   const senderLocked = Boolean(accepted || paper || offer?.signingVersions?.some(version => version.delivery?.signedCopy))
-  const sharedSettingBlocked = offerDirty || estimateDirty || workBusy || workDirty || scheduleDirty || renameBusy || renameDirty
+  const sharedSettingBlocked = billingDirty || offerDirty || estimateDirty || workBusy || workDirty || scheduleDirty || renameBusy || renameDirty
   const senderBlocked = sharedSettingBlocked || customerSelectionPending || customerSelectionDirty
   function applyProjectSender(next: CustomerOfferWorkspace) {
     receiveContract(next)
@@ -397,7 +411,7 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
         {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} initialSchedule={initialSchedule} loadQuestionList={loadQuestionList} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
-          completionBlocked={senderPending || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
+          completionBlocked={senderPending || billingDirty || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
           questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} /> : view === 'overview' && <section aria-label="Projektöversikt" className="gizmo-project-properties">
           <div className="gizmo-section-heading"><h2>Projektöversikt</h2></div>
           <dl className="my-4 flex flex-wrap gap-6">
@@ -431,6 +445,9 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
           {!isBuildingProject && canEnableBuildingProject && <ProjectBuildingSetup caseId={caseId} customerName={project.customerName} propertyAddress={project.propertyAddress} />}
           {isBuildingProject && (offer ? <><ProjectCustomerPresentation key={`customer:${senderReset}`} caseId={caseId} workspace={offer} active={view === 'properties'} locked={senderLocked}
             blocked={sharedSettingBlocked || senderPending || Boolean(published)} onPending={setCustomerSelectionPending} onDirty={setCustomerSelectionDirty} onApplied={applyProjectSender} onReload={reloadProjectSender} />
+          <div ref={billingSection} tabIndex={-1} role="region" aria-label="Fakturakund">
+            <ProjectBillingEditor caseId={caseId} parties={billingParties} active={view === 'properties'} onDirtyChange={setBillingDirty} />
+          </div>
           <details className="gizmo-home-manager"><summary>Projektets avsändarprofil · {offer.draft.senderProfile?.name ?? issuerName}{senderLocked ? ' · Låst' : ''}</summary>
             {senderLocked ? <p className="py-3 text-sm">{offer.draft.senderProfile?.legalName ?? issuerName}{offer.draft.senderProfile && <> · {offer.draft.senderProfile.organizationNumber}</>}</p> : <CustomerContractSenderProfile project caseId={caseId} organizationId={offer.customerLink?.organizationId}
               selected={offer.draft.senderProfile ?? null} revision={offer.revision} currentCompanyName={issuerName} active={view === 'properties'}
@@ -456,7 +473,7 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
         </section>}
         {isBuildingProject && <><div hidden={!offerViews[view] || view === 'offer' || view === 'offerReview'}>
           {initialOffer ? showContract && <CustomerOfferEditor key={`contract:${senderReset}`} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
-            embedded draftTarget="contract" linkedRevision={Math.max(0, ...project.items.map(item => item.contractWork?.revision ?? 0))} offerItems={estimate?.draft.items ?? []} active={Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview'} view={view !== 'offer' && view !== 'offerReview' ? offerViews[view] ?? 'contract' : 'contract'} onViewChange={navigateOffer} onWorkspaceChange={receiveContract} onCustomerChanged={customerChanged} onDirtyChange={setOfferDirty} sharedSchedule={sharedSchedule} sourcePending={workDirty || workBusy || scheduleDirty} />
+            embedded draftTarget="contract" onBillingCustomer={() => navigate('properties', 'billing')} linkedRevision={Math.max(0, ...project.items.map(item => item.contractWork?.revision ?? 0))} offerItems={estimate?.draft.items ?? []} active={Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview'} view={view !== 'offer' && view !== 'offerReview' ? offerViews[view] ?? 'contract' : 'contract'} onViewChange={navigateOffer} onWorkspaceChange={receiveContract} onCustomerChanged={customerChanged} onDirtyChange={setOfferDirty} sharedSchedule={sharedSchedule} sourcePending={workDirty || workBusy || scheduleDirty} />
             : <section className="gizmo-empty" role="alert"><h2>{sectionLabel}</h2><p>{initialOfferError || 'Offertuppgifterna kunde inte hämtas. Kalkyl och filer är fortfarande tillgängliga.'}</p><button className="gizmo-button" onClick={() => window.location.reload()}>Försök igen</button></section>}
         </div>
         <div hidden={view !== 'offer' && view !== 'offerReview'}>

@@ -32,7 +32,7 @@ export default function ProjectBillingEditor({ caseId, parties, active, onDirtyC
   const running = useRef(false)
   const customer = workspace?.registry.customers.find((row) => row.id === workspace.customerId)
   const dirty = Boolean(choice) || (mode === 'create' ? JSON.stringify(draft) !== JSON.stringify(emptyBillingCustomer()) : mode === 'update' ? Boolean(customer && JSON.stringify(draft) !== JSON.stringify(billingCustomerInput(customer))) : Boolean(workspace && selectedId !== (workspace.customerId ?? '')))
-  useProjectSaveProtection({ label: 'Betalning och fakturering · Fakturakund', pending: dirty || busy === 'save', view: 'payments', detail: saveFailed ? 'Fakturakunden kunde inte sparas.' : 'Ändrad fakturakund är inte sparad.' })
+  useProjectSaveProtection({ label: 'Projektegenskaper · Fakturakund', pending: dirty || busy === 'save', view: 'properties', detail: saveFailed ? 'Fakturakunden kunde inte sparas.' : 'Ändrad fakturakund är inte sparad.' })
   useEffect(() => { if (active) setEnabled(true) }, [active])
   useEffect(() => { onDirtyChange(dirty || Boolean(busy)) }, [dirty, busy, onDirtyChange])
   useEffect(() => {

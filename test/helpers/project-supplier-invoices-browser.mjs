@@ -2,6 +2,31 @@ import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
+
+async function checkOriginalToggle(page, output, label, stacked = false) {
+  const button = '.sir-original-toggle'
+  const measure = () => page.$eval('.sir-original-toggle', toggle => {
+    const preview = document.getElementById(toggle.getAttribute('aria-controls'))
+    const editor = toggle.parentElement.firstElementChild
+    return { visible: !!preview.getClientRects().length, width: editor.clientWidth, parent: editor.parentElement.clientWidth,
+      label: toggle.getAttribute('aria-label'), expanded: toggle.getAttribute('aria-expanded') }
+  })
+  const before = await measure()
+  assert.equal(before.visible, true)
+  assert.equal(before.label, 'Dölj original')
+  await page.click(button)
+  const hidden = await measure()
+  assert.equal(hidden.label, 'Visa original')
+  assert.equal(hidden.expanded, 'false')
+  assert.equal(hidden.visible, false)
+  if (!stacked) assert.ok(hidden.width > before.width && hidden.width >= hidden.parent - 32)
+  assert.equal(await page.$('.sir-project-section summary'), null)
+  await page.screenshot({ path: resolve(output, label + '-wide.png') })
+  await page.focus(button)
+  await page.keyboard.press('Enter')
+  assert.deepEqual(await measure(), before)
+}
+
 export async function testProjectSupplierInvoices(base, output, original) {
   const browser = await puppeteer.launch({ executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true }), page = await browser.newPage(), errors = []
   page.on('pageerror', e => errors.push(e.message)); page.on('dialog', d => d.accept())
@@ -34,6 +59,7 @@ export async function testProjectSupplierInvoices(base, output, original) {
     await page.waitForFunction(() => window.fixture.calls.at(-1)?.body?.invoice?.notes === 'Första texten')
     await fill('Intern anteckning', 'Ny text under pågående sparning'); await saved(); await page.evaluate(() => window.fixture.delay(0))
     assert.equal(await page.evaluate(() => window.fixture.data().invoices[0].notes), 'Ny text under pågående sparning')
+    await checkOriginalToggle(page, output, 'manual')
     const originalPath = resolve(output, 'fiktiv-faktura.png'); await writeFile(originalPath, original)
     await click('Välj original'); const picker = await page.$('.psi-original input[type=file]'); await picker.uploadFile(originalPath)
     await page.waitForFunction(() => window.fixture.data().invoices[0].attachments.length === 1); await saved()
@@ -51,7 +77,7 @@ export async function testProjectSupplierInvoices(base, output, original) {
       await page.screenshot({ path: resolve(output, `panel-${width}.png`), fullPage: true })
     }
     await page.setViewport({ width: 1440, height: 1000 })
-    assert.match(await page.$eval('.psi-result', e => e.textContent), /Intern projektkostnad utan kunddebitering/)
+    assert.doesNotMatch(await page.$eval('.psi-result', e => e.textContent), /Intern projektkostnad utan kunddebitering/)
     assert.equal(await page.$$eval('.psi-allocation-table tbody tr', e => e.length), 2)
     await click('Stäng'); await page.click('.psi-economy summary')
     const economy = await page.$eval('.psi-economy tbody tr', e => e.textContent)
@@ -81,7 +107,7 @@ export async function testProjectSupplierInvoices(base, output, original) {
     await page.waitForSelector('.gbf-supplier-handoff')
     assert.equal(await page.$$eval('.gbf-supplier-row', nodes => nodes.filter(n => n.textContent.includes('F-124')).length), 2)
     assert.equal(await page.evaluate(() => window.fixture.billing().flow.costs.length), 0, 'Navigation alone never registers costs or billing')
-    await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(e => e.textContent === 'Leverantörsfakturor').click()); await page.waitForSelector('.psi-open')
+    await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(e => e.textContent === 'Inköp').click()); await page.waitForSelector('.psi-open')
     await click('Registrera'); await fill('Leverantör', 'Osparat lokalt utkast'); await click('Stäng')
     await page.waitForFunction(() => document.body.textContent.includes('Öppna osparat fakturautkast')); await click('Öppna osparat fakturautkast'); await page.waitForSelector('.psi-panel')
     assert.equal(await page.$eval('.psi-panel label input', e => e.value), 'Osparat lokalt utkast')
@@ -190,8 +216,11 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
     await page.setViewport({ width: 1440, height: 1000 })
     await page.goto(`${base}?scenario=seeded&register&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000301`, { waitUntil: 'networkidle0' })
     await page.waitForSelector('dialog.sir-review .sir-moments .psi-allocation-table', { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval('.sir-project-section', node => node.open), false)
-    assert.match(await page.$eval('.sir-project-section', node => node.textContent), /Testprojekt.*Redigera/)
+    assert.equal(await page.$('.sir-project-section summary'), null)
+    await page.waitForSelector('section.sir-project-section tbody', { visible: true, timeout: 3000 })
+    assert.equal(await page.$eval('.sir-project-section', node => node.textContent.match(/Testprojekt/g)?.length), 1)
+    assert.match(await page.$eval('.sir-distribution-heading button', node => node.textContent), /Redigera/)
+    await checkOriginalToggle(page, output, 'registered')
     assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)
     await page.goto(`${base}?scenario=fortnox&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000340`, { waitUntil: 'networkidle0' })
     await page.waitForSelector('.psi-panel')
@@ -262,10 +291,9 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
     await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('supplier-invoice:') && key.endsWith(':pending')), { timeout: 5000 })
     await page.goto(`${base}?scenario=fortnox&signed&register&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000340`, { waitUntil: 'networkidle0' })
     await page.waitForSelector('dialog.sir-review .sir-moments .psi-allocation-table', { visible: true, timeout: 5000 })
-    assert.equal(await page.$eval('.sir-project-section', node => node.open), false)
+    assert.equal(await page.$('.sir-project-section summary'), null)
+    await page.waitForSelector('section.sir-project-section tbody', { visible: true, timeout: 3000 })
     assert.match(await page.$eval('.psi-allocation-table thead', el => el.textContent), /Kunddebitering.*Kundpris\s*inkl\. moms/)
-    await page.click('.sir-project-section summary')
-    await page.waitForSelector('.sir-project-section[open] tbody', { visible: true, timeout: 3000 })
     assert.match(await page.$eval('.sir-project-section tbody', node => node.textContent), /Testprojekt/)
     assert.match(await page.$eval('.sir-project-section', node => node.textContent), /Lås upp/)
     await page.waitForSelector('dialog.sir-review .supplier-pdf-preview canvas', { visible: true, timeout: 5000 })
@@ -274,8 +302,32 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
       assert.ok(await page.$eval('.psi-allocation-table thead', node => node.clientHeight < 60))
       assert.ok(await page.$eval('.psi-edit', node => node.scrollWidth <= node.clientWidth + 1))
       await page.screenshot({ path: resolve(output, 'shared-' + width + '.png') })
+      await checkOriginalToggle(page, output, 'shared-' + width, width < 900)
+      await page.waitForSelector('dialog.sir-review .supplier-pdf-preview canvas', { visible: true, timeout: 5000 })
     }
     assert.equal(await page.evaluate(() => window.fixture.calls.filter(c => c.body).length), 0)
+    assert.deepEqual(errors, [])
+    await page.setViewport({ width: 1280, height: 900 })
+    await page.select('.psi-billing-cell select', 'separate')
+    await page.waitForSelector('.psi-separate-fields', { visible: true, timeout: 5000 })
+    await page.type('.psi-separate-fields input[type=number]', '15')
+    await page.select('.psi-separate-fields select', '25')
+    await page.waitForSelector('.psi-price-cell .psi-estimate', { visible: true, timeout: 5000 })
+    assert.match(await page.$eval('.psi-price-cell', el => el.innerText), /14\s?375,00/)
+    assert.equal(await page.$('.psi-price-cell button'), null, 'A price preview does not authorize an adjustment')
+    assert.equal(await page.$eval('.psi-edit', el => el.innerText.match(/hänvisning/g)?.length), 1)
+    for (const width of [1280, 390]) {
+      await page.setViewport({ width, height: 900 })
+      await page.$eval('.psi-separate-fields', el => el.scrollIntoView({ block: 'center' }))
+      assert.ok(await page.$$eval('.psi-separate-fields .psi-field', fields => fields.length === 4 && fields.every(field => {
+        const css = getComputedStyle(field)
+        return field.getBoundingClientRect().width > 80 && parseFloat(css.borderLeftWidth) >= 1 && css.backgroundColor === 'rgb(255, 255, 255)'
+      })))
+      await page.screenshot({ path: resolve(output, 'separate-' + width + '.png') })
+    }
+    await page.type('.psi-separate-fields textarea', 'Fiktiv beställning')
+    await page.waitForSelector('.psi-price-cell button', { visible: true, timeout: 6000 })
+    assert.match(await page.$eval('.psi-price-cell button', el => el.textContent), /14\s?375,00/)
     assert.deepEqual(errors, [])
     console.log('UI passed: pending and ledger-backed Fortnox detachment, protected billing, and independent Fortnox fetch.')
   } catch (e) {

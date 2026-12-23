@@ -18,7 +18,7 @@ function fortnoxTotal({ amountOre, currency }: FortnoxSupplierInvoiceInboxEntry)
   return new Intl.NumberFormat('sv-SE', { style: 'currency', currency, maximumFractionDigits: 2 }).format(amountOre / 100)
 }
 
-export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBasis, openInvoiceId, onOpened, basisBlocked = false, items = [] }: { caseId: string; active: boolean; onDirty: (dirty: boolean) => void; onBasis: (id: string, basisId?: string) => void; openInvoiceId?: string; onOpened?: () => void; basisBlocked?: boolean; items?: { id: string; estimatedCost: number | null }[] }) {
+export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBasis, openInvoiceId, onOpened, basisBlocked = false, items = [] }: { caseId: string; active: boolean; onDirty: (dirty: boolean) => void; onBasis: (id: string, basisId?: string | string[]) => void; openInvoiceId?: string; onOpened?: () => void; basisBlocked?: boolean; items?: { id: string; estimatedCost: number | null }[] }) {
   const [data, setData] = useState<ProjectInvoiceWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [fortnox, setFortnox] = useState<FortnoxSupplierInvoiceInboxWorkspace | null>(null)
   const [fortnoxReadError, setFortnoxReadError] = useState(false)
@@ -192,9 +192,9 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       setEditor({ id, invoice, file: null })
     },
   }
-  return <section className="psi sir" aria-label="Leverantörsfakturor" onDragOver={e => { if (!closed && !editor) e.preventDefault() }} onDrop={e => { e.preventDefault(); if (!closed) begin(Array.from(e.dataTransfer.files)) }}>
+  return <section className="psi sir" aria-label="Inköp" onDragOver={e => { if (!closed && !editor) e.preventDefault() }} onDrop={e => { e.preventDefault(); if (!closed) begin(Array.from(e.dataTransfer.files)) }}>
     <header className="psi-toolbar sir-bar">
-      <h3>Leverantörsfakturor</h3>
+      <h3>Inköp</h3>
       <label className="sir-search"><Search size={16} aria-hidden />
         <input type="search" aria-label="Sök leverantör, löpnummer eller fakturanummer" placeholder="Leverantör, löpnr eller fakturanr" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} />
       </label>
@@ -262,6 +262,8 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         const targetLabel = projectInvoiceTargetLabel(i, caseId, targets)
         const stage = stages.get(i.id)!, status = i.approvalStatus === 'void' ? 'void' : i.approvalStatus === 'disputed' ? 'attention' : stage.key
         const original = hasOriginal(i)
+        const reserved = stage.key === 'reserved'
+          ? data.billingProgress?.[i.id]?.bases.filter(b => b.reserved).map(b => b.id) ?? [] : []
         return <tr key={i.id} data-status={status} data-invoice-id={i.id} onClick={() => { if (!detaching) { setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) } }}>
           <td>{givenNumber(i) || '–'}</td>
           <td><button type="button" className="psi-open" title={i.supplierName} aria-label={`Öppna faktura ${i.invoiceNumber} från ${i.supplierName}`} disabled={detaching} onClick={e => { e.stopPropagation(); setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) }}>{i.supplierName}</button></td>
@@ -269,7 +271,12 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
           <td>{i.invoiceDate}</td>
           <td title={targetLabel}><span className="psi-list-truncate">{targetLabel}</span></td>
           <td className="psi-money" title={money(cost(i))}>{money(cost(i))}</td>
-          <td>{invoiceWorkLabels[stage.key]}</td>
+          <td>{reserved.length && !basisBlocked && !detaching
+            ? <button type="button" className="psi-basis-link" title="Öppna fakturaunderlag"
+                aria-label={`I underlag · ${i.supplierName} ${i.invoiceNumber}`}
+                onClick={event => { event.stopPropagation(); onBasis(i.id, reserved.length === 1 ? reserved[0] : reserved) }}>
+                {invoiceWorkLabels[stage.key]}</button>
+            : invoiceWorkLabels[stage.key]}</td>
           <td className="psi-original-cell">{original
             ? <button type="button" aria-label={`Visa original för ${i.supplierName}, faktura ${i.invoiceNumber}`} aria-haspopup="dialog"
                 title="Visa original" onClick={event => { event.stopPropagation(); setOriginalInvoice(i) }}>

@@ -80,13 +80,13 @@ export default function ProjectInvoiceReview(props: Props) {
       edit={() => setEdit(true)} onSaved={onSaved} onClose={onClose} navigate={navigate} />
   }
   return <SupplierInvoicePanel {...props} invoice={current} onSaved={(saved, fresh) => { setCurrent(saved); props.onSaved(saved, fresh) }}
-    projectSection={current && shares && <details className="sir-project-section">
-      <summary>Projektfördelning exkl. moms</summary>
+    projectSection={current && shares && <section className="sir-project-section">
+      <h3>Projektfördelning exkl. moms</h3>
       <InvoiceDistributionTable net={invoiceSignedAmount(current, current.netAmountOre)} total={total ?? null}>
         {shares.map(p => <tr key={p.caseId ?? 'outside'}>
           <td>{!p.caseId ? 'Ej projekt' : cases?.find(c => c.id === p.caseId)?.title || (p.caseId === caseId ? 'Detta projekt' : 'Annat projekt')}</td>
           <td>{(p.amountOre / 100).toLocaleString('sv-SE', { minimumFractionDigits: 2 })}</td><td />
         </tr>)}
       </InvoiceDistributionTable>
-    </details>} />
+    </section>} />
 }
