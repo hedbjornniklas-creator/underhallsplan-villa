@@ -61,6 +61,7 @@ export async function testProjectSupplierInvoices(base, output, original) {
     await page.waitForFunction(() => document.querySelector('.psi-original-dialog img')?.naturalWidth > 0)
     await page.keyboard.press('Escape')
     await click('Testleverantör AB')
+    await page.waitForSelector('.psi-panel label input', { visible: true })
     assert.equal(await page.$eval('.psi-panel label input', e => e.value), 'Testleverantör AB')
     assert.equal(await page.$$eval('.psi-original a', nodes => nodes.some(a => a.textContent.includes('fiktiv-faktura.png'))), true)
     await click('Stäng'); await click('Registrera'); await fill('Leverantör', 'Test UE'); await fill('Fakturanummer', 'F-124'); await fill('Belopp exkl. moms', '10000'); await fill('Momsbelopp', '2500'); await saved()
@@ -187,6 +188,11 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
   }
   try {
     await page.setViewport({ width: 1440, height: 1000 })
+    await page.goto(`${base}?scenario=seeded&register&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000301`, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('dialog.sir-review .sir-moments .psi-allocation-table', { visible: true, timeout: 5000 })
+    assert.equal(await page.$eval('.sir-project-section', node => node.open), false)
+    assert.match(await page.$eval('.sir-project-section', node => node.textContent), /Testprojekt.*Redigera/)
+    assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)
     await page.goto(`${base}?scenario=fortnox&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000340`, { waitUntil: 'networkidle0' })
     await page.waitForSelector('.psi-panel')
     assert.match(await page.$eval('.psi-panel', panel => panel.textContent), /Kopplad från Fortnox/)
@@ -253,6 +259,23 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
     const { invoice } = await page.evaluate(() => window.fixture.calls.at(-1).body)
     assert.equal(invoice.netAmountOre, 1000000)
     assert.deepEqual(invoice.allocations.map(a => a.amountOre), [1300000, -300000])
+    await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('supplier-invoice:') && key.endsWith(':pending')), { timeout: 5000 })
+    await page.goto(`${base}?scenario=fortnox&signed&register&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000340`, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('dialog.sir-review .sir-moments .psi-allocation-table', { visible: true, timeout: 5000 })
+    assert.equal(await page.$eval('.sir-project-section', node => node.open), false)
+    assert.match(await page.$eval('.psi-allocation-table thead', el => el.textContent), /Kunddebitering.*Kundpris\s*inkl\. moms/)
+    await page.click('.sir-project-section summary')
+    await page.waitForSelector('.sir-project-section[open] tbody', { visible: true, timeout: 3000 })
+    assert.match(await page.$eval('.sir-project-section tbody', node => node.textContent), /Testprojekt/)
+    assert.match(await page.$eval('.sir-project-section', node => node.textContent), /Lås upp/)
+    await page.waitForSelector('dialog.sir-review .supplier-pdf-preview canvas', { visible: true, timeout: 5000 })
+    for (const width of [1440, 1280, 390]) {
+      await page.setViewport({ width, height: 900 })
+      assert.ok(await page.$eval('.psi-allocation-table thead', node => node.clientHeight < 60))
+      assert.ok(await page.$eval('.psi-edit', node => node.scrollWidth <= node.clientWidth + 1))
+      await page.screenshot({ path: resolve(output, 'shared-' + width + '.png') })
+    }
+    assert.equal(await page.evaluate(() => window.fixture.calls.filter(c => c.body).length), 0)
     assert.deepEqual(errors, [])
     console.log('UI passed: pending and ledger-backed Fortnox detachment, protected billing, and independent Fortnox fetch.')
   } catch (e) {

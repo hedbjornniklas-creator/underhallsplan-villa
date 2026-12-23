@@ -13,7 +13,7 @@ export async function GET(request: Request) {
     const params = new URL(request.url).searchParams
     if (params.has('detail')) return NextResponse.json(await getReviewAmounts(context, params.get('detail')!, Number(params.get('revision'))), { headers })
     const caseId = params.get('caseId')
-    return NextResponse.json(await getFortnoxSupplierInvoiceInbox(context, caseId, params.get('view') === 'register'), { headers })
+    return NextResponse.json(await getFortnoxSupplierInvoiceInbox(context, caseId, params.get('view') === 'register', params.get('entryId')), { headers })
   } catch (error) {
     return supplierInvoiceError(error)
   }

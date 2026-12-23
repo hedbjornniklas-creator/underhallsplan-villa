@@ -17,7 +17,7 @@ test('PDF assets are self-hosted, version-matched and repeatably generated for d
 })
 
 test('invoice previews do not depend on the native PDF plugin or upload before valid registration', async () => {
-  const panel = await readFile('src/components/tasks/ProjectSupplierInvoices.tsx', 'utf8'), view = await readFile('src/components/tasks/SupplierInvoicePdfPreview.tsx', 'utf8')
+  const panel = await readFile('src/components/tasks/SupplierInvoicePanel.tsx', 'utf8'), view = await readFile('src/components/tasks/SupplierInvoicePdfPreview.tsx', 'utf8')
   assert.ok(!panel.includes('<iframe'))
   assert.match(panel, /SupplierInvoicePdfPreview source=\{pendingFile \|\| original\}/)
   assert.match(panel, /Vald fil, inte uppladdad/); assert.match(panel, /Originalet laddas upp när fakturauppgifterna och fördelningen är sparade/)

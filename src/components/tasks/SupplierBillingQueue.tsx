@@ -89,7 +89,7 @@ export default function SupplierBillingQueue(props: Props) {
             stale ? 'Ej tillgänglig' : money(availableOre)}</td>
           <td className="gbf-number">{gross !== null && money(gross)}</td>
           <td><div className="gbf-row-actions">
-            {!!availableOre && !stale && <button type="button" className="gizmo-text-button gbf-adjust-price" title="Justera kundpris"
+            {!supplier && !!availableOre && !stale && <button type="button" className="gizmo-text-button gbf-adjust-price" title="Justera kundpris"
               aria-label={'Justera kundpris för ' + e.description} disabled={blocked} onClick={() => onAction('waive', e.id)}><Pencil size={15} /><span>Justera kundpris</span></button>}
             {e.netOre > 0 && !!invoicedOre && <button type="button" className="gizmo-text-button" title="Kreditera eller rätta"
               aria-label={'Kreditera ' + e.description} disabled={blocked} onClick={() => onAction('credit', e.id)}><Undo2 size={16} /></button>}

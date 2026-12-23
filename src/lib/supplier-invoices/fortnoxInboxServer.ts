@@ -14,10 +14,11 @@ import type { SupplierInvoiceDraft } from './contracts'
 type Context = { orgId: string; userId: string; isAdmin: boolean }
 type Db = ReturnType<typeof createSupabaseAdminClient>
 
-export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: string | null, register = false): Promise<FortnoxSupplierInvoiceInboxWorkspace> {
+export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: string | null, register = false, entryId: string | null = null): Promise<FortnoxSupplierInvoiceInboxWorkspace> {
   if (caseId !== null) await getProjectSupplierInvoiceContext(ctx, caseId)
   else if (!ctx.isAdmin) throw new Error('ORG_ADMIN_REQUIRED')
   const companyRegister = register && caseId === null && ctx.isAdmin
+  if (entryId !== null && (!companyRegister || !administrationUuid(entryId))) throw new Error('INVOICE_INVALID')
 
   const db = createSupabaseAdminClient()
   const connection = ctx.isAdmin ? await currentConnection(db, ctx.orgId) : null
@@ -27,6 +28,7 @@ export async function getFortnoxSupplierInvoiceInbox(ctx: Context, caseId: strin
     const table = db.from('fortnox_supplier_invoice_inbox')
     const query = companyRegister ? table.select(`${fortnoxInboxColumns},review_draft,import_detail,supplier_invoice_revision` as const) : table.select(fortnoxInboxColumns)
     query.eq('org_id', ctx.orgId)
+    if (entryId !== null) query.eq('id', entryId)
     if (!companyRegister) query.eq('status', caseId === null ? 'review' : 'project')
     if (caseId !== null) query.eq('project_case_id', caseId)
     const result = await query.order('updated_at', { ascending: false }).order('id').range(offset, offset + pageSize - 1)

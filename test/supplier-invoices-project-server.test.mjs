@@ -7,6 +7,8 @@ import * as economy from '../src/lib/supplier-invoices/economy.ts'
 import * as billingSources from '../src/lib/action-cases/billingFlowSources.ts'
 import * as billingFlow from '../src/lib/action-cases/billingFlow.ts'
 import * as billingProgress from '../src/lib/supplier-invoices/billingProgress.ts'
+import * as listView from '../src/lib/supplier-invoices/listView.ts'
+import { companyInvoiceRows } from '../src/lib/supplier-invoices/companyRegister.ts'
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, ctx = { orgId: id(1), userId: id(2) }, project = id(3)
 function load(file, dependencies) {
   const code = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, module = { exports: {} }
@@ -20,6 +22,33 @@ function harness(options = {}) {
   return { server, calls, reads }
 }
 const request = () => ({ id: id(10), requestId: id(11), confirmed: true, body: domain.emptyInvoiceBasis({ issuer: 'Test AB', recipient: 'Testkund' }), sources: [{ invoiceId: id(4), revision: 1, allocationId: id(7), lineId: id(8), part: 'material', markupPercent: 15, vatRate: 25, description: 'Material', agreement: 'Kundens mejl 2026-11-07' }] })
+
+test('register reads each project once, returns only current stages and never completes a missing share', async () => {
+  const reads = []
+  const allocation = (n, caseId) => ({ id: id(n), caseId, itemId: id(90), amountOre: 10000, customerBilling: { version: 2, mode: 'none' } })
+  const first = { id: id(40), revision: 3, approvalStatus: 'registered', netAmountOre: 20000,
+    allocations: [allocation(41, project), allocation(42, id(6))] }
+  const second = { ...first, id: id(43), allocations: [allocation(44, project), allocation(45, id(7))] }
+  const getBillingFlow = async (actor, caseId) => {
+    reads.push({ actor, caseId })
+    if (caseId === id(7)) throw new Error('inaccessible')
+    return { flow: billingFlow.emptyBillingFlow(), candidates: [], suppliers: [first, second].flatMap(i =>
+      i.allocations.filter(a => a.caseId === caseId).map(a => ({
+        invoiceId: i.id, allocationId: a.id, key: i.id + ':' + a.id, revision: caseId === project ? 3 : 2,
+        customerBilling: a.customerBilling, title: 'Private project detail', netOre: a.amountOre,
+      }))) }
+  }
+  const { registerWork } = load('src/lib/supplier-invoices/registerWorkServer.ts', {
+    'server-only': {}, '../action-cases/billingFlowServer': { getBillingFlow },
+    '../action-cases/billingFlow': billingFlow, './billingProgress': billingProgress, './listView': listView,
+  })
+  const work = await registerWork({ ...ctx, isOrgAdmin: true }, [first, second])
+  assert.deepEqual(reads, [project, id(6), id(7)].map(caseId => ({ actor: ctx, caseId })))
+  for (const invoice of [first, second]) {
+    assert.deepEqual(work[invoice.id], { revision: 3, projects: { [project]: 'done' } })
+    assert.equal(companyInvoiceRows([invoice], [], new Map(), '', work)[0].status, 'review')
+  }
+})
 
 test('fully excluded invoices remain visible only in their originating project', async () => {
   const h = harness({ invoices: [{ id: id(4), allocations: [], projectExclusions: [{ caseId: project, amountOre: 100, description: 'Verktyg' }] }, { id: id(5), allocations: [], projectExclusions: [{ caseId: id(6), amountOre: 100, description: 'Annat' }] }] })

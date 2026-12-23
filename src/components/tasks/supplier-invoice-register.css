@@ -25,10 +25,10 @@
 }
 .sir [data-status="all"] { --row: #f5f5f5; --hover: #e9e9e9; }
 .sir [data-status="review"] { --row: #fffdc1; --hover: #f1ec87; }
-.sir [data-status="allocate"] { --row: #bceafb; --hover: #8cdbf8; }
-.sir [data-status="done"] { --row: #d4f3b8; --hover: #bbe995; }
-.sir :is([data-status="outside"],[data-status="void"]) { --row: #e7e7e7; --hover: #d8d8d8; }
-.sir [data-status="attention"] { --row: #f9b6b6; --hover: #f58787; }
+.sir [data-status="ready"] { --row: #bceafb; --hover: #8cdbf8; }
+.sir [data-status="reserved"] { --row: #e8e1fa; --hover: #d7cdf0; }
+.sir :is([data-status="done"],[data-status="outside"],[data-status="void"]) { --row: #d4f3b8; --hover: #bbe995; }
+.sir [data-status="attention"] { --row: #fffdc1; --hover: #f1ec87; }
 .sir-bar, .sir-tools, .sir-footer, .sir-pages, .sir-actions, .sir-sync, .sir-editor-nav, .sir-review > header {
   display: flex; align-items: center; gap: 10px;
 }
@@ -174,7 +174,7 @@
   .sir-review .sir-distribution-heading { grid-template-columns: 1fr; }
   .sir-review .sir-distribution-heading > :last-child { justify-self: start; }
 }
-#supplier-register .sir-review .sir-actions .sir-outside[aria-pressed=true] {
+:is(#supplier-register, .psi.sir) .sir-review .sir-actions .sir-outside[aria-pressed=true] {
   border-color: #19588c; color: #154e7e; background: #e8f4ff; font-weight: 700;
 }
 .sir-distribution { margin-block: 10px; border: 1px solid #d5dadf; border-radius: 7px; overflow: hidden; }
@@ -197,12 +197,17 @@
 .sir-distribution tfoot { border-top: 2px solid #b6bec5; font-weight: 700; background: #f7f9fa; }
 .sir-distribution .sir-difference[data-remainder=true] { color: #984109; }
 .sir-distribution .sir-part td { padding: 0; position: relative; }
-#supplier-register .sir-part :is(input,button,select) {
+:is(#supplier-register, .psi.sir) .sir-part :is(input,button,select) {
   min-height: 36px; height: 36px; border: none; border-radius: 0; background: transparent;
   padding: 0 9px; font: inherit; letter-spacing: 0; color: inherit;
 }
-#supplier-register .sir-part .sir-amount { text-align: right; font-variant-numeric: tabular-nums; }
+:is(#supplier-register, .psi.sir) .sir-part .sir-amount { text-align: right; font-variant-numeric: tabular-nums; }
 .sir-moments { margin-top: 20px; }
+.sir-project-section > summary { cursor: pointer; font-size: 16px; font-weight: 700; padding-block: 8px; }
+.sir-project-section > form { margin-top: 0; }
+.sir-review .sir-project-section[open] { border-bottom: 1px solid #d5dadf; padding-bottom: 8px; }
+.sir-review .sir-distribution-heading > span:first-child { overflow-wrap: anywhere; }
+.sir-review .psi-embedded .psi-allocation-table .psi-field { width: 100%; max-width: 100%; }
 .sir-moments .sir-actions { justify-content: space-between; }
 .sir-moments .sir-actions select { width: auto; min-width: 0; flex: 1 1 140px; }
 .sir-moment-fields { display: grid; grid-template-columns: minmax(0, 1fr) 36%; }
@@ -213,12 +218,12 @@
   #supplier-register .sir-moment-fields select + select { border-left: none; border-top: 1px solid #dce0e3; }
 }
 .sir-project-picker { position: relative; }
-#supplier-register .sir-project-picker input { padding-right: 32px; text-overflow: ellipsis; }
-#supplier-register .sir-project-picker .sir-project-arrow {
+:is(#supplier-register, .psi.sir) .sir-project-picker input { padding-right: 32px; text-overflow: ellipsis; }
+:is(#supplier-register, .psi.sir) .sir-project-picker .sir-project-arrow {
   position: absolute; top: 0; right: 0; width: 32px; height: 100%; min-height: 0; padding: 0;
   display: grid; place-items: center; color: #165c85; opacity: 0; background: transparent;
 }
-#supplier-register .sir-project-picker:is(:hover, :focus-within) .sir-project-arrow { opacity: 1; }
+:is(#supplier-register, .psi.sir) .sir-project-picker:is(:hover, :focus-within) .sir-project-arrow { opacity: 1; }
 @media (hover: none) {
   #supplier-register .sir-project-picker .sir-project-arrow { opacity: 1; }
 }
@@ -235,11 +240,11 @@
 .sir-project-options [aria-selected=true] { background: #e3f1fa; box-shadow: inset 3px 0 #165c85; }
 .sir-project-options [role=option]:hover { background: #edf5f9; }
 .sir-project-options [aria-disabled=true] { display: block; padding: 8px 10px; color: #59636b; cursor: default; }
-#supplier-register .sir-part button { display: grid; place-items: center; width: 100%; color: #9c2525; }
-#supplier-register .sir-part .sir-fill { position: absolute; top: 0; left: 0; width: 32px; color: #165c85; }
-#supplier-register .sir-part button:hover { background: #eef4f7; }
-#supplier-register .sir-part [aria-invalid=true] { background: #fff0ef; }
-#supplier-register .sir-part :focus-visible { outline: 2px solid #165c85; outline-offset: -2px; }
+:is(#supplier-register, .psi.sir) .sir-part button { display: grid; place-items: center; width: 100%; color: #9c2525; }
+:is(#supplier-register, .psi.sir) .sir-part .sir-fill { position: absolute; top: 0; left: 0; width: 32px; color: #165c85; }
+:is(#supplier-register, .psi.sir) .sir-part button:hover { background: #eef4f7; }
+:is(#supplier-register, .psi.sir) .sir-part [aria-invalid=true] { background: #fff0ef; }
+:is(#supplier-register, .psi.sir) .sir-part :focus-visible { outline: 2px solid #165c85; outline-offset: -2px; }
 .sir-review button:disabled { opacity: .5; cursor: not-allowed; }
 .sir-original { background: #edf1f3; border-left: var(--sir-line); min-width: 0; padding: 12px; overflow: auto; }
 .sir-original, .sir-original-content { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
@@ -251,7 +256,7 @@
 .sir-review .sir-discard { background: #fff7dd; padding: 12px 18px; border-top: var(--sir-line); }
 .sir-actions { flex-wrap: wrap; }
 #supplier-register .sir-table .sir-batch button,
-#supplier-register .sir-review .sir-actions :is(button,select) {
+:is(#supplier-register, .psi.sir) .sir-review .sir-actions :is(button,select) {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b9c3cf; max-width: 100%;
   min-height: 36px; border-radius: 4px; padding: 4px 12px; background: white;
 }
@@ -259,7 +264,7 @@
   min-height: 32px; height: 32px; width: auto; padding: 0 8px; text-transform: none; white-space: nowrap;
 }
 #supplier-register .sir-table .sir-batch .sir-primary,
-#supplier-register .sir-review .sir-actions .sir-primary { background: #165c85; border-color: #165c85; color: #fff; }
+:is(#supplier-register, .psi.sir) .sir-review .sir-actions .sir-primary { background: #165c85; border-color: #165c85; color: #fff; }
 #supplier-register .sir-batch button:enabled:hover { filter: brightness(.94); }
 @media (max-width: 900px) {
   .sir-split-view { display: flex; flex-direction: column; overflow-y: auto; }

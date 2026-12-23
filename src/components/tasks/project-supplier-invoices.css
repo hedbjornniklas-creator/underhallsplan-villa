@@ -153,7 +153,7 @@
 .psi-allocation-table tfoot { border-top: 2px solid #b6bec5; background: #f7f9fa; font-weight: 700; }
 .psi-allocation-table tfoot [data-remainder=true] { color: #984109; }
 .psi-allocation-table tfoot :is(th,td), .psi-allocation-table thead th:nth-child(4) { text-align: right; padding: 0 8px; }
-.psi-target-column { width: 22%; } .psi-category-column { width: 16%; } .psi-description-column { width: 15%; } .psi-amount-column { width: 112px; } .psi-progress-column { width: 148px; } .psi-action-column { width: 36px; }
+.psi-target-column { width: 20%; } .psi-category-column { width: 15%; } .psi-description-column { width: 14%; } .psi-amount-column { width: 112px; } .psi-price-column { width: 140px; } .psi-action-column { width: 36px; }
 .uppdrag-scope .psi-panel.gizmo-workspace .psi-edit .psi-allocation-table .psi-field { min-height: 36px; height: 36px; font-size: 13px; padding: 0 6px; border: 0; border-radius: 0; background: transparent; color: inherit; text-overflow: ellipsis; outline-offset: -2px; }
 .psi-allocation-table .psi-field:disabled { opacity: .75; }
 @media (hover: hover) {
@@ -168,11 +168,15 @@
 .psi-row-billing-details { background: #F3F7F5; padding: 8px 10px; border-left: 3px solid #A7A86B; }
 .psi-row-billing-details p { font-size: 13px; margin: 4px 0; }
 .psi-billing-detail-row td { padding: 0; }
-.psi-billing-status { display: block; max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: #596368; }
-.psi-billing-status-invoiced,.psi-billing-status-fixed,.psi-billing-status-excluded { color: #206961; }
-.psi-billing-status-review,.psi-billing-status-legacy,.psi-billing-status-partial { color: #765A15; }
-.psi-progress-cell { min-width: 0; }
-.psi-progress-cell>button { width: 100%; min-width: 0 !important; justify-content: flex-start; }
+.psi-panel.psi-embedded { height: auto; overflow: visible; }
+.psi-embedded .psi-edit { padding: 0; overflow: visible; }
+.psi-allocation-table thead th:nth-child(6), .psi-price-cell { text-align: right; padding-right: 6px; }
+.psi-price-cell > button { display: inline-flex; gap: 4px; justify-content: flex-end; width: 100%; color: #165c85; font-size: 13px; font-variant-numeric: tabular-nums; }
+.psi-price-cell > button svg { flex: none; }
+.psi-price-cell { overflow-wrap: anywhere; }
+.psi-price-feedback { display: flex; justify-content: space-between; align-items: center; }
+.psi-price-feedback[role="alert"] { color: #9c2525; }
+.psi-overlay ~ .gbf-overlay { z-index: 1001; }
 .psi-billing-progress { padding: 8px 10px; background: #F3F7F5; border-left: 3px solid #A7A86B; border-top: 1px solid #D5DCDD; }
 .psi-billing-progress dl { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 6px; }
 .psi-billing-progress dt,.psi-billing-progress small { font-size: 12px; color: #596368; }
@@ -192,21 +196,28 @@
 .psi-panel-footer { display: flex; flex-shrink: 0; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 16px; border-top: 1px solid #D5DCDD; background: white; }
 .psi-panel-footer>div:first-child { max-width: 50%; font-size: 13px; overflow-wrap: anywhere; }
 @container (min-width: 551px) and (max-width: 990px) {
-  .psi-progress-column { width: 0; }
-  .psi-allocation-table thead th:nth-child(6), .psi-progress-cell { visibility: hidden; padding: 0; }
-  .psi-allocation-table .psi-progress-cell button { display: none; }
+  .psi-allocation-table thead th { text-transform: none; font-size: 12px; }
+  .psi-price-column { width: 128px; }
   .psi-category-column { width: 106px; }
   .psi-amount-column { width: 96px; }
   .psi-description-column { width: 93px; }
-  .psi-target-column { width: 21%; }
+  .psi-target-column { width: 18%; }
 }
-@container (min-width: 551px) and (max-width: 630px) {
+@container (min-width: 551px) and (max-width: 785px) {
   .psi-allocation-table thead { font-size: 11px; }
-  .psi-allocation-table thead th { padding-inline: 3px; }
-  .psi-description-column { width: 83px; }
-  .psi-category-column { width: 94px; }
-  .psi-target-column { width: 20%; }
+  .psi-allocation-table thead th { padding-inline: 3px; overflow-wrap: anywhere; }
+  .psi-description-column { width: 0; }
+  .psi-allocation-table thead th:first-child, .psi-description-cell { visibility: hidden; padding: 0; overflow: hidden; white-space: nowrap; }
+  .psi-description-cell label { display: none; }
+  .psi-category-column { width: 100px; }
+  .psi-target-column { width: 19%; }
+  .psi-price-column { width: 116px; }
+  .psi-amount-column { width: 85px; }
+  .psi-price-cell > button { font-size: 12px; }
+  .psi-price-cell > button svg { display: none; }
+  .psi-panel .psi-billing-detail-row .psi-description-compact { display: block; padding: 8px; }
 }
+.psi-billing-detail-row .psi-description-compact { display: none; }
 @container (max-width: 550px) {
   .psi-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .psi-allocation-table,.psi-allocation-table tbody,.psi-allocation-table tfoot { display: block; }

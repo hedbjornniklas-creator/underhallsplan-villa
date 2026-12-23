@@ -5,6 +5,7 @@ import { AlertCircle, ArrowDown, ArrowUp, CheckCircle2, ChevronLeft, ChevronRigh
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
+import type { RegisterWork } from '@/lib/supplier-invoices/listView'
 import { formatInvoiceAmount, getProjectInvoiceEconomy, summarizeSupplierInvoices } from '@/lib/supplier-invoices/domain'
 import { batchLockReason, companyInvoiceRows, registerFilters, selectCompanyInvoices, type RegisterRow, type RegisterFilter, type RegisterSort } from '@/lib/supplier-invoices/companyRegister'
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as inboxUrl, type FortnoxCompanySyncWorkspace as Sync, type FortnoxSupplierInvoiceInboxWorkspace as Inbox, type FortnoxProjectPart } from '@/lib/supplier-invoices/fortnoxImportContracts'
@@ -17,7 +18,7 @@ import FortnoxSupplierInvoiceProjects from './FortnoxSupplierInvoiceProjects'
 import './supplier-invoice-register.css'
 
 type Props = { cases: ActionCaseView[]; caseId?: string; initialInvoices?: SupplierInvoice[]; canImportFortnox?: boolean }
-const primary = ['all', 'review', 'allocate', 'done', 'outside'] as const
+const primary = ['all', 'review', 'ready', 'reserved', 'done', 'outside'] as const
 const secondary = ['attention', 'unpaid', 'overdue', 'disputed', 'void'] as const
 const headings = [['given', 'Löpnr'], ['date', 'Fakturadatum'], ['supplier', 'Leverantör'], ['number', 'Fakturanr'],
   ['project', 'Projekt'], ['amount', 'Exkl. moms'], ['label', 'Status']] as const
@@ -148,6 +149,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const toast = useToast()
   const withInbox = Boolean(canImportFortnox && !caseId)
   const [invoices, setInvoices] = useState(initialInvoices ?? [])
+  const [work, setWork] = useState<RegisterWork>({})
   const [projectCases, setProjectCases] = useState<readonly ActionCaseView[]>(cases)
   const [inbox, setInbox] = useState<Inbox | null>(null)
   const [loading, setLoading] = useState(initialInvoices === undefined || withInbox)
@@ -186,7 +188,10 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
       withInbox ? read(inboxUrl + '?view=register', 'entries') : null,
     ]).then(([ledger, queue]) => {
       if (signal.aborted) return
-      if (ledger.status === 'fulfilled') setInvoices(ledger.value.invoices)
+      if (ledger.status === 'fulfilled') {
+        setInvoices(ledger.value.invoices)
+        setWork(ledger.value.work ?? {})
+      }
       setInbox(queue.status === 'fulfilled' ? queue.value : null)
       setError(ledger.status === 'rejected' ? ledger.reason.message : queue.status === 'rejected' ? 'Granskningskön saknas. ' + queue.reason.message : '')
       setLoading(false)
@@ -204,7 +209,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const actionCase = availableCases.find(p => p.id === selectedProjectId)
   const summary = useMemo(() => summarizeSupplierInvoices(invoices, today), [invoices, today])
   const rows = useMemo(() => companyInvoiceRows(invoices, withInbox ? inbox?.entries ?? [] : [],
-    new Map(availableCases.map(p => [p.id, p.title])), selectedProjectId), [invoices, withInbox, inbox, availableCases, selectedProjectId])
+    new Map(availableCases.map(p => [p.id, p.title])), selectedProjectId, work), [invoices, withInbox, inbox, availableCases, selectedProjectId, work])
   const shown = useMemo(() => selectCompanyInvoices(rows, filter, search, sort, today, showOutside || !!caseId),
     [rows, filter, search, sort, today, showOutside, caseId])
   const lastPage = Math.max(0, Math.ceil(shown.length / pageSize) - 1)
@@ -357,17 +362,20 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
     {detail && registered && currentInvoice && !detail.registered ? <RegisteredInvoiceReview key={detail.key}
       invoice={currentInvoice} entry={current?.entry} cases={availableCases} onClose={closeDetail} navigate={navigate}
       edit={() => setDetail({ ...detail, registered: true })}
-      onSaved={saved => setInvoices(previous => previous.map(invoice => invoice.id === saved.id ? saved : invoice))} />
+      onSaved={saved => {
+        setDetail({ ...detail, refreshOnClose: true })
+        setInvoices(previous => previous.map(invoice => invoice.id === saved.id ? saved : invoice))
+      }} />
       : detail && (registered || detail.key === 'new') ? <SupplierInvoiceEditor key={detail.key} initial={currentInvoice ?? null} entry={current?.entry}
       invoices={invoices} cases={availableCases} defaultCaseId={selectedProjectId || undefined} navigate={current ? navigate : undefined}
-      onClose={closeDetail} onSaved={workspace => setInvoices(workspace.invoices)} />
+      onClose={closeDetail} onSaved={workspace => { setInvoices(workspace.invoices); refresh() }} />
       : detail && current?.entry && inbox && <FortnoxSupplierInvoiceReview key={detail.key} cases={availableCases} workspace={inbox} entry={current.entry}
         onClose={closeDetail} navigate={navigate} invoice={currentInvoice}
         onMomentSaved={saved => {
           const id = current.entry!.id
           const shares = { ...detail.shares }
           delete shares[id]
-          setDetail({ ...detail, shares, updated: { ...detail.updated, [id]: saved } })
+          setDetail({ ...detail, refreshOnClose: true, shares, updated: { ...detail.updated, [id]: saved } })
           setInvoices(previous => previous.map(invoice => invoice.id === saved.id ? saved : invoice))
         }}
         openRegistered={currentInvoice && (!current.entry.invoiceRevision || current.entry.invoiceRevision <= currentInvoice.revision) ? () => setDetail({ ...detail, registered: true }) : undefined}

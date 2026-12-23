@@ -181,6 +181,7 @@ test('invoice API authenticates and checks module access before reading or mutat
     let reads = 0, writes = 0
     const route = load('src/app/api/supplier-invoices/route.ts', { 'next/server': nextServer,
       '@/lib/supplier-invoices/http': httpHarness(options),
+      '@/lib/supplier-invoices/registerWorkServer': { registerWork: async () => { reads++; return {} } },
       '@/lib/supplier-invoices/server': { getSupplierInvoiceWorkspace: async () => { reads++; return { invoices: [] } }, saveSupplierInvoice: async () => { writes++ } },
     })
     assert.equal((await route.GET()).status, status)
@@ -193,6 +194,11 @@ test('invoice API rejects bad bodies and cross-origin writes and returns refresh
   const saves = [], reads = []
   const route = load('src/app/api/supplier-invoices/route.ts', { 'next/server': nextServer,
     '@/lib/supplier-invoices/http': httpHarness(),
+    '@/lib/supplier-invoices/registerWorkServer': { registerWork: async (actor, invoices) => {
+      assert.deepEqual(actor, ctx)
+      assert.deepEqual(invoices, [])
+      return {}
+    } },
     '@/lib/supplier-invoices/server': { getSupplierInvoiceWorkspace: async (context) => { reads.push(context); return { invoices: [] } },
       saveSupplierInvoice: async (context, body) => { saves.push({ context, body }); return { id: body.id, revision: 1 } } },
   })
@@ -208,11 +214,15 @@ test('invoice API rejects bad bodies and cross-origin writes and returns refresh
   assert.deepEqual(reads, [ctx])
   assert.deepEqual(await response.json(), { invoices: [], saved: { id: id(3), revision: 1 } })
   assert.equal(response.headers.get('Cache-Control'), 'no-store')
+  const list = await route.GET()
+  assert.deepEqual(await list.json(), { invoices: [], work: {} })
+  assert.equal(list.headers.get('Cache-Control'), 'no-store')
 })
 
 test('save acknowledgement preserves the committed revision when readback races another writer', async () => {
   const readbackInvoice = { ...row(3), revision: 8, notes: 'Another writer changed the invoice after this save.' }
   const route = load('src/app/api/supplier-invoices/route.ts', { 'next/server': nextServer,
+    '@/lib/supplier-invoices/registerWorkServer': { registerWork: async () => assert.fail('writes must not query billing') },
     '@/lib/supplier-invoices/http': httpHarness(),
     '@/lib/supplier-invoices/server': {
       saveSupplierInvoice: async () => ({ id: id(3), revision: 7 }),

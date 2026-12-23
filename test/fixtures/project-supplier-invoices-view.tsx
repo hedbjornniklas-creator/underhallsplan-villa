@@ -141,6 +141,13 @@ const persist = () => { localStorage.setItem('psi-fixture', JSON.stringify(data)
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
 window.fetch = async (url, options) => {
   const path = String(url)
+  if (params.has('register') && path === '/api/action-cases?view=register') {
+    return response({ workspace: { cases: [{ id: caseId, title: 'Testprojekt', projectNumber: '3111', status: 'in_progress' }] } })
+  }
+  if (params.has('register') && path === FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT + '?view=register&entryId=' + id(440)) {
+    return response({ ...fortnoxInbox, entries: [{ ...fortnoxInbox.entries.find(row => row.id === id(440)),
+      detailStatus: 'stored', vatAmountOre: 250000, invoiceRevision: 1, booked: true, canMove: true }] })
+  }
   if (new URL(path, location.href).origin === location.origin && new URL(path, location.href).pathname.startsWith('/vendor/pdfjs/')) return nativeFetch(url, options)
   if (!path.startsWith('/api/')) throw Error('Only synthetic APIs are permitted')
   if (path === FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT + '/' + id(440) + '/originals') return response({ files: [{ id: 'pdf', name: 'Test.pdf', archived: true }] })

@@ -3,41 +3,44 @@ import type { FortnoxSupplierInvoiceInboxEntry as Entry } from './fortnoxImportC
 // @ts-expect-error Shared Node strip-types tests require the extension.
 import { invoiceAllocatedOre, invoiceSignedAmount, invoiceUnallocatedOre, isLocallyUnpaid, signedInvoiceNet } from './domain.ts'
 // @ts-expect-error Shared Node strip-types tests require the extension.
-import { projectInvoiceDistribution } from './listView.ts'
+import { invoiceWorkLabels, projectInvoiceDistribution, type RegisterWork, type InvoiceWorkKey } from './listView.ts'
 
 export const registerFilters = {
-  all: 'Alla', review: 'Att granska', allocate: 'Att fördela', done: 'Klara', outside: 'Ej projekt',
+  all: 'Alla', ...invoiceWorkLabels, outside: 'Ej projekt',
   attention: 'Kräver åtgärd', unpaid: 'Obetalda (manuella)', overdue: 'Förfallna (manuella)', disputed: 'Bestridda', void: 'Makulerade',
 }
 export type RegisterFilter = keyof typeof registerFilters
 export type RegisterSort = { field: 'given' | 'date' | 'supplier' | 'number' | 'project' | 'amount' | 'label'; descending: boolean }
-type Status = 'review' | 'allocate' | 'done' | 'outside' | 'attention' | 'void'
+type Status = InvoiceWorkKey | 'outside' | 'attention' | 'void'
 export type RegisterRow = {
   key: string; invoice?: SupplierInvoice; entry?: Entry; status: Status; label: string
   given: string; date: string; supplier: string; number: string; project: string; amount: number | null
   currency: string
 }
 
-function invoiceStatus(invoice: SupplierInvoice): Status {
+function invoiceStatus(invoice: SupplierInvoice, work?: RegisterWork[string]): Status {
   if (invoice.approvalStatus === 'void') return 'void'
   if (invoice.approvalStatus === 'disputed') return 'attention'
-  if (invoiceUnallocatedOre(invoice) !== 0) return 'allocate'
-  if (!invoice.allocations.length) return invoice.projectExclusions?.length ? 'outside' : 'allocate'
+  if (invoiceUnallocatedOre(invoice) !== 0) return 'review'
+  if (!invoice.allocations.length) return invoice.projectExclusions?.length ? 'outside' : 'review'
   const projects = new Set(invoice.allocations.map(a => a.caseId))
-  if ([...projects].some(id => projectInvoiceDistribution(invoice, id).status !== 'assigned')) return 'allocate'
-  // Register completion is independent of the project's approval for billing.
-  return 'done'
+  if (!work || work.revision !== invoice.revision) return 'review'
+  const stages = [...projects].map(id => projectInvoiceDistribution(invoice, id).status === 'assigned'
+    ? work.projects[id] ?? 'review' : 'review')
+  // A project filter narrows the register but the status still describes the whole invoice.
+  return stages.includes('review') ? 'review' : stages.includes('ready') ? 'ready'
+    : stages.includes('reserved') ? 'reserved' : 'done'
 }
 
-function statusOf(invoice?: SupplierInvoice, entry?: Entry): Status {
+function statusOf(invoice?: SupplierInvoice, entry?: Entry, work?: RegisterWork): Status {
   if (entry?.status === 'review') {
     if (entry.reviewedAt) return 'outside'
     return entry.cancelled || entry.detailIssue || entry.needsAttention || entry.canMove === false ? 'attention' : 'review'
   }
-  return !invoice || entry?.cancelled || entry?.needsAttention ? 'attention' : invoiceStatus(invoice)
+  return !invoice || entry?.cancelled || entry?.needsAttention || entry?.detailIssue ? 'attention' : invoiceStatus(invoice, work?.[invoice.id])
 }
 
-export function companyInvoiceRows(invoices: SupplierInvoice[], entries: Entry[], titles: ReadonlyMap<string, string>, selectedProject = '') {
+export function companyInvoiceRows(invoices: SupplierInvoice[], entries: Entry[], titles: ReadonlyMap<string, string>, selectedProject = '', work?: RegisterWork) {
   // A returned invoice can be present in both feeds. Only join by persistent identity, never invoice number.
   const byId = new Map(invoices.map(i => [i.id, i]))
   const byExternal = new Map(invoices.filter(i => i.source === 'fortnox' && i.externalId).map(i => [i.externalId, i]))
@@ -48,9 +51,9 @@ export function companyInvoiceRows(invoices: SupplierInvoice[], entries: Entry[]
     const projects = new Set(inReview ? [] : invoice?.allocations.map(a => a.caseId))
     if (entry?.projectCaseId) projects.add(entry.projectCaseId)
     if (selectedProject && !projects.has(selectedProject) && (inReview || !invoice?.projectExclusions?.some(e => e.caseId === selectedProject))) return
-    const status = statusOf(invoice, entry)
-    const label = status === 'done' ? 'Klar' : status === 'void' ? 'Makulerad'
-      : status === 'attention' && invoice?.approvalStatus === 'disputed' ? 'Bestridd' : registerFilters[status]
+    const status = statusOf(invoice, entry, work)
+    const label = status === 'attention' ? invoiceWorkLabels.review
+      : status === 'outside' || status === 'void' ? invoiceWorkLabels.done : invoiceWorkLabels[status]
     rows.push({
       key: invoice ? 'invoice:' + invoice.id : 'inbox:' + entry!.id, invoice, entry, status, label,
       given: entry?.givenNumber || (invoice?.source === 'fortnox' ? invoice.externalId?.split(':').at(-1) : '') || '',

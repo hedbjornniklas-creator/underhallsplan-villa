@@ -7,13 +7,14 @@ import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
 import type { FortnoxSupplierInvoiceInboxEntry } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import { invoiceSignedAmount } from '@/lib/supplier-invoices/domain'
 import InvoiceDistributionTable from './InvoiceDistributionTable'
-import InvoiceMomentDistribution, { invoiceProjectShares } from './InvoiceMomentDistribution'
+import InvoiceMomentDistribution, { invoiceProjectShares, type InvoiceProjectContext } from './InvoiceMomentDistribution'
 import InvoiceReviewFrame from './InvoiceReviewFrame'
 import { RegisteredPreview } from './SupplierInvoiceEditor'
 
 const amounts = new Intl.NumberFormat('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose, edit, navigate, onSaved }: {
+export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose, edit, navigate, onSaved, projectContext }: {
+  projectContext?: InvoiceProjectContext
   invoice: SupplierInvoice
   entry?: FortnoxSupplierInvoiceInboxEntry
   cases: readonly ActionCaseView[]
@@ -23,7 +24,8 @@ export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose
   onSaved: (invoice: SupplierInvoice) => void
 }) {
   const [blocked, setBlocked] = useState(false)
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(projectContext?.caseId ?? '')
+  const [expanded, setExpanded] = useState(!projectContext)
   const shares = invoiceProjectShares(invoice)
   const projects = shares.filter(p => p.caseId)
   const current = projects.find(p => p.caseId === selected) ?? projects[0]
@@ -44,17 +46,20 @@ export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose
       ['Exkl. moms', money(net)], ['Moms', money(vat)], ['Totalt inkl. moms', money(net + vat)],
     ]}
     preview={<RegisteredPreview id={invoice.id} attachments={invoice.attachments} files={[]} entry={entry} />}>
-    <div className="sir-actions sir-distribution-heading">
-      <h3>Projektfördelning exkl. moms</h3>
-      <button type="button" disabled={blocked} onClick={edit}>
-        <Pencil size={15} aria-hidden />{manual ? 'Redigera' : 'Bilagor'}
-      </button>
-    </div>
-    <InvoiceDistributionTable net={net} total={total}>
-      {shares.map(p => <tr key={p.caseId ?? 'outside'}>
-        <td>{name(p.caseId)}</td><td>{amounts.format(p.amountOre / 100)}</td><td />
-      </tr>)}
-    </InvoiceDistributionTable>
+    <details className="sir-project-section" open={expanded} onToggle={e => setExpanded(e.currentTarget.open)}>
+      <summary>Projektfördelning exkl. moms</summary>
+      <div className="sir-actions sir-distribution-heading">
+        <span>{name(current?.caseId ?? null)}</span>
+        <button type="button" disabled={blocked || projectContext?.locked} onClick={edit}>
+          <Pencil size={15} aria-hidden />{manual ? 'Redigera' : 'Bilagor'}
+        </button>
+      </div>
+      <InvoiceDistributionTable net={net} total={total}>
+        {shares.map(p => <tr key={p.caseId ?? 'outside'}>
+          <td>{name(p.caseId)}</td><td>{amounts.format(p.amountOre / 100)}</td><td />
+        </tr>)}
+      </InvoiceDistributionTable>
+    </details>
     {current?.caseId && <section className="sir-moments" aria-label="Momentfördelning">
       <div className="sir-actions">
         <h3>Momentfördelning exkl. moms</h3>
@@ -64,7 +69,10 @@ export default function RegisteredInvoiceReview({ invoice, entry, cases, onClose
         </select>}
       </div>
       {manual && project && net === total ? <InvoiceMomentDistribution key={current.caseId}
-        caseId={current.caseId} share={current.amountOre} invoiceId={invoice.id} onSaved={onSaved} onBlocked={setBlocked} />
+        caseId={current.caseId} share={current.amountOre} invoiceId={invoice.id} onSaved={onSaved}
+        basisBlocked={projectContext?.basisBlocked}
+        onBasis={current.caseId === projectContext?.caseId ? projectContext.onBasis : undefined}
+        onBlocked={value => { setBlocked(value); projectContext?.onDirty(value) }} />
         : <InvoiceDistributionTable moments net={current.amountOre} total={current.amountOre}>
           {rows.map((row, i) => <tr key={row.id ?? i}>
             <td>{project?.items.find(item => item.id === row.itemId)?.title ??

@@ -24,5 +24,5 @@ export default function Drawer({ title, children, footer, onClose }: { title: st
   return createPortal(<div className="gbf-overlay uppdrag-scope" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}><div ref={ref} className="gbf-drawer gizmo-workspace" role="dialog" aria-modal="true" aria-labelledby={heading}>
     <header><h2 id={heading}>{title}</h2><button type="button" className="gizmo-text-button" title="Stäng" aria-label="Stäng sidopanel" onClick={onClose}><X size={21} /></button></header>
     <div className="gbf-drawer-body">{children}</div>{footer && <footer>{footer}</footer>}
-  </div></div>, document.body)
+  </div></div>, document.querySelector('dialog.sir-review[open]') ?? document.body)
 }

@@ -28,7 +28,7 @@ type DraftPreview = {
   projectNumber: string; projectLinked: boolean
   retry: boolean; resume: boolean; netOre: number; vatOre: number; grossOre: number; vatRate: number
 }
-type Payload = { requestId: string; revision: number; contextHash: string; command: Command }
+export type BillingPayload = { requestId: string; revision: number; contextHash: string; command: Command }
 type Pane = { kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
 const amountText = (ore: number) => String(ore / 100).replace('.', ',')
@@ -91,6 +91,37 @@ async function json(response: Response) {
   return result
 }
 
+const pendingCommandKey = (user: string, project: string) => `billing-command:${user}:${project}`
+
+export async function readBillingWorkspace(caseId: string): Promise<BillingWorkspace> {
+  return json(await fetch(`/api/action-cases/${caseId}/billing-flow`,
+    { cache: 'no-store', signal: AbortSignal.timeout(30_000) }))
+}
+
+// A lost response must retry the same request, including from the supplier invoice.
+export async function saveBillingCommand(caseId: string, userId: string, payload: BillingPayload) {
+  const key = pendingCommandKey(userId, caseId)
+  let previous: string | null = null
+  try { previous = localStorage.getItem(key) } catch { /* Storage is optional. */ }
+  if (previous && JSON.parse(previous).requestId !== payload.requestId)
+    throw Object.assign(new Error('Bekräfta den tidigare sparningen under Fakturering först.'), { status: 409 })
+  const encoded = JSON.stringify(payload)
+  try { localStorage.setItem(key, encoded) } catch { /* The same request remains in memory. */ }
+  const clear = () => {
+    try { if (localStorage.getItem(key) === encoded) localStorage.removeItem(key) } catch { /* Remote state is authoritative. */ }
+  }
+  try {
+    const result = await json(await fetch(`/api/action-cases/${caseId}/billing-flow`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: encoded, signal: AbortSignal.timeout(45_000),
+    }))
+    if (result.revision !== payload.revision + 1) throw new Error('Sparningen kunde inte bekräftas.')
+    clear()
+  } catch (e) {
+    if (((e as { status?: number }).status ?? 500) < 500) clear()
+    throw e
+  }
+}
+
 export default function ProjectBillingFlow({ caseId, active, onDirty, onActivated, supplierInvoiceId, basisId, onOpenSupplier }: {
   caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string; onOpenSupplier?: (invoiceId: string) => void
 }) {
@@ -101,13 +132,11 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const [draftPreview, setDraftPreview] = useState<DraftPreview | null>(null)
   const [draftChecks, setDraftChecks] = useState<Record<string, DraftStatus>>({})
   const [legacyOpen, setLegacyOpen] = useState(false)
-  const [pending, setPending] = useState<Payload | null>(null), [costDirty, setCostDirty] = useState(false), [legacyDirty, setLegacyDirty] = useState(false), [resume, setResume] = useState<string | null>(null), [readRequired, setReadRequired] = useState(false)
+  const [pending, setPending] = useState<BillingPayload | null>(null), [costDirty, setCostDirty] = useState(false), [legacyDirty, setLegacyDirty] = useState(false), [resume, setResume] = useState<string | null>(null), [readRequired, setReadRequired] = useState(false)
   const dataRef = useRef(data), pendingRef = useRef(pending), running = useRef(false), loadToken = useRef(0)
   dataRef.current = data; pendingRef.current = pending
-  const commandKey = (user: string) => `billing-command:${user}:${caseId}`
   const costKey = (user: string) => `billing-cost:${user}:${caseId}:selected`
-  const readWorkspace = useCallback(async () => json(await fetch(`/api/action-cases/${caseId}/billing-flow`,
-    { cache: 'no-store', signal: AbortSignal.timeout(30_000) })) as Promise<BillingWorkspace>, [caseId])
+  const readWorkspace = useCallback(() => readBillingWorkspace(caseId), [caseId])
   const reconcile = useCallback(async (workspace: BillingWorkspace, token: number) => {
     const drafts = workspace.flow.fortnoxDrafts?.filter(d => workspace.fortnoxDraftEnabled &&
       ['creating', 'attaching', 'ready'].includes(d.stage) &&
@@ -152,7 +181,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
     try {
       setResume(localStorage.getItem(costKey(result.userId)))
       if (!pendingRef.current) {
-        const saved = JSON.parse(localStorage.getItem(commandKey(result.userId)) || 'null')
+        const saved = JSON.parse(localStorage.getItem(pendingCommandKey(result.userId, caseId)) || 'null')
         if (saved?.requestId && Number.isInteger(saved.revision) && saved.command && saved.contextHash) { pendingRef.current = saved; setPending(saved) }
       }
     } catch { /* Remote state remains authoritative. */ }
@@ -179,19 +208,15 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   useEffect(() => { onDirty(busy || !!pending || costDirty || legacyDirty) }, [busy, pending, costDirty, legacyDirty, onDirty])
   useProjectSaveProtection({ label: 'Betalning och fakturering · Faktureringsåtgärd', pending: Boolean(pending) || busy, view: 'payments', detail: 'Åtgärden behöver bekräftas innan du lämnar sidan.' })
 
-  async function perform(command: Command, attempt?: Payload) {
+  async function perform(command: Command, attempt?: BillingPayload) {
     if (running.current || !dataRef.current) throw new Error('En sparning pågår. Vänta tills den är bekräftad.')
     if (readRequired) throw new Error('Hämta aktuella uppgifter innan du fortsätter.')
     const d = dataRef.current, payload = attempt ?? { requestId: crypto.randomUUID(), revision: d.revision, contextHash: d.contextHash, command }
     if (pendingRef.current && pendingRef.current.requestId !== payload.requestId) throw new Error('Bekräfta den tidigare sparningen med Försök igen först.')
     running.current = true; setBusy(true); setError(''); pendingRef.current = payload; setPending(payload)
     try {
-      try { localStorage.setItem(commandKey(d.userId), JSON.stringify(payload)) } catch { /* The request remains in memory. */ }
-      const response = await fetch(`/api/action-cases/${caseId}/billing-flow`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(45_000) })
-      const result = await json(response)
-      if (result.revision !== payload.revision + 1) throw new Error('Sparningen kunde inte bekräftas.')
+      await saveBillingCommand(caseId, d.userId, payload)
       pendingRef.current = null; setPending(null)
-      try { localStorage.removeItem(commandKey(d.userId)) } catch { /* No server effect. */ }
       setReadRequired(true)
       const fresh = await load(false)
       return fresh
@@ -199,7 +224,6 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       const failure = e as Error & { status?: number }
       if (failure.status && failure.status < 500) {
         pendingRef.current = null; setPending(null); setReadRequired(true)
-        try { localStorage.removeItem(commandKey(d.userId)) } catch { /* Keep the form visible. */ }
       }
       setError(failure.message); throw e
     } finally { running.current = false; setBusy(false) }
@@ -369,7 +393,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
 }
 
 type CostForm = { id: string; agreementId: string; description: string; date: string; kind: 'purchase' | 'hours'; internal: string; hours: string; evidence: string; missingEvidenceReason: string; supplierKey: string; contextHash: string }
-function CostDrawer({ caseId, id, data, agreementId, supplierKey, perform, readRequired, recovery, onReload, onDirty, onClose }: { caseId: string; id: string; data: BillingWorkspace; agreementId: string; supplierKey?: string; perform: (command: Command, attempt?: Payload) => Promise<BillingWorkspace>; readRequired: boolean; recovery: ReactNode; onReload: () => Promise<BillingWorkspace>; onDirty: (v: boolean) => void; onClose: () => void }) {
+function CostDrawer({ caseId, id, data, agreementId, supplierKey, perform, readRequired, recovery, onReload, onDirty, onClose }: { caseId: string; id: string; data: BillingWorkspace; agreementId: string; supplierKey?: string; perform: (command: Command, attempt?: BillingPayload) => Promise<BillingWorkspace>; readRequired: boolean; recovery: ReactNode; onReload: () => Promise<BillingWorkspace>; onDirty: (v: boolean) => void; onClose: () => void }) {
   const saved = data.flow.costs.find(c => c.id === id)
   const key = `billing-cost:${data.userId}:${caseId}:${id}`, [form, setForm] = useState<CostForm | null>(null), [finishing, setFinishing] = useState(false), [error, setError] = useState(''), [closeQuestion, setCloseQuestion] = useState(false), [reason, setReason] = useState('')
   const [waiveConfirm, setWaiveConfirm] = useState(false)
@@ -524,7 +548,7 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
   </Drawer>
 }
 
-function BillingCommandDrawer({ pane, data, agreement, selection, list, busy, error, recovery, onSubmit, onClose }: { pane: Pane; data: BillingWorkspace; agreement?: BillingAgreement; selection: Record<string, string>; list: ReturnType<typeof billingWorklist>; busy: boolean; error: string; recovery: ReactNode; onSubmit: (c: Command) => Promise<BillingWorkspace | null>; onClose: () => void }) {
+export function BillingCommandDrawer({ pane, data, agreement, selection, list, busy, error, recovery, onSubmit, onClose }: { pane: Pane; data: BillingWorkspace; agreement?: BillingAgreement; selection: Record<string, string>; list: ReturnType<typeof billingWorklist>; busy: boolean; error: string; recovery: ReactNode; onSubmit: (c: Command) => Promise<BillingWorkspace | null>; onClose: () => void }) {
   const suggested = data.candidates.find(c => pane.candidateKey ? c.key === pane.candidateKey : c.supplierKey === pane.supplierKey && c.group === 'separate')
   const [form, setForm] = useState<Record<string, string>>({ date: today(), vatRate: String(suggested?.customerVatRate ?? 25), key: suggested?.key || '', evidence: suggested?.conditions || '', title: 'Fakturaunderlag', external: '0', remaining: '0', kind: 'invoice', net: agreement?.mode === 'fixed' ? amountText(Math.max(0, billingFixedRemaining(data.flow, agreement))) : '', approvedBy: '' })
   const [invoiceAmounts, setInvoiceAmounts] = useState<Record<string, string>>({}), [localError, setLocalError] = useState(''), [confirmed, setConfirmed] = useState(false), [rebill, setRebill] = useState(false)

@@ -4,7 +4,8 @@ import { batchLockReason, companyInvoiceRows, selectCompanyInvoices } from '../s
 
 const project = new Map([['p', 'Testprojekt']])
 const allocation = { caseId: 'p', amountOre: 10000, itemId: 'a' }
-const invoice = { id: 'one', externalId: '41:123', source: 'fortnox', supplierName: 'Exempel', invoiceNumber: '100',
+const work = { one: { revision: 3, projects: { p: 'done', q: 'done' } } }
+const invoice = { revision: 3, id: 'one', externalId: '41:123', source: 'fortnox', supplierName: 'Exempel', invoiceNumber: '100',
   netAmountOre: 10000, approvalStatus: 'approved', allocations: [allocation], invoiceDate: '2026-12-01', currency: 'SEK' }
 const entry = { id: 'first', externalId: '41:123', givenNumber: '123', invoiceNumber: '100', amountOre: 12500,
   vatAmountOre: 2500, invoiceDate: '2026-12-02', supplierName: 'Exempel', status: 'review', currency: 'SEK' }
@@ -30,23 +31,23 @@ test('local payment filters never mistake a Fortnox invoice for a local liabilit
 })
 
 test('approval, exclusion and actual moment distribution are distinct', () => {
-  const status = patch => companyInvoiceRows([{ ...invoice, ...patch }], [], project)[0].status
+  const status = patch => companyInvoiceRows([{ ...invoice, ...patch }], [], project, '', work)[0].status
   assert.equal(status({}), 'done')
   assert.equal(status({ approvalStatus: 'registered' }), 'done')
   assert.equal(status({ approvalStatus: 'void' }), 'void')
   assert.equal(status({ approvalStatus: 'disputed' }), 'attention')
-  assert.equal(status({ allocations: [{ ...allocation, itemId: null }] }), 'allocate')
+  assert.equal(status({ allocations: [{ ...allocation, itemId: null }] }), 'review')
   assert.equal(status({ allocations: [{ ...allocation, itemId: null, changeId: 'b' }] }), 'done')
-  assert.equal(status({ netAmountOre: 12000 }), 'allocate')
-  assert.equal(status({ netAmountOre: 9999 }), 'allocate')
+  assert.equal(status({ netAmountOre: 12000 }), 'review')
+  assert.equal(status({ netAmountOre: 9999 }), 'review')
   assert.equal(status({ allocations: [], projectExclusions: [allocation] }), 'outside')
-  assert.equal(status({ allocations: [] }), 'allocate')
+  assert.equal(status({ allocations: [] }), 'review')
 })
 
 test('only fully assigned invoices are done across all projects, without granting billing approval', () => {
   const saved = { ...invoice, approvalStatus: 'registered' }
   const linked = { ...entry, status: 'project', invoiceId: invoice.id, projectCaseId: 'p' }
-  const rows = companyInvoiceRows([saved], [linked], project)
+  const rows = companyInvoiceRows([saved], [linked], project, '', work)
   assert.equal(select(rows, 'done')[0].label, 'Klar')
   assert.equal(select(rows, 'review').length, 0)
   assert.equal(saved.approvalStatus, 'registered')
@@ -54,10 +55,22 @@ test('only fully assigned invoices are done across all projects, without grantin
   assert.equal(companyInvoiceRows([saved], [entry], project)[0].status, 'review')
   const mixed = { ...saved, allocations: [{ ...allocation, amountOre: 12000 },
     { caseId: 'q', amountOre: -3000, changeId: null }], projectExclusions: [{ caseId: 'p', amountOre: 1000 }] }
-  assert.equal(companyInvoiceRows([mixed], [linked], project, 'p')[0].status, 'allocate')
+  assert.equal(companyInvoiceRows([mixed], [linked], project, 'p', work)[0].status, 'review')
   mixed.allocations[1].changeId = 'return'
-  assert.equal(companyInvoiceRows([mixed], [linked], project, 'p')[0].status, 'done')
-  assert.equal(companyInvoiceRows([{ ...mixed, source: 'manual' }], [], project)[0].status, 'done')
+  assert.equal(companyInvoiceRows([mixed], [linked], project, 'p', work)[0].status, 'done')
+  assert.equal(companyInvoiceRows([{ ...mixed, source: 'manual' }], [], project, '', work)[0].status, 'done')
+})
+
+test('the register never hides remaining work in another project or trusts an older revision', () => {
+  const split = { ...invoice, allocations: [{ ...allocation, amountOre: 5000 }, { ...allocation, caseId: 'q', amountOre: 5000 }] }
+  const status = (p, q, revision = 3) => companyInvoiceRows([split], [], project, 'p', { one: { revision, projects: { p, q } } })[0].label
+  assert.equal(status('done', 'ready'), 'Att fakturera')
+  assert.equal(status('reserved', 'done'), 'I underlag')
+  assert.equal(status('ready', 'reserved'), 'Att fakturera')
+  assert.equal(status('review', 'ready'), 'Att granska')
+  assert.equal(status('done', undefined), 'Att granska')
+  assert.equal(status('done', 'done', 2), 'Att granska')
+  assert.equal(status('done', 'done'), 'Klar')
 })
 
 test('a pending project invoice is visible, without inventing a registered project cost', () => {

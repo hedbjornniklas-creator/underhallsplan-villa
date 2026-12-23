@@ -14,7 +14,7 @@ test('save errors and conflicts retain explicit recovery while invalid drafts ha
   assert.equal(projectInvoiceRecoveryLabel('', false, false), null)
 })
 test('the invoice uses recovery state rather than ordinary dirty state and retains discard confirmation', () => {
-  const source = readFileSync('src/components/tasks/ProjectSupplierInvoices.tsx', 'utf8')
+  const source = readFileSync('src/components/tasks/SupplierInvoicePanel.tsx', 'utf8')
   assert.match(source, /projectInvoiceRecoveryLabel\(autosave.error, autosave.dirty, formValid\)/)
   assert.match(source, /\{recoveryLabel && <button/)
   assert.doesNotMatch(source, /\(autosave.error \|\| autosave.dirty\) && <button/)

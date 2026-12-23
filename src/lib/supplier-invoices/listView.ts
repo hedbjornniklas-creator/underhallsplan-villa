@@ -9,7 +9,9 @@ const collator = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base'
 export const distributionLabels = { unassigned: 'Ej fördelad', partial: 'Delvis fördelad', assigned: 'Fördelad', excluded: 'Utanför projektet' }
 export const invoiceApprovalLabels = { registered: 'Registrerad', approved: 'Granskad', disputed: 'Bestridd', void: 'Makulerad' }
 export const invoiceWorkLabels = { review: 'Att granska', ready: 'Att fakturera', reserved: 'I underlag', done: 'Klar' }
-type InvoiceWorkStatus = { key: keyof typeof invoiceWorkLabels }
+export type InvoiceWorkKey = keyof typeof invoiceWorkLabels
+type InvoiceWorkStatus = { key: InvoiceWorkKey }
+export type RegisterWork = Record<string, { revision: number; projects: Record<string, InvoiceWorkKey> }>
 
 export function projectInvoiceWorkStatus(invoice: SupplierInvoice, caseId: string, billing?: SupplierInvoiceBillingProgress): InvoiceWorkStatus {
   const distribution = projectInvoiceDistribution(invoice, caseId).status

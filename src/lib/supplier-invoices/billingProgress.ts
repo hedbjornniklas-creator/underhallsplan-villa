@@ -1,5 +1,5 @@
 // @ts-expect-error Shared with Node strip-types tests.
-import { billingBasisRemaining, billingCostCharge, billingEntryBalance, billingSameSource, type BillingFlow, type BillingSupplierSource, type SupplierQueueRow } from '../action-cases/billingFlow.ts'
+import { billingBasisRemaining, billingCostCharge, billingEntryBalance, billingSameSource, billingTotals, type BillingEntry, type BillingFlow, type BillingSupplierSource, type SupplierQueueRow } from '../action-cases/billingFlow.ts'
 import type { SupplierInvoice, SupplierInvoiceBasisLink } from './contracts'
 
 export const supplierBillingLabels = {
@@ -14,8 +14,18 @@ export type SupplierBillingProgress = {
   status: SupplierBillingStatus; needsHandling: boolean; availableOre: number | null; reservedOre: number; invoicedOre: number
   hasCredits: boolean; hasReserved: boolean; bases: SupplierBillingReference[]
   hasAvailable?: boolean; issue?: string
+  customerGrossOre?: number
+  priceEntryId?: string
 }
 export type SupplierInvoiceBillingProgress = SupplierBillingProgress & { rows: Record<string, SupplierBillingProgress> }
+
+function customerPrice(entry: BillingEntry, editable: boolean) {
+  const netOre = entry.netOre - entry.waivedOre - (entry.adjustedOre ?? 0)
+  return {
+    customerGrossOre: billingTotals([{ netOre, vatRate: entry.vatRate }]).grossOre,
+    ...(editable && netOre !== 0 ? { priceEntryId: entry.id } : {}),
+  }
+}
 
 export function billingPendingBases(flow: BillingFlow) {
   return flow.bases.filter(b => b.status !== 'cancelled' && !b.historical && b.lines.some(l => billingBasisRemaining(flow, b.id, l.id) !== 0))
@@ -46,14 +56,15 @@ export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId:
     const key = row.id || `unlinked:${index}`
     if (invoice.approvalStatus === 'void') { rows[key] = progress('void'); continue }
     const legacy = links.filter(l => l.invoiceId === invoice.id && l.allocationId === row.id)
-    if (legacy.length) {
+    if (legacy.length || sources?.some(s => s.invoiceId === invoice.id && s.allocationId === row.id && s.legacy)) {
       rows[key] = progress(flow.legacyConfirmed ? 'historical' : 'legacy', { bases: [...new Set(legacy.map(l => l.basisId))].map(id => ({ id, title: `Äldre underlag ${id.slice(0, 8)}`, invoices: [] })) })
       continue
     }
     const queued = row.id ? queue?.get(invoice.id + ':' + row.id) : undefined
     if (queued?.preview && queued.source.revision === invoice.revision) {
       const availableOre = queued.preview.netOre - queued.preview.waivedOre
-      rows[key] = progress('ready', { availableOre, hasAvailable: true, hasCredits: availableOre < 0 })
+      rows[key] = progress('ready', { availableOre, hasAvailable: true, hasCredits: availableOre < 0,
+        ...customerPrice(queued.preview, !flow.economyClosed) })
       continue
     }
     const cost = row.id ? flow.costs.find(c => c.supplier?.invoiceId === invoice.id && c.supplier.allocationId === row.id) : undefined
@@ -83,7 +94,10 @@ export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId:
       : balances.some(b => b.reservedOre !== 0) ? 'reserved'
       : incomplete ? cost || row.customerBilling?.mode === 'pending' ? 'review' : 'unhandled'
       : balances.some(b => b.availableOre !== 0) ? 'ready' : entries.some(e => e.waivedOre !== 0) ? 'waived' : 'settled'
-    rows[key] = progress(status, { availableOre: incomplete ? null : availableOre, reservedOre, invoicedOre, hasCredits, hasReserved: balances.some(b => b.reservedOre !== 0), bases,
+    // Show the total agreed price, never a partial outstanding balance or a correction chain.
+    const price = !incomplete && entries.length === 1 && entries[0].costId === cost?.id
+      ? customerPrice(entries[0], status === 'ready' && !flow.economyClosed) : {}
+    rows[key] = progress(status, { ...price, availableOre: incomplete ? null : availableOre, reservedOre, invoicedOre, hasCredits, hasReserved: balances.some(b => b.reservedOre !== 0), bases,
       hasAvailable: !incomplete && balances.some(b => b.availableOre !== 0), issue: incomplete ? queued?.issues[0] : undefined })
   }
   const parts = Object.values(rows), relevant = parts.filter(p => !['fixed', 'excluded', 'waived', 'settled', 'void'].includes(p.status))
