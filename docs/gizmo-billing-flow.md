@@ -124,7 +124,9 @@ För övriga poster och manuell registrering:
    i den hämtade kopian. Underlagets egna sidor och sparade original ändras inte.
    För hela vidarefakturerade inköp visas leverantörens fakturanummer,
    à-pris, eventuell rabatt och entreprenörsarvode exklusive moms.
-   Kundpriset visas inklusive moms. Delbelopp
+   Arvodet visas med sats och belopp i kronor i varsin kolumn på samma rad.
+   Rabattkolumnen visas bara om minst en rad har rabatt. Kundpriset visas
+   inklusive moms. Delbelopp
    redovisas som sådana, utan att mellanskillnaden tolkas som rabatt.
    Nya underlag bevarar uppdelningen per post. Äldre underlag behåller
    kundbeloppet, med uppdelning bara när den går att härleda.

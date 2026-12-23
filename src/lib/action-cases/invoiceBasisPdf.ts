@@ -21,6 +21,10 @@ const s = StyleSheet.create({
   parties: { flexDirection: 'row', marginBottom: 18 }, party: { width: '50%', paddingRight: 16 },
   label: { fontWeight: 700, marginBottom: 5 }, row: { flexDirection: 'row', borderBottomWidth: 0.7, borderBottomColor: '#AEB8B9' },
   header: { backgroundColor: '#EDF1F1', fontWeight: 600 }, cell: { padding: '6 4', fontSize: 8.5 },
+  priceCell: { padding: '6 3', justifyContent: 'center', fontSize: 8.5 },
+  feeCell: { justifyContent: 'center', fontSize: 8.5, borderColor: '#C7D2D3', borderLeftWidth: 0.55, borderRightWidth: 0.55 },
+  feeHeading: { fontWeight: 700, textAlign: 'center', paddingVertical: 3, borderBottomWidth: 0.55, borderBottomColor: '#BBC9CA' },
+  feeAmount: { fontWeight: 700, borderLeftWidth: 0.55, borderLeftColor: '#C7D2D3' },
   summary: { marginTop: 14, padding: 10, backgroundColor: '#FCF7E8' },
   total: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 },
   note: { marginTop: 16 }, footer: { position: 'absolute', bottom: 23, left: 40, right: 40, height: 14, fontSize: 7, lineHeight: 1.2, color: '#596368' },
@@ -41,14 +45,27 @@ export function invoiceGrossAmounts(lines: { netOre: number; vatRate: BillingRat
   })
 }
 
+type FeeCell = { rate: string; amount: string }
+
+function renderFeeCell(fee: FeeCell, width: string, header: boolean) {
+  const field = { textAlign: 'right' as const, paddingHorizontal: 4, paddingVertical: header ? 3 : 2, fontSize: header ? 8 : 8.5 }
+  return h(View, { key: 'fee', style: [s.feeCell, { width }] },
+    header ? h(Text, { style: s.feeHeading }, 'Entreprenörsarvode') : null,
+    h(View, { style: { flexDirection: 'row', alignItems: 'center' } },
+      h(Text, { style: [field, { width: '30%' }] }, fee.rate),
+      h(Text, { style: [field, s.feeAmount, { width: '70%' }] }, fee.amount)))
+}
+
 export function invoicePriceCells(description: string, net: number, vat: number, details: BillingLineDetails = {}, gross = net + billingRound(BigInt(net) * BigInt(vat), BigInt(100))) {
   const { price, supplierLabel, partial } = details
   const generic = /^leverantörsfaktura från fortnox[.]?$/i.test(description.trim())
-  const lines = [supplierLabel, supplierLabel && (generic || description.startsWith(supplierLabel.split(' · Faktura ')[0] + ' / ')) ? '' : description]
+  const lines = [supplierLabel?.replace(' · Faktura ', '\nFaktura '), supplierLabel && (generic || description.startsWith(supplierLabel.split(' · Faktura ')[0] + ' / ')) ? '' : description]
   if (partial) lines.push('Delbelopp')
   if (price?.roundingOre) lines.push('Öresutjämning: ' + money(price.roundingOre))
-  const discount = price?.discountOre ? (price.discountBps ? percent(price.discountBps) + ' · ' : '') + columnAmount(-price.discountOre) : ''
-  const fee = price && price.markupBps !== null ? percent(price.markupBps) + ' · ' + columnAmount(price.feeOre) : ''
+  const discount = price?.discountOre ? (price.discountBps ? percent(price.discountBps) + '\n' : '') + columnAmount(-price.discountOre) : ''
+  const fee = price && price.markupBps !== null
+    ? { rate: percent(price.markupBps), amount: money(price.feeOre) }
+    : { rate: '', amount: '' }
   return [lines.filter(Boolean).join('\n'), '1 post', columnAmount(price?.baseOre ?? net), discount, fee, vat + ' %', columnAmount(gross)]
 }
 
@@ -64,15 +81,27 @@ export async function renderInvoiceBasisPdf(record: InvoiceBasisRecord, projectT
   if (vatByRate) Object.assign(totals, billingTotals(amounts))
   const gross = vatByRate ? invoiceGrossAmounts(amounts) : totals.lines.map(l => l.netOre! + l.vatOre!)
   const detailed = details.some(d => d.price || d.supplierLabel || d.partial)
-  const widths = detailed ? ['22%', '8%', '13%', '16%', '19%', '7%', '15%'] : ['39%', '10%', '9%', '17%', '7%', '18%']
-  const row = (cells: string[], key: string, header = false) => h(View, { key, style: header ? [s.row, s.header] : s.row, wrap: false, ...(header ? { minPresenceAhead: 32 } : {}) }, ...cells.map((value, i) => h(Text, { key: i, style: [s.cell, { width: widths[i], textAlign: i > 0 ? 'right' : 'left' }] }, value)))
+  const hasDiscount = totals.lines.some((_, i) => (details[i]?.price?.discountOre ?? 0) !== 0)
+  const widths = !detailed ? ['39%', '10%', '9%', '17%', '7%', '18%']
+    : hasDiscount ? ['24.5%', '7%', '12%', '12%', '25%', '6.5%', '13%']
+    : ['27%', '8%', '14%', null, '27%', '8%', '16%']
+  const row = (cells: (string | FeeCell)[], key: string, header = false) => h(View, {
+    key, style: header ? [s.row, s.header] : s.row, wrap: false, ...(header ? { minPresenceAhead: 32 } : {}),
+  }, ...cells.map((value, i) => {
+    const width = widths[i]
+    if (!width) return null
+    if (typeof value !== 'string') return renderFeeCell(value, width, header)
+    const textAlign = i > 0 ? 'right' : 'left'
+    if (!detailed) return h(Text, { key: i, style: [s.cell, { width, textAlign }] }, value)
+    return h(View, { key: i, style: [s.priceCell, { width }] }, h(Text, { style: { textAlign } }, value))
+  }))
   const document = h(Document, { title: b.title, author: b.issuer.split('\n')[0], language: 'sv-SE' } as DocumentProps,
     h(Page, { size: 'A4', style: s.page },
       h(Text, { style: s.continuation, fixed: true }, `${b.title} / ${b.date}`),
       h(View, { style: s.top }, h(Text, { style: s.title }, b.title), h(Text, { style: s.meta }, `${projectTitle} / ${b.date}`), b.period ? h(Text, { style: s.meta }, `Period: ${b.period}`) : null),
       h(View, { style: s.parties }, h(View, { style: s.party }, h(Text, { style: s.label }, 'Avsändare'), h(Text, {}, b.issuer)), h(View, { style: s.party }, h(Text, { style: s.label }, 'Fakturakund'), h(Text, {}, b.recipient))),
       detailed ? h(Text, { style: s.label }, 'Belopp i kronor') : null,
-      row(detailed ? ['Beskrivning', 'Antal', 'À-pris\nexkl. moms', 'Rabatt\nexkl. moms', 'Entreprenörsarvode\nexkl. moms', 'Moms', 'Kundpris\ninkl. moms']
+      row(detailed ? ['Beskrivning', 'Antal', 'À-pris\nexkl. moms', 'Rabatt\nexkl. moms', { rate: 'Sats', amount: 'Belopp exkl. moms' }, 'Moms', 'Kundpris\ninkl. moms']
         : ['Beskrivning', 'Antal', 'Enhet', 'À-pris\nexkl. moms', 'Moms', 'Kundpris\ninkl. moms'], 'head', true),
       ...totals.lines.map((l, i) => row(detailed ? invoicePriceCells(l.description, l.netOre!, l.vatRate, details[i], gross[i])
         : [l.description, l.quantity!.toLocaleString('sv-SE'), l.unit, money(l.unitPriceOre!), `${l.vatRate} %`, money(gross[i])], l.id)),
