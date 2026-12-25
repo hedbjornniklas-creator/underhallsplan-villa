@@ -183,3 +183,31 @@ test('all original/revision manifests remain immutable and no public role can re
   }
   assert.equal((await db.query("select has_table_privilege('service_role','action_case_diary_revisions','insert') allowed")).rows[0].allowed, false)
 })
+
+test('only explicit identical QR retries disappear from the current diary, never from history', async () => {
+  const f = await fixture(), other = await fixture()
+  const keep = f.entryId, old = id(), different = id()
+  await db.query(`insert into action_case_diary_entries(id,org_id,action_case_id,owner_key,request_hash,body,actor_name,author_email,actor_method,minutes,work_date,received_at,person_id)
+    select x.id,org_id,action_case_id,owner_key,request_hash,case when x.id=$2 then body else body || '{"text":"Different work"}' end,
+      actor_name,author_email,actor_method,minutes,work_date,received_at-interval '4 min',person_id
+    from action_case_diary_entries cross join (values ($2::uuid),($3::uuid)) x(id) where action_case_diary_entries.id=$1`, [keep,old,different])
+  const originalPhoto = await photo({ ...f, entryId: old }, 'qr:test', true)
+  const mark = (a,b) => db.query('insert into action_case_diary_duplicates(entry_id,retained_id) values($1,$2)', [a,b])
+  const visible = async () => (await db.query('select id from action_case_diary_current where action_case_id=$1', [f.caseId])).rows.map(r => r.id)
+  const apply = () => db.exec(sql('2026-12-25_01_project_diary_duplicates.sql'))
+  await apply()
+  assert.equal((await visible()).length, 3)
+  await assert.rejects(mark(old,keep), /DIARY_DUPLICATE_MISMATCH/)
+  await photo(f, 'qr:test', true)
+  await assert.rejects(mark(old,other.entryId), /DIARY_DUPLICATE_MISMATCH/)
+  await assert.rejects(mark(different,keep), /DIARY_DUPLICATE_MISMATCH/)
+  await mark(old,keep)
+  await apply()
+  assert.deepEqual(new Set(await visible()), new Set([keep,different]))
+  assert.equal((await db.query('select entry_id from action_case_diary_photos where id=$1', [originalPhoto])).rows[0].entry_id, old)
+  for (const role of ['anon','authenticated','service_role']) {
+    assert.equal((await db.query("select has_table_privilege($1,'action_case_diary_duplicates','insert,update,delete') allowed", [role])).rows[0].allowed, false)
+  }
+  await db.query('delete from action_case_diary_duplicates where entry_id=$1', [old])
+  assert.equal((await visible()).length, 3)
+})
