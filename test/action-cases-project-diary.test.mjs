@@ -193,7 +193,7 @@ test('internal diary mutations require organization and module context before an
     const request = new Request(`https://hushub.se/api/action-cases/${caseId}/diary`, { method: 'POST', headers: { origin: 'https://hushub.se', 'content-type': 'application/json' }, body: '{"operation":"entry"}' })
     const result = await route.POST(request, { params: Promise.resolve({ caseId }) })
     if (deny) { assert.equal(result.status, deny === 'UNAUTHORIZED' ? 401 : 403); assert.equal(calls.length, 0) }
-    else { assert.equal(result.status, 200); assert.deepEqual(calls[0][0], { ctx, caseId }); assert.equal(calls.length, 1) }
+    else { assert.equal(result.status, 200); assert.deepEqual(calls[0][0], { ctx: { ...ctx, isOrgAdmin: false }, caseId }); assert.equal(calls.length, 1) }
   }
 })
 

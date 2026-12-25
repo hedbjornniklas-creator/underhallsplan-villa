@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
+import { submitTranslatedEntry } from './diary-translate.mjs'
 
 export async function testDiaryOptionalTime(base, output) {
   output = resolve(process.env.DIARY_TEST_OUTPUT || output)
@@ -50,8 +51,10 @@ export async function testDiaryOptionalTime(base, output) {
     await noOverflow()
     await page.screenshot({ path: resolve(output, 'optional-time-mobile.png'), fullPage: true })
     await fetch(`${base}/test/control`, { method: 'POST', body: JSON.stringify({ fail: true }) })
-    await click('Skicka anteckning')
-    await page.waitForFunction(() => document.body.textContent.includes('Försök igen med samma uppgifter.'))
+    await submitTranslatedEntry(page)
+    await page.waitForFunction(() => !document.querySelector('.diary-entry-form') || document.body.textContent.includes('Försök igen med samma uppgifter.'))
+    assert.deepEqual(errors, [])
+    assert.equal(await page.$eval('.diary-form-footer button[type=submit]', b => b.textContent.trim()), 'Försök igen')
     await page.reload({ waitUntil: 'networkidle0' })
     await click('Återställ utkast')
     await page.waitForSelector('.diary-entry-form')
@@ -61,6 +64,7 @@ export async function testDiaryOptionalTime(base, output) {
     await page.waitForSelector('.diary-receipt')
     assert.equal(submissions.length, 2)
     assert.deepEqual(submissions[1], submissions[0])
+    assert.equal((await (await fetch(`${base}/test/metrics`)).json()).entryCount, 2)
     assert.equal(submissions[0].body.startTime, ''); assert.equal(submissions[0].body.endTime, '')
     assert.doesNotMatch(await page.$eval('.diary-receipt', node => node.textContent), /Tid på plats|0 tim/)
     await page.setViewport({ width: 1280, height: 960 })

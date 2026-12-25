@@ -130,6 +130,13 @@ export default function DiaryEntryForm({ endpoint, storageKey, items, person, on
     {failedPhotos.length > 0 && <div className="diary-notice" role="status"><p>{failedPhotos.length} {failedPhotos.length === 1 ? 'bild är inte sparad' : 'bilder är inte sparade'}. Anteckningen är ännu inte inskickad. Försök igen, eller ta bort de bilderna för att skicka utan dem.</p>{failedPhotos.length > 1 && <button type="button" disabled={busy || Boolean(attempt)} onClick={() => queueUploads(failedPhotos)}><RotateCcw size={16} />Försök igen med alla bilder</button>}</div>}
     {error && <p role="alert" className="diary-error">{error}</p>}
     {attempt && !busy && <p className="diary-notice" role="status">{editing ? 'Ändringen' : 'Inskickningen'} är inte bekräftad. Försök igen med samma uppgifter.</p>}
-    <div className="diary-form-footer">{editing && onCancel && <button type="button" disabled={working} onClick={onCancel}><X size={18} />Stäng</button>}<button type="submit" className="diary-primary" disabled={busy || photos.some(p => p.status !== 'ready') || Boolean(editing && !dirty) || expired && !attempt}>{busy ? <Loader2 size={18} className="animate-spin" /> : attempt ? <RotateCcw size={18} /> : editing ? <Save size={18} /> : <Send size={18} />}{busy ? editing ? 'Sparar…' : 'Skickar…' : attempt ? 'Försök igen' : editing ? 'Spara ändring' : 'Skicka anteckning'}</button></div>
+    <div className="diary-form-footer">
+      {editing && onCancel && <button type="button" disabled={working} onClick={onCancel}><X size={18} />Stäng</button>}
+      <button type="submit" className="diary-primary" disabled={busy || photos.some(p => p.status !== 'ready') || Boolean(editing && !dirty) || expired && !attempt}>
+        {/* A translated text node is not a stable insertion point for the changing icon. */}
+        {busy ? <Loader2 size={18} className="animate-spin" /> : attempt ? <RotateCcw size={18} /> : editing ? <Save size={18} /> : <Send size={18} />}
+        <span>{busy ? editing ? 'Sparar…' : 'Skickar…' : attempt ? 'Försök igen' : editing ? 'Spara ändring' : 'Skicka anteckning'}</span>
+      </button>
+    </div>
   </form>
 }

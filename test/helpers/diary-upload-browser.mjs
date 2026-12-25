@@ -3,6 +3,7 @@ import { writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import sharp from 'sharp'
+import { submitTranslatedEntry } from './diary-translate.mjs'
 
 export async function testDiaryUpload(base, output) {
   const tiny = await sharp({ create: { width: 30, height: 30, channels: 3, background: '#f2d76a' } }).jpeg().toBuffer()
@@ -56,7 +57,7 @@ export async function testDiaryUpload(base, output) {
     assert.equal(await page.$eval('.diary-form-footer button', node => node.disabled), false)
     assert.ok((await page.$eval('textarea', node => node.value)).includes('Fiktivt nätverkstest'))
     await page.screenshot({ path: resolve(output, 'upload-recovered-mobile.png'), fullPage: true })
-    await click('Skicka anteckning')
+    await submitTranslatedEntry(page)
     await page.waitForSelector('.diary-receipt')
     const after = await (await fetch(`${base}/test/metrics`)).json()
     assert.equal(after.entryCount, 2); assert.equal(after.latestPhotoCount, 2)
