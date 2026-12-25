@@ -21,6 +21,62 @@ const reserve = (f, patch = {}, context = ctx) => run(f, cmd('reserve_basis', { 
 const post = (f, patch = {}, context = ctx) => run(f, cmd('register_invoice', { id: uuid(), number: uuid(), date: day, issuer: ctx.issuer, kind: 'invoice', externalNetOre: 0, note: '', confirmed: true, lines: f.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.map(l => ({ basisId: b.id, lineId: l.id, netOre: l.netOre }))), ...patch }), context)
 const supplier = (key = 'invoice:allocation', patch = {}) => ({ key, invoiceId: uuid(), allocationId: uuid(), revision: 1, targetKey: running.key, title: 'Leverantör A100', date: day, netOre: 980000, reviewed: true, original: true, legacy: false, ...patch })
 
+const contractParts = [53350000, 25000000].map((fixedGrossOre, i) => ({ ...fixed, group: 'base',
+  key: 'base:payment:' + i, title: i ? 'Etablering' : 'Byggarbeten', reference: 'Avtal version 1', fixedGrossOre, fingerprint: 'part-' + i }))
+const contract = { ...ctx, paymentPlanVersion: 1, candidates: contractParts, baseFixedGrossOre: 78350000 }
+const plan = (i, patch = {}) => cmd('save_planned_payment', { id: uuid(), key: contractParts[i].key,
+  fingerprint: contractParts[i].fingerprint, grossOre: i ? 6250000 : 13337500, vatRate: 25, date: day, description: contractParts[i].title, ...patch })
+const transfer = (...rows) => cmd('queue_planned_payments', { lines: rows.map(p => ({ id: p.id, agreementId: uuid() })) })
+
+test('Gåshaga: saved payments stay out of invoicing until explicitly selected, then share a basis', () => {
+  const [a,b,c] = [plan(0), plan(1), plan(0, { date: '2026-12-09' })]
+  const f = [a,b,c].reduce((state, p) => run(state, p, contract), emptyBillingFlow())
+  assert.equal(f.agreements.length, 0)
+  assert.equal(billingWorklist(f, contract).items.length, 0)
+  assert.throws(() => run(f, transfer(a, a), contract), /NOT_FOUND/)
+  assert.throws(() => run(f, transfer(a, b), { ...contract, candidates: [contractParts[0]] }), /SOURCE_CHANGED/)
+  assert.equal(f.plannedPayments.length, 3)
+  const q = run(JSON.parse(JSON.stringify(f)), transfer(a, b), contract)
+  assert.equal(q.agreements[0].approvedBy, undefined)
+  assert.deepEqual(q.plannedPayments.map(p => p.id), [c.id])
+  assert.equal(q.bases.length, 0)
+  assert.deepEqual(billingWorklist(q, contract).items.map(p => p.entry.id), [a.id,b.id])
+  assert.deepEqual(billingTotals(q.entries), { grossOre: 19587500, netOre: 15670000, vatOre: 3917500 })
+  assert.throws(() => run(q, transfer(a), contract), /NOT_FOUND/)
+  const undo = cmd('return_planned_payment', { id: a.id, newId: uuid() })
+  const back = run(q, undo, contract)
+  assert.equal(billingWorklist(back, contract).items.length, 1)
+  assert.equal(back.plannedPayments.at(-1).netOre, q.entries[0].netOre)
+  const basis = reserve(q, {}, contract)
+  assert.equal(basis.bases[0].lines.length, 2)
+  assert.throws(() => run(basis, undo, contract), /BALANCE/)
+  assert.throws(() => run(post(basis, {}, contract), undo, contract), /BALANCE/)
+  assert.throws(() => reserve(q, {}, { ...contract, paymentPlanVersion: undefined }), /SOURCE_CHANGED/)
+})
+
+test('Planned payments share the fixed ceiling with existing manual billing and require current locked sources', () => {
+  const a = plan(0), b = plan(0)
+  for (const patch of [{ canManage: false }, { cancelled: true }, { paymentPlanVersion: undefined }]) {
+    assert.throws(() => run(emptyBillingFlow(), a, { ...contract, ...patch }), /FORBIDDEN|SOURCE_CHANGED/)
+  }
+  assert.throws(() => run(emptyBillingFlow(), { ...a, grossOre: 0 }, contract), /PRICE_LIMIT/)
+  assert.throws(() => run(emptyBillingFlow(), { ...a, grossOre: 2 }, contract), /PLAN_ROUNDING/)
+  const start = register(emptyBillingFlow(), contractParts[0], contract)
+  const f = run(debit(start, { netOre: 21340000 }, contract), a, contract)
+  assert.throws(() => run(f, plan(0, { grossOre: 13337505 }), contract), /PRICE_LIMIT/)
+  assert.throws(() => debit(f, { netOre: 10670001 }, contract), /PRICE_LIMIT/)
+  assert.throws(() => run(f, plan(0, { vatRate: 12 }), contract), /SOURCE_CHANGED/)
+  const edited = run(f, { ...a, edit: true, description: 'Ny text', grossOre: 26675000 }, contract)
+  assert.equal(edited.plannedPayments.length, 1)
+  assert.throws(() => run(edited, b, contract), /PRICE_LIMIT/)
+  const removed = run(edited, cmd('remove_planned_payment', { id: a.id }), contract)
+  assert.equal(removed.plannedPayments.length, 0)
+  assert.throws(() => run(removed, { ...a, edit: true }, contract), /NOT_FOUND/)
+  const q = run(run(f, b, contract), transfer(a,b), contract)
+  assert.equal(q.agreements.length, 1)
+  assert.throws(() => debit(q, { netOre: 1 }, contract), /PRICE_LIMIT/)
+})
+
 function supplierBatch() {
   const suppliers = [4798760, 1399250].map((netOre, i) => supplier('vvs:' + i, { netOre, targetTitle: 'VVS',
     customerBilling: { version: 2, mode: 'separate', description: 'Rörarbete ' + i, markupPercent: 15, vatRate: 25, evidence: 'VVS enligt offert' } }))

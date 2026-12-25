@@ -182,3 +182,43 @@
   .gbf .gbf-filters, .gbf .gbf-filters :is(input[type=search],select) { width:100%; }
   .gbf-bases .gbf-row-actions .gbf-adjust-price { white-space:normal; }
 }
+
+.gbf-plan .gbf-toolbar { margin:18px 0 10px; }
+.gbf-plan .gbf-toolbar > div { align-items:center; }
+.gbf-plan-lock { display:inline-flex; align-items:center; gap:6px; color:#526165; font-size:13px; }
+.gbf-plan-terms { padding:10px 0; border-bottom:1px solid #ccd3d4; }
+.gbf-plan-terms summary { width:fit-content; cursor:pointer; font-weight:600; color:#18528b; }
+.gbf-plan-terms h3 { font-size:14px; }
+.gbf-plan-condition { white-space:pre-line; overflow-wrap:anywhere; color:#485459; font-size:13px; margin:0; }
+.gbf-plan-remainder { display:flex; flex-direction:column; align-items:flex-start; font-size:13px; gap:6px; }
+.gbf-plan-remainder button { padding:0; }
+.gbf-plan-empty { padding:20px 0; border-block:1px solid #d5d5d5; color:#4c5860; }
+.gbf-plan table { overflow-wrap:anywhere; }
+.gbf-plan time { white-space:nowrap; }
+.gbf-plan tfoot { font-weight:600; background:#edf3f2; }
+.gbf-plan tfoot td { border-bottom:none; }
+.gbf-plan .gbf-row-actions { justify-content:flex-end; }
+.gbf-plan-rows td:first-child { width:34px; }
+.gbf-plan-rows td:last-child { width:80px; }
+.gbf-plan-rows tr[data-picked=true] { background:#e9f4fd; }
+.gbf-plan-stage { display:inline-block; white-space:nowrap; font-size:12px; font-weight:600; color:#4a5559; }
+.gbf-plan-stage[data-stage="Att fakturera"] { color:#145990; }
+.gbf-plan-stage[data-stage="I underlag"] { color:#744994; }
+.gbf-plan-stage[data-stage="Fakturerad"] { color:#216c45; }
+@container (max-width:720px) {
+  .gbf-plan .gbf-register :is(th,td) { padding:5px; height:auto; }
+  .gbf-plan .gbf-register .gbf-number { font-size:12px; }
+  .gbf-plan .gbf-table table { min-width:0; }
+  .gbf-plan .gbf-register th.gbf-number { white-space:normal; }
+  .gbf-plan .gbf-register table:not(.gbf-plan-rows) th.gbf-number { width:31%; }
+  .gbf-plan .gbf-table .gbf-plan-rows { display:block; }
+  .gbf-plan .gbf-plan-rows :is(thead,tbody) { display:block; }
+  .gbf-plan-rows thead tr { display:flex; justify-content:space-between; }
+  .gbf-plan-rows thead tr th { display:none; }
+  .gbf-plan-rows thead tr :is(th:nth-child(3),th:nth-child(4)) { display:block; width:auto; }
+  .gbf-plan-rows tbody tr { display:grid; grid-template-columns:30px minmax(0,1fr) auto; align-items:center; border-top:1px solid #ddd; }
+  .gbf-plan-rows tbody tr td { border:none; width:auto; }
+  .gbf-plan-rows td:first-child { grid-row:1/4; }
+  .gbf-plan-rows td:nth-child(3) { grid-row:1; grid-column:2/4; }
+  .gbf-plan-rows td:nth-child(4) { grid-column:3; }
+}

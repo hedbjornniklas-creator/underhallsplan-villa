@@ -69,6 +69,28 @@ test('separate onward billing persists zero VAT/fee, reserves once and protects 
   await assert.rejects(write(c, { operation: 'reserve_basis', id: id(), title: 'TEST', date: '2026-11-09', note: '', lines: [{ id: id(), entryId, netOre: 1251200 }] }, patch), /BALANCE/)
   await assert.rejects(db.query("update supplier_invoices set body=jsonb_set(body,'{allocations,0,customerBilling,markupPercent}','10') where id=$1", [invoiceId]), /SOURCE_IN_USE/)
 })
+test('payment planning and explicit handoff preserve the locked contract, including after a return', async () => {
+  const c = await fixture(), paymentId = id(), nextId = id()
+  const snapshot = { baseAmountOre: 78350000, paymentTerms: 'I efterskott', paymentPlan: { version: 1, installments:
+    [53350000, 25000000].map((amountOre, i) => ({ id: id(), amountOre, title: 'Avtalsdel ' + i, condition: 'Månadsvis', plannedDate: '' })) } }
+  await db.query('insert into action_case_contract_signing_documents values($1,$2,$3,1,$4,null)', [id(),org,c,snapshot])
+  const context = billingSourceContext((await read(c)).source, manager)
+  assert.equal(context.paymentPlanVersion, 1)
+  const { key,fingerprint } = context.candidates[0]
+  await write(c, { operation: 'save_planned_payment', id: paymentId, key, fingerprint, description: 'December',
+    date: '2026-12-31', grossOre: 13337500, vatRate: 25 }, { context })
+  assert.equal((await read(c)).body.entries.length, 0)
+  await write(c, { operation: 'queue_planned_payments', lines: [{ id: paymentId, agreementId: id() }] }, { context })
+  const queued = (await read(c)).body
+  assert.equal(queued.entries[0].netOre, 10670000)
+  assert.equal(queued.plannedPayments.length, 0)
+  await write(c, { operation: 'return_planned_payment', id: paymentId, newId: nextId }, { context })
+  const current = await read(c)
+  assert.equal(current.body.entries[0].superseded, true)
+  assert.equal(current.body.plannedPayments[0].id, nextId)
+  assert.deepEqual(current.source.frozen.snapshot, snapshot)
+  assert.deepEqual(current.body.bases, [])
+})
 test('read is read-only, no backfill or implicit activation', async () => {
   const c = await fixture(), before = (await db.query('select count(*)::int n from action_case_billing_flows')).rows[0].n, result = await read(c)
   assert.equal(result.body, null); assert.equal(result.revision, 0)

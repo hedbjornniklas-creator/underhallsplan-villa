@@ -9,11 +9,20 @@ const initial: BillingWorkspace = { available: true, userId: user, title: 'Fikti
   candidates: [{ key: 'change:windows:running', title: 'Fönstermontage', group: 'change', mode: 'running', fixedGrossOre: null, hourlyGrossOre: 75000, markupPercent: 15, budgetGrossOre: null, conditions: 'Efter utfört arbete', reference: 'ÄTA F-001', fingerprint: 'running-v1' },
     { key: 'base:payment:1', title: 'Grundarbete', group: 'base', mode: 'fixed', fixedGrossOre: 2500000, hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, conditions: 'Efter utförande', reference: 'Låst testavtal version 1', fingerprint: 'fixed-v1' }],
   suppliers: [{ key: '00000000-0000-4000-8000-000000000003:00000000-0000-4000-8000-000000000004', invoiceId: '00000000-0000-4000-8000-000000000003', allocationId: '00000000-0000-4000-8000-000000000004', revision: 1, targetKey: 'change:windows', title: 'Testleverantör / A100', date: '2026-11-09', netOre: 980000, reviewed: true, original: true, legacy: false }], flow: emptyBillingFlow(), history: [] }
-const data: BillingWorkspace = JSON.parse(localStorage.getItem('billing-fixture-server') || 'null') || initial
+const plan = new URLSearchParams(location.search).has('plan')
+const serverKey = plan ? 'billing-plan-fixture' : 'billing-fixture-server'
+if (plan) {
+  initial.paymentPlanVersion = 1
+  initial.baseFixedGrossOre = 78350000
+  initial.candidates = [53350000,25000000].map((fixedGrossOre,i) => ({ ...initial.candidates[1], key: 'base:payment:' + i, fingerprint: 'part-' + i,
+    title: i ? 'Etablering och administration - fyra månader' : 'Byggarbeten - successiv delfakturering', fixedGrossOre }))
+  initial.suppliers = []
+}
+const data: BillingWorkspace = JSON.parse(localStorage.getItem(serverKey) || 'null') || initial
 let failNext = false, delay = 0
 const calls: unknown[] = [], acknowledged = new Map<string, unknown>()
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-const save = () => localStorage.setItem('billing-fixture-server', JSON.stringify(data))
+const save = () => localStorage.setItem(serverKey, JSON.stringify(data))
 const realFetch = window.fetch.bind(window)
 window.fetch = async (url, options) => {
   if (new URL(String(url), location.href).origin === location.origin && new URL(String(url), location.href).pathname.startsWith('/vendor/pdfjs/')) return realFetch(url, options)
@@ -49,6 +58,8 @@ window.fetch = async (url, options) => {
 Object.assign(window, { fixture: { calls, data: () => data, failNext: () => { failNext = true }, delay: (ms: number) => { delay = ms } } })
 function App() {
   const [dirty, setDirty] = useState(false)
-  return <main className="gizmo-project-page" style={{ maxWidth: 1240, margin: 'auto', padding: 20 }}><h1>Fiktivt faktureringsprojekt</h1><span data-testid="dirty">{dirty ? 'dirty' : 'clean'}</span><ProjectBillingFlow caseId={caseId} active onDirty={setDirty} /></main>
+  const [schedule, setSchedule] = useState(plan)
+  return <main className="gizmo-project-page" style={{ maxWidth: 1240, margin: 'auto', padding: 20 }}><h1>Fiktivt faktureringsprojekt</h1><span data-testid="dirty">{dirty ? 'dirty' : 'clean'}</span><ProjectBillingFlow caseId={caseId} active onDirty={setDirty}
+    schedule={schedule ? { version: 1, document: <p>Låst avtalsvillkor</p>, onQueue: () => setSchedule(false) } : undefined} /></main>
 }
 createRoot(document.getElementById('root')!).render(<div className="uppdrag-scope uppdrag-page"><div className="gizmo-workspace"><App /></div></div>)

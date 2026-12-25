@@ -624,6 +624,9 @@ export default function CustomerOfferEditor({
   const previewOffer = workspace.offers.find((o) => o.status === 'accepted') ?? (signingVersion
     ? { ...draftOffer, id: signingVersion.id, version: signingVersion.version, snapshot: signingVersion.snapshot, files: signingVersion.files, publishedAt: signingVersion.createdAt } : draftOffer)
   const paymentSource = locked ? previewOffer.snapshot : draft
+  const planOffer = signingVersion ?? previewOffer
+  const showSchedule = draftTarget === 'contract' && locked && paymentView === 'plan'
+  const billingPanel = showSchedule ? 'plan' : 'basis'
   const portal: ActionCasePortal = {
     accessState: 'open',
     participant: customer ?? {
@@ -816,8 +819,13 @@ export default function CustomerOfferEditor({
         }}>
           {paymentTabs.map(([key, label]) => <button key={key} type="button" role="tab" id={`payment-${actionCase.id}-${key}`} aria-controls={`payment-panel-${actionCase.id}-${key}`} aria-selected={paymentView === key} tabIndex={paymentView === key ? 0 : -1} data-payment-tab={key} className="gizmo-register-tab" onClick={() => setPaymentView(key)}><WalletCards size={17} />{label}</button>)}
         </div>
-        <div id={`payment-panel-${actionCase.id}-basis`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-basis`} hidden={paymentView !== 'basis'}>
-          {draftTarget === 'contract' && <ProjectBillingFlow onBillingCustomer={onBillingCustomer} key={basisRefresh} caseId={actionCase.id} supplierInvoiceId={billingSupplierId} basisId={billingBasisId} active={active && view === 'payments' && paymentView === 'basis'} onDirty={setInvoiceDirty}
+        <div id={`payment-panel-${actionCase.id}-${billingPanel}`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-${billingPanel}`} hidden={paymentView !== billingPanel}>
+          {draftTarget === 'contract' && <ProjectBillingFlow onBillingCustomer={onBillingCustomer} key={basisRefresh} caseId={actionCase.id} supplierInvoiceId={billingSupplierId} basisId={billingBasisId} active={active && view === 'payments' && paymentView === billingPanel} onDirty={setInvoiceDirty}
+            schedule={showSchedule ? {
+              version: planOffer.version,
+              document: <PaymentPlanDocument plan={planOffer.snapshot.paymentPlan} paymentTerms={planOffer.snapshot.paymentTerms} conditions={planOffer.snapshot.paymentConditions} />,
+              onQueue: () => { setBillingBasisId(undefined); setBillingSupplierId(undefined); setPaymentView('basis') },
+            } : undefined}
             onOpenSupplier={supplierDirty ? undefined : invoiceId => { setSupplierToOpen(invoiceId); setPaymentView('supplier') }} />}
         </div>
         <div id={`payment-panel-${actionCase.id}-supplier`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-supplier`} hidden={paymentView !== 'supplier'}>
@@ -827,7 +835,7 @@ export default function CustomerOfferEditor({
           {draftTarget === 'contract' && <ProjectBudget caseId={actionCase.id} items={actionCase.items} document={paymentSource} locked={locked} active={active && view === 'payments' && paymentView === 'budget'} />}
         </div>
       </div>
-      {view === 'planning' ? null : view === 'payments' ? <section id={`payment-panel-${actionCase.id}-plan`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-plan`} hidden={paymentView !== 'plan'}>
+      {view === 'planning' || (view === 'payments' && showSchedule) ? null : view === 'payments' ? <section id={`payment-panel-${actionCase.id}-plan`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-plan`} hidden={paymentView !== 'plan'}>
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-slate-600">{signingVersion ? 'Betalningsplan · Låst för signering med grundavtalet' : locked ? 'Avtalad betalningsplan · Låst med grundavtalet' : 'Internt utkast · Betalningsvillkor och plan ingår i den avtalsversion som skickas'}</p>
           {!locked && <div role="status" data-testid="payment-save-status" className="flex h-8 w-60 max-w-full shrink-0 items-center gap-2 text-sm text-slate-600">

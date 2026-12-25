@@ -25,6 +25,53 @@ export async function testBillingFlow(base, output) {
   }, label, value)
   const saved = async () => { await page.waitForFunction(() => document.querySelector('[data-testid=dirty]').textContent === 'clean'); await new Promise(r => setTimeout(r, 100)) }
   try {
+    await page.setViewport({ width: 1440, height: 1000 })
+    await page.goto(base + '?plan=1', { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.gbf-plan-empty')
+    assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)
+    for (const [part, desc, gross, date] of [[0, 'Bygg december', '133 375', '2026-12-31'],
+      [1, 'Etablering december', '62500', '2026-12-31'], [0, 'Bygg januari', '133375', '2027-01-31']]) {
+      await click('Ny delbetalning')
+      await page.waitForSelector('[role=dialog]')
+      await fill('Avtalsdel', 'base:payment:' + part)
+      await fill('Beskrivning på underlaget', desc)
+      await fill('Planerat fakturadatum', date)
+      await fill('Belopp inkl. moms (kr)', gross)
+      if (part === 1) await page.evaluate(() => window.fixture.failNext())
+      await click('Spara delbetalning')
+      if (part === 1) {
+        await click('Bekräfta tidigare försök')
+        assert.equal(await page.evaluate(() => window.fixture.calls.at(-1).requestId === window.fixture.calls.at(-2).requestId), true)
+      }
+      await page.waitForFunction(() => !document.querySelector('[role=dialog]'), { timeout: 5000 })
+      await saved()
+    }
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector('.gbf-plan-rows')
+    assert.equal(await page.evaluate(() => window.fixture.data().flow.entries.length), 0)
+    for (const label of ['Bygg december','Etablering december']) await page.click('[aria-label="Välj ' + label + '"]')
+    for (const width of [1440,390]) {
+      await page.setViewport({ width, height: 940 })
+      assert.ok(await page.evaluate(() => [...document.querySelectorAll('.gbf-plan .gbf-table')].every(e => e.scrollWidth <= e.clientWidth + 1)))
+      await page.screenshot({path: resolve(output, 'schedule-' + width + '.png'), fullPage:true})
+    }
+    await click('Lägg i Att fakturera')
+    await page.waitForFunction(() => window.fixture.data().flow.entries.length === 2, { timeout: 5000 })
+    await saved()
+    assert.deepEqual(await page.evaluate(() => window.fixture.data().flow.plannedPayments.map(p => p.description)), ['Bygg januari'])
+    await page.click('[aria-label="Tillbaka till planen: Bygg december"]')
+    await page.waitForSelector('[aria-label="Välj Bygg december"]')
+    await saved()
+    await page.click('[aria-label="Välj Bygg december"]')
+    await click('Lägg i Att fakturera')
+    await page.waitForFunction(() => window.fixture.data().flow.entries.length === 3, { timeout: 5000 })
+    await saved()
+    await click('Visa Att fakturera')
+    await page.waitForSelector('[aria-label="Välj Bygg december"]')
+    assert.equal(await page.$$eval('[aria-label="Välj Etablering december"]', nodes => nodes.length),1)
+    assert.equal(await page.$$eval('[aria-label="Välj Bygg januari"]', nodes => nodes.length),0)
+    assert.equal(await page.evaluate(() => window.fixture.data().flow.bases.length),0)
+    console.log('Schedule passed: manual selection, reload, return to plan, mobile and desktop, no automatic invoice.')
     await page.setViewport({ width: 1440, height: 1000 }); await page.goto(base, { waitUntil: 'networkidle0' })
     await page.waitForSelector('.gbf-summary'); assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)
     await click('Hämta överenskommelse'); await fill('Överenskommelse att hämta', 'change:windows:running')

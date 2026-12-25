@@ -120,5 +120,6 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
     ? lines([c.invoiceName || c.name, c.invoiceAddress, [c.invoicePostalCode, c.invoiceCity].filter(Boolean).join(' ')])
     : lines([c.name, c.address, [c.postalCode, c.city].filter(Boolean).join(' ')]) : str(raw.customerName)
   return { candidates, suppliers, incompleteInvoices, canManage: raw.manager === userId, cancelled: raw.status === 'cancelled', legacyCount: list(raw.legacy).length,
+    ...(usePlan && (frozen.kind === 'contract' || frozen.kind === 'offer') && { paymentPlanVersion: Number(frozen.version) }),
     openQuestions: Number(raw.openQuestions), baseFixedGrossOre, issuer, recipient, projectTitle: str(raw.title) }
 }

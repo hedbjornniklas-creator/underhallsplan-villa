@@ -12,8 +12,12 @@ export type BillingCandidate = {
 }
 export type BillingAgreement = BillingCandidate & {
   id: string; version: number; vatRate: BillingRate; evidence: string
-} & ({ supplierDecision: true; approvedBy?: never; approvedOn?: never }
-  | { supplierDecision?: never; approvedBy: string; approvedOn: string })
+} & ({ supplierDecision: true; paymentPlanDecision?: never; approvedBy?: never; approvedOn?: never }
+  | { supplierDecision?: never; paymentPlanDecision: true; approvedBy?: never; approvedOn?: never }
+  | { supplierDecision?: never; paymentPlanDecision?: never; approvedBy: string; approvedOn: string })
+export type PlannedPayment = {
+  id: string; key: string; fingerprint: string; description: string; date: string; netOre: number; vatRate: BillingRate
+}
 export type BillingSupplierSource = {
   supplierName?: string; invoiceNumber?: string
   key: string; invoiceId: string; allocationId: string; revision: number; targetKey: string; targetTitle?: string
@@ -26,6 +30,7 @@ export type BillingCost = {
   supplier: BillingSupplierSource | null; reviewed: boolean; waived: boolean
 }
 export type BillingEntry = {
+  fromPlan?: true
   id: string; agreementId: string; costId: string | null; description: string; date: string
   netOre: number; vatRate: BillingRate; waivedOre: number; adjustedOre?: number; dependsOn: string | null
   creditsEntryId: string | null; creditKind: 'reduction' | 'rebill' | null; superseded: boolean
@@ -65,6 +70,7 @@ export type DraftCheck = {
   updated?: boolean
 }
 export type BillingFlow = {
+  plannedPayments?: PlannedPayment[]
   fortnoxDrafts?: BillingFortnoxDraft[]
   discountBps?: Record<string, number>
   discountAmounts?: Record<string, number>
@@ -74,6 +80,7 @@ export type BillingFlow = {
   releases: { id: string; basisId: string; lineId: string; netOre: number; reason: string; date: string }[]
 }
 export type BillingContext = {
+  paymentPlanVersion?: number
   incompleteInvoices?: { invoiceId: string; title: string }[]
   candidates: BillingCandidate[]; suppliers: BillingSupplierSource[]; canManage: boolean; cancelled: boolean
   legacyCount: number; openQuestions: number; baseFixedGrossOre: number | null; issuer: string; recipient: string; projectTitle?: string
@@ -192,7 +199,26 @@ export function billingFixedRemaining(flow: BillingFlow, a: BillingAgreement) {
   if (latest.mode !== 'fixed' || latest.fixedGrossOre === null) return 0
   const rows = flow.entries.filter(e => !e.superseded && agreement(flow, e.agreementId).key === a.key)
   const reductions = rows.filter(e => e.agreementId === latest.id && e.creditKind === 'reduction').reduce((s, e) => s + e.netOre, 0)
-  return billingNet(latest.fixedGrossOre, latest.vatRate) + reductions - rows.reduce((s, e) => s + e.netOre - (e.adjustedOre ?? 0), 0)
+  return billingNet(latest.fixedGrossOre, latest.vatRate) + reductions - plannedNet(flow, a.key) - rows.reduce((s, e) => s + e.netOre - (e.adjustedOre ?? 0), 0)
+}
+function plannedNet(flow: BillingFlow, key: string) {
+  return (flow.plannedPayments ?? []).reduce((sum, p) => sum + (p.key === key ? p.netOre : 0), 0)
+}
+export function billingPlanPart(c: BillingCandidate) {
+  return c.group === 'base' && c.mode === 'fixed' && c.key.startsWith('base:payment:') && c.fixedGrossOre !== null
+}
+export function billingPlanBalance(flow: BillingFlow, part: BillingCandidate, vatRate: BillingRate) {
+  const existing = [...flow.agreements].reverse().find(a => a.key === part.key)
+  const planned = flow.plannedPayments?.find(p => p.key === part.key)
+  const vat = existing?.vatRate ?? planned?.vatRate ?? vatRate
+  const remaining = existing ? billingFixedRemaining(flow, existing) : billingNet(part.fixedGrossOre!, vat) - plannedNet(flow, part.key)
+  const stale = (existing && existing.fingerprint !== part.fingerprint) || (planned && planned.fingerprint !== part.fingerprint)
+  return { vat, fixedVat: !!(existing || planned), remaining, stale: !!stale }
+}
+export function billingCanReturnPayment(flow: BillingFlow, e: BillingEntry) {
+  return !!e.fromPlan && !e.superseded && !e.dependsOn && !e.creditsEntryId && !e.costId && e.netOre > 0 &&
+    !e.waivedOre && !e.adjustedOre && billingEntryBalance(flow, e).availableOre === e.netOre &&
+    !flow.entries.some(r => r.creditsEntryId === e.id || r.dependsOn === e.id)
 }
 export function billingPosted(flow: BillingFlow, basisId: string, lineId: string) {
   return flow.invoices.flatMap(i => i.lines).filter(l => l.basisId === basisId && l.lineId === lineId).reduce((s, l) => s + l.netOre, 0)
@@ -315,7 +341,7 @@ function creditRoom(flow: BillingFlow, costId: string) {
 }
 function unique(flow: BillingFlow, value: unknown) {
   const uuid = id(value)
-  if ([...flow.agreements, ...flow.costs, ...flow.entries, ...flow.bases, ...flow.invoices].some(v => v.id === uuid)) billingFail('DUPLICATE')
+  if ([...(flow.plannedPayments ?? []), ...flow.agreements, ...flow.costs, ...flow.entries, ...flow.bases, ...flow.invoices].some(v => v.id === uuid)) billingFail('DUPLICATE')
   return uuid
 }
 function proof(v: unknown) { return text(v, 2000, true) }
@@ -548,6 +574,30 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
   return flow
 }
 
+function appendAgreement(flow: BillingFlow, a: BillingAgreement, ctx: BillingContext) {
+  if (flow.plannedPayments?.some(p => p.key === a.key && (p.vatRate !== a.vatRate || p.fingerprint !== a.fingerprint))) billingFail('SOURCE_CHANGED')
+  flow.agreements.push(a)
+  // Payment-plan rows and fixed work rows share the base-contract ceiling.
+  if (ctx.baseFixedGrossOre !== null) {
+    const latest = new Map(flow.agreements.map(v => [v.key, v]))
+    const fixed = [...latest.values()].filter(v => v.group === 'base' && v.mode === 'fixed').reduce((s, v) => s + (v.fixedGrossOre ?? 0), 0)
+    if (fixed > ctx.baseFixedGrossOre) billingFail('BASE_LIMIT')
+  }
+}
+
+function planSource(ctx: BillingContext, key: unknown, fingerprint: unknown) {
+  const part = ctx.candidates.find(c => c.key === key && billingPlanPart(c))
+  if (!ctx.paymentPlanVersion || !part || part.fingerprint !== fingerprint) return billingFail('SOURCE_CHANGED')
+  return part
+}
+
+function takePayment(flow: BillingFlow, value: unknown) {
+  const paymentId = id(value)
+  const p = flow.plannedPayments?.find(row => row.id === paymentId) ?? billingFail('NOT_FOUND')
+  flow.plannedPayments = flow.plannedPayments!.filter(row => row !== p)
+  return p
+}
+
 // Single and bulk actions use the same checks on one private copy, committed
 // with the existing revision and source hash only after every step succeeds.
 function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: BillingContext, now: string) {
@@ -558,7 +608,43 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
   }
   if (op !== 'reopen_economy' && op !== 'save_cost' && op !== 'match_supplier') requireOpen(flow)
   if (ctx.legacyCount && !flow.legacyConfirmed && !['save_cost', 'register_agreement', 'record_opening_invoice'].includes(op)) billingFail('LEGACY_REVIEW')
-  if (op === 'register_agreement') {
+  if (op === 'save_planned_payment') {
+    const part = planSource(ctx, cmd.key, cmd.fingerprint)
+    const pid = cmd.edit === true ? takePayment(flow, cmd.id).id : unique(flow, cmd.id)
+    const vatRate = rate(cmd.vatRate), gross = amount(cmd.grossOre), netOre = billingNet(gross, vatRate)
+    const balance = billingPlanBalance(flow, part, vatRate)
+    if (balance.stale || balance.vat !== vatRate) billingFail('SOURCE_CHANGED')
+    if (!netOre || netOre > balance.remaining) billingFail('PRICE_LIMIT')
+    if (billingTotals([{ netOre, vatRate }]).grossOre !== gross) billingFail('PLAN_ROUNDING')
+    const payment = { id: pid, key: part.key, fingerprint: part.fingerprint, netOre, vatRate, date: date(cmd.date), description: text(cmd.description, 1500, true) }
+    flow.plannedPayments = [...(flow.plannedPayments ?? []), payment]
+  } else if (op === 'remove_planned_payment') {
+    takePayment(flow, cmd.id)
+  } else if (op === 'queue_planned_payments') {
+    if (!Array.isArray(cmd.lines) || !cmd.lines.length || cmd.lines.length > 100) billingFail()
+    for (const raw of cmd.lines) {
+      const line = object(raw), payment = takePayment(flow, line.id)
+      const part = planSource(ctx, payment.key, payment.fingerprint)
+      let a = [...flow.agreements].reverse().find(v => v.key === part.key)
+      if (!a) {
+        // Use the frozen contract as the source, without inventing a customer approval.
+        a = { ...part, id: unique(flow, line.agreementId), version: 1, vatRate: payment.vatRate,
+          evidence: part.reference, paymentPlanDecision: true }
+        appendAgreement(flow, a, ctx)
+      }
+      if (a.fingerprint !== payment.fingerprint || a.vatRate !== payment.vatRate) billingFail('SOURCE_CHANGED')
+      applyStep(flow, { operation: 'create_entry', id: payment.id, agreementId: a.id, netOre: payment.netOre,
+        description: payment.description, date: payment.date, fulfilled: 'Vald i faktureringsplanen' }, ctx, now)
+      entry(flow, payment.id).fromPlan = true
+    }
+  } else if (op === 'return_planned_payment') {
+    const e = entry(flow, cmd.id), a = agreement(flow, e.agreementId)
+    planSource(ctx, a.key, a.fingerprint)
+    if (!billingCanReturnPayment(flow, e)) billingFail('BALANCE')
+    e.superseded = true
+    const payment = { id: unique(flow, cmd.newId), key: a.key, fingerprint: a.fingerprint, description: e.description, date: e.date, vatRate: e.vatRate, netOre: e.netOre }
+    flow.plannedPayments = [...(flow.plannedPayments ?? []), payment]
+  } else if (op === 'register_agreement') {
     const candidate = ctx.candidates.find(v => v.key === cmd.key && !v.key.startsWith('base:other:')) ?? billingFail('AGREEMENT_REQUIRED')
     if (candidate.fingerprint !== cmd.fingerprint) billingFail('SOURCE_CHANGED')
     const existing = flow.agreements.filter(a => a.key === candidate.key)
@@ -567,13 +653,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     const a: BillingAgreement = { ...candidate, id: unique(flow, cmd.id), version, vatRate: rate(cmd.vatRate), evidence: proof(cmd.evidence), approvedBy: text(cmd.approvedBy, 250, true), approvedOn: date(cmd.approvedOn) }
     if (a.group === 'separate' && a.vatRate !== candidate.customerVatRate) billingFail('SOURCE_CHANGED')
     if (a.mode === 'fixed' && a.fixedGrossOre === null) billingFail('TERMS_REQUIRED')
-    flow.agreements.push(a)
-    // Payment-plan rows and fixed work rows share the base-contract ceiling.
-    if (ctx.baseFixedGrossOre !== null) {
-      const latest = new Map(flow.agreements.map(v => [v.key, v]))
-      const fixed = [...latest.values()].filter(v => v.group === 'base' && v.mode === 'fixed').reduce((s, v) => s + (v.fixedGrossOre ?? 0), 0)
-      if (fixed > ctx.baseFixedGrossOre) billingFail('BASE_LIMIT')
-    }
+    appendAgreement(flow, a, ctx)
   } else if (op === 'save_cost') {
     const old = flow.costs.find(c => c.id === cmd.id)
     if (old && (old.reviewed || flow.entries.some(e => e.costId === old.id && !e.superseded))) billingFail('SOURCE_IN_USE')
@@ -689,6 +769,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
       seen.add(e.id)
       const a = agreement(flow, e.agreementId), budget = billingBudget(flow, a.key)
       if (e.netOre > 0) liveSeparateAgreement(a, ctx)
+      if (e.fromPlan && e.netOre > 0) planSource(ctx, a.key, a.fingerprint)
       if (budget?.needsReview && !budget.covered) billingFail('BUDGET_REVIEW')
       const c = flow.costs.find(c => c.id === e.costId)
       if (c && !c.reviewed) billingFail('NOT_REVIEWED')
@@ -763,7 +844,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     if (!budget) billingFail('TERMS_REQUIRED')
     flow.reviews.push({ agreementKey: a.key, date: date(cmd.date), participants: text(cmd.participants, 500, true), decision: proof(cmd.decision), evidence: proof(cmd.evidence), reviewedForecastOre: budget.forecastOre, remainingOre })
   } else if (op === 'close_economy') {
-    if (ctx.openQuestions || billingSupplierQueue(flow, ctx).some(r => r.ready) || flow.costs.some(c => !c.reviewed && !c.waived) || flow.entries.filter(e => !e.superseded).some(e => {
+    if (flow.plannedPayments?.length || ctx.openQuestions || billingSupplierQueue(flow, ctx).some(r => r.ready) || flow.costs.some(c => !c.reviewed && !c.waived) || flow.entries.filter(e => !e.superseded).some(e => {
       const b = billingEntryBalance(flow, e); return b.availableOre !== 0 || b.reservedOre !== 0 || b.blocked
     })) billingFail('INCOMPLETE')
     for (const c of flow.costs.filter(c => !c.waived)) {
@@ -828,13 +909,22 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
       if (!entry(flow, key).waivedOre || !amount(bps) || Number(bps) > 10000) billingFail()
     }
   }
-  for (const v of [...flow.agreements, ...flow.costs, ...flow.entries, ...flow.bases, ...flow.invoices]) {
+  if (flow.plannedPayments !== undefined) {
+    if (!Array.isArray(flow.plannedPayments) || flow.plannedPayments.length > 500) billingFail('LIMIT')
+    for (const p of flow.plannedPayments) {
+      if (!text(p.key, 250, true).startsWith('base:payment:') || !amount(p.netOre)) billingFail()
+      text(p.fingerprint, 250, true); text(p.description, 1500, true); date(p.date); rate(p.vatRate)
+    }
+  }
+  for (const v of [...(flow.plannedPayments ?? []), ...flow.agreements, ...flow.costs, ...flow.entries, ...flow.bases, ...flow.invoices]) {
     if (ids.has(id(v.id))) billingFail('DUPLICATE'); ids.add(v.id)
   }
   for (const a of flow.agreements) {
     text(a.key, 250, true); text(a.title, 1500, true); rate(a.vatRate)
     text(a.evidence, 2000, a.group !== 'separate' || a.supplierDecision !== true)
-    if (a.supplierDecision === true) {
+    if (a.paymentPlanDecision === true) {
+      if (!billingPlanPart(a) || a.supplierDecision !== undefined || a.approvedBy !== undefined || a.approvedOn !== undefined) billingFail()
+    } else if (a.supplierDecision === true) {
       if (a.mode === 'fixed' || a.markupPercent === null || a.approvedBy !== undefined || a.approvedOn !== undefined) billingFail()
     } else { proof(a.approvedBy); date(a.approvedOn) }
     if (!['fixed', 'running', 'budget'].includes(a.mode) || !['base', 'change', 'separate'].includes(a.group) || !Number.isInteger(a.version) || a.version < 1) billingFail()
@@ -857,6 +947,7 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
     }
   }
   for (const e of flow.entries) {
+    if (e.fromPlan !== undefined && (e.fromPlan !== true || e.costId || !billingPlanPart(agreement(flow, e.agreementId)))) billingFail()
     agreement(flow, e.agreementId); text(e.description, 1500, true); date(e.date); amount(e.netOre, true); amount(e.waivedOre, true); amount(e.adjustedOre ?? 0, true); rate(e.vatRate)
     if (typeof e.superseded !== 'boolean' || ![null, 'reduction', 'rebill'].includes(e.creditKind)) billingFail()
     if (e.creditsEntryId && (entry(flow, e.creditsEntryId).netOre <= 0 || e.netOre >= 0)) billingFail()
@@ -927,6 +1018,7 @@ export const billingErrors: Record<string, string> = {
   BILLING_ORIGINAL_CHANGED: 'En vald bilaga är inte längre tillgänglig. Öppna bilagevalet igen.',
   BILLING_ORIGINAL_INVALID: 'En vald bilaga kunde inte infogas. Kontrollera filen eller avmarkera den och försök igen.',
   BILLING_ORIGINAL_LIMIT: 'Bilagorna är för stora. Välj färre filer (högst 32 MB och 250 sidor).',
+  BILLING_PLAN_ROUNDING: 'Beloppet kan inte anges exakt med vald moms. Justera med ett öre.',
   BILLING_BALANCE: 'Beloppet är redan reserverat/fakturerat eller överstiger återstående belopp.', BILLING_PRICE_LIMIT: 'Beloppet överstiger det avtalade fasta priset.',
   BILLING_RECIPIENT_MISMATCH: 'Underlagen har olika fakturamottagare och kan inte registreras på samma kundfaktura. Registrera dem var för sig.',
   BILLING_BASE_LIMIT: 'Grundavtalets fasta delar får inte räknas dubbelt via betalplan och moment.', BILLING_LEGACY_REVIEW: 'Stäm av tidigare fakturaunderlag innan nya debiteringar skapas.',

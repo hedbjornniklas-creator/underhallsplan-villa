@@ -91,6 +91,23 @@ följer inköpet. Ett tidigare avtalat slutpris behålls vid ändrat arvode om
 inköp och momssats är oförändrade och beloppet ryms. Kontrollera föreslaget
 kundpris före bekräftelse. Redan reserverade och fakturerade rader skrivs inte om.
 
+**Delbetalningar från en låst betalningsplan**
+
+Under **Ekonomi → Betalningsplan** visas avtalets fasta delar och deras villkor
+separat från den interna **Faktureringsplanen**. Avtalsdelarna ska tillsammans
+motsvara det fasta priset. Datum eller belopp tolkas inte ur villkorstext.
+
+1. Välj **Ny delbetalning** och ange avtalsdel, beskrivning, datum, moms och
+   belopp inklusive moms. **Spara delbetalning** påverkar bara planen.
+   Planerade och redan registrerade belopp räknas av från samma avtalsdel.
+2. Markera en eller flera planerade delbetalningar och välj **Lägg i Att fakturera**.
+   Bara de valda raderna blir fakturerbara. En avtalsdel hämtas från den låsta
+   versionen utan att skapa ett nytt kundgodkännande. Hela urvalet sparas tillsammans.
+3. **Visa Att fakturera** öppnar projektets vanliga kö. Inget underlag eller
+   Fortnox-utkast skapas förrän användaren väljer det där.
+4. En oanvänd, oförändrad delbetalning kan flyttas tillbaka med **Tillbaka till planen**.
+   Historiken bevaras. En rad som ingår i underlag eller faktura kan inte flyttas tillbaka.
+
 För övriga poster och manuell registrering:
 
 1. Under **Att fakturera → Överenskommelser, egna timmar och övriga poster**,

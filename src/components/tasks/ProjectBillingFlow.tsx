@@ -2,6 +2,7 @@
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import Drawer from './BillingDrawer'
+import ProjectInvoiceSchedule, { type ScheduleView } from './ProjectInvoiceSchedule'
 import BillingBasisReview, { initialOriginals, type BasisDecision } from './BillingBasisReview'
 import BillingBasisRegister, { type DraftStatus } from './BillingBasisRegister'
 import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
@@ -87,7 +88,8 @@ export async function saveBillingCommand(caseId: string, userId: string, payload
   }
 }
 
-export default function ProjectBillingFlow({ caseId, active, onDirty, onActivated, supplierInvoiceId, basisId, onBillingCustomer, onOpenSupplier }: {
+export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, onActivated, supplierInvoiceId, basisId, onBillingCustomer, onOpenSupplier }: {
+  schedule?: ScheduleView
   caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string | string[]; onBillingCustomer?: () => void; onOpenSupplier?: (invoiceId: string) => void
 }) {
   const [data, setData] = useState<BillingWorkspace | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [unavailable, setUnavailable] = useState(false)
@@ -164,23 +166,25 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [caseId, onActivated, readWorkspace, reconcile])
   const invalidateLoad = useCallback(() => { loadToken.current++ }, [])
-  const [wasActive, setWasActive] = useState(active)
-  const [visited, setVisited] = useState(active)
-  if (active !== wasActive) {
-    setWasActive(active)
+  const showSchedule = !!schedule
+  const queueActive = active && !showSchedule
+  const [wasActive, setWasActive] = useState(queueActive)
+  const [visited, setVisited] = useState(queueActive)
+  if (queueActive !== wasActive) {
+    setWasActive(queueActive)
     // Keep a direct basis link on first open, then return to the project queue.
-    if (active && visited && !pane && !pending && !costDirty) {
+    if (queueActive && visited && !pane && !pending && !costDirty) {
       setTab('queue')
       setBasisFilter('all')
       setBasisSearch('')
     }
-    if (active) setVisited(true)
+    if (queueActive) setVisited(true)
   }
   useEffect(() => {
     if (!active || running.current || costDirty || pendingRef.current) return
-    setError(''); void load().catch(e => { setError(e.message); setUnavailable(e.code === 'BILLING_SCHEMA_REQUIRED') })
+    setError(''); void load(!showSchedule).catch(e => { setError(e.message); setUnavailable(e.code === 'BILLING_SCHEMA_REQUIRED') })
     return invalidateLoad
-  }, [active, load, costDirty, invalidateLoad])
+  }, [active, showSchedule, load, costDirty, invalidateLoad])
   useEffect(() => { onDirty(busy || !!pending || costDirty || legacyDirty) }, [busy, pending, costDirty, legacyDirty, onDirty])
   useProjectSaveProtection({ label: 'Betalning och fakturering · Faktureringsåtgärd', pending: Boolean(pending) || busy, view: 'payments', detail: 'Åtgärden behöver bekräftas innan du lämnar sidan.' })
 
@@ -319,8 +323,17 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const pendingBases = flow ? billingPendingBases(flow) : []
   const canNavigate = !busy && !pending && !costDirty && !legacyDirty
   const budget = agreement && flow ? billingBudget(flow, agreement.key) : null
-  const recovery = pending && pending.command.operation !== 'save_cost' ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).then(() => { setPane(null); setCostDirty(false) }).catch(() => undefined)}>Bekräfta tidigare försök</button> : readRequired && !pending ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void load().catch(e => setError(e.message))}>Hämta aktuella uppgifter</button> : null
-  const note = (operation: string) => ({ review_suppliers: 'Leverantörskostnader granskade tillsammans', forget_supplier_default: 'Förval för moment borttaget', register_agreement: 'Överenskommelse registrerad', save_cost: 'Kostnad sparad', review_cost: 'Kostnad granskad', create_entry: 'Faktureringspost skapad', reserve_basis: 'Underlag reserverat', register_invoice: 'Faktura registrerad', record_opening_invoice: 'Tidigare kundfaktura registrerad', match_supplier: 'Leverantörsfaktura kopplad', credit_entry: 'Kreditpost skapad', confirm_legacy: 'Tidigare fakturering avstämd', budget_review: 'Budgetavstämning', close_economy: 'Faktureringsavstämning klar', reopen_economy: 'Faktureringsavstämning återöppnad', cancel_basis: 'Underlag makulerat', export_basis: 'PDF-underlag fryst', waive_entry: 'Debitering avstådd', waive_cost: 'Kostnad undantagen från debitering', unreview_cost: 'Kostnad öppnad för rättning' }[operation] || operation)
+  const recovery = pending && pending.command.operation !== 'save_cost' ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).then(() => { setPane(null); setCostDirty(false) }).catch(() => undefined)}>Bekräfta tidigare försök</button> : readRequired && !pending ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void load(!showSchedule).catch(e => setError(e.message))}>Hämta aktuella uppgifter</button> : null
+  const note = (operation: string) => ({
+    save_planned_payment: 'Delbetalning sparad i planen', remove_planned_payment: 'Planerad delbetalning borttagen',
+    queue_planned_payments: 'Delbetalningar flyttade till Att fakturera', return_planned_payment: 'Delbetalning återförd till planen',
+    review_suppliers: 'Leverantörskostnader granskade tillsammans', forget_supplier_default: 'Förval för moment borttaget', register_agreement: 'Överenskommelse registrerad', save_cost: 'Kostnad sparad', review_cost: 'Kostnad granskad', create_entry: 'Faktureringspost skapad', reserve_basis: 'Underlag reserverat', register_invoice: 'Faktura registrerad', record_opening_invoice: 'Tidigare kundfaktura registrerad', match_supplier: 'Leverantörsfaktura kopplad', credit_entry: 'Kreditpost skapad', confirm_legacy: 'Tidigare fakturering avstämd', budget_review: 'Budgetavstämning', close_economy: 'Faktureringsavstämning klar', reopen_economy: 'Faktureringsavstämning återöppnad', cancel_basis: 'Underlag makulerat', export_basis: 'PDF-underlag fryst', waive_entry: 'Debitering avstådd', waive_cost: 'Kostnad undantagen från debitering', unreview_cost: 'Kostnad öppnad för rättning' }[operation] || operation)
+  if (schedule) return <ProjectInvoiceSchedule view={schedule} data={data} busy={busy} editable={editable}
+    onCommand={tryCommand} onQueue={() => { setTab('queue'); schedule.onQueue() }}
+    notice={error || (pending && !busy) || readRequired ? <div className="gbf-error" role="alert">
+      {error || (pending ? 'En tidigare sparning behöver bekräftas.' : 'Hämta aktuella uppgifter.')}
+      {!busy && (recovery ?? <button className="gizmo-text-button" type="button" onClick={() => void load(false).catch(e => setError(e.message))}>Hämta igen</button>)}
+    </div> : null} />
   return <section className="gbf" aria-label="Projektets fakturering">
     <header className="gbf-toolbar"><h3>Fakturering</h3>
       {data && <div className="gbf-customer"><span>Fakturakund: <strong>{data.billingCustomerName || 'Inte vald'}</strong></span>
