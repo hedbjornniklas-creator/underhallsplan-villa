@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { ArrowUpRight, Pencil, Undo2, X } from 'lucide-react'
+import { ArrowUpRight, Pencil, Search, Undo2, X } from 'lucide-react'
+import './supplier-invoice-register.css'
 import { billingMatchesTarget, billingMoney as money, billingParseAmount, billingSupplierDefaults,
   billingTotals, type billingWorklist, type SupplierQueueRow as QueueRow, type BillingAgreement, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 
@@ -66,9 +67,9 @@ export default function SupplierBillingQueue(props: Props) {
     const canPick = list.filter(r => r.availableOre && !r.stale)
     const all = !otherKind && canPick.length > 0 && canPick.every(r => r.selected)
     const title = credit ? 'Att kreditera' : 'Att fakturera'
-    return <div key={title} className="gbf-table gbf-ready gbf-register">
-      <table aria-label={title}><thead><tr>
-        <th><input type="checkbox" aria-label={credit ? 'Välj alla returer' : 'Välj alla klara kostnader'}
+    return <div key={title} className="gbf-table gbf-ready sir-scroll" role="region" aria-label={title} tabIndex={0}>
+      <table className="sir-table" aria-label={title}><thead><tr>
+        <th className="sir-pick"><input type="checkbox" aria-label={credit ? 'Välj alla returer' : 'Välj alla klara kostnader'}
           checked={all} disabled={blocked || otherKind || !canPick.length || canPick.length > 100}
           ref={node => { if (node) node.indeterminate = !otherKind && !all && chosen.length > 0 }}
           onChange={e => onSelect(e.target.checked ? Object.fromEntries(canPick.map(r => [r.entry.id, checked[r.entry.id] ?? amountText(r.availableOre)])) : {})} /></th>
@@ -79,15 +80,16 @@ export default function SupplierBillingQueue(props: Props) {
         const a = data.flow.agreements.find(v => v.id === e.agreementId)
         const markup = draft ? supplier?.candidate?.markupPercent : a?.markupPercent
         const gross = valid ? billingTotals([{ netOre: amount!, vatRate: e.vatRate }]).grossOre : null
-        return <tr key={e.id} data-picked={picked}>
-          <td><input type="checkbox" aria-label={'Välj ' + e.description} checked={picked} disabled={blocked || otherKind || !availableOre || !!stale || !picked && chosen.length >= 100}
+        const status = stale || dependent ? 'review' : availableOre ? 'ready' : reservedOre ? 'reserved' : 'done'
+        return <tr key={e.id} data-picked={picked} data-status={status}>
+          <td className="sir-pick"><input type="checkbox" aria-label={'Välj ' + e.description} checked={picked} disabled={blocked || otherKind || !availableOre || !!stale || !picked && chosen.length >= 100}
             onChange={ev => {
               const next = { ...checked }
               if (ev.target.checked) next[e.id] = amountText(availableOre)
               else delete next[e.id]
               onSelect(next)
             }} /></td>
-          <td>{supplier ? invoice(supplier.source) : e.description}
+          <td><span className="sr-only">{{ review: 'Att granska', ready: title, reserved: 'I underlag', done: 'Klar' }[status]}: </span>{supplier ? invoice(supplier.source) : e.description}
             {supplier && e.description !== supplier.source.title && <small>{e.description}</small>}
             {draft && supplier?.replace && <small>Uppdaterad från leverantörsfakturan</small>}
             {stale && <small>Kontrollera kopplad kostnad</small>}
@@ -127,19 +129,21 @@ export default function SupplierBillingQueue(props: Props) {
         link && <button type="button" disabled={!editable} className="gizmo-text-button" onClick={() => onCost(link.id, source.key)}>Koppla kostnadsdel</button>}
     </div>
   }
-  return <section className="gbf-supplier-handoff" aria-label="Projektets faktureringsposter">
-    <div className="gbf-toolbar">
-      <div className="gbf-filters">
-        <input type="search" aria-label="Sök faktureringsposter" placeholder="Sök inköp, moment eller fakturanummer" value={query} onChange={e => setQuery(e.target.value)} />
+  return <section className="gbf-supplier-handoff sir" aria-label="Projektets faktureringsposter">
+    <div className="sir-bar">
+      <label className="sir-search"><Search size={16} aria-hidden />
+        <input type="search" aria-label="Sök faktureringsposter" placeholder="Inköp, moment eller fakturanr" value={query} onChange={e => setQuery(e.target.value)} />
+      </label>
+      <label className="sir-project">
         <select aria-label="Filtrera faktureringsposter" value={filter} onChange={e => setFilter(e.target.value)}>
           <option value="all">Alla poster</option>
           <option value="open">Kvar att hantera</option>
           <option value="debit">Debiteringar</option>
           <option value="credit">Krediteringar</option>
         </select>
-      </div>
+      </label>
       <div className="gbf-selection"><span role="status">{valid ? chosen.length + ' valda · ' + money(total) + ' exkl. moms' :
-      chosen.length ? 'Kontrollera markerade belopp.' : 'Inga poster valda'}</span></div>
+      chosen.length ? 'Kontrollera markerade belopp.' : visible.length + (visible.length === 1 ? ' post' : ' poster')}</span></div>
       <button type="button" className="gizmo-button gizmo-primary" disabled={blocked || !valid} onClick={() => onAction('basis')}>Skapa fakturaunderlag</button>
     </div>
     {group(false)}{group(true)}
@@ -163,7 +167,7 @@ export default function SupplierBillingQueue(props: Props) {
   </section>
 }
 
-export function SupplierConfirmation({ rows, onRate }: { rows: QueueRow[]; onRate: (key: string, rate: BillingAgreement['vatRate']) => void }) {
+export function SupplierConfirmation({ rows, onRate, requireCheck }: { rows: QueueRow[]; requireCheck: boolean; onRate: (key: string, rate: BillingAgreement['vatRate']) => void }) {
   const credit = rows.some(r => r.source.netOre < 0)
   const newTerms = new Map(rows.filter(r => !r.registered && r.candidate && r.candidate.customerVatRate === undefined)
     .map(r => [r.candidate!.key, r]))
@@ -197,6 +201,6 @@ export function SupplierConfirmation({ rows, onRate }: { rows: QueueRow[]; onRat
         <input type="checkbox" name={'remember:' + row.source.key} />Spara som förval för {row.source.targetTitle} i detta projekt
       </label>)}
       {credit && <label>Skäl till kreditering<input required name="reason" maxLength={2000} /></label>}
-      <label className="gbf-review-check"><input key={rows.map(r => r.preview!.vatRate).join(':')} type="checkbox" name="confirm" required />Jag har kontrollerat valda kostnader och kundbelopp.</label>
+      {requireCheck && <label className="gbf-review-check"><input key={rows.map(r => r.preview!.vatRate).join(':')} type="checkbox" name="confirm" required />Jag har kontrollerat valda kostnader och kundbelopp.</label>}
   </div>
 }

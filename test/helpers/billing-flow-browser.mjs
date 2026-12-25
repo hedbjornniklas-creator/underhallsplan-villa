@@ -63,6 +63,10 @@ export async function testBillingFlow(base, output) {
       // Keep the mock download out of the PDF fixture directory used below.
       HTMLAnchorElement.prototype.click = () => {}
       window.fetch = async (url, opts) => {
+        if (url.endsWith('/billing-flow/preview')) {
+          const preview = await read(url, opts)
+          return Response.json({ ...await preview.json(), options: window.options })
+        }
         if (url.endsWith('/pdf?options=1')) return Response.json({ options: window.options })
         if (url.includes('/pdf?original=')) {
           window.downloaded = new URL(url, location.href).searchParams.getAll('original')
@@ -94,9 +98,10 @@ export async function testBillingFlow(base, output) {
     const openDraft = async () => {
       await pilot.waitForSelector('button.gbf-adjust-price')
       await pilot.evaluate(() => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Skapa utkast i Fortnox').click())
-      await pilot.waitForSelector('.gbf-original input')
+      await pilot.waitForSelector('.gbf-document-row input')
     }
-    const selected = () => pilot.$$eval('.gbf-original input:checked', inputs => inputs.map(i => i.closest('label').querySelector('small').textContent))
+    const selected = () => pilot.$$eval('.gbf-original input:checked, .gbf-document-row input:checked',
+      inputs => inputs.map(i => i.closest('label')?.querySelector('small')?.textContent ?? i.getAttribute('aria-label').split(' · ').at(-1)))
     const projectField = '[role=dialog] input[maxlength="50"]'
     await pilot.reload({ waitUntil: 'networkidle0' })
     await setupPilot()
@@ -112,7 +117,7 @@ export async function testBillingFlow(base, output) {
       await pilot.screenshot({ path: resolve(output, `fortnox-draft-${width}.png`) })
       assert.equal(await pilot.$eval('[role=dialog]', el => el.scrollWidth <= el.clientWidth + 1), true)
     }
-    await pilot.click('.gbf-original input')
+    await pilot.click('.gbf-document-row input')
     assert.equal(await pilot.$('[role=dialog] .gbf-check input'), null)
     await pilot.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent.trim() === 'Avbryt').click())
     await pilot.click('button[aria-label="PDF Fakturaunderlag"]')

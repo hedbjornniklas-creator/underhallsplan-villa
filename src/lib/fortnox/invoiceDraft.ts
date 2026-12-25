@@ -113,9 +113,13 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
     return invoice
   }
   function sameAmounts(invoice: Record<string, unknown>, d: Invoice) {
-    return invoice.Currency === 'SEK' && invoice.VATIncluded === false &&
-      ore(invoice.Net) === d.netOre && ore(invoice.TotalVAT) === d.vatOre &&
-      ore(invoice.Total) === d.netOre + d.vatOre
+    if (invoice.Currency !== 'SEK' || typeof invoice.VATIncluded !== 'boolean' ||
+        ore(invoice.Net) !== d.netOre || ore(invoice.TotalVAT) !== d.vatOre) return false
+    const gross = d.netOre + d.vatOre
+    const total = ore(invoice.Total)
+    const rounding = invoice.RoundOff == null ? 0 : ore(invoice.RoundOff)
+    // Only reconcile explicit rounding to whole SEK. Never tolerate a different net or VAT.
+    return total === gross + rounding && (rounding === 0 || total === Math.round(gross / 100) * 100)
   }
   async function readLinks(number: string) {
     const list = await request(files + '?entitytype=F&entityid=' + number, 'ATTACHMENT')
@@ -190,7 +194,8 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
       if (invoice.Booked || invoice.Sent || invoice.Cancelled || !sameAmounts(invoice, d) ||
           (d.projectNumber && line.Project !== d.projectNumber) ||
           line.Description !== d.description || Number(line.VAT) !== d.vatRate ||
-          Number(line.DeliveredQuantity) !== 1 || ore(line.Price) !== d.netOre) return fail('MISMATCH')
+          Number(line.DeliveredQuantity) !== 1 ||
+          ore(line.Price) !== (invoice.VATIncluded ? d.netOre + d.vatOre : d.netOre)) return fail('MISMATCH')
 
       if (!isFileId(d.archiveFileId)) return fail('ATTACHMENT')
       const link = { entityId: Number(d.number), entityType: 'F', fileId: d.archiveFileId, includeOnSend: true }

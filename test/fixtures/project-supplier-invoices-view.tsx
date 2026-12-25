@@ -120,7 +120,7 @@ if (params.get('scenario') === 'row-billing' && !localStorage.getItem('psi-fixtu
   mixed.allocations = [{ ...mixed.allocations[0], itemId: id(13), description: 'Lim', amountOre: 200000 }, { ...mixed.allocations[0], id: id(416), itemId: id(13), description: 'Golvmaterial', amountOre: 1000000 }]
   data.invoices = [mixed, seeded.invoices[2]]
 }
-const billing: BillingWorkspace = JSON.parse(localStorage.getItem('psi-fixture-billing') || 'null') || { available: true, userId, title: 'Fiktivt testprojekt', revision: 0, contextHash: '0123456789abcdef0123456789abcdef', canManage: true, cancelled: false, issuer: adminInitial.defaults.issuer, recipient: adminInitial.defaults.recipient, legacyCount: 0, openQuestions: 0, baseFixedGrossOre: 2500000, candidates, suppliers: [], flow: emptyBillingFlow(), history: [] }
+const billing: BillingWorkspace = JSON.parse(localStorage.getItem('psi-fixture-billing') || 'null') || { available: true, userId, title: 'Fiktivt testprojekt', revision: 0, contextHash: '0123456789abcdef0123456789abcdef', canManage: true, fortnoxDraftEnabled: params.get('scenario') === 'other-target', cancelled: false, issuer: adminInitial.defaults.issuer, recipient: adminInitial.defaults.recipient, legacyCount: 0, openQuestions: 0, baseFixedGrossOre: 2500000, candidates, suppliers: [], flow: emptyBillingFlow(), history: [] }
 function billingContext() {
   billing.suppliers = data.invoices.filter((i: SupplierInvoice) => i.approvalStatus !== 'void').flatMap((i: SupplierInvoice) => {
     const rows = i.allocations.filter(a => a.caseId === caseId)
@@ -193,8 +193,8 @@ window.fetch = async (url, options) => {
   if (path.endsWith('/billing-flow/preview')) {
     try {
       const request = JSON.parse(String(options?.body)), ctx = billingContext()
-      const flow = applyBillingCommand(ctx.flow, request.command, ctx, new Date().toISOString())
-      const b = flow.bases.at(-1)!
+      const flow = request.basisId ? ctx.flow : applyBillingCommand(ctx.flow, request.command, ctx, new Date().toISOString())
+      const b = request.basisId ? flow.bases.find(basis => basis.id === request.basisId)! : flow.bases.at(-1)!
       const preview = await nativeFetch('/preview-invoice-basis-pdf', { method: 'POST', body: JSON.stringify({ id: b.id, revision: b.version, updatedAt: new Date().toISOString(), projectTitle: b.projectTitle, frozen: true, details: billingPdfDetails(flow, b), originals: [], body: { version: 1, title: b.title, date: b.date, period: '', issuer: b.issuer, recipient: b.recipient, note: b.note, lines: b.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }) })
       const pdf = btoa(Array.from(new Uint8Array(await preview.arrayBuffer()), b => String.fromCharCode(b)).join(''))
       const docs = [...billingBasisSuppliers(flow, b)].map(([invoiceId, rows]) => ({
@@ -209,7 +209,7 @@ window.fetch = async (url, options) => {
   if (path.endsWith('/fortnox-draft') && params.get('scenario') === 'other-target') {
     const req = JSON.parse(String(options?.body))
     calls.push({ path, body: req })
-    if (req.operation === 'preview') return response({ ...billingTotals(billing.flow.bases.at(-1)!.lines), destination: 'test', vatRate: 25, selection: 'test' })
+    if (req.operation === 'preview') return response({ ...billingTotals(billing.flow.bases.at(-1)!.lines), destination: 'test', vatRate: 25, selection: 'test', retry: false, customerNumber: '123', customerName: 'Testkund', companyName: 'Testföretag', projectLinked: true, projectNumber: '3111', description: 'Enligt specifikation' })
     if (params.get('failDraft')) return response({ error: 'Testavbrott' }, 502)
     return response({ number: 'Test' })
   }

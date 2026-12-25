@@ -462,7 +462,8 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
   if (action.operation === 'review_suppliers' || combined) {
     const cmd = combined ? object(action.supplierReview) : action
     requireOpen(flow)
-    if (cmd.confirmed !== true) billingFail('CONFIRM_REQUIRED')
+    // Saving a basis is itself the decision. Standalone reviews and price cuts still need confirmation.
+    if (!(action.operation === 'reserve_basis' && cmd.confirmed === undefined) && cmd.confirmed !== true) billingFail('CONFIRM_REQUIRED')
     if (!Array.isArray(cmd.lines) || !cmd.lines.length || cmd.lines.length > 100) billingFail()
     const rates: Record<string, BillingRate> = {}
     if (cmd.rates !== undefined) for (const [key, value] of Object.entries(object(cmd.rates))) {

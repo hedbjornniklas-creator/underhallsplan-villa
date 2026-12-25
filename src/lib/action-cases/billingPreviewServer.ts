@@ -10,17 +10,20 @@ export async function projectBillingPreview(ctx: Parameters<typeof billingOrigin
   current: BillingWorkspace, request: Record<string, unknown>) {
   if (!current.canManage || current.cancelled) billingFail('FORBIDDEN')
   if (current.revision !== request.revision || current.contextHash !== request.contextHash) billingFail('STALE')
-  const command = request.command as Record<string, unknown>
-  if (command?.operation !== 'reserve_basis') billingFail()
   const now = new Date().toISOString()
-  const flow = applyBillingCommand(current.flow, command, current, now)
+  const saved = request.basisId !== undefined
+  const command = request.command as Record<string, unknown> | undefined
+  if (saved ? request.command !== undefined || typeof request.basisId !== 'string' : command?.operation !== 'reserve_basis') billingFail()
+  // A saved basis already owns its reservation. Preview the snapshot, never reapply the purchase commands.
+  const flow = saved ? current.flow : applyBillingCommand(current.flow, command, current, now)
   const data = { ...current, flow }
-  const basis = flow.bases.find(b => b.id === command.id) ?? billingFail('NOT_FOUND')
+  const basis = flow.bases.find(b => b.id === (saved ? request.basisId : command?.id)) ?? billingFail('NOT_FOUND')
+  if (basis.status === 'cancelled' || basis.historical) billingFail('CANCELLED')
   const eligible = !!(ctx.isOrgAdmin && current.fortnoxDraftEnabled && billingDraftEligible(flow, basis))
   const { options } = await billingOriginals(ctx, caseId, data, basis)
-  const pdf = await renderBillingPdf(ctx, caseId, data, { ...basis, exportedAt: now }, [])
+  const pdf = await renderBillingPdf(ctx, caseId, data, { ...basis, exportedAt: basis.exportedAt ?? now }, [])
   const result = { pdf: Buffer.from(pdf).toString('base64'), options, eligible, ...billingTotals(basis.lines) }
-  if (!eligible || request.includeDraft !== true) return result
+  if (saved || !eligible || request.includeDraft !== true) return result
   try {
     const draft = await previewUnsavedDraft(ctx, caseId, basis.id, data)
     return { ...result, draft }

@@ -9,7 +9,7 @@ const initial: BillingWorkspace = { available: true, userId: user, title: 'Fikti
   candidates: [{ key: 'change:windows:running', title: 'Fönstermontage', group: 'change', mode: 'running', fixedGrossOre: null, hourlyGrossOre: 75000, markupPercent: 15, budgetGrossOre: null, conditions: 'Efter utfört arbete', reference: 'ÄTA F-001', fingerprint: 'running-v1' },
     { key: 'base:payment:1', title: 'Grundarbete', group: 'base', mode: 'fixed', fixedGrossOre: 2500000, hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, conditions: 'Efter utförande', reference: 'Låst testavtal version 1', fingerprint: 'fixed-v1' }],
   suppliers: [{ key: '00000000-0000-4000-8000-000000000003:00000000-0000-4000-8000-000000000004', invoiceId: '00000000-0000-4000-8000-000000000003', allocationId: '00000000-0000-4000-8000-000000000004', revision: 1, targetKey: 'change:windows', title: 'Testleverantör / A100', date: '2026-11-09', netOre: 980000, reviewed: true, original: true, legacy: false }], flow: emptyBillingFlow(), history: [] }
-let data: BillingWorkspace = JSON.parse(localStorage.getItem('billing-fixture-server') || 'null') || initial
+const data: BillingWorkspace = JSON.parse(localStorage.getItem('billing-fixture-server') || 'null') || initial
 let failNext = false, delay = 0
 const calls: unknown[] = [], acknowledged = new Map<string, unknown>()
 const respond = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -19,8 +19,9 @@ window.fetch = async (url, options) => {
   if (new URL(String(url), location.href).origin === location.origin && new URL(String(url), location.href).pathname.startsWith('/vendor/pdfjs/')) return realFetch(url, options)
   if (String(url).endsWith('/billing-flow/preview')) {
     try {
-      const copy = applyBillingCommand(data.flow, JSON.parse(String(options?.body)).command, data, new Date().toISOString())
-      const basis = copy.bases.at(-1)!
+      const request = JSON.parse(String(options?.body))
+      const basis = request.basisId ? data.flow.bases.find(b => b.id === request.basisId)!
+        : applyBillingCommand(data.flow, request.command, data, new Date().toISOString()).bases.at(-1)!
       const file = await realFetch('/preview-pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: basis.id, projectTitle: basis.projectTitle, body: { version: 1, title: basis.title, date: basis.date, period: '', issuer: basis.issuer, recipient: basis.recipient, note: basis.note, lines: basis.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }) })
       const pdf = btoa(Array.from(new Uint8Array(await file.arrayBuffer()), b => String.fromCharCode(b)).join(''))
       return respond({ pdf, ...billingTotals(basis.lines), options: [] })

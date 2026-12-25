@@ -131,7 +131,12 @@ try {
   const previewFile = name => page.waitForFunction(name => document.querySelector('dialog[open] h3')?.textContent === name, {}, name)
   const disabled = label => page.$eval(`dialog button[aria-label=${JSON.stringify(label)}]`, node => node.disabled)
   const closePreview = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('dialog', { hidden: true }) }
-  const pdfPage = label => page.waitForFunction(label => document.querySelector('dialog canvas')?.getAttribute('aria-label') === label, {}, label)
+  const pdfPage = label => page.waitForFunction(label => {
+    const viewer = document.querySelector('dialog .supplier-pdf-preview')
+    const current = Number(viewer?.querySelector('.supplier-pdf-counter')?.textContent.split(' / ')[0])
+    const canvas = viewer?.querySelectorAll('.supplier-pdf-page')[current - 1]?.querySelector('canvas[aria-busy=false]')
+    return canvas?.getAttribute('aria-label') === label
+  }, {}, label)
   const toggleMenu = '.gizmo-project-menu-toggle'
   const section = key => `[data-project-tab="${key}"]`
   const contentWidth = () => page.$eval('.gizmo-project-content', el => el.clientWidth)

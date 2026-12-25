@@ -2,7 +2,7 @@
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import Drawer from './BillingDrawer'
-import BillingBasisReview, { type BasisDecision } from './BillingBasisReview'
+import BillingBasisReview, { initialOriginals, type BasisDecision } from './BillingBasisReview'
 import BillingBasisRegister, { type DraftStatus } from './BillingBasisRegister'
 import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
@@ -39,19 +39,6 @@ const originalSelectionKey = (userId: string, caseId: string, basisId: string) =
 
 function rememberOriginals(key: string, originals: string[]) {
   try { sessionStorage.setItem(key, JSON.stringify(originals)) } catch { /* Storage is optional. */ }
-}
-
-function initialOriginals(key: string, options: OriginalOption[]) {
-  // Never restore a shared, ambiguous or replaced file from a previous export.
-  const eligible = options.flatMap(o => !o.warning && o.files.length === 1 && o.files[0].supported ? [o.files[0].key] : [])
-  try {
-    const saved: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null')
-    if (Array.isArray(saved) && saved.every(k => typeof k === 'string')) {
-      const selected = eligible.filter(k => saved.includes(k))
-      return { selected, needsReview: selected.length !== saved.length }
-    }
-  } catch { /* Use the same defaults in both dialogs. */ }
-  return { selected: eligible, needsReview: false }
 }
 
 function draftActionLabel(data: BillingWorkspace, basis: BillingBasis, check?: DraftStatus) {
@@ -293,7 +280,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
     let failure = ''
     try {
       const result = await requestDraft(data, id, command)
-      if (preview) { setDraftPreview(result); setPdfBasisId(id) }
+      if (preview) { setReceipt(''); setDraftPreview(result); setPdfBasisId(id) }
       if (command.operation === 'create' && Array.isArray(command.originals)) {
         rememberOriginals(originalSelectionKey(data.userId, caseId, id), command.originals)
       }
@@ -303,6 +290,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       if (!preview) {
         setPdfBasisId(''); setDraftPreview(null); setReadRequired(true)
         try { await load() } catch { failure ||= 'Hämta aktuella uppgifter för att kontrollera utkastet.' }
+        if (!failure) setReceipt('Fakturautkastet med PDF-bilagan är sparat i Fortnox.')
       }
       setError(failure); running.current = false; setBusy(false)
     }
@@ -325,6 +313,8 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   const list = useMemo(() => data ? billingWorklist(data.flow, data) : null, [data])
   const available = list?.items ?? []
   const editable = !!data?.canManage && !data.cancelled && !busy && !pending && !costDirty && !legacyDirty && !readRequired
+  const pdfBasis = flow?.bases.find(b => b.id === pdfBasisId)
+  const closePdf = () => { if (!busy) { setPdfBasisId(''); setDraftPreview(null); setError('') } }
   const costs = flow?.costs.filter(c => c.agreementId === selected) ?? []
   const pendingBases = flow ? billingPendingBases(flow) : []
   const canNavigate = !busy && !pending && !costDirty && !legacyDirty
@@ -438,14 +428,21 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
       </>}
       </div>
       <div className="gbf-close"><button type="button" className="gizmo-text-button" disabled={!editable || flow.economyClosed} onClick={() => void tryCommand({ operation: 'close_economy', confirmed: true })}><Check size={16} />Bekräfta faktureringsavstämning klar</button></div>
-      {pdfBasisId && active && <BillingPdfDrawer key={pdfBasisId} caseId={caseId} basisId={pdfBasisId} busy={busy || !!pending || readRequired}
-        selectionKey={originalSelectionKey(data.userId, caseId, pdfBasisId)}
-        error={error} recovery={recovery} onClose={() => { if (!busy) { setPdfBasisId(''); setDraftPreview(null); setError('') } }}
-        draft={draftPreview} onDraft={(description, originals, confirmRecipient, projectNumber) => void draftAction(pdfBasisId, {
-          confirmRecipient, projectNumber,
-          operation: draftPreview?.resume ? 'resume' : draftPreview?.retry ? 'retry' : 'create', selection: draftPreview?.selection, confirmed: true, description, originals,
-        })}
-        onDownload={keys => { const basis = flow.bases.find(b => b.id === pdfBasisId); if (basis) void print(basis, keys) }} />}
+      {pdfBasis && active && (draftPreview
+        ? <BillingBasisReview key={pdfBasisId} caseId={caseId} data={data}
+          saved={{ basis: pdfBasis, draft: draftPreview, selectionKey: originalSelectionKey(data.userId, caseId, pdfBasisId) }}
+          count={pdfBasis.lines.length} busy={busy || !!pending || readRequired} error={error} recovery={recovery} onClose={closePdf}
+          onSubmit={async (_, { transfer, originals }) => {
+            if (!transfer) return
+            await draftAction(pdfBasisId, {
+              operation: draftPreview.resume ? 'resume' : draftPreview.retry ? 'retry' : 'create',
+              selection: draftPreview.selection, confirmed: true, description: transfer.description, originals,
+              projectNumber: transfer.projectNumber, confirmRecipient: transfer.confirmRecipient,
+            })
+          }} />
+        : <BillingPdfDrawer key={pdfBasisId} caseId={caseId} basisId={pdfBasisId} busy={busy || !!pending || readRequired}
+          selectionKey={originalSelectionKey(data.userId, caseId, pdfBasisId)} error={error} recovery={recovery}
+          onClose={closePdf} onDownload={keys => void print(pdfBasis, keys)} />)}
       {pane?.kind === 'cost' && <CostDrawer key={pane.id} caseId={caseId} id={pane.id} data={data} agreementId={selected} supplierKey={pane.supplierKey} perform={perform} recovery={recovery} readRequired={readRequired} onReload={load} onDirty={setCostDirty} onClose={() => { setPane(null); setCostDirty(false); void load().catch(e => setError(e.message)) }} />}
       {pane && pane.kind !== 'cost' && <BillingCommandDrawer caseId={caseId} onReserve={reserve} key={`${pane.kind}:${pane.id}`} pane={pane} data={data} agreement={agreement} selection={checked} list={list} busy={busy || !!pending || readRequired} error={error} recovery={recovery} onSubmit={tryCommand} onClose={() => { if (!running.current) setPane(null) }} />}
     </>}
@@ -533,79 +530,49 @@ function CostDrawer({ caseId, id, data, agreementId, supplierKey, perform, readR
   </Drawer>
 }
 
-function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery, onClose, onDownload, draft, onDraft }: {
-  draft: DraftPreview | null; onDraft: (description: string, keys: string[], confirmRecipient: boolean, projectNumber: string) => void
+function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery, onClose, onDownload }: {
   caseId: string; basisId: string; selectionKey: string; busy: boolean; error: string; recovery: ReactNode; onClose: () => void; onDownload: (keys?: string[]) => void
 }) {
   const [options, setOptions] = useState<OriginalOption[] | null>(null)
   const [chosen, setChosen] = useState<string[]>([])
   const [needsReview, setNeedsReview] = useState(false)
   const attachmentText = chosen.length ? `med ${chosen.length} ${chosen.length === 1 ? 'bilaga' : 'bilagor'}` : 'utan bilagor'
-  const [description, setDescription] = useState(draft?.description ?? '')
-  const [projectNumber, setProjectNumber] = useState(draft?.projectNumber ?? '')
-  const [confirmed, setConfirmed] = useState(false)
-  const [confirmRecipient, setConfirmRecipient] = useState(false)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(30_000)])
-    if (draft?.retry) return
     void fetch(`/api/action-cases/${caseId}/billing-flow/${basisId}/pdf?options=1`, { cache: 'no-store', signal })
       .then(json).then(({ options }: { options: OriginalOption[] }) => {
         if (controller.signal.aborted) return
         const selection = initialOriginals(selectionKey, options)
         setChosen(selection.selected)
         setNeedsReview(selection.needsReview)
-        setConfirmed(false)
         setOptions(options)
       }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
-  }, [basisId, caseId, draft, selectionKey])
-  return <Drawer title={draft ? 'Fortnox-utkast · ' + draft.companyName : 'Bilagor till fakturaunderlaget'} onClose={onClose} footer={<>
+  }, [basisId, caseId, selectionKey])
+  return <Drawer title="Bilagor till fakturaunderlaget" onClose={onClose} footer={<>
     <button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button>
-    {draft ? <button type="button" className="gizmo-button" disabled={busy || (needsReview && !confirmed) || !description.trim() || (!draft.retry && !options) || (!!draft.previousRecipient && !confirmRecipient)}
-      onClick={() => onDraft(description, chosen, confirmRecipient, projectNumber.trim())}>
-      {busy ? 'Kontrollerar utkast…' : draft.retry && !draft.resume ? 'Koppla PDF igen' : 'Skapa utkast i Fortnox'}
-    </button> : <button type="button" className="gizmo-button" disabled={busy || (!options && !failed)} onClick={() => onDownload(options ? chosen : undefined)}>
+    <button type="button" className="gizmo-button" disabled={busy || (!options && !failed)} onClick={() => onDownload(options ? chosen : undefined)}>
       <FileDown size={16} />{busy ? 'Förbereder PDF…' : `Hämta PDF ${attachmentText}`}
-    </button>}
+    </button>
   </>}>
     {recovery}
     {error && <p className="gbf-error" role="alert">{error}</p>}
-    {draft && <div className="gbf-fields">
-      <strong className="gbf-wide">{draft.customerName} · Kundnr {draft.customerNumber}</strong>
-      {draft.previousRecipient && <label className="gbf-wide gbf-check">
-        <input type="checkbox" checked={confirmRecipient} disabled={busy} onChange={e => setConfirmRecipient(e.target.checked)} />
-        Jag bekräftar att {draft.previousRecipient} är samma kund som {draft.customerName}. Använd {draft.customerName} i utkastet och PDF-kopian.
-      </label>}
-      {(!draft.retry || draft.resume) && <label className="gbf-wide">Projektnummer i Fortnox
-        <input maxLength={50} readOnly={draft.projectLinked} disabled={busy} value={projectNumber}
-          onChange={ev => setProjectNumber(ev.target.value)} />
-      </label>}
-      <label className="gbf-wide">Fakturarad<input maxLength={200} disabled={busy || draft.retry} value={description}
-        onChange={ev => { setDescription(ev.target.value); setConfirmed(false) }} /></label>
-      <span>Exkl. moms: {money(draft.netOre)}</span><span>Moms {draft.vatRate} %: {money(draft.vatOre)}</span>
-      <strong className="gbf-wide">Inkl. moms: {money(draft.grossOre)}</strong>
-      <p className="gbf-wide">{draft.resume
-        ? 'Den uppladdade PDF-filen återanvänds. Utkast skapas bara om det inte redan finns. Inget bokförs eller skickas.'
-        : draft.retry ? 'Samma utkast och uppladdade PDF. Ingen ny faktura.' : options && `Fakturaunderlag ${attachmentText}. Inget bokförs eller skickas.`}</p>
-    </div>}
     {needsReview && <p role="alert">Alla tidigare bilagor kunde inte förväljas. Kontrollera bilagevalet.</p>}
-    {draft?.retry ? null : failed ? <p className="gbf-error" role="alert">Det gick inte att läsa bilagorna. Öppna bilagevalet igen.</p>
+    {failed ? <p className="gbf-error" role="alert">Det gick inte att läsa bilagorna. Öppna bilagevalet igen.</p>
       : !options ? <p role="status">Hämtar bilageval…</p> : options.map(o => <fieldset disabled={busy} className="gbf-original" key={o.invoiceId}>
         <legend>{o.title}</legend>
         {o.warning && <p>{o.warning}</p>}
         {!o.files.length && !o.warning && <p>Original saknas</p>}
         {o.files.map(f => <div key={f.key}>
           <label><input type="checkbox" disabled={!f.supported} checked={chosen.includes(f.key)}
-            onChange={ev => { setChosen(ev.target.checked ? [...chosen, f.key] : chosen.filter(k => k !== f.key)); setConfirmed(false) }} />
+            onChange={ev => { setChosen(ev.target.checked ? [...chosen, f.key] : chosen.filter(k => k !== f.key)) }} />
             <span>{f.supported ? 'Bifoga original' : 'Filformatet kan inte bifogas'}<small>{f.name}</small></span>
           </label>
           <a href={f.href} target="_blank" rel="noopener noreferrer" aria-label={`Förhandsgranska ${f.name}`}>Förhandsgranska</a>
         </div>)}
       </fieldset>)}
-    {draft && needsReview && <label className="gbf-check"><input type="checkbox" checked={confirmed} disabled={busy}
-      onChange={e => setConfirmed(e.target.checked)} /> Jag har kontrollerat det ändrade bilagevalet.</label>}
   </Drawer>
 }
 
@@ -643,7 +610,7 @@ export function BillingCommandDrawer({ caseId, onReserve, pane, data, agreement,
     const n = (key: string) => billingParseAmount(form[key] || '')
     const entries = new Map(supplierRows.map(r => [r.preview!.id, lineIds.get(r.preview!.id)!.entry]))
     const supplierReview = supplierRows.length ? {
-      confirmed: fields.has('confirm'), date: today(), supplierDecision: true, rates, reason: fields.get('reason'),
+      ...(pane.kind === 'waive' && { confirmed: fields.has('confirm') }), date: today(), supplierDecision: true, rates, reason: fields.get('reason'),
       lines: supplierRows.map(r => ({
         key: r.source.key, revision: r.source.revision, charge: r.charge, availableOre: r.charge! - r.preview!.waivedOre,
         costId: r.used?.id ?? lineIds.get(r.preview!.id)!.cost, agreementId: agreementIds.get(r.candidate!.key), entryId: entries.get(r.preview!.id),
@@ -681,7 +648,7 @@ export function BillingCommandDrawer({ caseId, onReserve, pane, data, agreement,
   }
   const formId = useId()
   const reviewFields = <>
-      {!!supplierRows.length && <SupplierConfirmation rows={supplierRows} onRate={(key, value) => setRates(s => ({ ...s, [key]: value }))} />}
+      {!!supplierRows.length && <SupplierConfirmation requireCheck={pane.kind !== 'basis'} rows={supplierRows} onRate={(key, value) => setRates(s => ({ ...s, [key]: value }))} />}
       {budgetChecks.map(({ agreement: a, budget }) => <div key={a.id} className="gbf-wide gbf-fields">
         <strong className="gbf-wide">Budgetavstämning: {a.title} · {money(budget.accruedOre)} av {money(budget.budgetOre)} exkl. moms</strong>
         {field('remaining:' + a.id, 'Återstående arbete exkl. moms', { required: true })}

@@ -148,6 +148,17 @@ test('unsaved basis preview validates actual amounts, uses a clone and cannot wr
   assert.equal(preview.draft.destination, (await request('preview')).destination)
   assert.equal(Buffer.from(preview.pdf, 'base64').toString(), '%PDF-preview')
   assert.deepEqual(current, before)
+  const snapshot = structuredClone(state)
+  const saved = { revision: state.revision, contextHash: state.contextHash, basisId: basis.id }
+  const reopened = await projectBillingPreview(ctx, caseId, state, saved)
+  assert.equal(reopened.pdf, preview.pdf)
+  assert.equal(reopened.grossOre, preview.grossOre)
+  assert.deepEqual(state, snapshot)
+  await assert.rejects(projectBillingPreview(ctx, caseId, state, { ...saved, command }), /INVALID/)
+  await assert.rejects(projectBillingPreview(ctx, caseId, state, { ...saved, basisId: id() }), /NOT_FOUND/)
+  const cancelled = structuredClone(state)
+  cancelled.flow.bases[0].status = 'cancelled'
+  await assert.rejects(projectBillingPreview(ctx, caseId, cancelled, saved), /CANCELLED/)
   await assert.rejects(projectBillingPreview(ctx, caseId, current, { ...payload, revision: 0 }), /STALE/)
   await assert.rejects(projectBillingPreview(ctx, caseId, current, { ...payload, command: { operation: 'register_invoice' } }), /INVALID/)
   await assert.rejects(projectBillingPreview(ctx, caseId, { ...current, canManage: false }, payload), /FORBIDDEN/)
@@ -539,6 +550,37 @@ test('only an expired pre-invoice upload can be replaced; an active claim stays 
   assert.equal(s.state.flow.fortnoxDrafts.length, 1)
   assert.notEqual(s.state.flow.fortnoxDrafts[0].reference, 'first')
   assert.equal(s.state.flow.fortnoxDrafts[0].stage, 'ready')
+})
+
+test('an exact Fortnox rounding difference allows attachment; altered prices, VAT and unexplained differences do not', async () => {
+  for (const included of [false, true]) {
+    const d = { number: '1398', customerNumber: 'test', reference: 'GZtest', archiveFileId: 'original',
+      netOre: 2135566, vatOre: 533892, vatRate: 25, description: 'Enligt specifikation', projectNumber: '3114' }
+    const row = { Price: included ? 26694.58 : 21355.66, Description: d.description, Project: d.projectNumber, DeliveredQuantity: 1, VAT: 25 }
+    const invoice = { DocumentNumber: d.number, CustomerNumber: d.customerNumber, InvoiceType: 'INVOICE',
+      Net: 21355.66, TotalVAT: 5338.92, Total: 26695, RoundOff: 0.42, Currency: 'SEK', VATIncluded: included,
+      Sent: false, Booked: false, Cancelled: false, ExternalInvoiceReference1: d.reference, InvoiceRows: [row] }
+    let links = [], posts = 0
+    const api = fortnoxInvoiceDraft('test', async (url, opts) => {
+      if (String(url).endsWith('/invoices/1398')) return Response.json({ Invoice: invoice })
+      if (opts.method === 'POST') { posts++; links = JSON.parse(opts.body) }
+      return Response.json(links)
+    })
+    await api.attach(d)
+    assert.equal((await api.inspect(d)).amountChanged, false)
+    assert.equal(links[0].includeOnSend, true)
+    for (const changes of [{ RoundOff: undefined }, { RoundOff: 0.41 }, { Total: 26696, RoundOff: 1.42 },
+      { Net: 21355.67 }, { TotalVAT: 5338.93 }, { InvoiceRows: [{ ...row, Price: row.Price + 0.01 }] }]) {
+      const before = { ...invoice }
+      Object.assign(invoice, changes)
+      await assert.rejects(api.attach(d), /DRAFT_MISMATCH/)
+      Object.assign(invoice, before)
+    }
+    assert.equal(posts, 1)
+  }
+  const down = setup({ remote: { Total: 69511, RoundOff: -0.23 } })
+  await down.request('create', await down.confirm())
+  assert.equal(down.links().length, 1)
 })
 
 test('blocks changed customer, tenant, amount, unexpected VAT and unavailable draft access', async () => {
