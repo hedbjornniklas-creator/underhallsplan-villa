@@ -5,6 +5,7 @@ export type InvoiceCostCategory = 'material' | 'subcontractor' | 'waste' | 'tran
 
 export type SupplierInvoiceAllocation = {
   id?: string
+  otherTarget?: true
   changeId?: string | null
   caseId: string
   itemId: string | null

@@ -10,7 +10,7 @@ export type OriginalOption = {
   invoiceId: string
   title: string
   warning: string
-  files: { key: string; name: string; href: string; supported: boolean }[]
+  files: { key: string; name: string; href: string; supported: boolean; contentType?: string }[]
 }
 type Context = { orgId: string; userId: string; isOrgAdmin: boolean }
 type FileSource = { size: number; download: () => Promise<{ bytes: Uint8Array; contentType: string }> }
@@ -44,7 +44,7 @@ export async function billingOriginals(ctx: Context, caseId: string, data: Billi
       const key = createHash('sha256').update(JSON.stringify([ctx.orgId, basis.id, invoiceId, invoice.revision, shared, identity])).digest('base64url')
       const supported = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp'].includes(type)
       if (supported) files.set(key, source)
-      option.files.push({ key, name, href, supported })
+      option.files.push({ key, name, href, supported, contentType: type })
     }
     const imported = imports?.[invoiceId]
     if (imported?.original) {

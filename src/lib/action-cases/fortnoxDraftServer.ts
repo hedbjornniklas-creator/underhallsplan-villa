@@ -4,7 +4,7 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getFortnoxDraftAccess } from '@/lib/fortnox/server'
 import { fortnoxInvoiceDraft } from '@/lib/fortnox/invoiceDraft'
 import { readFortnoxDirectoryCustomer } from '@/lib/fortnox/provider'
-import { billingDraftEligible, billingFail, billingTotals, fortnoxDraftProjectPattern, type BillingFortnoxDraft } from './billingFlow'
+import { billingDraftEligible, billingFail, billingTotals, fortnoxDraftProjectPattern, type BillingFortnoxDraft, type BillingWorkspace } from './billingFlow'
 import { getBillingFlow, saveFortnoxDraftStep } from './billingFlowServer'
 import { renderBillingPdf } from './billingPdfServer'
 import { administrationUuid } from './projectCompletion'
@@ -15,7 +15,16 @@ const clean = (s: string) => s.trim().replace(/\s+/gu, ' ').toLowerCase()
 
 export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId: string, payload: Record<string, unknown>) {
   if (!ctx.isOrgAdmin || !administrationUuid(basisId)) billingFail('FORBIDDEN')
-  const data = await getBillingFlow(ctx, caseId)
+  return handleDraft(ctx, caseId, basisId, payload, await getBillingFlow(ctx, caseId))
+}
+
+// Only for a server-calculated, unsaved basis. The caller cannot choose an operation.
+export async function previewUnsavedDraft(ctx: Context, caseId: string, basisId: string, data: BillingWorkspace) {
+  if (!ctx.isOrgAdmin || !administrationUuid(basisId)) billingFail('FORBIDDEN')
+  return handleDraft(ctx, caseId, basisId, { operation: 'preview', revision: data.revision, contextHash: data.contextHash }, data)
+}
+
+async function handleDraft(ctx: Context, caseId: string, basisId: string, payload: Record<string, unknown>, data: BillingWorkspace) {
   if (!data.fortnoxDraftEnabled || !data.canManage || data.cancelled || data.flow.economyClosed) billingFail('FORBIDDEN')
   if (payload.revision !== data.revision || payload.contextHash !== data.contextHash) billingFail('STALE')
   const basis = data.flow.bases.find(b => b.id === basisId) ?? billingFail('NOT_FOUND')
@@ -80,6 +89,7 @@ export async function projectFortnoxDraft(ctx: Context, caseId: string, basisId:
     basis.recipient, data.recipient, linkedProject])).digest('hex')
   if (payload.operation === 'preview') return {
     selection, customerName: remote.name, customerNumber: remote.number,
+    destination: createHash('sha256').update(JSON.stringify([ctx.orgId, caseId, access.tenantId, data.billingCustomerId, remote.number, remote.name, linkedProject])).digest('hex'),
     companyName: access.companyName,
     projectNumber: linkedProject || prior?.projectNumber || '', projectLinked: Boolean(linkedProject),
     previousRecipient: recipientChanged ? previous : undefined,

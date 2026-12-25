@@ -243,6 +243,8 @@ export function billingBudget(flow: BillingFlow, key: string, remainingOre?: num
 }
 function requireOpen(flow: BillingFlow) { if (flow.economyClosed) billingFail('ECONOMY_CLOSED') }
 export function billingTargetCompatible(targetKey: string, a: Pick<BillingCandidate, 'key' | 'group' | 'mode'>) {
+  if (a.key.startsWith('base:other:')) return targetKey === 'base:other' && a.group === 'base' && a.mode === 'running'
+  if (targetKey === 'base:other' && a.group === 'base' && a.mode === 'budget') return true
   return targetKey === a.key || a.key.startsWith(targetKey + ':') || targetKey === 'base:common' && a.group === 'base' || a.group === 'base' && (a.key === 'base:running' || a.mode === 'fixed' && (a.key === 'base:total' || a.key.startsWith('base:payment:'))) && targetKey.startsWith('base:')
 }
 export function billingMatchesTarget(s: BillingSupplierSource, a: BillingAgreement) {
@@ -325,7 +327,7 @@ export function billingSupplierDefaults(flow: BillingFlow) {
   const defaults = new Map<string, BillingAgreement>()
   for (const [targetKey, agreementId] of Object.entries(flow.supplierDefaults ?? {})) {
     const a = agreement(flow, agreementId)
-    if (a.group !== 'separate' || targetKey === 'base:common' ||
+    if (a.group !== 'separate' || ['base:common', 'base:other'].includes(targetKey) ||
       !flow.costs.some(c => c.agreementId === a.id && c.supplier?.targetKey === targetKey)) billingFail()
     defaults.set(targetKey, a)
   }
@@ -508,7 +510,7 @@ export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: 
         createdTerms.set(candidate.key, a)
       }
       if (line.remember === true) {
-        if (a.group !== 'separate' || !source.targetTitle || source.targetKey === 'base:common' || remembered.has(source.targetKey)) billingFail()
+        if (a.group !== 'separate' || !source.targetTitle || ['base:common', 'base:other'].includes(source.targetKey) || remembered.has(source.targetKey)) billingFail()
         remembered.add(source.targetKey)
         flow.supplierDefaults = { ...flow.supplierDefaults, [source.targetKey]: a.id }
       }
@@ -556,7 +558,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
   if (op !== 'reopen_economy' && op !== 'save_cost' && op !== 'match_supplier') requireOpen(flow)
   if (ctx.legacyCount && !flow.legacyConfirmed && !['save_cost', 'register_agreement', 'record_opening_invoice'].includes(op)) billingFail('LEGACY_REVIEW')
   if (op === 'register_agreement') {
-    const candidate = ctx.candidates.find(v => v.key === cmd.key) ?? billingFail('AGREEMENT_REQUIRED')
+    const candidate = ctx.candidates.find(v => v.key === cmd.key && !v.key.startsWith('base:other:')) ?? billingFail('AGREEMENT_REQUIRED')
     if (candidate.fingerprint !== cmd.fingerprint) billingFail('SOURCE_CHANGED')
     const existing = flow.agreements.filter(a => a.key === candidate.key)
     const version = existing.length + 1

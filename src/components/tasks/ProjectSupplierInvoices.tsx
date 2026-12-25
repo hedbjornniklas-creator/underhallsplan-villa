@@ -1,6 +1,7 @@
 'use client'
 import ProjectInvoiceReview from './ProjectInvoiceReview'
-import { fileValid, invoiceJson as json, InvoiceOriginalImage } from './SupplierInvoicePanel'
+import { fileValid, invoiceJson as json } from './SupplierInvoicePanel'
+import { InvoiceOriginalImage } from './InvoiceReviewFrame'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Unlink, FileText, Plus, RefreshCw, Search, Upload, X } from 'lucide-react'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '@/lib/supplier-invoices/contracts'
@@ -115,7 +116,8 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const projectRows = (invoice: SupplierInvoice) => invoice.allocations.filter(a => a.caseId === caseId)
   const cost = (invoice: SupplierInvoice) => invoiceSignedAmount(invoice, projectRows(invoice).reduce((sum, a) => sum + a.amountOre, 0))
   const total = live.reduce((sum, i) => sum + cost(i), 0)
-  const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId).reduce((s, a) => s + a.amountOre, 0)), 0)
+  const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId && !a.otherTarget).reduce((s, a) => s + a.amountOre, 0)), 0)
+  const otherTotal = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => a.otherTarget).reduce((s, a) => s + a.amountOre, 0)), 0)
   const pendingDistribution = live.filter(i => ['unassigned', 'partial'].includes(projectInvoiceDistribution(i, caseId).status)).length
   const stages = new Map(data?.invoices.map(i => [i.id, projectInvoiceWorkStatus(i, caseId, data.billingProgress?.[i.id])]))
   const pendingBilling = live.filter(i => stages.get(i.id)?.key !== 'done').length
@@ -294,7 +296,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       {!list.length && <p className="psi-empty">{search || filter !== 'all' || billingFilter !== 'all' ? 'Inga fakturor matchar urvalet.' : pendingFortnox.length ? 'Inga leverantörsfakturor att räkna in i projektkostnaden ännu.' : 'Inga leverantörsfakturor registrerade.'}</p>}
       <dl className="psi-summary">
         <div><dt>Leverantörskostnad exkl. moms</dt><dd>{money(total)}</dd></div>
-        <div><dt>Gemensamt / ej momentfördelat</dt><dd>{money(common)}</dd></div>
+        <div><dt>Ej momentfördelat</dt><dd>{money(common)}</dd></div>
         <div><dt>Original saknas</dt><dd>{missingCount} {missingCount === 1 ? 'faktura' : 'fakturor'}</dd></div>
       </dl>
       <details className="psi-economy"><summary>Kostnader per moment och ÄTA</summary><div className="psi-table-wrap"><table><thead><tr><th>Moment / val / ÄTA</th><th>Intern kalkyl exkl. moms</th><th>Kundpris exkl. moms</th><th>Leverantörskostnad exkl. moms</th><th>Skillnad kalkyl/utfall</th><th>Bidrag hittills exkl. moms</th><th>Marginal hittills</th></tr></thead><tbody>{targets.map(t => {
@@ -304,7 +306,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         const hasCosts = live.some(i => projectRows(i).some(a => (a.changeId || a.itemId) === t.id))
         const contribution = invoiceContribution(price?.netOre, actual, hasCosts)
         return <tr key={`${t.kind}:${t.id}`}><th>{t.kind === 'change' ? 'ÄTA · ' : t.kind === 'choice' ? 'Val/tillval · ' : ''}{t.title}</th><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre)}</td><td className="psi-money" title={price?.label}>{price?.netOre == null ? price?.label || 'Pris saknas' : <>{money(price.netOre)}<small className="psi-price-source">{price.label}</small></>}</td><td className="psi-money">{money(actual)}</td><td className="psi-money">{estimateOre === null ? '—' : money(estimateOre - actual)}</td><td className="psi-money">{contribution.contributionOre === null ? '—' : money(contribution.contributionOre)}</td><td className="psi-money">{contribution.marginPercent === null ? '—' : `${contribution.marginPercent.toLocaleString('sv-SE', { maximumFractionDigits: 1 })} %`}</td></tr>
-      })}<tr><th>Gemensamt / ej momentfördelat</th><td /><td /><td className="psi-money">{money(common)}</td><td /><td /><td /></tr><tr><th>Summa projektkostnad</th><td /><td /><td className="psi-money">{money(total)}</td><td /><td /><td /></tr></tbody></table></div><p className="psi-muted">Bidrag och marginal jämför kundpriset med hittills registrerade leverantörskostnader, exklusive moms. Eget arbete och framtida kostnader ingår inte; detta är inte slutvinst. Saknade eller löpande kundpriser ger ingen marginal. Alternativa kundförslag summeras inte till ett gemensamt kundpris.</p></details>
+      })}{live.some(i => projectRows(i).some(a => a.otherTarget)) && <tr><th>Övrigt</th><td /><td /><td className="psi-money">{money(otherTotal)}</td><td /><td /><td /></tr>}<tr><th>Ej momentfördelat</th><td /><td /><td className="psi-money">{money(common)}</td><td /><td /><td /></tr><tr><th>Summa projektkostnad</th><td /><td /><td className="psi-money">{money(total)}</td><td /><td /><td /></tr></tbody></table></div><p className="psi-muted">Bidrag och marginal jämför kundpriset med hittills registrerade leverantörskostnader, exklusive moms. Eget arbete och framtida kostnader ingår inte; detta är inte slutvinst. Saknade eller löpande kundpriser ger ingen marginal. Alternativa kundförslag summeras inte till ett gemensamt kundpris.</p></details>
     </>}
     {originalInvoice && <InvoiceOriginalDialog invoice={originalInvoice} entry={data?.invoiceImports?.[originalInvoice.id]} onClose={() => setOriginalInvoice(null)} />}
     {editor && data && <ProjectInvoiceReview key={editor.id} canManageRegister={fortnox || fortnoxReadError ? canDetach : undefined} {...editor} navigation={navigation} caseId={caseId} workspace={{ ...data, targets }} more={queued.length} basisBlocked={basisBlocked}

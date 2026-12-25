@@ -43,8 +43,22 @@ before(async () => {
   await db.exec(sql('2026-11-30_02_supplier_invoice_choices')); await db.exec(sql('2026-11-30_02_supplier_invoice_choices'))
   await db.exec(sql('2026-11-30_03_supplier_project_exclusions')); await db.exec(sql('2026-11-30_03_supplier_project_exclusions'))
   await db.exec(sql('2026-11-30_04_supplier_row_billing')); await db.exec(sql('2026-11-30_04_supplier_row_billing'))
+  await db.exec(sql('2026-12-23_01_supplier_other_target')); await db.exec(sql('2026-12-23_01_supplier_other_target'))
 })
 after(() => db.close())
+
+test('explicit Other survives a reload, never coexists with an item or change and can return to unassigned', async () => {
+  const draft = invoice(), invoiceId = id(), a = draft.allocations[0]
+  Object.assign(a, { itemId: null, otherTarget: true, customerBilling: { version: 2, mode: 'pending' } })
+  await write(draft, invoiceId)
+  assert.deepEqual((await stored(invoiceId)).body, draft)
+  for (const patch of [{ itemId: item }, { changeId: change }, { otherTarget: false }, { otherTarget: 'true' }]) {
+    await assert.rejects(write({ ...draft, allocations: [{ ...a, ...patch }] }, invoiceId, 1), /INVOICE_ALLOCATION_INVALID/)
+  }
+  delete a.otherTarget
+  await write(draft, invoiceId, 1)
+  assert.deepEqual((await stored(invoiceId)).body, draft)
+})
 
 test('row billing V2 preserves data, blocks old-client downgrade and legacy export', async () => {
   const draft = invoice(), invoiceId = id(), before = (await db.query('select * from protected_data order by id')).rows

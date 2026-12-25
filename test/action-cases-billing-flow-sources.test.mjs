@@ -2,6 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as id } from 'node:crypto'
 import { billingSourceContext } from '../src/lib/action-cases/billingFlowSources.ts'
+import { billingSupplierQueue, emptyBillingFlow } from '../src/lib/action-cases/billingFlow.ts'
+import { invoiceRunningChoices } from '../src/lib/supplier-invoices/rowBilling.ts'
+import { projectInvoiceDistribution, projectInvoiceTargetLabel } from '../src/lib/supplier-invoices/listView.ts'
 
 const manager = id(), caseId = id(), item = id(), change = id(), part = (mode, values = {}) => ({ mode, fixedOre: null, hourlyOre: null, budgetOre: null, markupPercent: null, ...values })
 const terms = { version: 1, split: 'separate', combined: part('fixed'), labour: part('fixed', { fixedOre: 1250000 }), material: part('budget', { budgetOre: 2500000, markupPercent: 15 }), assumptions: 'Fiktiva förutsättningar', reviewTerms: 'Avstämning vid risk' }
@@ -48,6 +51,38 @@ test('choice is only a candidate; no approval, prices or ledger records are crea
   const ctx = billingSourceContext(raw, manager)
   assert.equal(ctx.candidates.find(c => c.key.startsWith('change:')).fixedGrossOre, 2500000)
   assert.ok(!('flow' in ctx))
+})
+test('unassigned cannot use a markup; explicit Other uses the rate, not the unrelated work item', () => {
+  const raw = source()
+  raw.frozen = {}; raw.draft = {}
+  raw.items = [{ id: item, title: 'Bortforsling av byggavfall' }]
+  raw.prices = [{ id: item, terms: { ...terms, material: part('running', { markupPercent: 10 }) } }]
+  const row = { id: id(), caseId, itemId: null, changeId: null, amountOre: 480000, category: 'subcontractor' }
+  const body = { supplierName: 'Fiktiv akustik', invoiceNumber: 'A1', invoiceDate: '2026-12-07',
+    documentKind: 'invoice', approvalStatus: 'registered', allocations: [row] }
+  raw.invoices = [{ id: id(), revision: 1, hasOriginal: true, body }]
+  const before = billingSourceContext(raw, manager)
+  assert.deepEqual(invoiceRunningChoices(row, before.candidates), [])
+  assert.equal(projectInvoiceDistribution(body, caseId).remainingOre, 480000)
+  assert.equal(projectInvoiceTargetLabel(body, caseId, []), 'Ej momentfördelat')
+  const original = before.candidates.find(c => c.title.includes('Bortforsling') && c.mode === 'running')
+  row.customerBilling = { version: 2, mode: 'agreement', agreementKey: original.key, fingerprint: original.fingerprint }
+  const queue = () => billingSupplierQueue(emptyBillingFlow(), billingSourceContext(raw, manager))[0]
+  assert.equal(queue().ready, false)
+  row.otherTarget = true
+  assert.equal(queue().ready, false)
+  const choices = invoiceRunningChoices(row, before.candidates)
+  assert.equal(choices.length, 1)
+  row.customerBilling = { version: 2, mode: 'agreement', agreementKey: choices[0].key, fingerprint: choices[0].fingerprint }
+  assert.equal(projectInvoiceTargetLabel(body, caseId, []), 'Övrigt')
+  assert.equal(projectInvoiceDistribution(body, caseId).status, 'assigned')
+  assert.equal(queue().preview.netOre, 528000)
+  assert.equal(queue().preview.vatRate, 25)
+  assert.equal(queue().candidate.title, 'Övrigt')
+  assert.equal(queue().source.targetTitle, 'Övrigt')
+  assert.equal(invoiceRunningChoices({ itemId: item }, before.candidates).length, 1)
+  delete row.otherTarget
+  assert.equal(queue().ready, false)
 })
 test('supplier source uses one signed allocation, not entire invoice or purchase VAT', () => {
   const raw = source(), invoice = id(), alloc = id()

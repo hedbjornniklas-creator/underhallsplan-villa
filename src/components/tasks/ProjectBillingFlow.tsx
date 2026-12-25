@@ -2,6 +2,7 @@
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import Drawer from './BillingDrawer'
+import BillingBasisReview, { type BasisDecision } from './BillingBasisReview'
 import BillingBasisRegister, { type DraftStatus } from './BillingBasisRegister'
 import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
@@ -23,7 +24,8 @@ const draftEvents: Record<string, string> = {
   fortnox_draft_ready: 'Fortnox-utkast med PDF bekräftat',
   fortnox_draft_reconciled: 'Fakturan avstämd mot Fortnox',
 }
-type DraftPreview = {
+export type DraftPreview = {
+  destination: string
   companyName: string; previousRecipient?: string
   selection: string; customerName: string; customerNumber: string; description: string
   projectNumber: string; projectLinked: boolean
@@ -102,7 +104,12 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string | string[]; onBillingCustomer?: () => void; onOpenSupplier?: (invoiceId: string) => void
 }) {
   const [data, setData] = useState<BillingWorkspace | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [unavailable, setUnavailable] = useState(false)
-  const [tab, setTab] = useState(basisId ? 'bases' : 'queue'), [selected, setSelected] = useState(''), [checked, setChecked] = useState<Record<string, string>>({}), [pane, setPane] = useState<Pane | null>(null)
+  const [tab, setActiveTab] = useState(basisId ? 'bases' : 'queue'), [selected, setSelected] = useState(''), [checked, setChecked] = useState<Record<string, string>>({}), [pane, setPane] = useState<Pane | null>(null)
+  const [receipt, setReceipt] = useState('')
+  function setTab(key: string) {
+    setReceipt('')
+    setActiveTab(key)
+  }
   const [basisFilter, setBasisFilter] = useState(basisId ? 'selected' : 'all')
   const [basisSearch, setBasisSearch] = useState('')
   const [historySearch, setHistorySearch] = useState('')
@@ -237,7 +244,47 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
   }
   function open(kind: Pane['kind'], id = crypto.randomUUID()) {
     if (busy || costDirty || pending || readRequired) return
-    setError(''); setPane({ kind, id })
+    setReceipt(''); setError(''); setPane({ kind, id })
+  }
+  async function requestDraft(workspace: BillingWorkspace, id: string, command: Command) {
+    return json(await fetch(`/api/action-cases/${caseId}/billing-flow/${id}/fortnox-draft`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(125_000),
+      body: JSON.stringify({ ...command, revision: workspace.revision, contextHash: workspace.contextHash }),
+    }))
+  }
+  async function reserve(command: Command, decision: BasisDecision) {
+    if (running.current || !data || pending || readRequired || busy) return
+    const id = String(command.id)
+    const fresh = await tryCommand(command)
+    if (!fresh) return
+    rememberOriginals(originalSelectionKey(fresh.userId, caseId, id), decision.originals)
+    const transfer = decision.transfer
+    if (!transfer) {
+      setReceipt('Fakturaunderlaget är sparat.')
+      return
+    }
+    // A failed transfer must recover on the saved basis, never reserve the selection twice.
+    setReceipt('Underlaget är sparat. Skapar utkast i Fortnox…')
+    running.current = true; setBusy(true); setError('')
+    let failure = ''
+    try {
+      if (fresh.revision !== data.revision + 1 || fresh.contextHash !== data.contextHash) throw new Error('Uppgifterna har ändrats.')
+      const current: DraftPreview = await requestDraft(fresh, id, { operation: 'preview' })
+      const before = transfer.preview
+      if (!current.destination || before.destination !== current.destination || current.previousRecipient ||
+        current.retry || current.netOre !== before.netOre || current.vatOre !== before.vatOre || current.vatRate !== before.vatRate)
+        throw new Error('Kontrollera kund, projekt och belopp på det sparade underlaget.')
+      await requestDraft(fresh, id, { operation: 'create', selection: current.selection, confirmed: true,
+        description: transfer.description, projectNumber: transfer.projectNumber, originals: decision.originals })
+    } catch (e) {
+      failure = (e as Error).message || 'Kontrollera statusen i Fortnox.'
+    } finally {
+      setReadRequired(true)
+      try { await load() } catch { failure ||= 'Hämta aktuella uppgifter för att se utkastets status.' }
+      running.current = false; setBusy(false)
+      setReceipt(failure ? '' : 'Fakturautkastet med PDF-bilagan är sparat i Fortnox.')
+      if (failure) setError('Underlaget är sparat. Fortsätt under Underlag och fakturor. ' + failure)
+    }
   }
   async function draftAction(id: string, command: Command) {
     if (running.current || !data || busy || pending || readRequired) return
@@ -245,10 +292,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
     running.current = true; setBusy(true); setError('')
     let failure = ''
     try {
-      const result = await json(await fetch(`/api/action-cases/${caseId}/billing-flow/${id}/fortnox-draft`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(125_000),
-        body: JSON.stringify({ ...command, revision: data.revision, contextHash: data.contextHash }),
-      }))
+      const result = await requestDraft(data, id, command)
       if (preview) { setDraftPreview(result); setPdfBasisId(id) }
       if (command.operation === 'create' && Array.isArray(command.originals)) {
         rememberOriginals(originalSelectionKey(data.userId, caseId, id), command.originals)
@@ -294,6 +338,9 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
           {data.billingCustomerName ? 'Ändra fakturakund' : 'Välj fakturakund'}</button>}</div>}
       <button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load().catch(e => setError(e.message))}><RefreshCw size={17} /></button></header>
     {error && <div role="alert" className="gbf-error">{error}{pending && <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).catch(() => undefined)}>Försök igen</button>}{readRequired && !pending && <button type="button" className="gizmo-text-button" onClick={() => void load().catch(e => setError(e.message))}>Hämta aktuellt</button>}</div>}
+    {receipt && !error && <div role="status" className="gbf-status">{receipt}
+      {!busy && <button type="button" className="gizmo-text-button" onClick={() => setTab('bases')}>Visa underlag</button>}
+    </div>}
     {pending && !error && <p role="status">{busy ? 'Sparar…' : 'En tidigare sparning behöver bekräftas.'}{!busy && <button type="button" className="gizmo-text-button" onClick={() => void perform(pending.command, pending).catch(() => undefined)}>Försök igen</button>}</p>}
     {!data && !error && <p role="status">Hämtar fakturering…</p>}
     {data && flow && list && <>
@@ -400,7 +447,7 @@ export default function ProjectBillingFlow({ caseId, active, onDirty, onActivate
         })}
         onDownload={keys => { const basis = flow.bases.find(b => b.id === pdfBasisId); if (basis) void print(basis, keys) }} />}
       {pane?.kind === 'cost' && <CostDrawer key={pane.id} caseId={caseId} id={pane.id} data={data} agreementId={selected} supplierKey={pane.supplierKey} perform={perform} recovery={recovery} readRequired={readRequired} onReload={load} onDirty={setCostDirty} onClose={() => { setPane(null); setCostDirty(false); void load().catch(e => setError(e.message)) }} />}
-      {pane && pane.kind !== 'cost' && <BillingCommandDrawer key={`${pane.kind}:${pane.id}`} pane={pane} data={data} agreement={agreement} selection={checked} list={list} busy={busy || !!pending || readRequired} error={error} recovery={recovery} onSubmit={tryCommand} onClose={() => { if (!running.current) setPane(null) }} />}
+      {pane && pane.kind !== 'cost' && <BillingCommandDrawer caseId={caseId} onReserve={reserve} key={`${pane.kind}:${pane.id}`} pane={pane} data={data} agreement={agreement} selection={checked} list={list} busy={busy || !!pending || readRequired} error={error} recovery={recovery} onSubmit={tryCommand} onClose={() => { if (!running.current) setPane(null) }} />}
     </>}
     {(data?.legacyCount || unavailable) && <details className="gbf-legacy" onToggle={e => setLegacyOpen(e.currentTarget.open)}><summary>{unavailable ? 'Befintliga fakturaunderlag' : 'Tidigare manuella fakturaunderlag'}</summary>{legacyOpen && <ProjectInvoiceBasis caseId={caseId} active={active} onDirty={setLegacyDirty} readOnly={!!data?.revision} />}</details>}
   </section>
@@ -562,7 +609,7 @@ function BillingPdfDrawer({ caseId, basisId, selectionKey, busy, error, recovery
   </Drawer>
 }
 
-export function BillingCommandDrawer({ pane, data, agreement, selection, list, busy, error, recovery, onSubmit, onClose }: { pane: Pane; data: BillingWorkspace; agreement?: BillingAgreement; selection: Record<string, string>; list: ReturnType<typeof billingWorklist>; busy: boolean; error: string; recovery: ReactNode; onSubmit: (c: Command) => Promise<BillingWorkspace | null>; onClose: () => void }) {
+export function BillingCommandDrawer({ caseId, onReserve, pane, data, agreement, selection, list, busy, error, recovery, onSubmit, onClose }: { caseId?: string; onReserve?: (command: Command, decision: BasisDecision) => Promise<void>; pane: Pane; data: BillingWorkspace; agreement?: BillingAgreement; selection: Record<string, string>; list: ReturnType<typeof billingWorklist>; busy: boolean; error: string; recovery: ReactNode; onSubmit: (c: Command) => Promise<BillingWorkspace | null>; onClose: () => void }) {
   const suggested = data.candidates.find(c => pane.candidateKey ? c.key === pane.candidateKey : c.supplierKey === pane.supplierKey && c.group === 'separate')
   const [form, setForm] = useState<Record<string, string>>({ date: today(), vatRate: String(suggested?.customerVatRate ?? 25), key: suggested?.key || '', evidence: suggested?.conditions || '', title: 'Fakturaunderlag', external: '0', remaining: '0', kind: 'invoice', net: agreement?.mode === 'fixed' ? amountText(Math.max(0, billingFixedRemaining(data.flow, agreement))) : '', approvedBy: '' })
   const [invoiceAmounts, setInvoiceAmounts] = useState<Record<string, string>>({}), [localError, setLocalError] = useState(''), [confirmed, setConfirmed] = useState(false), [rebill, setRebill] = useState(false)
@@ -575,6 +622,9 @@ export function BillingCommandDrawer({ pane, data, agreement, selection, list, b
   const selectedItems = adjustment ? [adjustment] : pane.kind === 'basis' ? items.filter(i => i.entry.id in selection) : []
   const supplierRows = selectedItems.flatMap(i => i.draft && i.supplier ? [i.supplier] : [])
   const [agreementIds] = useState(() => new Map(supplierRows.map(r => [r.candidate!.key, crypto.randomUUID()])))
+  const [lineIds] = useState(() => new Map(selectedItems.map(({ entry }) => [entry.id, {
+    line: crypto.randomUUID(), entry: crypto.randomUUID(), cost: crypto.randomUUID(),
+  }])))
   const budgetChecks = pane.kind === 'basis' ? supplierBudgetChecks(data.flow, supplierRows, agreementIds) : []
   const previewBase = adjustment?.draft && adjustment.supplier ? {
     baseOre: adjustment.supplier.source.netOre, markupBps: Math.round(adjustment.supplier.candidate!.markupPercent! * 100),
@@ -588,48 +638,49 @@ export function BillingCommandDrawer({ pane, data, agreement, selection, list, b
   const selectedAgreement = data.flow.agreements.find(a => a.id === selectedCost?.agreementId)
   const invoiceNet = (() => { try { return Object.values(invoiceAmounts).reduce((s, v) => s + (billingParseAmount(v) ?? 0), 0) + (billingParseAmount(form.external || '') ?? 0) } catch { return null } })()
   const titles = { agreement: 'Registrera överenskommelse', fixed: 'Gör avtalad del fakturerbar', basis: 'Skapa fakturaunderlag', invoice: 'Registrera Fortnox-faktura', opening: 'Registrera tidigare kundfaktura', budget: 'Budgetavstämning', match: 'Koppla leverantörsfaktura', credit: 'Kredit eller omfakturering', waive: 'Justera kundpris', legacy: 'Stäm av tidigare fakturering', cancel: 'Makulera fakturaunderlag', release: 'Frigör ofakturerad rest', reopen: 'Återöppna faktureringsavstämning', waiveCost: 'Undanta kostnad från debitering', cost: 'Kostnad' }
-  const submit = async (e: React.FormEvent<HTMLFormElement>) => {
+  function buildCommand(fields: FormData) {
+    let command: Command
+    const n = (key: string) => billingParseAmount(form[key] || '')
+    const entries = new Map(supplierRows.map(r => [r.preview!.id, lineIds.get(r.preview!.id)!.entry]))
+    const supplierReview = supplierRows.length ? {
+      confirmed: fields.has('confirm'), date: today(), supplierDecision: true, rates, reason: fields.get('reason'),
+      lines: supplierRows.map(r => ({
+        key: r.source.key, revision: r.source.revision, charge: r.charge, availableOre: r.charge! - r.preview!.waivedOre,
+        costId: r.used?.id ?? lineIds.get(r.preview!.id)!.cost, agreementId: agreementIds.get(r.candidate!.key), entryId: entries.get(r.preview!.id),
+        replaces: r.replace?.id, remember: fields.has('remember:' + r.source.key),
+      })),
+    } : undefined
+    if (pane.kind === 'agreement') command = { operation: 'register_agreement', id: pane.id, key: candidate?.key, fingerprint: candidate?.fingerprint, vatRate: Number(form.vatRate), evidence: form.evidence || '', approvedBy: form.approvedBy, approvedOn: form.date }
+    else if (pane.kind === 'fixed') command = { operation: 'create_entry', id: pane.id, agreementId: agreement?.id, costId: null, description: agreement?.title, netOre: n('net'), fulfilled: form.reason, date: form.date }
+    else if (pane.kind === 'basis') command = { operation: 'reserve_basis', id: pane.id, title: form.title, date: form.date, note: form.note || '', lines: Object.entries(selection).map(([entryId, value]) => ({ id: lineIds.get(entryId)!.line, entryId: entries.get(entryId) ?? entryId, netOre: billingParseAmount(value) })) }
+    else if (pane.kind === 'invoice') command = { operation: 'register_invoice', id: pane.id, number: form.number, issuer: data.issuer, date: form.date, kind: form.kind, confirmed, note: form.note || '', externalNetOre: n('external'), lines: data.flow.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.filter(l => `${b.id}:${l.id}` in invoiceAmounts).map(l => ({ basisId: b.id, lineId: l.id, netOre: billingParseAmount(invoiceAmounts[`${b.id}:${l.id}`]) }))) }
+    else if (pane.kind === 'opening') command = { operation: 'record_opening_invoice', id: pane.id, basisId: ids.basis, number: form.number, date: form.date, confirmed, note: form.note || '', externalNetOre: n('external'), lines: Object.entries(invoiceAmounts).map(([agreementId, value]) => ({ id: crypto.randomUUID(), entryId: crypto.randomUUID(), agreementId, netOre: billingParseAmount(value) })) }
+    else if (pane.kind === 'budget') command = { operation: 'budget_review', agreementId: agreement?.id, date: form.date, remainingOre: n('remaining'), participants: form.participants, decision: form.reason, evidence: form.evidence }
+    else if (pane.kind === 'match') command = { operation: 'match_supplier', id: pane.id, supplierKey: form.supplierKey, reason: form.reason }
+    else if (pane.kind === 'credit') command = { operation: 'credit_entry', id: ids.action, replacementId: ids.replacement, entryId: pane.id, netOre: n('net'), reason: form.reason, rebill, date: form.date }
+    else if (pane.kind === 'waive') command = { operation: 'waive_entry', id: entries.get(pane.id) ?? pane.id, netOre: price?.change?.waiver, price: priceInput, reason: form.reason }
+    else if (pane.kind === 'legacy') command = { operation: 'confirm_legacy', note: form.reason }
+    else if (pane.kind === 'cancel') command = { operation: 'cancel_basis', id: pane.id, confirmed, reason: form.reason }
+    else if (pane.kind === 'release') command = { operation: 'release_basis', id: pane.id, confirmed, reason: form.reason, date: today(), releaseIds: data.flow.bases.find(b => b.id === pane.id)?.lines.filter(l => billingBasisRemaining(data.flow, pane.id, l.id)).map(() => crypto.randomUUID()) }
+    else if (pane.kind === 'reopen') command = { operation: 'reopen_economy', reason: form.reason }
+    else command = { operation: 'waive_cost', id: pane.id, reason: form.reason }
+    if (supplierReview) command.supplierReview = supplierReview
+    if (budgetChecks.length) command.budgetChecks = budgetChecks.map(({ agreement: a }) => ({
+      agreementId: a.id, remainingOre: n('remaining:' + a.id), participants: form['participants:' + a.id],
+      decision: form['decision:' + a.id], evidence: form['evidence:' + a.id],
+    }))
+    return command
+  }
+  const submit = async (e: React.FormEvent<HTMLFormElement>, decision?: BasisDecision) => {
     e.preventDefault(); setLocalError('')
     try {
-      let command: Command
-      const n = (key: string) => billingParseAmount(form[key] || '')
-      const fields = new FormData(e.currentTarget)
-      const entries = new Map(supplierRows.map(r => [r.preview!.id, crypto.randomUUID()]))
-      const supplierReview = supplierRows.length ? {
-        confirmed: fields.has('confirm'), date: today(), supplierDecision: true, rates, reason: fields.get('reason'),
-        lines: supplierRows.map(r => ({
-          key: r.source.key, revision: r.source.revision, charge: r.charge, availableOre: r.charge! - r.preview!.waivedOre,
-          costId: r.used?.id ?? crypto.randomUUID(), agreementId: agreementIds.get(r.candidate!.key), entryId: entries.get(r.preview!.id),
-          replaces: r.replace?.id, remember: fields.has('remember:' + r.source.key),
-        })),
-      } : undefined
-      if (pane.kind === 'agreement') command = { operation: 'register_agreement', id: pane.id, key: candidate?.key, fingerprint: candidate?.fingerprint, vatRate: Number(form.vatRate), evidence: form.evidence || '', approvedBy: form.approvedBy, approvedOn: form.date }
-      else if (pane.kind === 'fixed') command = { operation: 'create_entry', id: pane.id, agreementId: agreement?.id, costId: null, description: agreement?.title, netOre: n('net'), fulfilled: form.reason, date: form.date }
-      else if (pane.kind === 'basis') command = { operation: 'reserve_basis', id: pane.id, title: form.title, date: form.date, note: form.note || '', lines: Object.entries(selection).map(([entryId, value]) => ({ id: crypto.randomUUID(), entryId: entries.get(entryId) ?? entryId, netOre: billingParseAmount(value) })) }
-      else if (pane.kind === 'invoice') command = { operation: 'register_invoice', id: pane.id, number: form.number, issuer: data.issuer, date: form.date, kind: form.kind, confirmed, note: form.note || '', externalNetOre: n('external'), lines: data.flow.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.filter(l => `${b.id}:${l.id}` in invoiceAmounts).map(l => ({ basisId: b.id, lineId: l.id, netOre: billingParseAmount(invoiceAmounts[`${b.id}:${l.id}`]) }))) }
-      else if (pane.kind === 'opening') command = { operation: 'record_opening_invoice', id: pane.id, basisId: ids.basis, number: form.number, date: form.date, confirmed, note: form.note || '', externalNetOre: n('external'), lines: Object.entries(invoiceAmounts).map(([agreementId, value]) => ({ id: crypto.randomUUID(), entryId: crypto.randomUUID(), agreementId, netOre: billingParseAmount(value) })) }
-      else if (pane.kind === 'budget') command = { operation: 'budget_review', agreementId: agreement?.id, date: form.date, remainingOre: n('remaining'), participants: form.participants, decision: form.reason, evidence: form.evidence }
-      else if (pane.kind === 'match') command = { operation: 'match_supplier', id: pane.id, supplierKey: form.supplierKey, reason: form.reason }
-      else if (pane.kind === 'credit') command = { operation: 'credit_entry', id: ids.action, replacementId: ids.replacement, entryId: pane.id, netOre: n('net'), reason: form.reason, rebill, date: form.date }
-      else if (pane.kind === 'waive') command = { operation: 'waive_entry', id: entries.get(pane.id) ?? pane.id, netOre: price?.change?.waiver, price: priceInput, reason: form.reason }
-      else if (pane.kind === 'legacy') command = { operation: 'confirm_legacy', note: form.reason }
-      else if (pane.kind === 'cancel') command = { operation: 'cancel_basis', id: pane.id, confirmed, reason: form.reason }
-      else if (pane.kind === 'release') command = { operation: 'release_basis', id: pane.id, confirmed, reason: form.reason, date: today(), releaseIds: data.flow.bases.find(b => b.id === pane.id)?.lines.filter(l => billingBasisRemaining(data.flow, pane.id, l.id)).map(() => crypto.randomUUID()) }
-      else if (pane.kind === 'reopen') command = { operation: 'reopen_economy', reason: form.reason }
-      else command = { operation: 'waive_cost', id: pane.id, reason: form.reason }
-      if (supplierReview) command.supplierReview = supplierReview
-      if (budgetChecks.length) command.budgetChecks = budgetChecks.map(({ agreement: a }) => ({
-        agreementId: a.id, remainingOre: n('remaining:' + a.id), participants: form['participants:' + a.id],
-        decision: form['decision:' + a.id], evidence: form['evidence:' + a.id],
-      }))
-      await onSubmit(command)
+      const command = buildCommand(new FormData(e.currentTarget))
+      if (pane.kind === 'basis' && decision && onReserve) await onReserve(command, decision)
+      else await onSubmit(command)
     } catch (error) { const e = error as Error; setLocalError(billingErrors[e.message] || e.message) }
   }
   const formId = useId()
-  return <Drawer title={titles[pane.kind]} onClose={onClose} footer={<><button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button><button type="submit" form={formId} className="gizmo-button" disabled={busy || (pane.kind === 'waive' && !price?.change)}>{busy ? 'Sparar…' : pane.kind === 'waive' ? 'Bekräfta nytt kundpris' : pane.kind === 'invoice' ? 'Bekräfta fakturering' : 'Bekräfta'}</button></>}>
-    {(localError || error) && <p className="gbf-error" role="alert">{localError || error}</p>}
-    {recovery}
-    <form id={formId} onSubmit={e => void submit(e)}><fieldset disabled={busy} className="gbf-fields">
+  const reviewFields = <>
       {!!supplierRows.length && <SupplierConfirmation rows={supplierRows} onRate={(key, value) => setRates(s => ({ ...s, [key]: value }))} />}
       {budgetChecks.map(({ agreement: a, budget }) => <div key={a.id} className="gbf-wide gbf-fields">
         <strong className="gbf-wide">Budgetavstämning: {a.title} · {money(budget.accruedOre)} av {money(budget.budgetOre)} exkl. moms</strong>
@@ -638,14 +689,27 @@ export function BillingCommandDrawer({ pane, data, agreement, selection, list, b
         {field('decision:' + a.id, 'Besked om omfattning, kostnader och fortsatt arbete', { multiline: true, required: true })}
         {field('evidence:' + a.id, 'Hänvisning till kundens besked', { multiline: true, required: true })}
       </div>)}
+  </>
+  if (pane.kind === 'basis' && caseId && onReserve) return <BillingBasisReview
+    caseId={caseId} data={data} busy={busy} buildCommand={buildCommand} onSubmit={submit}
+    count={selectedItems.length} onClose={onClose} error={localError || error} recovery={recovery}>
+    {field('title', 'Rubrik', { required: true })}
+    {field('date', 'Datum', { type: 'date', required: true })}
+    {field('note', 'Notering till kundens underlag', { multiline: true })}
+    {reviewFields}
+  </BillingBasisReview>
+  return <Drawer title={titles[pane.kind]} onClose={onClose} footer={<><button type="button" className="gizmo-text-button" disabled={busy} onClick={onClose}>Avbryt</button><button type="submit" form={formId} className="gizmo-button" disabled={busy || (pane.kind === 'waive' && !price?.change)}>{busy ? 'Sparar…' : pane.kind === 'waive' ? 'Bekräfta nytt kundpris' : pane.kind === 'invoice' ? 'Bekräfta fakturering' : 'Bekräfta'}</button></>}>
+    {(localError || error) && <p className="gbf-error" role="alert">{localError || error}</p>}
+    {recovery}
+    <form id={formId} onSubmit={e => void submit(e)}><fieldset disabled={busy} className="gbf-fields">
+      {reviewFields}
       {pane.kind === 'agreement' && <>
-        <label className="gbf-wide">Överenskommelse att hämta<select required value={form.key || ''} onChange={e => { const c = data.candidates.find(c => c.key === e.target.value); setForm(s => ({ ...s, key: e.target.value, ...(c?.group === 'separate' ? { vatRate: String(c.customerVatRate), evidence: c.conditions } : {}) })) }}><option value="">Välj</option>{data.candidates.map(c => <option key={c.key} value={c.key}>{c.title} / {c.group === 'change' ? 'ÄTA' : c.group === 'separate' ? 'Separat vidarefakturering' : 'Grundavtal'}</option>)}</select></label>
+        <label className="gbf-wide">Överenskommelse att hämta<select required value={form.key || ''} onChange={e => { const c = data.candidates.find(c => c.key === e.target.value); setForm(s => ({ ...s, key: e.target.value, ...(c?.group === 'separate' ? { vatRate: String(c.customerVatRate), evidence: c.conditions } : {}) })) }}><option value="">Välj</option>{data.candidates.filter(c => !c.key.startsWith('base:other:')).map(c => <option key={c.key} value={c.key}>{c.title} / {c.group === 'change' ? 'ÄTA' : c.group === 'separate' ? 'Separat vidarefakturering' : 'Grundavtal'}</option>)}</select></label>
         {candidate && <div className="gbf-wide gbf-status"><span>{candidate.mode === 'fixed' ? 'Fast pris' : candidate.mode === 'budget' ? 'Löpande med planeringsbudget' : 'Löpande räkning'}</span>{candidate.fixedGrossOre !== null && <strong>{money(candidate.fixedGrossOre)} inkl. moms</strong>}<span>{candidate.reference}</span></div>}
         <label>Kundmoms<select disabled={candidate?.group === 'separate'} value={form.vatRate} onChange={e => setForm(s => ({ ...s, vatRate: e.target.value }))}>{[0, 6, 12, 25].map(r => <option key={r} value={r}>{r} %</option>)}</select></label>{candidate?.group === 'separate' && <p className="gbf-wide gbf-status">Separat vidarefakturering · självkostnad + {candidate.markupPercent} % entreprenörsarvode. Grundavtalet ändras inte.</p>}{field('date', 'Datum för godkännande', { type: 'date', required: true })}{field('approvedBy', 'Godkänt av beställare', { required: true })}{field('evidence', 'Hänvisning till beställning / avtal / mejl', { multiline: true, required: true })}
       </>}
       {['fixed', 'basis', 'invoice', 'opening', 'budget', 'credit'].includes(pane.kind) && field('date', 'Datum', { type: 'date', required: true })}
       {pane.kind === 'fixed' && <>{field('net', 'Fakturerbart belopp exkl. moms', { required: true })}{field('reason', 'Utfört arbete och uppfyllda faktureringsvillkor', { multiline: true, required: true })}{agreement?.conditions && <p className="gbf-wide gbf-status">{agreement.conditions}</p>}</>}
-      {pane.kind === 'basis' && <>{field('title', 'Rubrik', { required: true })}{field('note', 'Notering till kundens underlag', { multiline: true })}<div className="gbf-wide">{Object.keys(selection).length} valda faktureringsposter</div></>}
       {pane.kind === 'invoice' && <>
         {field('number', 'Fortnox fakturanummer', { required: true })}<label>Typ<select value={form.kind} onChange={e => { setForm(s => ({ ...s, kind: e.target.value })); setInvoiceAmounts({}) }}><option value="invoice">Kundfaktura</option><option value="credit">Kreditfaktura</option></select></label>
         <div className="gbf-wide"><strong>{data.issuer.split('\n')[0]}</strong></div>

@@ -12,8 +12,9 @@ export function separatePricePreview(net: number | null, choice?: SupplierCustom
   } catch { return undefined }
 }
 
-export function invoiceRunningChoices(row: { itemId: string | null; changeId?: string | null }, candidates: BillingCandidate[]) {
-  const targetKey = row.changeId ? `change:${row.changeId}` : row.itemId ? `base:${row.itemId}` : 'base:common'
+export function invoiceRunningChoices(row: { itemId: string | null; changeId?: string | null; otherTarget?: true }, candidates: BillingCandidate[]) {
+  if (!row.changeId && !row.itemId && !row.otherTarget) return []
+  const targetKey = row.changeId ? `change:${row.changeId}` : row.itemId ? `base:${row.itemId}` : 'base:other'
   return candidates.filter(c => c.group !== 'separate' && c.mode !== 'fixed' && c.markupPercent !== null && billingTargetCompatible(targetKey, c))
 }
 export function invoiceBillingSelection(value: SupplierCustomerBilling | undefined) {

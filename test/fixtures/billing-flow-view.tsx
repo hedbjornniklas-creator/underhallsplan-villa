@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import ProjectBillingFlow from '../../src/components/tasks/ProjectBillingFlow'
-import { applyBillingCommand, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
+import { applyBillingCommand, billingTotals, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
 
 const caseId = '00000000-0000-4000-8000-000000000001', user = '00000000-0000-4000-8000-000000000002'
 const initial: BillingWorkspace = { available: true, userId: user, title: 'Fiktivt faktureringsprojekt', revision: 0, contextHash: '0123456789abcdef0123456789abcdef', canManage: true, cancelled: false,
@@ -16,6 +16,16 @@ const respond = (body: unknown, status = 200) => new Response(JSON.stringify(bod
 const save = () => localStorage.setItem('billing-fixture-server', JSON.stringify(data))
 const realFetch = window.fetch.bind(window)
 window.fetch = async (url, options) => {
+  if (new URL(String(url), location.href).origin === location.origin && new URL(String(url), location.href).pathname.startsWith('/vendor/pdfjs/')) return realFetch(url, options)
+  if (String(url).endsWith('/billing-flow/preview')) {
+    try {
+      const copy = applyBillingCommand(data.flow, JSON.parse(String(options?.body)).command, data, new Date().toISOString())
+      const basis = copy.bases.at(-1)!
+      const file = await realFetch('/preview-pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: basis.id, projectTitle: basis.projectTitle, body: { version: 1, title: basis.title, date: basis.date, period: '', issuer: basis.issuer, recipient: basis.recipient, note: basis.note, lines: basis.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }) })
+      const pdf = btoa(Array.from(new Uint8Array(await file.arrayBuffer()), b => String.fromCharCode(b)).join(''))
+      return respond({ pdf, ...billingTotals(basis.lines), options: [] })
+    } catch (e) { return respond({ error: (e as Error).message }, 409) }
+  }
   if (!String(url).startsWith(`/api/action-cases/${caseId}/`)) throw Error('Only synthetic project access is permitted')
   if (String(url).includes('/administration')) return respond({ userId: user, status: 'in_progress', revision: 0, bases: [], defaults: { issuer: initial.issuer, recipient: initial.recipient } })
   if (String(url).endsWith('/pdf')) {

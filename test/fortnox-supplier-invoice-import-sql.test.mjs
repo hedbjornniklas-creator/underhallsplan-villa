@@ -1140,3 +1140,11 @@ test('explicit unlock restarts only one invoice; billing, history, revisions and
   assert.equal(result.rows[0].result.project_case_id, alternateProject)
   assert.equal(result.rows[0].result.supplier_invoice_id, old.id)
 })
+
+test('adding the Other target after Fortnox routing preserves existing invoices and signed allocations', async () => {
+  const before = await ledger()
+  const migration = sql('2026-12-23_01_supplier_other_target')
+  await db.exec(migration)
+  await db.exec(migration)
+  assert.deepEqual(await ledger(), before)
+})

@@ -1,5 +1,7 @@
 import type { ProjectInvoiceTarget, ProjectInvoiceWorkspace, SupplierInvoice } from './contracts'
 import type { SupplierInvoiceBillingProgress } from './billingProgress'
+// @ts-expect-error Shared Node strip-types tests require the extension.
+import { supplierTargetAssigned } from './customerBilling.ts'
 
 export type InvoiceSortField = 'given' | 'supplier' | 'number' | 'date' | 'amount' | 'distribution' | 'target' | 'review' | 'billing'
 export type InvoiceListView = { field: InvoiceSortField; direction: 'asc' | 'desc'; pageSize: 25 | 50 | 100 }
@@ -46,9 +48,9 @@ export function readInvoiceListView(value: unknown): InvoiceListView {
 export function projectInvoiceDistribution(invoice: SupplierInvoice, caseId: string) {
   const rows = invoice.allocations.filter(a => a.caseId === caseId)
   const totalOre = rows.reduce((sum, a) => sum + a.amountOre, 0)
-  const remainingOre = rows.filter(a => !a.itemId && !a.changeId).reduce((sum, a) => sum + a.amountOre, 0)
+  const remainingOre = rows.filter(a => !supplierTargetAssigned(a)).reduce((sum, a) => sum + a.amountOre, 0)
   const assignedOre = totalOre - remainingOre
-  const targets = rows.filter(a => a.itemId || a.changeId).length
+  const targets = rows.filter(supplierTargetAssigned).length
   const status: keyof typeof distributionLabels = !rows.length && invoice.projectExclusions?.some(e => e.caseId === caseId) ? 'excluded'
     : !targets ? 'unassigned' : targets === rows.length ? 'assigned' : 'partial'
   return { status, remainingOre, assignedOre, totalOre }
@@ -57,7 +59,7 @@ export function projectInvoiceTargetLabel(invoice: SupplierInvoice, caseId: stri
   const labels = [...new Set(invoice.allocations.filter(a => a.caseId === caseId).map(a => {
     const target = targets.find(t => t.id === (a.changeId || a.itemId))
     return target ? `${invoiceTargetKind(target) === 'change' ? 'ÄTA · ' : invoiceTargetKind(target) === 'choice' ? 'Val/tillval · ' : ''}${target.title}`
-      : a.changeId || a.itemId ? 'Tidigare moment / val / ÄTA' : 'Gemensamt'
+      : a.changeId || a.itemId ? 'Tidigare moment / val / ÄTA' : a.otherTarget ? 'Övrigt' : 'Ej momentfördelat'
   }))]
   if (invoice.projectExclusions?.some(e => e.caseId === caseId)) labels.push('Del utanför projektet')
   return labels.join(', ')

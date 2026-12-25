@@ -169,7 +169,7 @@ export function SupplierConfirmation({ rows, onRate }: { rows: QueueRow[]; onRat
     .map(r => [r.candidate!.key, r]))
   const defaults = new Map<string, QueueRow>()
   for (const r of rows) {
-    if (r.candidate?.group === 'separate' && !r.reuse && r.source.targetTitle && r.source.targetKey !== 'base:common' &&
+    if (r.candidate?.group === 'separate' && !r.reuse && r.source.targetTitle && !['base:common', 'base:other'].includes(r.source.targetKey) &&
       rows.every(other => other.source.targetKey !== r.source.targetKey || other.candidate?.group !== 'separate' ||
         other.candidate.markupPercent === r.candidate?.markupPercent && other.candidate.customerVatRate === r.candidate?.customerVatRate &&
         other.candidate.conditions === r.candidate?.conditions)) defaults.set(r.source.targetKey, r)

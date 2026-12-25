@@ -30,7 +30,7 @@ export function projectBudget(items: ActionCaseItemView[], document: CustomerOff
   const hasTotal = commonPrices.some(isFixedTotal)
   const costs = new Map<string, number>()
   for (const invoice of invoices.filter(i => i.approvalStatus !== 'void')) for (const a of invoice.allocations.filter(a => a.caseId === caseId)) {
-    const key = a.changeId || a.itemId || 'common'
+    const key = a.changeId || a.itemId || (a.otherTarget ? 'other' : 'common')
     costs.set(key, (costs.get(key) || 0) + a.amountOre * (invoice.documentKind === 'credit' ? -1 : 1))
   }
   const sumKnown = (values: (number | null)[]) => values.some(v => v !== null) ? values.reduce<number>((sum, v) => sum + (v ?? 0), 0) : null

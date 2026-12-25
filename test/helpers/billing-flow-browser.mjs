@@ -35,7 +35,7 @@ export async function testBillingFlow(base, output) {
     assert.equal(await page.evaluate(() => window.fixture.data().flow.costs[0].internalNetOre), 1000000)
     await click('Granska och gör fakturerbart'); await page.waitForFunction(() => !document.querySelector('[role=dialog]')); await saved()
     assert.equal(await page.evaluate(() => window.fixture.data().flow.entries[0].netOre), 1150000)
-    await click('Att fakturera'); await page.click('input[aria-label="Välj Fiktivt fönstermaterial"]'); await click('Skapa fakturaunderlag'); await click('Bekräfta'); await saved()
+    await click('Att fakturera'); await page.click('input[aria-label="Välj Fiktivt fönstermaterial"]'); await click('Skapa fakturaunderlag'); await click('Spara underlag'); await saved()
     assert.equal(await page.evaluate(() => window.fixture.data().flow.bases.length), 1)
     await click('Underlag och fakturor')
     // Isolate pilot state from the manual invoice registration tested below.
@@ -216,7 +216,7 @@ export async function testBillingFlow(base, output) {
     await click('Gör avtalad del fakturerbar')
     assert.equal(await page.$eval('[role=dialog] input:not([type=date])', e => e.value), '15000')
     await fill('Utfört arbete och uppfyllda faktureringsvillkor', 'Fiktivt färdigt grundarbete'); await click('Bekräfta'); await saved()
-    await click('Att fakturera'); await page.click('input[aria-label="Välj Grundarbete"]'); await click('Skapa fakturaunderlag'); await fill('Rubrik', 'Test delbetalning'); await click('Bekräfta'); await saved()
+    await click('Att fakturera'); await page.click('input[aria-label="Välj Grundarbete"]'); await click('Skapa fakturaunderlag'); await fill('Rubrik', 'Test delbetalning'); await click('Spara underlag'); await saved()
     await click('Underlag och fakturor'); await click('Registrera Fortnox-faktura'); await fill('Fortnox fakturanummer', 'TEST-DEL-1')
     await page.click('input[aria-label="Fakturera Grundarbete"]')
     await page.evaluate(() => { const input = document.querySelector('input[aria-label="Fakturerat belopp Grundarbete"]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '10000'); input.dispatchEvent(new Event('input', { bubbles: true })) })

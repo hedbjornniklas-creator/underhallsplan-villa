@@ -74,6 +74,16 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
       hourlyGrossOre: p.running.hourlyOre, markupPercent: p.running.markupPercent, budgetGrossOre: p.budget?.rows.length && p.budget.rows.every(r => r.amountOre !== null) ? p.budget.rows.reduce((s, r) => s + r.amountOre!, 0) : null,
       reference: `ÄTA: ${str(item.title)}`, conditions: p.budget?.reviewTerms || offer.conditions }, { item })
   }
+  // Other may use an explicitly chosen project rate, never another item's
+  // identity, contract reference, budget or change-order terms.
+  const projectRate = candidates.find(c => c.key === 'base:running')?.markupPercent
+  const otherRates = new Set(candidates.flatMap(c => c.group === 'base' && c.mode === 'running' &&
+    c.markupPercent != null && c.markupPercent !== projectRate ? [c.markupPercent] : []))
+  for (const markupPercent of otherRates) {
+    add({ key: 'base:other:' + Math.round(markupPercent * 100), group: 'base', mode: 'running', title: 'Övrigt',
+      markupPercent, fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null,
+      reference: 'Valt på leverantörsfakturan', conditions: '' }, { caseId: raw.caseId, markupPercent })
+  }
   const suppliers: BillingSupplierSource[] = []
   const incompleteInvoices: NonNullable<BillingContext['incompleteInvoices']> = []
   const targets = new Map<string, string>([...list(raw.items).map(i => ['base:' + i.id, str(i.title)] as const),
@@ -95,9 +105,9 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
           fixedGrossOre: null, hourlyGrossOre: null, budgetGrossOre: null, markupPercent: customerBilling.markupPercent,
           reference: `Separat vidarefakturering: ${str(b.supplierName)} / ${str(b.invoiceNumber)}`, conditions: customerBilling.evidence }, { supplierKey, customerBilling })
       }
-      const targetKey = a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common'
+      const targetKey = a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : a.otherTarget === true ? 'base:other' : 'base:common'
       suppliers.push({ key: supplierKey, invoiceId: str(invoice.id), allocationId: a.id, revision: Number(invoice.revision), targetKey,
-        targetTitle: targets.get(targetKey), supplierName: str(b.supplierName), invoiceNumber: str(b.invoiceNumber),
+        targetTitle: targetKey === 'base:other' ? 'Övrigt' : targets.get(targetKey), supplierName: str(b.supplierName), invoiceNumber: str(b.invoiceNumber),
         ...(customerBilling ? { customerBilling } : {}),
         title: `${str(b.supplierName)} / ${str(b.invoiceNumber)}${a.description ? ` / ${a.description}` : ''}`, date: str(b.invoiceDate), netOre: Number(a.amountOre) * (b.documentKind === 'credit' ? -1 : 1),
         reviewed, original: invoice.hasOriginal === true, legacy: legacy.includes(a.id),

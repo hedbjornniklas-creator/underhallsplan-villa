@@ -6,7 +6,7 @@ import ProjectBudget from '../../src/components/tasks/ProjectBudget'
 import { contractPricingForEditing } from '../../src/lib/action-cases/contractPricing'
 import { emptyCustomerOffer } from '../../src/lib/action-cases/customerOffers'
 import type { ActionCaseItemView } from '../../src/lib/action-cases/contracts'
-import { applyBillingCommand, billingBasisSuppliers, billingPdfDetails, billingSupplierDefaults, billingSupplierQueue, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
+import { applyBillingCommand, billingTotals, billingBasisSuppliers, billingPdfDetails, billingSupplierDefaults, billingSupplierQueue, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
 import type { ProjectInvoiceWorkspace, SupplierInvoice } from '../../src/lib/supplier-invoices/contracts'
 import type { ProjectCompletionWorkspace } from '../../src/lib/action-cases/projectCompletion'
 import { supplierInvoiceBillingProgress } from '../../src/lib/supplier-invoices/billingProgress'
@@ -81,6 +81,19 @@ const candidates: BillingWorkspace['candidates'] = [
   { key: `base:${id(13)}:labour`, title: 'Golvläggning, arbete och lim', group: 'base', mode: 'fixed', fixedGrossOre: 12500000, budgetGrossOre: null, markupPercent: null, hourlyGrossOre: null, reference: 'Låst testavtal version 1', conditions: '', fingerprint: 'd'.repeat(64) },
   { key: `base:${id(13)}:material`, title: 'Golvmaterial', group: 'base', mode: 'running', fixedGrossOre: null, budgetGrossOre: null, markupPercent: 15, hourlyGrossOre: null, reference: 'Låst testavtal version 1', conditions: 'Redovisad självkostnad', fingerprint: 'e'.repeat(64) },
 ]
+if (params.get('scenario') === 'other-target') {
+  candidates.push({ ...candidates[4], key: 'base:other:1000', title: 'Övrigt', markupPercent: 10, fingerprint: '8'.repeat(64) })
+  if (!localStorage.getItem('psi-fixture')) data.invoices = [731, 732, 733, 734].map(n => {
+    const i = sample(n, 'Fiktiv akustik AB')
+    i.netAmountOre = i.allocations[0].amountOre = 480000
+    i.vatAmountOre = 120000
+    i.allocations[0].itemId = null
+    if (n !== 731) Object.assign(i.allocations[0], { otherTarget: true, customerBilling: {
+      version: 2, mode: 'agreement', agreementKey: 'base:other:1000', fingerprint: '8'.repeat(64),
+    } })
+    return i
+  })
+}
 data.billingCandidates = candidates
 if (params.get('scenario') === 'scaffolding' && !localStorage.getItem('psi-fixture')) {
   const invoice = sample(580, 'Fiktiv ställningshyra')
@@ -112,7 +125,7 @@ function billingContext() {
   billing.suppliers = data.invoices.filter((i: SupplierInvoice) => i.approvalStatus !== 'void').flatMap((i: SupplierInvoice) => {
     const rows = i.allocations.filter(a => a.caseId === caseId)
     const reviewed = supplierProjectDistributionReady(i.approvalStatus, rows)
-    return rows.filter(a => a.id).map(a => ({ key: `${i.id}:${a.id}`, invoiceId: i.id, allocationId: a.id!, revision: i.revision, targetTitle: data.targets.find((t: { id: string }) => t.id === (a.itemId || a.changeId))?.title, targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : 'base:common', title: `${i.supplierName} / ${i.invoiceNumber}`, date: i.invoiceDate, netOre: a.amountOre * (i.documentKind === 'credit' ? -1 : 1), reviewed, original: i.attachments.length > 0 || data.invoiceImports?.[i.id]?.original === true, legacy: data.links.some((l: { allocationId: string }) => l.allocationId === a.id), ...(a.customerBilling ? { customerBilling: a.customerBilling } : {}), fingerprint: JSON.stringify({ ...i, allocations: [a], notes: '', paymentStatus: '', paidOn: '' }) }))
+    return rows.filter(a => a.id).map(a => ({ key: `${i.id}:${a.id}`, invoiceId: i.id, allocationId: a.id!, revision: i.revision, targetTitle: a.otherTarget ? 'Övrigt' : data.targets.find((t: { id: string }) => t.id === (a.itemId || a.changeId))?.title, targetKey: a.changeId ? `change:${a.changeId}` : a.itemId ? `base:${a.itemId}` : a.otherTarget ? 'base:other' : 'base:common', title: `${i.supplierName} / ${i.invoiceNumber}`, date: i.invoiceDate, netOre: a.amountOre * (i.documentKind === 'credit' ? -1 : 1), reviewed, original: i.attachments.length > 0 || data.invoiceImports?.[i.id]?.original === true, legacy: data.links.some((l: { allocationId: string }) => l.allocationId === a.id), ...(a.customerBilling ? { customerBilling: a.customerBilling } : {}), fingerprint: JSON.stringify({ ...i, allocations: [a], notes: '', paymentStatus: '', paidOn: '' }) }))
   })
   billing.candidates = [...candidates, ...billing.suppliers.flatMap(s => {
     const b = s.customerBilling
@@ -176,6 +189,29 @@ window.fetch = async (url, options) => {
   if (path.includes('/invoice-basis/') && path.includes('/pdf')) {
     const record = admin.bases.find((b: { id: string }) => path.includes(b.id))
     return nativeFetch('/preview-invoice-basis-pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(record) })
+  }
+  if (path.endsWith('/billing-flow/preview')) {
+    try {
+      const request = JSON.parse(String(options?.body)), ctx = billingContext()
+      const flow = applyBillingCommand(ctx.flow, request.command, ctx, new Date().toISOString())
+      const b = flow.bases.at(-1)!
+      const preview = await nativeFetch('/preview-invoice-basis-pdf', { method: 'POST', body: JSON.stringify({ id: b.id, revision: b.version, updatedAt: new Date().toISOString(), projectTitle: b.projectTitle, frozen: true, details: billingPdfDetails(flow, b), originals: [], body: { version: 1, title: b.title, date: b.date, period: '', issuer: b.issuer, recipient: b.recipient, note: b.note, lines: b.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }) })
+      const pdf = btoa(Array.from(new Uint8Array(await preview.arrayBuffer()), b => String.fromCharCode(b)).join(''))
+      const docs = [...billingBasisSuppliers(flow, b)].map(([invoiceId, rows]) => ({
+        invoiceId, title: rows[0].title, warning: params.has('scenario') ? '' : 'Kontrollera hela originalet.',
+        files: [{ key: invoiceId, name: 'original.pdf', href: '/api/originals/pdf', supported: true }],
+      }))
+      const totals = billingTotals(b.lines)
+      const draft = params.get('scenario') === 'other-target' ? { ...totals, destination: 'test', vatRate: 25, customerName: 'Testkund', customerNumber: '123', companyName: 'Testföretag', projectLinked: true, projectNumber: '3111', description: 'Enligt specifikation' } : undefined
+      return response({ options: docs, pdf, ...totals, eligible: !!draft, draft })
+    } catch (e) { return response({ error: (e as Error).message }, 409) }
+  }
+  if (path.endsWith('/fortnox-draft') && params.get('scenario') === 'other-target') {
+    const req = JSON.parse(String(options?.body))
+    calls.push({ path, body: req })
+    if (req.operation === 'preview') return response({ ...billingTotals(billing.flow.bases.at(-1)!.lines), destination: 'test', vatRate: 25, selection: 'test' })
+    if (params.get('failDraft')) return response({ error: 'Testavbrott' }, 502)
+    return response({ number: 'Test' })
   }
   if (path.includes('/billing-flow/') && path.includes('/pdf')) {
     const b = billing.flow.bases.find(b => path.includes(b.id))

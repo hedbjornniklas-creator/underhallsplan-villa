@@ -1,13 +1,16 @@
 'use client'
 import { Info } from 'lucide-react'
 import type { BillingCandidate } from '@/lib/action-cases/billingFlow'
-import type { SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
+import { supplierTargetAssigned, type SupplierCustomerBilling } from '@/lib/supplier-invoices/customerBilling'
 import { invoiceBillingSelection, invoiceRunningChoices, invoiceRunningLabel } from '@/lib/supplier-invoices/rowBilling'
 
-type Row = { id: string; description: string; itemId: string | null; changeId?: string | null; customerBilling?: SupplierCustomerBilling }
+type Row = { id: string; description: string; otherTarget?: true; itemId: string | null; changeId?: string | null; customerBilling?: SupplierCustomerBilling }
 type Props = { row: Row; candidates: BillingCandidate[]; available: boolean; disabled: boolean; expanded: boolean; defaultDescription: string; onToggle: () => void; onChange: (value: SupplierCustomerBilling) => void }
 
 export function SupplierRowBillingSelect({ row, candidates, available, disabled, expanded, defaultDescription, onToggle, onChange }: Props) {
+  if (!supplierTargetAssigned(row) && !disabled) return <select className="psi-field" aria-label="Kunddebitering" disabled>
+    <option>Välj moment först</option>
+  </select>
   const selected = invoiceBillingSelection(row.customerBilling), choices = invoiceRunningChoices(row, candidates)
   const choiceValue = (c: BillingCandidate) => `basis:${c.key}@${c.fingerprint}`
   const missing = selected.startsWith('basis:') && !choices.some(c => selected === choiceValue(c))
@@ -23,7 +26,7 @@ export function SupplierRowBillingSelect({ row, candidates, available, disabled,
     }}>
       {selected === 'legacy' && <option value="legacy" disabled>Välj kunddebitering</option>}
       {(available || selected === 'fixed') && <option value="fixed">Ingår i fast pris</option>}
-      {available && choices.map(c => <option key={c.key} value={choiceValue(c)}>{invoiceRunningLabel(c, choices.length > 1)}</option>)}
+      {available && choices.map(c => <option key={c.key} value={choiceValue(c)}>{invoiceRunningLabel(c, row.otherTarget ? c.mode === 'budget' : choices.length > 1)}</option>)}
       {missing && <option value={selected}>Tidigare prisgrund · kontrollera</option>}
       {(available || selected === 'pending') && <option value="pending">Behöver bedömas</option>}
       <option value="none">Ingen kunddebitering</option><option value="separate">Separat vidarefakturering</option>

@@ -26,9 +26,13 @@ export function normalizeSupplierCustomerBilling(value: unknown): SupplierCustom
 
 // Only pass this project's allocations. An explicit legacy review remains valid
 // for older common costs. The queue checks each row's billing choice separately.
-export function supplierProjectDistributionReady(status: unknown, rows: ReadonlyArray<{ id?: unknown; itemId?: unknown; changeId?: unknown }>) {
+export function supplierTargetAssigned(row: { itemId?: unknown; changeId?: unknown; otherTarget?: unknown }) {
+  return Boolean(row.itemId || row.changeId || row.otherTarget === true)
+}
+
+export function supplierProjectDistributionReady(status: unknown, rows: ReadonlyArray<{ id?: unknown; itemId?: unknown; changeId?: unknown; otherTarget?: unknown }>) {
   return status === 'approved' || (status === 'registered' && rows.length > 0 &&
-    rows.every(row => typeof row.id === 'string' && row.id.length > 0 && Boolean(row.itemId || row.changeId)))
+    rows.every(row => typeof row.id === 'string' && row.id.length > 0 && supplierTargetAssigned(row)))
 }
 
 export function supplierCustomerBillingIssues(value: SupplierCustomerBilling | undefined): string[] {

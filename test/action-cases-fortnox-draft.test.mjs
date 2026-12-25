@@ -123,8 +123,38 @@ function setup(flags = {}) {
   const request = (operation, body = {}, selected = basisId) => server.projectFortnoxDraft(ctx, caseId, selected,
     { operation, revision: state.revision, contextHash: state.contextHash, ...body })
   const confirm = async () => ({ ...await request('preview'), originals: ['selected'], confirmed: true })
-  return { state, basisId, request, confirm, run, calls, writes, invoice: () => invoice, links: () => links }
+  return { state, caseId, server, basisId, request, confirm, run, calls, writes, invoice: () => invoice, links: () => links }
 }
+
+test('unsaved basis preview validates actual amounts, uses a clone and cannot write or submit a draft', async () => {
+  const { state, caseId, server, writes, calls, request } = setup({ project: '3111' })
+  const current = structuredClone(state), basis = current.flow.bases.pop()
+  const command = { operation: 'reserve_basis', id: basis.id, title: basis.title, date, lines: basis.lines, note: '' }
+  const payload = { revision: state.revision, contextHash: state.contextHash, command, includeDraft: true }
+  const before = structuredClone(current)
+  const { projectBillingPreview } = load('action-cases/billingPreviewServer', {
+    './billingFlow': flow, './fortnoxDraftServer': server,
+    './billingOriginals': { billingOriginals: async () => ({ options: [] }) },
+    './billingPdfServer': { renderBillingPdf: async (_, __, workspace, b, keys) => {
+      assert.deepEqual(keys, [])
+      assert.equal(workspace.flow.bases.length, 1)
+      assert.deepEqual(b.lines, basis.lines)
+      return Buffer.from('%PDF-preview')
+    } },
+  })
+  const preview = await projectBillingPreview(ctx, caseId, current, payload)
+  assert.equal(preview.draft.projectNumber, '3111')
+  assert.equal(preview.grossOre, 6951123)
+  assert.equal(preview.draft.destination, (await request('preview')).destination)
+  assert.equal(Buffer.from(preview.pdf, 'base64').toString(), '%PDF-preview')
+  assert.deepEqual(current, before)
+  await assert.rejects(projectBillingPreview(ctx, caseId, current, { ...payload, revision: 0 }), /STALE/)
+  await assert.rejects(projectBillingPreview(ctx, caseId, current, { ...payload, command: { operation: 'register_invoice' } }), /INVALID/)
+  await assert.rejects(projectBillingPreview(ctx, caseId, { ...current, canManage: false }, payload), /FORBIDDEN/)
+  assert.equal((await projectBillingPreview({ ...ctx, isOrgAdmin: false }, caseId, current, payload)).draft, undefined)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(calls, [])
+})
 
 test('Inbox upload has a fixed length, closing CRLF, and one unmodified binary PDF part', async () => {
   const pdf = new Uint8Array([0, ...Buffer.from('%PDF-1.7\r\n'), 255, 0, 128, 1]).subarray(1, 14)

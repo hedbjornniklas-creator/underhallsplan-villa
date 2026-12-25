@@ -87,6 +87,7 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
     const description = typeof row.description === 'string' ? row.description.trim() : ''
     if (typeof row.description !== 'string' || description.length > 500) issues.push(`${key}.description`)
     const id = row.id, changeId = row.changeId
+    if (row.otherTarget !== undefined && (row.otherTarget !== true || itemId !== null || changeId != null || !id)) issues.push(`${key}.otherTarget`)
     if (id !== undefined && (typeof id !== 'string' || !UUID.test(id))) issues.push(`${key}.id`)
     if (changeId != null && (typeof changeId !== 'string' || !UUID.test(changeId) || itemId !== null || !id)) issues.push(`${key}.changeId`)
     let customerBilling: SupplierInvoiceAllocation['customerBilling']
@@ -94,7 +95,9 @@ export function normalizeSupplierInvoiceDraft(value: unknown): SupplierInvoiceDr
       try { customerBilling = normalizeSupplierCustomerBilling(row.customerBilling); if (!id) issues.push(`${key}.id`) }
       catch { issues.push(`${key}.customerBilling`) }
     }
-    allocations.push({ ...(typeof id === 'string' ? { id: id.toLowerCase() } : {}), ...(changeId !== undefined ? { changeId: typeof changeId === 'string' ? changeId.toLowerCase() : null } : {}), caseId, itemId: itemId as string | null, category: row.category as SupplierInvoiceAllocation['category'], description, amountOre: allocationAmount(row.amountOre, `${key}.amountOre`), ...(customerBilling ? { customerBilling } : {}) })
+    if (row.otherTarget === true && !customerBilling) customerBilling = { version: 2, mode: 'pending' }
+    if (row.otherTarget === true && customerBilling?.version !== 2) issues.push(`${key}.customerBilling`)
+    allocations.push({ ...(row.otherTarget === true ? { otherTarget: true as const } : {}), ...(typeof id === 'string' ? { id: id.toLowerCase() } : {}), ...(changeId !== undefined ? { changeId: typeof changeId === 'string' ? changeId.toLowerCase() : null } : {}), caseId, itemId: itemId as string | null, category: row.category as SupplierInvoiceAllocation['category'], description, amountOre: allocationAmount(row.amountOre, `${key}.amountOre`), ...(customerBilling ? { customerBilling } : {}) })
   }
   const ids = allocations.flatMap(a => a.id ? [a.id] : [])
   if (new Set(ids).size !== ids.length) issues.push('allocationIds')

@@ -80,7 +80,7 @@ export function editableProjectShares(invoice: SupplierInvoice, projectId: strin
   return invoice.source === 'fortnox' && invoice.approvalStatus === 'registered' &&
     (projectId ? parts[0]?.caseId === projectId : parts.length === 0) &&
     new Set(parts.map(p => p.caseId)).size === parts.length &&
-    parts.every(p => !p.itemId && !p.changeId && !p.customerBilling && p.category === 'other' &&
+    parts.every(p => !p.itemId && !p.changeId && !p.otherTarget && !p.customerBilling && p.category === 'other' &&
       (!p.description || p.description === 'Leverantörsfaktura från Fortnox')) &&
     (invoice.projectExclusions ?? []).every(e => e.caseId === projectId && e.description === 'Ej projekt · Fortnox')
 }
