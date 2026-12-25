@@ -71,7 +71,28 @@ export async function testBillingFlow(base, output) {
     assert.equal(await page.$$eval('[aria-label="Välj Etablering december"]', nodes => nodes.length),1)
     assert.equal(await page.$$eval('[aria-label="Välj Bygg januari"]', nodes => nodes.length),0)
     assert.equal(await page.evaluate(() => window.fixture.data().flow.bases.length),0)
-    console.log('Schedule passed: manual selection, reload, return to plan, mobile and desktop, no automatic invoice.')
+    for (const label of ['Bygg december', 'Etablering december']) await page.click('[aria-label="Välj ' + label + '"]')
+    await click('Skapa fakturaunderlag')
+    await click('Spara underlag')
+    await page.waitForFunction(() => window.fixture.data().flow.bases.length === 1, { timeout: 5000 })
+    await saved()
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector('.gbf-plan-rows')
+    assert.deepEqual(await page.evaluate(() => {
+      const { bases, plannedPayments } = window.fixture.data().flow
+      return {
+        planned: plannedPayments.map(p => p.description),
+        reserved: bases.map(b => [b.status, b.lines.map(l => [l.description, l.netOre, l.vatRate]).sort()]),
+      }
+    }), {
+      planned: ['Bygg januari'],
+      reserved: [['reserved', [['Bygg december', 10670000, 25], ['Etablering december', 5000000, 25]]]],
+    })
+    await page.waitForSelector('[aria-label="Välj Bygg januari"]')
+    for (const label of ['Bygg december', 'Etablering december']) {
+      assert.equal(await page.$$eval('[aria-label="Välj ' + label + '"]', nodes => nodes.length), 0)
+    }
+    console.log('Schedule passed: manual selection, reload, return to plan, mobile and desktop, only selected payments reserved.')
     await page.setViewport({ width: 1440, height: 1000 }); await page.goto(base, { waitUntil: 'networkidle0' })
     await page.waitForSelector('.gbf-summary'); assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)
     await click('Hämta överenskommelse'); await fill('Överenskommelse att hämta', 'change:windows:running')
