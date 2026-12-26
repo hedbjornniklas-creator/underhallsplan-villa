@@ -5,13 +5,16 @@ import test from 'node:test'
 import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
+// @ts-expect-error Node strip-types requires explicit extensions.
+import * as inlineImages from '../src/lib/tu/inlineImages.ts'
 
 const source = readFileSync(new URL('../src/components/tu/TuPrintPagedDocument.tsx', import.meta.url), 'utf8')
 const code = ts.transpileModule(`${source}\nexport { PartyRows };`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText
 const loaded = { exports: {} as { PartyRows: ComponentType<{ rows: Array<{ label: string; value: string }> }> } }
-new Function('require', 'module', 'exports', code)(createRequire(import.meta.url), loaded, loaded.exports)
+const require = createRequire(import.meta.url)
+new Function('require', 'module', 'exports', code)((name: string) => name === '@/lib/tu/inlineImages' ? inlineImages : require(name), loaded, loaded.exports)
 
 function renderRow(label: string, value: string) {
   return renderToStaticMarkup(createElement(loaded.exports.PartyRows, { rows: [{ label, value }] }))

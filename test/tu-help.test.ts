@@ -36,6 +36,7 @@ test('TU help searches Swedish text, old labels, keywords and combined words', (
   assert.ok(help.searchTuHelp('  FÖRE  GODKÄNNANDE ').some(article => article.id === 'early-start'))
   assert.deepEqual(help.searchTuHelp('godkannande'), help.searchTuHelp('godkännande'))
   assert.ok(help.searchTuHelp('brf').some(article => article.id === 'customer-object'))
+  assert.ok(help.searchTuHelp('bild mitt i texten').some(article => article.id === 'inline-images'))
   assert.equal(help.searchTuHelp('obegriplig-sokstrang').length, 0)
   assert.equal(help.searchTuHelp('   ').length, help.TU_HELP_ARTICLES.length)
   assert.ok(help.searchTuHelp('', 'appearance').every(article => article.category === 'appearance'))

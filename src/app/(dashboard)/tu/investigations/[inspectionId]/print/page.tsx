@@ -1,6 +1,7 @@
 import { authLoginUrl } from '@/lib/auth/returnPath'
 import { currentAuthReturnPath } from '@/lib/auth/serverRecovery'
 import { notFound, redirect } from 'next/navigation'
+import Link from 'next/link'
 import { getTuAssignmentWorkflow } from '@/lib/tu/assignmentWorkflowServer'
 import TuPrintPreviewToolbar from '@/components/tu/TuPrintPreviewToolbar'
 import TuPrintPagedDocument, {
@@ -21,6 +22,7 @@ import {
 import { listTuObservations } from '@/lib/tu/evidenceServer'
 import type { TuObservation } from '@/lib/tu/evidence'
 import { resolveTuPrintImageCaption } from '@/lib/tu/imageAppendix'
+import { resolveTuInlineImages, tuInlineImageIds, TU_INLINE_IMAGE_MISSING_MESSAGE } from '@/lib/tu/inlineImages'
 import { normalizeTuOrdererRole } from '@/lib/tu/customerRole'
 import {
   buildTuMeasurementPrintSection,
@@ -375,6 +377,7 @@ export default async function TuInvestigationPrintPage({
   let investigation: TuInvestigationDetails | null = null
   let coverImages: TuInvestigationImage[] = []
   let appendixImages: TuInvestigationImage[] = []
+  let inlineImageSources: TuInvestigationImage[] = []
   let observations: TuObservation[] = []
 
   try {
@@ -384,10 +387,11 @@ export default async function TuInvestigationPrintPage({
       inspectionId,
     })
     if (!investigation) notFound()
-    ;[coverImages, appendixImages, observations] = await Promise.all([
+    ;[coverImages, appendixImages, observations, inlineImageSources] = await Promise.all([
       listTuInvestigationImages({ orgId: context.orgId, inspectionId, sectionKey: 'cover' }),
       listTuInvestigationImages({ orgId: context.orgId, inspectionId, sectionKey: 'appendix' }),
       listTuObservations({ orgId: context.orgId, inspectionId }),
+      tuInlineImageIds(investigation.reportDraft).length ? listTuInvestigationImages({ orgId: context.orgId, inspectionId }) : Promise.resolve([]),
     ])
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Okänt fel.'
@@ -397,6 +401,15 @@ export default async function TuInvestigationPrintPage({
   }
 
   if (!investigation) notFound()
+
+  const availableImageIds = new Set(inlineImageSources.map(image => image.id))
+  if (tuInlineImageIds(investigation.reportDraft).some(id => !availableImageIds.has(id))) {
+    return <main className="mx-auto max-w-3xl space-y-4 p-6">
+      <h1 className="text-xl font-semibold">Förhandsgranskningen kunde inte öppnas</h1>
+      <p role="alert">{TU_INLINE_IMAGE_MISSING_MESSAGE}</p>
+      <Link className="inline-block text-violet-700 underline" href={`/tu/investigations/${encodeURIComponent(inspectionId)}?orgId=${encodeURIComponent(investigation.orgId)}&view=report`}>Tillbaka till granskning</Link>
+    </main>
+  }
 
   const reportDate = new Date()
   const reportDateShort = formatReportDate(reportDate)
@@ -408,15 +421,17 @@ export default async function TuInvestigationPrintPage({
       key: section.key,
       title: resolveTuReportSectionTitle(investigation.reportTemplateKey, section),
       text: normalizeSectionText(section.key, section.text),
+      ...(section.inlineImages?.length ? { inlineImages: resolveTuInlineImages(section.inlineImages, inlineImageSources) } : {}),
       subsections: (section.subsections ?? [])
         .map((subsection) => ({
           id: subsection.id,
           title: normalizePrintableText(subsection.title),
           text: normalizePrintableText(subsection.text),
+          ...(subsection.inlineImages?.length ? { inlineImages: resolveTuInlineImages(subsection.inlineImages, inlineImageSources) } : {}),
         }))
-        .filter((subsection) => Boolean(subsection.title && subsection.text)),
+        .filter((subsection) => Boolean(subsection.title && (subsection.text || subsection.inlineImages?.length))),
     }))
-    .filter((section) => Boolean(section.text || (section.subsections && section.subsections.length > 0)))
+    .filter((section) => Boolean(section.text || section.inlineImages?.length || (section.subsections && section.subsections.length > 0)))
   const printableSections = insertTuMeasurementPrintSection(
     reportSections,
     buildTuMeasurementPrintSection(observations)

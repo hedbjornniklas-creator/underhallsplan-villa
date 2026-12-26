@@ -7,6 +7,7 @@ import { decryptTuReportLinkToken, encryptTuReportLinkToken } from '@/lib/tu/rep
 import { sendAssignmentEmail } from '@/lib/assignments/mailer'
 import { buildInspectionReportDeliveryEmail } from '@/lib/inspections/reportEmailTemplates'
 import { runInspectionReportPdfBatch } from '@/lib/report/pdfJobs'
+import { tuInlineImageIds } from '@/lib/tu/inlineImages'
 import {
   getTuInvestigationById,
   listTuInvestigationImages,
@@ -1179,15 +1180,17 @@ export async function POST(
       snapshotSchemaVersion = frozenLink.snapshot_schema_version || 'tu_v1'
       snapshotAssignmentId = frozenLink.assignment_id
     } else {
-      const [coverImages, appendixImages, observations] = await Promise.all([
+      const [coverImages, appendixImages, observations, inlineImageSources] = await Promise.all([
         listTuInvestigationImages({ orgId: org.orgId, inspectionId, sectionKey: 'cover' }),
         listTuInvestigationImages({ orgId: org.orgId, inspectionId, sectionKey: 'appendix' }),
         listTuObservations({ orgId: org.orgId, inspectionId }),
+        tuInlineImageIds(investigation.reportDraft).length ? listTuInvestigationImages({ orgId: org.orgId, inspectionId }) : Promise.resolve([]),
       ])
       const reportSnapshot = createTuReportSnapshotPayloadV1({
         investigation,
         coverImages,
         appendixImages,
+        inlineImageSources,
         observations,
         deliveryDocuments,
       })

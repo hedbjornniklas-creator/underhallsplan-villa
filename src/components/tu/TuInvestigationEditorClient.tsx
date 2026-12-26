@@ -1,6 +1,7 @@
 'use client'
 
 import TuHelp from './TuHelp'
+import TuInlineImageEditor from './TuInlineImageEditor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import Link from 'next/link'
@@ -1759,6 +1760,25 @@ export default function TuInvestigationEditorClient({
     if (previewImages.length === 0 || previewImageIndex < 0) return
     const nextIndex = (previewImageIndex + offset + previewImages.length) % previewImages.length
     setPreviewImageId(previewImages[nextIndex]?.id ?? null)
+  }
+
+  const renderInlineImages = (section: TuReportSection, subsectionId?: string) => {
+    const part = subsectionId ? section.subsections?.find(item => item.id === subsectionId) : section
+    if (!part) return null
+    const key = `tu-inline:${investigation.inspectionId}:${section.id}:${subsectionId ?? 'main'}`
+    return <TuInlineImageEditor text={part.text} value={part.inlineImages ?? []} images={images} locked={locked} uploading={imageBusy}
+      draftKey={key} onUpload={files => uploadImages(files, 'bank')}
+      registerSave={(id, handle) => registerTextSaveHandle(`${key}:${id}`, handle)}
+      onChange={async (update, save) => {
+        const nextDraft = { ...draftRef.current, sections: draftRef.current.sections.map(current => {
+          if (current.id !== section.id) return current
+          if (!subsectionId) return { ...current, inlineImages: update(current.inlineImages ?? []) }
+          return { ...current, subsections: current.subsections?.map(subsection => subsection.id === subsectionId
+            ? { ...subsection, inlineImages: update(subsection.inlineImages ?? []) } : subsection) }
+        }) }
+        if (save) await saveDraft(nextDraft)
+        else { draftRef.current = nextDraft; setDraft(nextDraft) }
+      }} />
   }
 
   const renderImageViewCountButtons = () => {
@@ -3883,6 +3903,7 @@ export default function TuInvestigationEditorClient({
                       }}
                       onSave={(value) => saveSectionById(sectionId, value)}
                     />
+                    {renderInlineImages(section)}
 
                     <div className="rounded-md border border-gray-200 bg-gray-50/60 p-3">
                       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -3959,6 +3980,7 @@ export default function TuInvestigationEditorClient({
                                 }}
                                 onSave={(value) => saveReportSubsectionText(sectionId, subsection.id, value)}
                               />
+                              {renderInlineImages(section, subsection.id)}
                             </div>
                           ))}
                         </div>

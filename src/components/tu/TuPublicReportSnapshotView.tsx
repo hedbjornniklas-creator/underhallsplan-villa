@@ -12,6 +12,7 @@ import type {
 } from '@/components/tu/TuPrintPagedDocument'
 import type { TuReportSnapshotPayloadV1 } from '@/lib/tu/reportSnapshot'
 import { TuReportMeasurementTable } from '@/components/tu/TuPrintPagedDocument'
+import { interleaveTuInlineImages, type TuResolvedInlineImage } from '@/lib/tu/inlineImages'
 
 function formatPublishedAt(value: string | null | undefined) {
   if (!value) return null
@@ -86,17 +87,20 @@ function PartiesSection({ parties }: { parties: TuPrintPartiesSection }) {
   )
 }
 
-function SectionText({ text }: { text: string }) {
-  const paragraphs = splitParagraphs(text)
-  if (paragraphs.length === 0) return null
+function SectionText({ text, images }: { text: string; images?: TuResolvedInlineImage[] }) {
+  const parts = interleaveTuInlineImages(text, images)
+  if (parts.length === 0) return null
 
   return (
     <div className="space-y-4 text-base leading-8 text-slate-900">
-      {paragraphs.map((paragraph, index) => (
-        <p key={`${paragraph.slice(0, 32)}-${index}`} className="whitespace-pre-wrap break-words">
-          {paragraph}
-        </p>
-      ))}
+      {parts.map((part, index) => part.kind === 'image' ? (
+        <figure key={part.image.id} className="my-6">
+          <a href={part.image.src} target="_blank" rel="noreferrer" title="Öppna bild">
+            <img src={part.image.src} alt={part.image.caption || 'Bild i rapporttexten'} className="max-h-[28rem] w-full object-contain" />
+          </a>
+          {part.image.caption ? <figcaption className="mt-2 whitespace-pre-wrap break-words text-base leading-7 text-slate-700">{part.image.caption}</figcaption> : null}
+        </figure>
+      ) : <div key={index} className="space-y-4">{splitParagraphs(part.text).map((paragraph, paragraphIndex) => <p key={paragraphIndex} className="whitespace-pre-wrap break-words">{paragraph}</p>)}</div>)}
     </div>
   )
 }
@@ -104,19 +108,19 @@ function SectionText({ text }: { text: string }) {
 function ReportSection({ section, number }: { section: TuPrintSection; number: number }) {
   const text = normalizeText(section.text)
   const subsections = (section.subsections ?? []).filter(
-    (subsection) => normalizeText(subsection.title) || normalizeText(subsection.text)
+    (subsection) => normalizeText(subsection.title) || normalizeText(subsection.text) || subsection.inlineImages?.length
   )
 
-  if (!text && subsections.length === 0 && !section.measurements?.length) return null
+  if (!text && subsections.length === 0 && !section.measurements?.length && !section.inlineImages?.length) return null
 
   return (
     <section id={`section-${number}`} className="scroll-mt-6 border-t border-slate-200 pt-8">
       <h2 className="text-xl font-semibold text-slate-950">
         {number}. {section.title}
       </h2>
-      {text ? (
+      {text || section.inlineImages?.length ? (
         <div className="mt-4">
-          <SectionText text={text} />
+          <SectionText text={text} images={section.inlineImages} />
         </div>
       ) : null}
       {section.measurements?.length ? (
@@ -136,9 +140,9 @@ function ReportSection({ section, number }: { section: TuPrintSection; number: n
                     {number}.{index + 1} {title}
                   </h3>
                 ) : null}
-                {subsectionText ? (
+                {subsectionText || subsection.inlineImages?.length ? (
                   <div className={title ? 'mt-2' : undefined}>
-                    <SectionText text={subsectionText} />
+                    <SectionText text={subsectionText} images={subsection.inlineImages} />
                   </div>
                 ) : null}
               </div>
@@ -251,9 +255,9 @@ export default function TuPublicReportSnapshotView({
   const publishedAt = formatPublishedAt(snapshot.createdAt)
   const sections = report.sections.filter(
     (section) =>
-      normalizeText(section.text) ||
+      normalizeText(section.text) || section.inlineImages?.length ||
       section.measurements?.length ||
-      (section.subsections ?? []).some((subsection) => normalizeText(subsection.title) || normalizeText(subsection.text))
+      (section.subsections ?? []).some((subsection) => normalizeText(subsection.title) || normalizeText(subsection.text) || subsection.inlineImages?.length)
   )
   const hasParties = Boolean(
     report.parties &&

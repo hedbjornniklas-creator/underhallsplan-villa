@@ -14,6 +14,7 @@ import {
 } from '@/lib/tu/reportTemplates'
 import type { TuObservation } from '@/lib/tu/evidence'
 import { resolveTuPrintImageCaption } from '@/lib/tu/imageAppendix'
+import { resolveTuInlineImages } from '@/lib/tu/inlineImages'
 import { normalizeTuOrdererRole } from '@/lib/tu/customerRole'
 import { readTuCustomer, TU_CUSTOMER_LABELS } from '@/lib/tu/customer'
 import { formatTuMeasurementAssessment, formatTuMeasurementResult } from '@/lib/tu/measurementConfig'
@@ -451,6 +452,7 @@ export function buildTuPrintPayload(input: {
   investigation: TuInvestigationDetails
   coverImages: TuInvestigationImage[]
   appendixImages: TuInvestigationImage[]
+  inlineImageSources?: TuInvestigationImage[]
   observations?: TuObservation[]
   reportDate?: Date
 }): TuPrintPayload {
@@ -465,15 +467,17 @@ export function buildTuPrintPayload(input: {
       key: section.key,
       title: resolveTuReportSectionTitle(investigation.reportTemplateKey, section),
       text: normalizeSectionText(section.key, section.text),
+      ...(section.inlineImages?.length ? { inlineImages: resolveTuInlineImages(section.inlineImages, input.inlineImageSources ?? []) } : {}),
       subsections: (section.subsections ?? [])
         .map((subsection) => ({
           id: subsection.id,
           title: normalizePrintableText(subsection.title),
           text: normalizePrintableText(subsection.text),
+          ...(subsection.inlineImages?.length ? { inlineImages: resolveTuInlineImages(subsection.inlineImages, input.inlineImageSources ?? []) } : {}),
         }))
-        .filter((subsection) => Boolean(subsection.title && subsection.text)),
+        .filter((subsection) => Boolean(subsection.title && (subsection.text || subsection.inlineImages?.length))),
     }))
-    .filter((section) => Boolean(section.text || (section.subsections && section.subsections.length > 0)))
+    .filter((section) => Boolean(section.text || section.inlineImages?.length || (section.subsections && section.subsections.length > 0)))
   const printableSections = insertTuMeasurementPrintSection(
     reportSections,
     buildTuMeasurementPrintSection(input.observations ?? [])
@@ -515,6 +519,7 @@ export function createTuReportSnapshotPayloadV1(input: {
   investigation: TuInvestigationDetails
   coverImages: TuInvestigationImage[]
   appendixImages: TuInvestigationImage[]
+  inlineImageSources?: TuInvestigationImage[]
   observations?: TuObservation[]
   deliveryDocuments?: TuReportDeliveryDocument[]
   createdAt?: Date
@@ -523,6 +528,7 @@ export function createTuReportSnapshotPayloadV1(input: {
   const report = buildTuPrintPayload({
     investigation: input.investigation,
     coverImages: input.coverImages,
+    inlineImageSources: input.inlineImageSources,
     appendixImages: input.appendixImages,
     observations: input.observations,
     reportDate: createdAt,

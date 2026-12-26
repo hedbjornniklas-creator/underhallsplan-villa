@@ -5,6 +5,8 @@ import test from 'node:test'
 import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import ts from 'typescript'
+// @ts-expect-error Node strip-types requires explicit extensions.
+import * as inlineImages from '../src/lib/tu/inlineImages.ts'
 
 const source = readFileSync(new URL('../src/components/tu/TuInvestigationEditorClient.tsx', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('editor.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
@@ -77,6 +79,7 @@ const code = ts.transpileModule(publicSource, {
 const loaded = { exports: {} as { default: ComponentType<{ snapshot: ReturnType<typeof reportFixture> }> } }
 const require = createRequire(import.meta.url)
 new Function('require', 'module', 'exports', code)((name: string) => {
+  if (name === '@/lib/tu/inlineImages') return inlineImages
   if (name === '@/components/tu/TuPublicReportToolbar') return { default: () => null }
   if (name === '@/components/tu/TuPrintPagedDocument') return { TuReportMeasurementTable: () => null }
   return require(name)

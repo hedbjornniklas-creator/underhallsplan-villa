@@ -1,4 +1,5 @@
 import 'server-only'
+import { normalizeTuInlineImages, tuInlineImageIds, TU_INLINE_IMAGE_MISSING_MESSAGE } from './inlineImages'
 
 import { hasCurrentUserAccess } from '@/lib/access/server'
 import { hasOrganizationTuAccess } from '@/lib/organizations/moduleAvailability'
@@ -70,6 +71,7 @@ export type TuReportSubsection = {
   id: string
   title: string
   text: string
+  inlineImages?: import('./inlineImages').TuInlineImage[]
 }
 
 export type TuReportSection = {
@@ -78,6 +80,7 @@ export type TuReportSection = {
   title: string
   text: string
   subsections?: TuReportSubsection[]
+  inlineImages?: import('./inlineImages').TuInlineImage[]
   templateSectionKey?: string
   aiInstruction?: string | null
   isRequired?: boolean
@@ -459,6 +462,7 @@ function normalizeTuReportSubsections(value: unknown, sectionId: string): TuRepo
         id,
         title: cleanText((item as { title?: unknown }).title as string | null | undefined) ?? 'Underrubrik',
         text: typeof (item as { text?: unknown }).text === 'string' ? (item as { text: string }).text : '',
+        ...('inlineImages' in item ? { inlineImages: normalizeTuInlineImages(item.inlineImages) } : {}),
       }
     })
     .filter((item): item is TuReportSubsection => Boolean(item))
@@ -525,6 +529,7 @@ export function normalizeTuReportDraft(value: unknown): TuReportDraft {
             ? legacyAccessibilityText || DEFAULT_TU_SECTION_TEXT[sectionKey] || ''
             : DEFAULT_TU_SECTION_TEXT[sectionKey] || '',
       subsections: normalizeTuReportSubsections((section as { subsections?: unknown }).subsections, id),
+      ...('inlineImages' in section ? { inlineImages: normalizeTuInlineImages(section.inlineImages) } : {}),
       ...(templateSectionKey ? { templateSectionKey } : {}),
       ...(aiInstruction ? { aiInstruction } : {}),
       ...(readOptionalBoolean((section as { isRequired?: unknown }).isRequired) !== undefined
@@ -1848,6 +1853,14 @@ export async function updateTuInvestigationDraft(input: {
   if ('accessibility' in input.patch) payload.accessibility = cleanText(input.patch.accessibility)
   if ('reportDraft' in input.patch) {
     payload.report_draft = normalizeTuReportDraft(input.patch.reportDraft)
+    const referencedImages = tuInlineImageIds(payload.report_draft)
+    if (referencedImages.length) {
+      const availableImages = await listTuInvestigationImages({ orgId: input.orgId, inspectionId: input.inspectionId })
+      const imageIds = new Set(availableImages.map(image => image.id))
+      if (referencedImages.some(id => !imageIds.has(id))) {
+        throw new Error(TU_INLINE_IMAGE_MISSING_MESSAGE)
+      }
+    }
     payload.report_draft_updated_at = new Date().toISOString()
   }
 

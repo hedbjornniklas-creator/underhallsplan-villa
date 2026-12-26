@@ -1,4 +1,5 @@
 'use client'
+import { interleaveTuInlineImages, type TuResolvedInlineImage } from '@/lib/tu/inlineImages'
 
 import type { CSSProperties, ReactNode } from 'react'
 import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
@@ -68,6 +69,7 @@ export type TuPrintSection = {
   title: string
   text: string
   subsections?: TuPrintSubsection[]
+  inlineImages?: TuResolvedInlineImage[]
   measurements?: TuPrintMeasurementRow[]
 }
 
@@ -89,6 +91,7 @@ export type TuPrintSubsection = {
   id: string
   title: string
   text: string
+  inlineImages?: TuResolvedInlineImage[]
 }
 
 export type TuPrintPartiesSection = {
@@ -140,6 +143,7 @@ export type TuPrintPagedDocumentProps = {
 }
 
 type PrintableBlock =
+  | { id: string; type: 'inline-image'; image: TuResolvedInlineImage }
   | {
       id: string
       type: 'parties'
@@ -391,6 +395,19 @@ function chunkSectionText(text: string) {
   return chunks
 }
 
+type InlineContentChunk = SectionTextChunk & { image?: TuResolvedInlineImage }
+
+function chunkInlineContent(text: string, images?: TuResolvedInlineImage[]): InlineContentChunk[] {
+  if (!images?.length) return chunkSectionText(text)
+  const chunks: InlineContentChunk[] = []
+  for (const part of interleaveTuInlineImages(text, images)) {
+    if (part.kind === 'text') chunks.push(...chunkSectionText(part.text))
+    else chunks.push({ text: '', continuationOfParagraph: false, image: part.image })
+  }
+  if (chunks[0]?.image) chunks.unshift({ text: '', continuationOfParagraph: false })
+  return chunks
+}
+
 function buildPrintableBlocks(props: TuPrintPagedDocumentProps): PrintableBlock[] {
   const blocks: PrintableBlock[] = []
   let signatureInserted = false
@@ -428,11 +445,11 @@ function buildPrintableBlocks(props: TuPrintPagedDocumentProps): PrintableBlock[
       })
       continue
     }
-    const chunks = chunkSectionText(section.text)
+    const chunks = chunkInlineContent(section.text, section.inlineImages)
     const printableSubsections =
-      section.subsections?.filter((subsection) => subsection.title.trim() && subsection.text.trim()) ?? []
+      section.subsections?.filter((subsection) => subsection.title.trim() && (subsection.text.trim() || subsection.inlineImages?.length)) ?? []
     const shouldPrintSectionHeader = chunks.length > 0 || printableSubsections.length > 0
-    const sectionChunks =
+    const sectionChunks: InlineContentChunk[] =
       chunks.length > 0
         ? chunks
         : shouldPrintSectionHeader
@@ -442,6 +459,10 @@ function buildPrintableBlocks(props: TuPrintPagedDocumentProps): PrintableBlock[
     const numberLabel = String(sectionNumber)
 
     sectionChunks.forEach((chunk, index) => {
+      if (chunk.image) {
+        blocks.push({ id: `inline-${section.id}-${chunk.image.id}`, type: 'inline-image', image: chunk.image })
+        return
+      }
       const nextChunk = sectionChunks[index + 1]
       blocks.push({
         id: `section-${section.id}-${index}`,
@@ -462,8 +483,12 @@ function buildPrintableBlocks(props: TuPrintPagedDocumentProps): PrintableBlock[
 
     printableSubsections.forEach((subsection, subsectionIndex) => {
       const subsectionNumberLabel = `${numberLabel}.${subsectionIndex + 1}`
-      const subsectionChunks = chunkSectionText(subsection.text)
+      const subsectionChunks = chunkInlineContent(subsection.text, subsection.inlineImages)
       subsectionChunks.forEach((chunk, index) => {
+        if (chunk.image) {
+          blocks.push({ id: `inline-${section.id}-${subsection.id}-${chunk.image.id}`, type: 'inline-image', image: chunk.image })
+          return
+        }
         const nextChunk = subsectionChunks[index + 1]
         blocks.push({
           id: `subsection-${section.id}-${subsection.id}-${index}`,
@@ -522,8 +547,15 @@ function createPagePlan(blocks: PrintableBlock[], heights: Map<string, number>):
   let current: PrintableBlock[] = []
   let currentHeight = 0
 
-  for (const block of blocks) {
+  for (const [index, block] of blocks.entries()) {
     const height = heights.get(block.id) ?? 0
+    const nextBlock = blocks[index + 1]
+    if ((block.type === 'section' || block.type === 'subsection') && !block.text && nextBlock?.type === 'inline-image'
+      && current.length > 0 && currentHeight + height + (heights.get(nextBlock.id) ?? 0) > maxHeight) {
+      pages.push(current)
+      current = []
+      currentHeight = 0
+    }
     if (block.type === 'measurements') {
       const rowHeights = block.rows.map((row) => heights.get(`${block.id}:${row.id}`) ?? 0)
       // Each page fragment repeats the heading, shared metadata and table header.
@@ -1031,6 +1063,15 @@ function PrintableBlockView({
   onImageReady?: (id: string) => void
   isFirstOnPage?: boolean
 }) {
+  if (block.type === 'inline-image') {
+    return <figure className="tu-report-block tu-report-inline-image" style={{ marginBottom: mm(BLOCK_GAP_MM), breakInside: 'avoid' }}>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={getAppendixPrintImageSrc(block.image.src)} alt={block.image.caption || 'Bild i rapporttexten'}
+        data-tu-print-measure-image="true" className="w-full object-contain" style={{ height: mm(90) }}
+        onLoad={() => onImageReady?.(block.id)} onError={() => onImageReady?.(block.id)} />
+      {block.image.caption ? <figcaption className="mt-2 whitespace-pre-wrap break-words text-[13px] leading-[20px] text-gray-950">{block.image.caption}</figcaption> : null}
+    </figure>
+  }
   if (block.type === 'parties') {
     return <PartiesBlock numberLabel={block.numberLabel} parties={block.parties} />
   }
@@ -1451,7 +1492,7 @@ export default function TuPrintPagedDocument(props: TuPrintPagedDocumentProps) {
   )
   const [pagePlan, setPagePlan] = useState<PagePlan | null>(null)
   const [readyImageIds, setReadyImageIds] = useState<Set<string>>(() => new Set())
-  const totalImageCount = appendixImages.length + (coverImage ? 1 : 0)
+  const totalImageCount = appendixImages.length + (coverImage ? 1 : 0) + blocks.filter(block => block.type === 'inline-image').length
 
   const markImageReady = useCallback((id: string) => {
     setReadyImageIds((current) => {

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { getTuInvestigationById, requireTuRequestContext } from '@/lib/tu/server'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
+import { tuInlineImageIds } from '@/lib/tu/inlineImages'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -559,7 +560,17 @@ export async function DELETE(
     const imageId = normalizeUuid(body.imageId ?? body.image_id)
 
     if (!imageId) return jsonError('Ogiltigt image_id.', 400)
-    await assertInvestigation(orgContext.orgId, inspectionId, { editable: true })
+    const investigation = await assertInvestigation(orgContext.orgId, inspectionId, { editable: true })
+    if (tuInlineImageIds(investigation.reportDraft).includes(imageId)) {
+      return jsonError('Bilden används i rapporttexten. Ta först bort bildplaceringen i Granska utlåtandet.', 409)
+    }
+
+    const { data: snapshots, error: snapshotError } = await admin.from('inspection_report_links')
+      .select('snapshot_payload').eq('org_id', orgContext.orgId).eq('inspection_id', inspectionId)
+    if (snapshotError) return jsonError('Kunde inte kontrollera om bilden används i en fastställd version. Försök igen.', 503)
+    if ((snapshots ?? []).some(row => tuInlineImageIds((row.snapshot_payload as { report?: unknown } | null)?.report).includes(imageId))) {
+      return jsonError('Bilden används i en fastställd version och kan inte raderas. Du kan ta bort dess placering i det nya utkastet.', 409)
+    }
 
     const existing = await readImageRow(admin, orgContext.orgId, inspectionId, imageId)
     if (!existing) return jsonError('Bilden hittades inte.', 404)

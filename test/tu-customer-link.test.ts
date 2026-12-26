@@ -9,6 +9,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { encryptTuReportLinkToken, decryptTuReportLinkToken } from '../src/lib/tu/reportLinkToken.ts'
 // @ts-expect-error Node's strip-types runner requires explicit extensions.
 import { hashAssignmentToken } from '../src/lib/assignments/tokens.ts'
+// @ts-expect-error Node strip-types requires explicit extensions.
+import * as inlineImages from '../src/lib/tu/inlineImages.ts'
 
 const require = createRequire(import.meta.url)
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8')
@@ -21,7 +23,7 @@ function load(source: string, imports: Record<string, unknown>) {
   }).outputText
   const loaded = { exports: {} as Record<string, (...args: unknown[]) => unknown> }
   new Function('require', 'module', 'exports', code)(
-    (name: string) => imports[name] ?? require(name), loaded, loaded.exports
+    (name: string) => imports[name] ?? (name === '@/lib/tu/inlineImages' ? inlineImages : require(name)), loaded, loaded.exports
   )
   return loaded.exports
 }

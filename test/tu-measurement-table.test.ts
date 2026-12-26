@@ -9,6 +9,8 @@ import type { TuMeasurement, TuObservation } from '../src/lib/tu/evidence'
 import type { TuPrintMeasurementRow, TuPrintPagedDocumentProps, TuPrintSection } from '../src/components/tu/TuPrintPagedDocument'
 // @ts-expect-error Node's strip-types test runner requires the explicit TypeScript extension.
 import { formatTuMeasurementAssessment, formatTuMeasurementResult } from '../src/lib/tu/measurementConfig.ts'
+// @ts-expect-error Node strip-types requires explicit extensions.
+import * as inlineImages from '../src/lib/tu/inlineImages.ts'
 
 const compilerOptions = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX }
 const source = readFileSync(new URL('../src/lib/tu/reportSnapshot.ts', import.meta.url), 'utf8')
@@ -47,7 +49,8 @@ const printer = { exports: {} as {
   TuReportMeasurementTable: ComponentType<{ rows: TuPrintMeasurementRow[]; print?: boolean }>
   PrintableBlockView: ComponentType<{ block: Block }>
 } }
-new Function('require', 'module', 'exports', printerCode)(createRequire(import.meta.url), printer, printer.exports)
+const require = createRequire(import.meta.url)
+new Function('require', 'module', 'exports', printerCode)((name: string) => name === '@/lib/tu/inlineImages' ? inlineImages : require(name), printer, printer.exports)
 
 function measurement(overrides: Partial<TuMeasurement> = {}): TuMeasurement {
   return {
@@ -182,6 +185,7 @@ test('digital reports include measurement-only sections in both contents and rep
   const publicView = { exports: {} as { default: ComponentType<{ snapshot: object }> } }
   const require = createRequire(import.meta.url)
   new Function('require', 'module', 'exports', publicCode)((name: string) => {
+    if (name === '@/lib/tu/inlineImages') return inlineImages
     if (name === '@/components/tu/TuPublicReportToolbar') return { default: () => null }
     if (name === '@/components/tu/TuPrintPagedDocument') return printer.exports
     return require(name)

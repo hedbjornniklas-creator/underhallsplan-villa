@@ -1,4 +1,5 @@
 import { parseTuCustomer, TuCustomerError } from '@/lib/tu/customer'
+import { TU_INLINE_IMAGE_MISSING_MESSAGE } from '@/lib/tu/inlineImages'
 import { NextResponse } from 'next/server'
 import {
   deleteTuInvestigation,
@@ -18,6 +19,7 @@ function jsonError(message: string, status: number) {
 function mapError(error: unknown) {
   if (error instanceof TuCustomerError) return jsonError(error.message, 400)
   const message = error instanceof Error ? error.message : ''
+  if (message === TU_INLINE_IMAGE_MISSING_MESSAGE) return jsonError(message, 409)
   if (message === 'TU_WORK_PAUSED') return jsonError('Arbetet är pausat. Öppna uppdragsbekräftelsen och kontrollera dess status innan du fortsätter.', 409)
   if (message === 'TU_DELIVERY_BLOCKED') return jsonError('Uppdraget måste godkännas, accepteras och stämmas av innan utlåtandet kan fastställas eller skickas.', 409)
   if (message === 'UNAUTHORIZED') return jsonError('Inte inloggad.', 401)

@@ -131,7 +131,7 @@ export const TU_HELP_ARTICLES: readonly TuHelpArticle[] = [
     summary: 'Redigera direkt i Granska utlåtandet. Förhandsgranskningen ska öppnas först när ändringarna har sparats.',
     steps: ['Ändra texten eller rubriken i den aktuella rapportdelen.', 'Kontrollera att sparandet är klart. Om något inte kan sparas, stanna kvar och åtgärda felet.', 'Öppna förhandsgranskningen och kontrollera både rubriker och innehåll.', 'Använd Tillbaka till granskning för att fortsätta redigera.'],
     note: 'En ändrad rubrik byter inte rapportdelens typ. Använd typvalet bara om du faktiskt vill ändra vilken sorts del det är.',
-    keywords: ['rubrik', 'spara', 'autospara', 'förhandsgranska', 'text', 'punkt'], related: ['save-problem', 'ai-report'],
+    keywords: ['rubrik', 'spara', 'autospara', 'förhandsgranska', 'text', 'punkt'], related: ['inline-images', 'save-problem', 'ai-report'],
   },
   {
     id: 'ai-text-support', category: 'report', title: 'Hur använder jag AI-textstöd i en vanlig utredning?',
@@ -155,11 +155,18 @@ export const TU_HELP_ARTICLES: readonly TuHelpArticle[] = [
     keywords: ['foto', 'framsida', 'bildbank'], related: ['appendix', 'new-version'],
   },
   {
+    id: 'inline-images', category: 'appearance', title: 'Hur infogar jag en bild mitt i rapporttexten?',
+    summary: 'Infoga bild finns under textfältet i varje rapportdel och underrubrik i Granska utlåtandet.',
+    steps: ['Välj Infoga bild under den text där bilden ska visas.', 'Välj Placering: före texten, efter ett visst stycke eller efter texten. Stycken avgränsas med en tom rad.', 'Markera bilder från utredningen och välj Infoga valda bilder, eller ladda upp en bild. Du kan också dra bildfiler till uppladdningsytan.', 'Skriv bildtext och justera placeringen vid behov. Pilarna ändrar ordningen mellan bilder på samma placering.', 'Förhandsgranska och kontrollera text, bildtext och sidbrytning innan du fastställer rapporten.'],
+    note: 'Bilden hamnar inte automatiskt i bildbilagan. Ta bort bild ur texten tar bara bort placeringen, inte originalbilden. Kontrollera placeringen igen om du lägger till eller tar bort textstycken.',
+    keywords: ['infoga', 'bild', 'foto', 'mitt i texten', 'stycke', 'bildtext', 'underrubrik'], related: ['edit-report', 'appendix', 'cover'],
+  },
+  {
     id: 'appendix', category: 'appearance', title: 'Hur väljer jag bilder och bildtexter till bildbilagan?',
     summary: 'Endast bilder valda för bilagan ska följa med i rapportens bildbilaga.',
     steps: ['Öppna bildbanken eller bilderna på en fältpost.', 'Välj Lägg till i bilaga eller Lägg i bildbilaga. I bilaga visar att bilden har valts.', 'Kontrollera ordningen och skriv sakliga bildtexter som anger plats och vad bilden visar.', 'Förhandsgranska bilagan och kontrollera läsbarhet, bildstorlek och bildtexter före fastställandet.'],
     note: 'Om du använder ett AI-förslag för bildbilagan behöver du själv granska urvalet och bildtexterna.',
-    keywords: ['bilder', 'små', 'bildtext', 'foto', 'ordning', 'bilaga'], related: ['cover', 'edit-report'],
+    keywords: ['bilder', 'små', 'bildtext', 'foto', 'ordning', 'bilaga'], related: ['inline-images', 'cover', 'edit-report'],
   },
   {
     id: 'branding', category: 'appearance', title: 'Var ändrar jag logga, signatur och besiktningsmannens uppgifter?',
