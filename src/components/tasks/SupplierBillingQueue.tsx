@@ -1,7 +1,8 @@
 'use client'
 
 import { useState } from 'react'
-import { ArrowUpRight, Pencil, Search, Undo2, X } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, Pencil, Search, Undo2, X } from 'lucide-react'
+import { BillingFilters, useBillingSort } from './BillingListControls'
 import './supplier-invoice-register.css'
 import { billingMatchesTarget, billingMoney as money, billingParseAmount, billingSupplierDefaults,
   billingTotals, type billingWorklist, type SupplierQueueRow as QueueRow, type BillingAgreement, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
@@ -29,6 +30,9 @@ export default function SupplierBillingQueue(props: Props) {
   const { data, editable, selected, focusInvoice, onOpenSupplier, onCost, onCommand, onAction, checked, onSelect } = props
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('all')
+  const [kind, setKind] = useState('all')
+  const [expanded, setExpanded] = useState('')
+  const order = useBillingSort<'date' | 'name' | 'target' | 'purchase' | 'markup' | 'available' | 'gross'>('date')
   const search = query.trim().toLocaleLowerCase('sv-SE')
   const rows = props.list.suppliers
   const incomplete = rows.filter(r => !r.excluded && !r.ready)
@@ -42,13 +46,23 @@ export default function SupplierBillingQueue(props: Props) {
     const selected = Object.hasOwn(checked, entry.id)
     const amount = selected ? readAmount(checked[entry.id]) : availableOre
     const valid = !!amount && Math.sign(amount) === Math.sign(availableOre) && Math.abs(amount) <= Math.abs(availableOre)
-    return { ...item, selected, amount, valid }
-  }).sort((a, b) => (b.supplier?.source.date ?? b.entry.date).localeCompare(a.supplier?.source.date ?? a.entry.date))
+    const { supplier, draft, stale, blocked, reservedOre } = item
+    const source = supplier?.source
+    const agreement = data.flow.agreements.find(a => a.id === entry.agreementId)
+    const markup = draft ? supplier?.candidate?.markupPercent : agreement?.markupPercent
+    const status = stale || blocked ? 'review' : availableOre ? 'ready' : reservedOre ? 'reserved' : 'done'
+    const values = {
+      date: source?.date ?? entry.date, name: source?.title ?? entry.description, target: source?.targetTitle || agreement?.title,
+      purchase: source?.netOre, markup: supplier ? markup : null, available: stale ? null : availableOre,
+      gross: availableOre ? billingTotals([{ netOre: availableOre, vatRate: entry.vatRate }]).grossOre : null,
+    }
+    return { ...item, selected, amount, valid, values, status }
+  }).sort((a, b) => order.compare(a.values[order.field], b.values[order.field]))
   // Keep the entire selection visible, including rows picked before the filter changed.
-  const visible = items.filter(({ entry, selected, supplier, availableOre, stale }) => {
+  const visible = items.filter(({ entry, selected, supplier, status }) => {
     if (selected) return true
-    if (filter === 'open' && (!availableOre || stale)) return false
-    if (filter === 'debit' && entry.netOre < 0 || filter === 'credit' && entry.netOre >= 0) return false
+    if (filter !== 'all' && filter !== status) return false
+    if (kind === 'debit' && entry.netOre < 0 || kind === 'credit' && entry.netOre >= 0) return false
     if (!search) return true
     const source = supplier?.source
     const agreement = data.flow.agreements.find(a => a.id === entry.agreementId)
@@ -73,15 +87,19 @@ export default function SupplierBillingQueue(props: Props) {
           checked={all} disabled={blocked || otherKind || !canPick.length || canPick.length > 100}
           ref={node => { if (node) node.indeterminate = !otherKind && !all && chosen.length > 0 }}
           onChange={e => onSelect(e.target.checked ? Object.fromEntries(canPick.map(r => [r.entry.id, checked[r.entry.id] ?? amountText(r.availableOre)])) : {})} /></th>
-        <th>{credit ? title : 'Faktureringspost'}</th><th>Moment / ÄTA</th>
-        <th className="gbf-number">Inköp exkl. moms</th><th className="gbf-number">Arvode</th>
-        <th className="gbf-number">Att hantera exkl. moms</th><th className="gbf-number">Kundpris inkl. moms</th><th />
-      </tr></thead><tbody>{list.map(({ entry: e, supplier, draft, stale, availableOre, reservedOre, invoicedOre, selected: picked, amount, valid, blocked: dependent }) => {
-        const a = data.flow.agreements.find(v => v.id === e.agreementId)
-        const markup = draft ? supplier?.candidate?.markupPercent : a?.markupPercent
+        {order.heading('date', 'Datum')}
+        {order.heading('name', credit ? title : 'Faktureringspost')}
+        {order.heading('target', 'Moment / ÄTA')}
+        {order.heading('purchase', 'Inköp exkl. moms', true)}
+        {order.heading('markup', 'Arvode', true)}
+        {order.heading('available', 'Att hantera exkl. moms', true)}
+        {order.heading('gross', 'Kundpris inkl. moms', true)}
+        <th><span className="sr-only">Åtgärder</span></th>
+      </tr></thead><tbody>{list.map(({ entry: e, supplier, draft, stale, availableOre, reservedOre, invoicedOre, selected: picked, amount, valid, blocked: dependent, values, status }) => {
         const gross = valid ? billingTotals([{ netOre: amount!, vatRate: e.vatRate }]).grossOre : null
-        const status = stale || dependent ? 'review' : availableOre ? 'ready' : reservedOre ? 'reserved' : 'done'
-        return <tr key={e.id} data-picked={picked} data-status={status}>
+        const open = expanded === e.id
+        const Chevron = open ? ChevronDown : ChevronRight
+        return <tr key={e.id} data-picked={picked} data-status={status} data-open={open}>
           <td className="sir-pick"><input type="checkbox" aria-label={'Välj ' + e.description} checked={picked} disabled={blocked || otherKind || !availableOre || !!stale || !picked && chosen.length >= 100}
             onChange={ev => {
               const next = { ...checked }
@@ -89,7 +107,15 @@ export default function SupplierBillingQueue(props: Props) {
               else delete next[e.id]
               onSelect(next)
             }} /></td>
-          <td><span className="sr-only">{{ review: 'Att granska', ready: title, reserved: 'I underlag', done: 'Klar' }[status]}: </span>{supplier ? invoice(supplier.source) : e.description}
+          <td>{values.date}</td>
+          <td><div className="gbf-entry">
+            <button type="button" className="gbf-row-toggle" aria-expanded={open} aria-label={'Detaljer: ' + values.name}
+              title={open ? 'Dölj detaljer' : 'Visa detaljer'} onClick={() => setExpanded(open ? '' : e.id)}><Chevron size={15} /></button>
+            <span className="sr-only">{{ review: 'Att granska', ready: title, reserved: 'I underlag', done: 'Klar' }[status]}: </span>
+            {supplier ? invoice(supplier.source, !open) : <span title={e.description}>{e.description}</span>}
+          </div>
+          <div className={open ? 'gbf-entry-info' : 'sr-only'}>
+            <small>{values.date} · {values.target}</small>
             {supplier && e.description !== supplier.source.title && <small>{e.description}</small>}
             {draft && supplier?.replace && <small>Uppdaterad från leverantörsfakturan</small>}
             {stale && <small>Kontrollera kopplad kostnad</small>}
@@ -97,10 +123,12 @@ export default function SupplierBillingQueue(props: Props) {
             {!!reservedOre && <small>Reserverat: {money(reservedOre)}</small>}
             {!!invoicedOre && <small>Fakturerat netto: {money(invoicedOre)}</small>}
             {!!e.waivedOre && <small>Prissänkning inkl. arvode: {money(e.waivedOre)} exkl. moms</small>}
-          </td>
-          <td>{supplier?.source.targetTitle || a?.title}</td>
+            {supplier && <small>Inköp: {money(supplier.source.netOre)}{values.markup != null && ' · Arvode: ' + values.markup.toLocaleString('sv-SE') + ' %'}</small>}
+            {gross !== null && <small>Kundpris inkl. moms: {money(gross)}</small>}
+          </div></td>
+          <td title={values.target}>{values.target}</td>
           <td className="gbf-number">{supplier && money(supplier.source.netOre)}</td>
-          <td className="gbf-number">{supplier && markup != null && markup.toLocaleString('sv-SE') + ' %'}</td>
+          <td className="gbf-number">{supplier && values.markup != null && values.markup.toLocaleString('sv-SE') + ' %'}</td>
           <td className="gbf-number">{picked ? <input className="gbf-amount" inputMode="decimal" aria-label={'Belopp för ' + e.description}
             aria-invalid={!valid} value={checked[e.id]} onChange={ev => onSelect({ ...checked, [e.id]: ev.target.value })} /> :
             stale ? 'Ej tillgänglig' : money(availableOre)}</td>
@@ -115,9 +143,11 @@ export default function SupplierBillingQueue(props: Props) {
       })}</tbody></table>
     </div>
   }
-  function invoice(s: Pick<QueueRow['source'], 'invoiceId' | 'title'>) {
+  function invoice(s: QueueRow['source'] | Pick<QueueRow['source'], 'invoiceId' | 'title'>, compact = false) {
+    const text = compact && 'supplierName' in s && s.supplierName
+      ? [s.supplierName, s.invoiceNumber].filter(Boolean).join(' / ') : s.title
     return onOpenSupplier ? <button type="button" className="gizmo-text-button gbf-source" disabled={!editable} title={s.title}
-      onClick={() => onOpenSupplier(s.invoiceId)}><span>{s.title}</span><ArrowUpRight size={14} /></button> : <strong>{s.title}</strong>
+      onClick={() => onOpenSupplier(s.invoiceId)}><span>{text}</span><ArrowUpRight size={14} /></button> : <strong title={s.title}>{text}</strong>
   }
   function pendingRow({ source, used, registered, issues }: QueueRow) {
     const link = registered ?? (selected && billingMatchesTarget(source, selected) ? selected : undefined)
@@ -134,18 +164,20 @@ export default function SupplierBillingQueue(props: Props) {
       <label className="sir-search"><Search size={16} aria-hidden />
         <input type="search" aria-label="Sök faktureringsposter" placeholder="Inköp, moment eller fakturanr" value={query} onChange={e => setQuery(e.target.value)} />
       </label>
-      <label className="sir-project">
-        <select aria-label="Filtrera faktureringsposter" value={filter} onChange={e => setFilter(e.target.value)}>
-          <option value="all">Alla poster</option>
-          <option value="open">Kvar att hantera</option>
+      {items.some(i => i.entry.netOre < 0) && <label className="sir-project">
+        <select aria-label="Typ av faktureringspost" value={kind} onChange={e => setKind(e.target.value)}>
+          <option value="all">Alla typer</option>
           <option value="debit">Debiteringar</option>
           <option value="credit">Krediteringar</option>
         </select>
-      </label>
+      </label>}
       <div className="gbf-selection"><span role="status">{valid ? chosen.length + ' valda · ' + money(total) + ' exkl. moms' :
-      chosen.length ? 'Kontrollera markerade belopp.' : visible.length + (visible.length === 1 ? ' post' : ' poster')}</span></div>
+      chosen.length ? 'Kontrollera markerade belopp.' : ''}</span></div>
       <button type="button" className="gizmo-button gizmo-primary" disabled={blocked || !valid} onClick={() => onAction('basis')}>Skapa fakturaunderlag</button>
     </div>
+    <BillingFilters label="Filtrera faktureringsposter" value={filter} onChange={setFilter} colored
+      options={[[ 'all', 'Alla' ], ['review', 'Att granska'], ['ready', 'Att fakturera'], ['reserved', 'I underlag'], ['done', 'Klar']]}
+      count={visible.length + ' av ' + items.length} />
     {group(false)}{group(true)}
     {!visible.length && <p className="gbf-empty">{items.length ? 'Inga poster i urvalet.' : 'Inga poster att fakturera.'}</p>}
     {items.length > 100 && <p>Högst 100 poster per underlag.</p>}

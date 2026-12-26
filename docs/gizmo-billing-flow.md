@@ -52,8 +52,11 @@ fakturerat netto, inklusive avtalat arvode men exklusive kundmoms. Underlags- oc
 kundfakturareferenser hämtas från faktureringsregistret. Belopp utan granskad
 debiteringsgrund visas som ej fastställda, inte som noll eller en uppskattad faktura.
 
-**Underlag och fakturor** kan filtreras till underlag som saknar fullständig
-Fortnox-registrering. En skapad eller hämtad PDF betyder endast reserverat
+**Underlag och fakturor** kan filtreras efter fakturanummer, bokföring och
+utskick. Ett okänt Fortnox-besked räknas varken som ja eller nej. Detaljerna
+visar vad som återstår att registrera i Gizmo. Nettot under registrerade
+kundfakturor avser bara Gizmos egna registreringar, inte Fortnox-kontrollen.
+En skapad eller hämtad PDF betyder endast reserverat
 underlag, inte att kundfakturan är utfärdad. Återstående del efter delfakturering
 ligger kvar tills den registreras eller uttryckligen frigörs. Krediter och
 omfakturering följer ursprungskostnaden; nettning till noll döljer inte öppna poster.
@@ -232,6 +235,10 @@ fiktiv testvy och lokala testdata, aldrig riktiga projekt eller mejlutskick.
 
 ## Beslutslogg
 
+- 2026-12-26: kompakt ekonominavigering, sorterbara kolumner och statusfilter.
+  **Att fakturera** visar färgade arbetslägen, **Underlag och fakturor** är
+  neutral. Fakturakunden ändras i Projektegenskaper. Ingen ändring av belopp,
+  registreringar eller reservationer.
 - 2026-12-01: användaren godkände härledd kundfaktureringsstatus i
   leverantörsfakturalistan, belopp och referenser per fördelningsrad samt urval
   av underlag som väntar på Fortnox-registrering. Befintliga belopp och

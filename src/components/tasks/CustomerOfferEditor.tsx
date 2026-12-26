@@ -106,7 +106,6 @@ export default function CustomerOfferEditor({
   onWorkspaceChange,
   onCustomerChanged,
   onDirtyChange,
-  onBillingCustomer,
   sharedSchedule,
   sourcePending = false,
   linkedRevision = 0,
@@ -128,7 +127,6 @@ export default function CustomerOfferEditor({
   onWorkspaceChange?: (workspace: CustomerOfferWorkspace) => void
   onCustomerChanged?: () => void
   onDirtyChange?: (dirty: boolean) => void
-  onBillingCustomer?: () => void
   sharedSchedule?: ProjectScheduleRow[]
   sourcePending?: boolean
   linkedRevision?: number
@@ -807,20 +805,22 @@ export default function CustomerOfferEditor({
       <div hidden={view !== 'planning'}>
         {draftTarget === 'contract' && <CustomerPlanningEditor key={planningReset} caseId={actionCase.id} files={actionCase.attachments} initial={planning ?? { available: false, revision: 0, items: [], sharedItems: [] }} onDirty={setPlanningDirty} onSaved={setPlanning} />}
       </div>
-      <div hidden={view !== 'payments'} className="py-6">
-        <h2 className="text-xl">Ekonomi</h2>
-        <div role="tablist" aria-label="Ekonomi" className="gizmo-register-tabs gizmo-payment-tabs mt-4" onKeyDown={(event) => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-          event.preventDefault()
-          const tabs = paymentTabs.map(([key]) => key)
-          const next = event.key === 'Home' ? 'plan' : event.key === 'End' ? 'budget' : tabs[(tabs.indexOf(paymentView) + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length]
-          setPaymentView(next)
-          event.currentTarget.querySelector<HTMLButtonElement>(`[data-payment-tab="${next}"]`)?.focus()
-        }}>
-          {paymentTabs.map(([key, label]) => <button key={key} type="button" role="tab" id={`payment-${actionCase.id}-${key}`} aria-controls={`payment-panel-${actionCase.id}-${key}`} aria-selected={paymentView === key} tabIndex={paymentView === key ? 0 : -1} data-payment-tab={key} className="gizmo-register-tab" onClick={() => setPaymentView(key)}><WalletCards size={17} />{label}</button>)}
-        </div>
+      <div hidden={view !== 'payments'} className="gizmo-economy">
+        <header className="gizmo-economy-nav">
+          <h2>Ekonomi</h2>
+          <div role="tablist" aria-label="Ekonomi" className="gizmo-register-tabs gizmo-payment-tabs" onKeyDown={(event) => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+            event.preventDefault()
+            const tabs = paymentTabs.map(([key]) => key)
+            const next = event.key === 'Home' ? 'plan' : event.key === 'End' ? 'budget' : tabs[(tabs.indexOf(paymentView) + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length]
+            setPaymentView(next)
+            event.currentTarget.querySelector<HTMLButtonElement>(`[data-payment-tab="${next}"]`)?.focus()
+          }}>
+            {paymentTabs.map(([key, label]) => <button key={key} type="button" role="tab" id={`payment-${actionCase.id}-${key}`} aria-controls={`payment-panel-${actionCase.id}-${key}`} aria-selected={paymentView === key} tabIndex={paymentView === key ? 0 : -1} data-payment-tab={key} className="gizmo-register-tab" onClick={() => setPaymentView(key)}><WalletCards size={17} />{label}</button>)}
+          </div>
+        </header>
         <div id={`payment-panel-${actionCase.id}-${billingPanel}`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-${billingPanel}`} hidden={paymentView !== billingPanel}>
-          {draftTarget === 'contract' && <ProjectBillingFlow onBillingCustomer={onBillingCustomer} key={basisRefresh} caseId={actionCase.id} supplierInvoiceId={billingSupplierId} basisId={billingBasisId} active={active && view === 'payments' && paymentView === billingPanel} onDirty={setInvoiceDirty}
+          {draftTarget === 'contract' && <ProjectBillingFlow key={basisRefresh} caseId={actionCase.id} supplierInvoiceId={billingSupplierId} basisId={billingBasisId} active={active && view === 'payments' && paymentView === billingPanel} onDirty={setInvoiceDirty}
             schedule={showSchedule ? {
               version: planOffer.version,
               document: <PaymentPlanDocument plan={planOffer.snapshot.paymentPlan} paymentTerms={planOffer.snapshot.paymentTerms} conditions={planOffer.snapshot.paymentConditions} />,

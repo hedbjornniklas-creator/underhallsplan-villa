@@ -123,13 +123,13 @@
 }
 :is(#supplier-register, .psi.sir) .sir-table th button {
   height: 38px; display: flex; align-items: center; gap: 4px; text-transform: uppercase;
-  padding: 8px; font-size: 12px; font-weight: 700; line-height: 20px; justify-content: flex-start;
+  padding: 8px; font-size: 11px; font-weight: 700; line-height: 20px; justify-content: flex-start;
 }
 :is(#supplier-register, .psi.sir) .sir-table th:is([data-column="amount"],[data-field="amount"]) button { justify-content: flex-end; }
 .sir-table tbody tr { background: var(--row); cursor: pointer; }
 .sir-table tbody tr:is(:hover,:focus-within) { background: var(--hover); }
 .sir-table td {
-  height: 37px; padding: 5px 8px; line-height: 26px; font-weight: 500;
+  height: 37px; padding: 5px 8px; line-height: 26px; font-size: 12px; font-weight: 400;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums;
 }
 #supplier-register .sir-table td:nth-last-child(2) { text-align: right; }

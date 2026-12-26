@@ -54,7 +54,7 @@ export async function testSupplierInvoices(base, output) {
           family: cell.fontFamily, size: cell.fontSize }
       })
       assert.match(layout.family, /Uppdrag Manrope/)
-      assert.equal(layout.size, width <= 760 ? '12px' : '13px')
+      assert.equal(layout.size, '12px')
       assert.ok(Math.abs(layout.left - layout.width * 0.03) < 1 && Math.abs(layout.left - layout.right) < 1)
       assert.ok(Math.abs(layout.heading) < 1 && Math.abs(layout.filter) < 1, 'Heading, filters and list align')
       const frame = await page.evaluate(() => {

@@ -583,6 +583,23 @@
 .uppdrag-scope .gizmo-register-tab:disabled { opacity: .45; cursor: not-allowed; }
 .uppdrag-scope .gizmo-register-tab svg { flex-shrink: 0; }
 .uppdrag-scope .gizmo-payment-tabs[role='tablist'] { overflow-x: auto; overflow-y: hidden; }
+.gizmo-economy { padding-bottom: 24px; }
+.gizmo-economy-nav {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0 20px; padding: 6px 3% 0;
+  background: #edf0ee; border-bottom: 1px solid var(--uppdrag-line);
+}
+.uppdrag-scope .gizmo-economy-nav h2 { font-size: 16px; font-weight: 700; line-height: 30px; margin: 0; }
+.uppdrag-scope .gizmo-economy-nav .gizmo-payment-tabs[role='tablist'] {
+  height: 39px; padding: 0 10px 0 0; max-width: 100%; gap: 6px; border: 0;
+}
+.uppdrag-scope .gizmo-economy-nav .gizmo-payment-tabs .gizmo-register-tab[role='tab'] {
+  height: 36px; min-height: 0; padding: 0 15px; font-size: 13px; gap: 6px;
+}
+.uppdrag-scope .gizmo-economy-nav .gizmo-payment-tabs .gizmo-register-tab[aria-selected='true'] { height: 39px; }
+@media (max-width: 760px) {
+  .uppdrag-scope .gizmo-economy-nav .gizmo-payment-tabs .gizmo-register-tab[role='tab'] { padding-inline: 8px; font-size: 12px; }
+  .gizmo-economy-nav .gizmo-register-tab svg { display: none; }
+}
 .uppdrag-scope .gizmo-project-tabs[role='tablist'] { overflow-x: auto; overflow-y: hidden; padding-inline: 8px; }
 .uppdrag-scope .gizmo-project-tabs .gizmo-register-tab[role='tab'] { padding-inline: 17px; text-decoration: none; }
 .gizmo-contract-layout { display: flex; flex-direction: column; gap: 24px; }
