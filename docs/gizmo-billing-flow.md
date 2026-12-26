@@ -146,12 +146,14 @@ För övriga poster och manuell registrering:
    Fastprisposter får inga original. Valen ändrar inte det frysta underlaget.
    Varje bifogad PDF- eller bildsida märks med **BILAGA - BILAGA - BILAGA - BILAGA**
    i den hämtade kopian. Underlagets egna sidor och sparade original ändras inte.
-   För hela vidarefakturerade inköp visas leverantörens fakturanummer,
-   à-pris, eventuell rabatt och entreprenörsarvode exklusive moms.
-   Arvodet visas med sats och belopp i kronor i varsin kolumn på samma rad.
-   Rabattkolumnen visas bara om minst en rad har rabatt. Kundpriset visas
-   inklusive moms. Delbelopp
-   redovisas som sådana, utan att mellanskillnaden tolkas som rabatt.
+   Vid vidarefakturering visas leverantör, fakturanummer och hela fakturans
+   belopp exklusive moms. Flera fördelningsrader från samma faktura summeras
+   en gång. **Avgår** visar den del av inköpet som inte ingår i underlaget,
+   medan **Rabatt** är en prisjustering. Kolumnerna döljs var för sig när
+   de inte används. **EA\*** visar entreprenörsarvodet i kronor efter rabatt;
+   förkortningen förklaras nedanför tabellen. Kundpriset visas inklusive moms.
+   Delbetalningar märks som delbelopp utan att återstoden räknas som
+   avdrag eller rabatt. Beloppen påverkas inte av vilka original som bifogas.
    Nya underlag bevarar uppdelningen per post. Äldre underlag behåller
    kundbeloppet, med uppdelning bara när den går att härleda.
    Kundfakturan skapas fortfarande separat i Fortnox.

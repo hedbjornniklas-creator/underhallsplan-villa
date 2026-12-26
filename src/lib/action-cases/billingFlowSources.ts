@@ -91,6 +91,8 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
   for (const invoice of list(raw.invoices)) {
     const b = obj(invoice.body), legacy = Array.isArray(invoice.legacyAllocations) ? invoice.legacyAllocations : []
     if (b.approvalStatus === 'void') continue
+    const sign = b.documentKind === 'credit' ? -1 : 1
+    const invoiceNet = nullableMoney(b.netAmountOre)
     const allocations = list(b.allocations).filter(a => a.caseId === raw.caseId)
     const reviewed = supplierProjectDistributionReady(b.approvalStatus, allocations)
     if (allocations.some(a => !a.id)) {
@@ -109,7 +111,8 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
       suppliers.push({ key: supplierKey, invoiceId: str(invoice.id), allocationId: a.id, revision: Number(invoice.revision), targetKey,
         targetTitle: targetKey === 'base:other' ? 'Övrigt' : targets.get(targetKey), supplierName: str(b.supplierName), invoiceNumber: str(b.invoiceNumber),
         ...(customerBilling ? { customerBilling } : {}),
-        title: `${str(b.supplierName)} / ${str(b.invoiceNumber)}${a.description ? ` / ${a.description}` : ''}`, date: str(b.invoiceDate), netOre: Number(a.amountOre) * (b.documentKind === 'credit' ? -1 : 1),
+        title: `${str(b.supplierName)} / ${str(b.invoiceNumber)}${a.description ? ` / ${a.description}` : ''}`, date: str(b.invoiceDate), netOre: Number(a.amountOre) * sign,
+        ...(invoiceNet !== null ? { invoiceNetOre: invoiceNet * sign } : {}),
         reviewed, original: invoice.hasOriginal === true, legacy: legacy.includes(a.id),
         fingerprint: createHash('sha256').update(JSON.stringify({ header: Object.fromEntries(Object.entries(b).filter(([k]) => !['notes', 'sourceText', 'allocations', 'paymentStatus', 'paidOn'].includes(k))), allocation: a, original: invoice.hasOriginal === true })).digest('hex') })
     }

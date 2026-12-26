@@ -19,7 +19,7 @@ export type PlannedPayment = {
   id: string; key: string; fingerprint: string; description: string; date: string; netOre: number; vatRate: BillingRate
 }
 export type BillingSupplierSource = {
-  supplierName?: string; invoiceNumber?: string
+  supplierName?: string; invoiceNumber?: string; invoiceNetOre?: number
   key: string; invoiceId: string; allocationId: string; revision: number; targetKey: string; targetTitle?: string
   title: string; date: string; netOre: number; reviewed: boolean; original: boolean; legacy: boolean; fingerprint?: string
   customerBilling?: import('../supplier-invoices/customerBilling').SupplierCustomerBilling
@@ -41,6 +41,7 @@ export type BillingLinePrice = {
   markupBps: number | null; feeOre: number; roundingOre: number
 }
 export type BillingLineDetails = { supplierLabel?: string; partial?: boolean; price?: BillingLinePrice }
+export type BillingPdfLineDetails = BillingLineDetails & { invoiceId?: string; invoiceNetOre?: number }
 export type BillingBasisLine = { id: string; entryId: string; description: string; netOre: number; vatRate: BillingRate; details?: BillingLineDetails }
 export type BillingBasis = {
   id: string; version: 1; title: string; date: string; issuer: string; recipient: string; note: string; projectTitle: string
@@ -321,17 +322,21 @@ function entryDetails(flow: BillingFlow, e: BillingEntry, net: number): BillingL
   return details
 }
 
-export function billingPdfDetails(flow: BillingFlow, basis: BillingBasis) {
+export function billingPdfDetails(flow: BillingFlow, basis: BillingBasis, suppliers: BillingSupplierSource[] = []): BillingPdfLineDetails[] {
   return basis.lines.map(line => {
-    if (line.details) return line.details
-    // Legacy bases have no snapshot. Only reconstruct unambiguous whole prices.
     const e = entry(flow, line.entryId)
-    const details = entryDetails(flow, e, line.netOre)
-    if (flow.bases.some(b => b.id !== basis.id && b.status !== 'cancelled' && b.lines.some(l => l.entryId === e.id))) {
+    const details = line.details ?? entryDetails(flow, e, line.netOre)
+    if (!line.details && flow.bases.some(b => b.id !== basis.id && b.status !== 'cancelled' && b.lines.some(l => l.entryId === e.id))) {
       delete details.price
       details.partial = true
     }
-    return details
+    const source = flow.costs.find(c => c.id === e.costId)?.supplier
+    if (!source || !details.supplierLabel) return details
+    // Older cost snapshots only hold the allocation. Never infer the invoice
+    // total from the project's allocations or from a changed supplier invoice.
+    const live = source.invoiceNetOre == null ? suppliers.find(s => s.key === source.key) : undefined
+    const invoiceNetOre = source.invoiceNetOre ?? (live && billingSameSource(live, source) ? live.invoiceNetOre : undefined)
+    return { ...details, invoiceId: source.invoiceId, invoiceNetOre }
   })
 }
 

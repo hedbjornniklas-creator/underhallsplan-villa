@@ -18,21 +18,24 @@ test('the shared PDF renderer produces branded paginated invoice support, preser
   await assert.rejects(renderInvoiceBasisPdf(r, 'Testprojekt'), /INCOMPLETE/)
 })
 
-test('detailed PDF pairs each fee rate with its amount and omits the discount column only when unused', async () => {
+test('supplier PDF separates excluded purchases from discounts and only shows the columns in use', async () => {
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const purchase = { baseOre: 1399250, discountOre: 0, markupBps: 1500, feeOre: 209888 }
-  const scaffolding = { baseOre: 3000000, discountOre: 0, markupBps: 1500, feeOre: 450000 }
-  const discounted = { baseOre: 4798760, discountOre: 847000, markupBps: 0, feeOre: 0 }
-  for (const withDiscount of [true, false]) {
+  const purchases = [
+    ['260426409322', 214038, 48357, 0, 24852],
+    ['260443265228', 65719, 8984, 0, 8510],
+    ['260444774129', 56735, 0, 5000, 7760],
+    ['000240202', 3000000, 0, 0, 450000],
+  ]
+  for (const indices of [[0, 1, 2], [1], [2], [3]]) {
     const r = record()
-    const prices = withDiscount ? [purchase, discounted] : [scaffolding]
-    r.body.lines = prices.map(p => ({
-      id: randomUUID(), description: withDiscount ? 'VVS' : 'Leverantörsfaktura från Fortnox', quantity: 1, unit: 'post',
+    const details = indices.map(i => {
+      const [number, invoiceNetOre, excluded, discountOre, feeOre] = purchases[i]
+      return { invoiceId: randomUUID(), invoiceNetOre, supplierLabel: 'Fiktiv Bygghandel AB · Faktura ' + number,
+        price: { baseOre: invoiceNetOre - excluded, discountOre, discountBps: null, feeOre, markupBps: 1500, roundingOre: 0 } }
+    })
+    r.body.lines = details.map(({ price: p }) => ({
+      id: randomUUID(), description: 'Internt meddelande', quantity: 1, unit: 'post',
       unitPriceOre: p.baseOre - p.discountOre + p.feeOre, vatRate: 25,
-    }))
-    const details = prices.map(p => ({
-      supplierLabel: withDiscount ? undefined : 'Testbolag AB · Faktura 240202',
-      price: { ...p, discountBps: null, roundingOre: 0 },
     }))
     const pdf = await renderInvoiceBasisPdf(r, 'Testprojekt', true, details)
     const task = getDocument({ data: new Uint8Array(pdf), verbosity: 0 })
@@ -40,34 +43,63 @@ test('detailed PDF pairs each fee rate with its amount and omits the discount co
       const page = await (await task.promise).getPage(1)
       const { items } = await page.getTextContent()
       const cell = text => items.find(i => i.str?.replaceAll(/\s/g, ' ') === text)
-      const sameRow = (left, right) => {
-        const a = cell(left), b = cell(right)
-        assert.ok(a && b, `Missing ${left} or ${right}`)
-        assert.ok(a.transform[4] + a.width < b.transform[4])
-        assert.ok(Math.abs(a.transform[5] - b.transform[5]) < 0.5)
+      const sameRow = (...texts) => {
+        let last
+        for (const text of texts) {
+          const c = cell(text)
+          assert.ok(c, 'Missing ' + text)
+          if (last) {
+            assert.ok(last.transform[4] + last.width < c.transform[4], 'Overlap at ' + text)
+            assert.ok(Math.abs(last.transform[5] - c.transform[5]) < 0.6, 'Not aligned at ' + text)
+          }
+          last = c
+        }
       }
-      assert.ok(cell('Entreprenörsarvode'))
-      sameRow('Sats', 'Belopp exkl. moms')
-      assert.equal(items.some(i => i.str?.includes('Rabatt')), withDiscount)
-      if (withDiscount) {
-        sameRow('15 %', '2 098,88 kr')
-        assert.ok(cell('20 114,23'))
-        sameRow('0 %', '0,00 kr')
-        assert.ok(cell('−8 470,00'))
-        assert.ok(cell('49 397,00'))
-        assert.ok(cell('69 511,23 kr'))
-      } else {
-        assert.ok(cell('Faktura 240202'))
-        sameRow('30 000,00', '15 %')
-        sameRow('15 %', '4 500,00 kr')
-        sameRow('4 500,00 kr', '25 %')
-        assert.ok(cell('43 125,00'))
-        assert.ok(cell('34 500,00 kr'))
-        assert.ok(cell('8 625,00 kr'))
-        assert.ok(cell('43 125,00 kr'))
+      assert.ok(cell('EA*') && cell('* EA = Entreprenörsarvode'))
+      assert.ok(!cell('15 %') && !cell('Sats') && !cell('Internt meddelande'))
+      assert.equal(!!cell('Rabatt'), indices.includes(2))
+      assert.equal(!!cell('Avgår'), indices.includes(1))
+      if (indices.length === 3) {
+        sameRow('Leverantör', 'Fakturanr', 'Fakturabelopp', 'Avgår', 'Rabatt', 'EA*')
+        sameRow('260426409322', '2 140,38', '−483,57', '248,52', '2 381,66')
+        sameRow('260443265228', '657,19', '−89,84', '85,10', '815,56')
+        sameRow('260444774129', '567,35', '−50,00', '77,60', '743,69')
+        sameRow('Summa', '3 364,92', '−573,41', '411,22', '3 940,91')
+        assert.ok(cell('3 152,73 kr') && cell('788,18 kr') && cell('3 940,91 kr'))
+      }
+      if (indices.includes(3)) {
+        sameRow('000240202', '30 000,00', '4 500,00', '43 125,00')
+        assert.ok(cell('34 500,00 kr') && cell('8 625,00 kr') && cell('43 125,00 kr'))
       }
     } finally { await task.destroy() }
   }
+})
+
+test('a multi-page supplier basis repeats headers, not purchases, and explains EA only at the end', async () => {
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  const r = record()
+  r.body.lines = Array.from({ length: 26 }, () => ({
+    id: randomUUID(), description: 'Kostnad', quantity: 1, unit: 'post', unitPriceOre: 11500, vatRate: 25,
+  }))
+  const details = r.body.lines.map((l, i) => ({
+    invoiceId: l.id, invoiceNetOre: 12000, supplierLabel: 'Fiktiv AB · Faktura ' + (260000000000 + i),
+    price: { baseOre: 10000, discountOre: 0, discountBps: null, feeOre: 1500, markupBps: 1500, roundingOre: 0 },
+  }))
+  const pdf = await renderInvoiceBasisPdf(r, 'Testprojekt', true, details)
+  const task = getDocument({ data: new Uint8Array(pdf), verbosity: 0 })
+  try {
+    const doc = await task.promise
+    assert.ok(doc.numPages > 1)
+    const numbers = []
+    for (let i = 1; i <= doc.numPages; i++) {
+      const { items } = await (await doc.getPage(i)).getTextContent()
+      const cells = items.map(c => c.str)
+      assert.ok(cells.includes('Fakturanr') && cells.includes('Avgår') && cells.includes('EA*'))
+      assert.equal(cells.includes('* EA = Entreprenörsarvode'), i === doc.numPages)
+      numbers.push(...cells.filter(c => /^2600\d{8}$/.test(c)))
+    }
+    assert.deepEqual(numbers, details.map((_, i) => String(260000000000 + i)))
+  } finally { await task.destroy() }
 })
 
 const routeCode = ts.transpileModule(readFileSync(new URL('../src/app/api/action-cases/[caseId]/invoice-basis/[basisId]/pdf/route.ts', import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText

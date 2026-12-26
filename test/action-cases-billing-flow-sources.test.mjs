@@ -89,6 +89,7 @@ test('supplier source uses one signed allocation, not entire invoice or purchase
   raw.invoices = [{ id: invoice, revision: 4, hasOriginal: true, legacyAllocations: [alloc], body: { supplierName: 'UE', invoiceNumber: 'A1', invoiceDate: '2026-11-09', documentKind: 'credit', approvalStatus: 'approved', netAmountOre: 1000000, vatAmountOre: 250000, allocations: [{ id: alloc, caseId, itemId: item, changeId: null, amountOre: 200000, description: 'Delpost' }, { id: id(), caseId: id(), itemId: item, amountOre: 800000 }] } }]
   const ctx = billingSourceContext(raw, manager)
   assert.equal(ctx.suppliers.length, 1); assert.equal(ctx.suppliers[0].netOre, -200000); assert.equal(ctx.suppliers[0].legacy, true)
+  assert.equal(ctx.suppliers[0].invoiceNetOre, -1000000)
 })
 test('fingerprint changes when customer conditions change; source inputs stay immutable', () => {
   const raw = source(), a = billingSourceContext(raw, manager).candidates

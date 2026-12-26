@@ -87,6 +87,26 @@ function supplierBatch() {
   return { context, command: cmd('review_suppliers', { confirmed: true, date: day, approvedBy: 'Testkund', approvedOn: day, lines }) }
 }
 
+test('the original net is counted once across allocations; only matching legacy sources can supply a missing net', async () => {
+  const { invoicePriceRows, invoiceGrossAmounts } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
+  const { context, command } = supplierBatch()
+  const invoiceId = uuid()
+  for (const source of context.suppliers) Object.assign(source, { invoiceId, invoiceNetOre: 6500000, supplierName: 'Fiktiv AB', invoiceNumber: '000123' })
+  const f = reserve(run(emptyBillingFlow(), command, context), {}, context)
+  const basis = f.bases[0]
+  const rows = () => invoicePriceRows(basis.lines, billingPdfDetails(f, basis, context.suppliers), invoiceGrossAmounts(basis.lines))
+  const expected = [{ label: 'Fiktiv AB', number: '000123', invoice: 6500000, excluded: -301990, discount: 0, fee: 929702, gross: 8909640 }]
+  assert.deepEqual(rows(), expected)
+  context.suppliers[0].invoiceNetOre = 9000000
+  assert.deepEqual(rows(), expected)
+  context.suppliers[0].invoiceNetOre = 6500000
+  for (const c of f.costs) delete c.supplier.invoiceNetOre
+  assert.deepEqual(rows(), expected)
+  context.suppliers[0].revision++
+  assert.ok(rows().every(r => !r.excluded))
+  assert.equal(rows().reduce((s, r) => s + r.invoice, 0), 6198010)
+})
+
 test('percent and SEK discounts are applied before markup; the server verifies and freezes the choice', () => {
   const { context, command } = supplierBatch()
   context.suppliers[0].netOre = 1000000
@@ -115,7 +135,7 @@ test('percent and SEK discounts are applied before markup; the server verifies a
 })
 
 test('older discounted VVS rows keep the exact final price, real number and no Fortnox or internal description', async () => {
-  const { invoicePriceCells } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
+  const { invoicePriceRows, invoiceGrossAmounts } = await import('../src/lib/action-cases/invoiceBasisPdf.ts')
   const { context, command } = supplierBatch()
   context.suppliers[0].title = 'VVS AB / 000481 / Intern notering'
   const f = run(emptyBillingFlow(), command, context)
@@ -125,13 +145,10 @@ test('older discounted VVS rows keep the exact final price, real number and no F
   const [first, second] = billingPdfDetails(old, old.bases[0])
   assert.deepEqual(first.price, { baseOre: 4798760, discountOre: 1362447, discountBps: null, feeOre: 515447, markupBps: 1500, roundingOre: 0 })
   assert.equal(second.price.feeOre, 209888)
-  const cells = invoicePriceCells('Leverantörsfaktura från Fortnox', 3951760, 25, first)
-  assert.equal(cells[0], 'VVS AB\nFaktura 000481')
-  assert.match(cells[3], /13\s?624,47/)
-  assert.equal(cells[4].rate, '15 %')
-  assert.match(cells[4].amount, /^5\s?154,47 kr$/)
-  assert.match(cells.at(-1), /^49\s?397,00$/)
-  assert.match(invoicePriceCells('VVS', 1609138, 25, second).at(-1), /^20\s?114,23$/)
+  const rows = invoicePriceRows(old.bases[0].lines, [first, second], invoiceGrossAmounts(old.bases[0].lines))
+  assert.deepEqual(rows[0], { label: 'VVS AB', number: '000481', invoice: 4798760, excluded: 0,
+    discount: -1362447, fee: 515447, gross: 4939700 })
+  assert.equal(rows[1].gross, 2011423)
   assert.equal(billingTotals(old.bases[0].lines).netOre, 5560898)
   assert.deepEqual(old, before)
 })
