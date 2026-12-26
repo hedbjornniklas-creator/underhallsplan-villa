@@ -74,6 +74,20 @@ test('only an attached file or a completed archive for the same invoice counts a
   assert.equal(projectInvoiceGivenNumber(invoice('c'), imports), '')
   assert.deepEqual(sortProjectInvoices([first, second], { field: 'given', direction: 'asc' }, 'project', [], undefined, imports), [second, first])
 })
+test('all reserved bases require their own Fortnox confirmation in the right project', async () => {
+  const { projectInvoiceWorkStatus, confirmedBillingWork } = await import('../src/lib/supplier-invoices/listView.ts')
+  const row = invoice('one', { approvalStatus: 'approved', allocations: [allocation(10000, 'item', null, 'case')] })
+  const bases = ['a','b'].map(id => ({ id, reserved: true, linkedDraft: true }))
+  const progress = { hasReserved: true, rows: { cost: { status: 'reserved' } }, bases }
+  const work = { one: { revision: 1, projects: { case: 'reserved' }, drafts: { case: ['a','b'] } } }
+  for (const [ids, expected] of [[[], 'reserved'], [['case:a','other:b'], 'reserved'], [['case:a','case:b'], 'done']]) {
+    const checks = new Set(ids)
+    assert.equal(projectInvoiceWorkStatus(row, 'case', progress, checks).key, expected)
+    assert.equal(confirmedBillingWork(work, checks).one.projects.case, expected)
+  }
+  assert.equal(work.one.projects.case, 'reserved')
+  assert.equal(projectInvoiceWorkStatus(row, 'case', { ...progress, rows: { cost: { hasAvailable: true } } }, new Set(['case:a','case:b'])).key, 'ready')
+})
 test('customer billing sorts by handling state without changing the invoices or saved amounts', () => {
   const invoices = ['3', '1', '2'].map(id => invoice(id, { approvalStatus: 'approved', allocations: [allocation(10000, 'item', null, 'case')] }))
   const before = structuredClone(invoices)

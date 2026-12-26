@@ -5,7 +5,8 @@ import { AlertCircle, ArrowDown, ArrowUp, CheckCircle2, ChevronLeft, ChevronRigh
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { projectLabel } from '@/lib/action-cases/projectNavigation'
 import type { SupplierInvoice } from '@/lib/supplier-invoices/contracts'
-import type { RegisterWork } from '@/lib/supplier-invoices/listView'
+import { confirmedBillingWork, type RegisterWork } from '@/lib/supplier-invoices/listView'
+import { useConfirmedInvoiceBases } from './useConfirmedInvoiceBases'
 import { formatInvoiceAmount, getProjectInvoiceEconomy, summarizeSupplierInvoices } from '@/lib/supplier-invoices/domain'
 import { batchLockReason, companyInvoiceRows, registerFilters, selectCompanyInvoices, type RegisterRow, type RegisterFilter, type RegisterSort } from '@/lib/supplier-invoices/companyRegister'
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as inboxUrl, type FortnoxCompanySyncWorkspace as Sync, type FortnoxSupplierInvoiceInboxWorkspace as Inbox, type FortnoxProjectPart } from '@/lib/supplier-invoices/fortnoxImportContracts'
@@ -151,6 +152,9 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const withInbox = Boolean(canImportFortnox && !caseId)
   const [invoices, setInvoices] = useState(initialInvoices ?? [])
   const [work, setWork] = useState<RegisterWork>({})
+  const draftKeys = useMemo(() => Object.values(work).flatMap(row => Object.entries(row.drafts ?? {})
+    .flatMap(([project, ids]) => ids.map(id => project + ':' + id))), [work])
+  const confirmed = useConfirmedInvoiceBases(draftKeys, work)
   const [projectCases, setProjectCases] = useState<readonly ActionCaseView[]>(cases)
   const [inbox, setInbox] = useState<Inbox | null>(null)
   const [loading, setLoading] = useState(initialInvoices === undefined || withInbox)
@@ -210,7 +214,7 @@ export default function SupplierInvoiceWorkspace({ cases, caseId, initialInvoice
   const actionCase = availableCases.find(p => p.id === selectedProjectId)
   const summary = useMemo(() => summarizeSupplierInvoices(invoices, today), [invoices, today])
   const rows = useMemo(() => companyInvoiceRows(invoices, withInbox ? inbox?.entries ?? [] : [],
-    new Map(availableCases.map(p => [p.id, p.title])), selectedProjectId, work), [invoices, withInbox, inbox, availableCases, selectedProjectId, work])
+    new Map(availableCases.map(p => [p.id, p.title])), selectedProjectId, confirmedBillingWork(work, confirmed)), [invoices, withInbox, inbox, availableCases, selectedProjectId, work, confirmed])
   const shown = useMemo(() => selectCompanyInvoices(rows, filter, search, sort, today, showOutside || !!caseId),
     [rows, filter, search, sort, today, showOutside, caseId])
   const lastPage = Math.max(0, Math.ceil(shown.length / pageSize) - 1)

@@ -10,15 +10,8 @@
 .gbf-choice { display:grid; gap:5px; flex:1; min-width:200px; max-width:660px; }
 .gbf select,.gbf input:not([type=checkbox]),.gbf textarea,.gbf-drawer select,.gbf-drawer input:not([type=checkbox]),.gbf-drawer textarea { min-width:0; max-width:100%; border:1px solid #aeb8b9; border-radius:4px; padding:7px 9px; background:#fff; color:#252a2d; min-height:36px; }
 .gbf input[type=checkbox],.gbf-drawer input[type=checkbox] { width:17px; height:17px; accent-color:#206961; flex-shrink:0; }
-.gbf-heading { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; border-bottom:1px solid #ccc; padding-top:3px; }
-.gbf-heading .gbf-summary { display:flex; flex-wrap:wrap; align-items:center; gap:2px 18px; border:0; margin:0 0 0 auto; padding:4px 0; }
-.gbf-heading .gbf-summary > div { display:flex; gap:6px; align-items:baseline; }
-.gbf-heading .gbf-summary :is(dt,dd) { margin:0; font-size:12px; font-variant-numeric:tabular-nums; }
-.uppdrag-scope .gbf .gbf-heading > button.gizmo-text-button { padding:5px; min-height:30px; }
-.gbf-tabs { display:flex; align-items:center; overflow-x:auto; max-width:100%; gap:4px; }
-.uppdrag-scope .gbf .gbf-tabs button[role=tab] { padding:0 11px; height:36px; min-height:0; border-bottom:2px solid transparent; font-size:13px; white-space:nowrap; color:#545454; }
-.uppdrag-scope .gbf .gbf-tabs button[aria-selected=true] { border-color:#444; color:#222; font-weight:700; }
-.gbf .gbf-tabs button:hover { background:#e9e9e9; }
+.gbf-other-expanded { margin-bottom: 12px; border-block: 1px solid #d5dcdd; padding-bottom: 8px; }
+.gbf-register-bar button[aria-expanded=true] { background: #e8eded; }
 .gbf .gbf-list-tools { padding-block:0 9px; font-size:12px; font-variant-numeric:tabular-nums; }
 .uppdrag-scope .gbf .gbf-list-tools button[aria-pressed] {
   display:inline-flex; align-items:center; justify-content:center; min-height:28px; padding:0 15px;
@@ -142,8 +135,6 @@
 @container(max-width: 930px) {
   .gbf-ready .sir-table :is(th,td):is(:nth-child(5),:nth-child(6)) { display:none; }
   .gbf-ready .sir-table th:is(:nth-child(7),:nth-child(8)) { width:19%; }
-  .gbf-heading .gbf-summary { order:3; width:100%; margin:0; justify-content:space-between; }
-  .gbf .gbf-heading > button { margin-left:auto; }
   .gbf .gbf-supplier-handoff .sir-bar { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; }
   .gbf .gbf-supplier-handoff .sir-bar :is(.sir-search,.sir-project) { width: 100%; grid-column: auto; }
   .gbf .gbf-supplier-handoff .gbf-selection { margin: 0; }
@@ -154,17 +145,10 @@
   .gbf-ready .sir-table td { padding-inline:4px; }
   .uppdrag-scope .gbf .gbf-ready .sir-table th[aria-sort] button { padding:0 4px; }
   .uppdrag-scope .gbf .gbf-list-tools button[aria-pressed] { min-height:34px; padding:0 7px; }
-  .gbf-tabs { flex-wrap:wrap; gap:0; }
-  .uppdrag-scope .gbf .gbf-tabs button[role=tab] { padding:0 5px; font-size:12px; }
-  .gbf-heading { gap:3px; }
-  .gbf-heading .gbf-summary > div { width:100%; justify-content:space-between; }
   .gbf-register-bar .sir-search { width:100%; }
   .gbf .gbf-register-bar > div { flex-wrap:wrap; }
   .gbf .gbf-supplier-handoff .sir-bar :is(.sir-search,.sir-project) { grid-column: 1 / -1; }
   .gbf .gbf-supplier-handoff .sir-bar > button.gizmo-button { min-height: 40px; }
-}
-@container(max-width: 310px) {
-  .uppdrag-scope .gbf .gbf-tabs button[role=tab] { padding-inline:3px; }
 }
 
 .gbf :is(button,select):enabled { cursor:pointer; }

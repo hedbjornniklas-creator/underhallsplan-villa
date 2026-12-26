@@ -9,7 +9,7 @@ export const supplierBillingLabels = {
   waived: 'Debitering avstådd', settled: 'Ingen debitering kvar', void: 'Makulerad',
 }
 export type SupplierBillingStatus = keyof typeof supplierBillingLabels
-export type SupplierBillingReference = { id: string; title: string; reserved?: boolean; invoices: { number: string; date: string; kind: 'invoice' | 'credit' }[] }
+export type SupplierBillingReference = { id: string; title: string; reserved?: boolean; linkedDraft?: boolean; invoices: { number: string; date: string; kind: 'invoice' | 'credit' }[] }
 export type SupplierBillingProgress = {
   status: SupplierBillingStatus; needsHandling: boolean; availableOre: number | null; reservedOre: number; invoicedOre: number
   hasCredits: boolean; hasReserved: boolean; bases: SupplierBillingReference[]
@@ -79,6 +79,7 @@ export function supplierInvoiceBillingProgress(invoice: SupplierInvoice, caseId:
     const entryIds = new Set(entries.map(e => e.id))
     const bases = flow.bases.filter(b => b.status !== 'cancelled' && b.lines.some(l => entryIds.has(l.entryId))).map(b => ({
       reserved: b.lines.some(l => entryIds.has(l.entryId) && billingBasisRemaining(flow, b.id, l.id) !== 0),
+      linkedDraft: flow.fortnoxDrafts?.some(d => d.basisId === b.id && d.stage === 'ready'),
       id: b.id, title: b.title, invoices: flow.invoices.filter(i => i.lines.some(l => l.basisId === b.id && b.lines.some(bl => bl.id === l.lineId && entryIds.has(bl.entryId))))
         .map(i => ({ number: i.number, date: i.date, kind: i.kind })),
     }))

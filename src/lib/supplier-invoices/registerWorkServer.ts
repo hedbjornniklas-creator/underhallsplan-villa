@@ -2,7 +2,7 @@ import 'server-only'
 import { getBillingFlow } from '../action-cases/billingFlowServer'
 import { billingSupplierQueue } from '../action-cases/billingFlow'
 import { supplierInvoiceBillingProgress } from './billingProgress'
-import { projectInvoiceWorkStatus, type RegisterWork } from './listView'
+import { projectInvoiceWorkStatus, reservedDrafts, type RegisterWork } from './listView'
 import type { SupplierInvoice } from './contracts'
 
 // One authorized billing snapshot per project. Only return the derived stages to the company register.
@@ -26,7 +26,12 @@ export async function registerWork(ctx: { orgId: string; userId: string }, invoi
         for (const invoice of group) {
           if (revisions.get(invoice.id) !== invoice.revision) continue
           const progress = supplierInvoiceBillingProgress(invoice, id, data.flow, [], data.suppliers, queue)
-          work[invoice.id].projects[id] = projectInvoiceWorkStatus(invoice, id, progress).key
+          const row = work[invoice.id]
+          row.projects[id] = projectInvoiceWorkStatus(invoice, id, progress).key
+          if (row.projects[id] === 'reserved') {
+            const ids = reservedDrafts(progress)
+            if (ids.length) (row.drafts ??= {})[id] = ids
+          }
         }
       } catch {
         // An inaccessible or unavailable project cannot prove completion. Keep the invoice in review.

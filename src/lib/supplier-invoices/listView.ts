@@ -13,9 +13,27 @@ export const invoiceApprovalLabels = { registered: 'Registrerad', approved: 'Gra
 export const invoiceWorkLabels = { review: 'Att granska', ready: 'Att fakturera', reserved: 'I underlag', done: 'Klar' }
 export type InvoiceWorkKey = keyof typeof invoiceWorkLabels
 type InvoiceWorkStatus = { key: InvoiceWorkKey }
-export type RegisterWork = Record<string, { revision: number; projects: Record<string, InvoiceWorkKey> }>
+export type RegisterWork = Record<string, { revision: number; projects: Record<string, InvoiceWorkKey>; drafts?: Record<string, string[]> }>
 
-export function projectInvoiceWorkStatus(invoice: SupplierInvoice, caseId: string, billing?: SupplierInvoiceBillingProgress): InvoiceWorkStatus {
+export function reservedDrafts(billing?: SupplierInvoiceBillingProgress) {
+  const bases = billing?.bases?.filter(b => b.reserved) ?? []
+  return bases.every(b => b.linkedDraft) ? bases.map(b => b.id) : []
+}
+
+export function confirmedBillingWork(work: RegisterWork, confirmed: ReadonlySet<string>): RegisterWork {
+  if (!confirmed.size) return work
+  const result = { ...work }
+  for (const [id, row] of Object.entries(work)) {
+    for (const [project, ids] of Object.entries(row.drafts ?? {})) {
+      if (row.projects[project] === 'reserved' && ids.length && ids.every(key => confirmed.has(project + ':' + key))) {
+        result[id] = { ...row, projects: { ...result[id].projects, [project]: 'done' } }
+      }
+    }
+  }
+  return result
+}
+
+export function projectInvoiceWorkStatus(invoice: SupplierInvoice, caseId: string, billing?: SupplierInvoiceBillingProgress, confirmed?: ReadonlySet<string>): InvoiceWorkStatus {
   const distribution = projectInvoiceDistribution(invoice, caseId).status
   if (invoice.approvalStatus === 'void') return { key: 'done' }
   if (invoice.approvalStatus === 'disputed') return { key: 'review' }
@@ -27,7 +45,10 @@ export function projectInvoiceWorkStatus(invoice: SupplierInvoice, caseId: strin
   if (parts.some(p => p.hasAvailable || p.availableOre || p.status === 'ready')) {
     return { key: 'ready' }
   }
-  if (billing.hasReserved) return { key: 'reserved' }
+  if (billing.hasReserved) {
+    const ids = reservedDrafts(billing)
+    return { key: ids.length && ids.every(id => confirmed?.has(caseId + ':' + id)) ? 'done' : 'reserved' }
+  }
   return { key: billing.needsHandling ? 'review' : 'done' }
 }
 type InvoiceImports = ProjectInvoiceWorkspace['invoiceImports']
@@ -64,13 +85,13 @@ export function projectInvoiceTargetLabel(invoice: SupplierInvoice, caseId: stri
   if (invoice.projectExclusions?.some(e => e.caseId === caseId)) labels.push('Del utanför projektet')
   return labels.join(', ')
 }
-export function sortProjectInvoices(invoices: SupplierInvoice[], view: InvoiceListView, caseId: string, targets: ProjectInvoiceTarget[], billing?: Record<string, SupplierInvoiceBillingProgress>, imports?: InvoiceImports) {
+export function sortProjectInvoices(invoices: SupplierInvoice[], view: InvoiceListView, caseId: string, targets: ProjectInvoiceTarget[], billing?: Record<string, SupplierInvoiceBillingProgress>, imports?: InvoiceImports, confirmed?: ReadonlySet<string>) {
   const text = (i: SupplierInvoice) => view.field === 'given' ? projectInvoiceGivenNumber(i, imports)
     : view.field === 'supplier' ? i.supplierName : view.field === 'number' ? i.invoiceNumber
     : view.field === 'target' ? projectInvoiceTargetLabel(i, caseId, targets) : view.field === 'review' ? invoiceApprovalLabels[i.approvalStatus] : i.invoiceDate
   const amount = (i: SupplierInvoice) => projectInvoiceDistribution(i, caseId).totalOre * (i.documentKind === 'credit' ? -1 : 1)
   const rank = (i: SupplierInvoice) => ['unassigned', 'partial', 'assigned', 'excluded'].indexOf(projectInvoiceDistribution(i, caseId).status)
-  const billingRank = (i: SupplierInvoice) => Object.keys(invoiceWorkLabels).indexOf(projectInvoiceWorkStatus(i, caseId, billing?.[i.id]).key)
+  const billingRank = (i: SupplierInvoice) => Object.keys(invoiceWorkLabels).indexOf(projectInvoiceWorkStatus(i, caseId, billing?.[i.id], confirmed).key)
   return [...invoices].sort((a, b) => {
     const comparison = view.field === 'amount' ? amount(a) - amount(b) : view.field === 'distribution' ? rank(a) - rank(b) : view.field === 'billing' ? billingRank(a) - billingRank(b) : collator.compare(text(a), text(b))
     // Editing notes, allocation or billing must not move otherwise equal rows.

@@ -8,22 +8,13 @@ import BillingBasisRegister, { type DraftStatus } from './BillingBasisRegister'
 import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
 import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, Search, Undo2, X } from 'lucide-react'
-import { billingBasisSuppliers, billingDraftEligible, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingSameSource,
+import { billingPurchaseSelection, type PurchaseSelection, billingBasisSuppliers, billingDraftEligible, billingBasisRemaining, billingBudget, billingCostCharge, billingEntryBalance, billingErrors, billingFixedRemaining, billingMatchesTarget, billingMoney as money, billingParseAmount, billingPriceAdjustment, billingSameSource,
   billingSupplierLabel, billingWorklist, supplierBudgetChecks, type DraftCheck, type BillingRate, type BillingPriceMode, type BillingAgreement, type BillingBasis, type BillingWorkspace } from '@/lib/action-cases/billingFlow'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import ProjectInvoiceBasis from './ProjectInvoiceBasis'
 import './project-billing-flow.css'
 
 type Command = Record<string, unknown>
-const draftEvents: Record<string, string> = {
-  fortnox_draft_uploading: 'PDF förbereds för Fortnox', fortnox_draft_upload_failed: 'PDF kunde inte laddas upp',
-  fortnox_draft_creating: 'Utkast inväntar bekräftelse', fortnox_draft_attaching: 'Fortnox-utkast skapat',
-  fortnox_draft_year_rejected: 'Fortnox nekade utkastet: räkenskapsår saknades',
-  fortnox_draft_invoice_rejected: 'Fortnox avvisade utkastet (2002378)',
-  fortnox_draft_retry: 'Utkast kontrolleras på nytt', fortnox_draft_attachment_failed: 'Bilagan behöver kontrolleras',
-  fortnox_draft_ready: 'Fortnox-utkast med PDF bekräftat',
-  fortnox_draft_reconciled: 'Fakturan avstämd mot Fortnox',
-}
 export type DraftPreview = {
   destination: string
   companyName: string; previousRecipient?: string
@@ -32,7 +23,7 @@ export type DraftPreview = {
   retry: boolean; resume: boolean; netOre: number; vatOre: number; grossOre: number; vatRate: number
 }
 export type BillingPayload = { requestId: string; revision: number; contextHash: string; command: Command }
-type Pane = { kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
+type Pane = { fromPurchases?: boolean; planned?: { id: string; agreementId: string }[]; kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
 const amountText = (ore: number) => String(ore / 100).replace('.', ',')
 const originalSelectionKey = (userId: string, caseId: string, basisId: string) => `billing-originals:${userId}:${caseId}:${basisId}`
@@ -69,7 +60,7 @@ export async function saveBillingCommand(caseId: string, userId: string, payload
   let previous: string | null = null
   try { previous = localStorage.getItem(key) } catch { /* Storage is optional. */ }
   if (previous && JSON.parse(previous).requestId !== payload.requestId)
-    throw Object.assign(new Error('Bekräfta den tidigare sparningen under Fakturering först.'), { status: 409 })
+    throw Object.assign(new Error('Bekräfta den tidigare sparningen under Underlag och fakturor först.'), { status: 409 })
   const encoded = JSON.stringify(payload)
   try { localStorage.setItem(key, encoded) } catch { /* The same request remains in memory. */ }
   const clear = () => {
@@ -87,20 +78,18 @@ export async function saveBillingCommand(caseId: string, userId: string, payload
   }
 }
 
-export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, onActivated, supplierInvoiceId, basisId, onOpenSupplier }: {
+export default function ProjectBillingFlow({ caseId, active, schedule, purchases, onBackToPurchases, onDirty, onActivated, supplierInvoiceId, basisId, onOpenSupplier }: {
   schedule?: ScheduleView
+  purchases?: PurchaseSelection; onBackToPurchases?: () => void
   caseId: string; active: boolean; onDirty: (value: boolean) => void; onActivated?: (active: boolean) => void; supplierInvoiceId?: string; basisId?: string | string[]; onOpenSupplier?: (invoiceId: string) => void
 }) {
   const [data, setData] = useState<BillingWorkspace | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [unavailable, setUnavailable] = useState(false)
-  const [tab, setActiveTab] = useState(basisId ? 'bases' : 'queue'), [selected, setSelected] = useState(''), [checked, setChecked] = useState<Record<string, string>>({}), [pane, setPane] = useState<Pane | null>(null)
+  const purchaseRequest = useRef(purchases)
+  const [other, setOther] = useState(!!supplierInvoiceId && !basisId)
+  const [selected, setSelected] = useState(''), [checked, setChecked] = useState<Record<string, string>>({}), [pane, setPane] = useState<Pane | null>(null)
   const [receipt, setReceipt] = useState('')
-  function setTab(key: string) {
-    setReceipt('')
-    setActiveTab(key)
-  }
   const [basisFilter, setBasisFilter] = useState(basisId ? 'selected' : 'all')
   const [basisSearch, setBasisSearch] = useState('')
-  const [historySearch, setHistorySearch] = useState('')
   const [pdfBasisId, setPdfBasisId] = useState('')
   const [draftPreview, setDraftPreview] = useState<DraftPreview | null>(null)
   const [draftChecks, setDraftChecks] = useState<Record<string, DraftStatus>>({})
@@ -166,22 +155,24 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
   }, [caseId, onActivated, readWorkspace, reconcile])
   const invalidateLoad = useCallback(() => { loadToken.current++ }, [])
   const showSchedule = !!schedule
-  const queueActive = active && !showSchedule
-  const [wasActive, setWasActive] = useState(queueActive)
-  const [visited, setVisited] = useState(queueActive)
-  if (queueActive !== wasActive) {
-    setWasActive(queueActive)
-    // Keep a direct basis link on first open, then return to the project queue.
-    if (queueActive && visited && !pane && !pending && !costDirty) {
-      setTab('queue')
-      setBasisFilter('all')
-      setBasisSearch('')
+  useEffect(() => {
+    if (!active || showSchedule || !data || !purchaseRequest.current) return
+    const requested = purchaseRequest.current
+    purchaseRequest.current = undefined
+    try {
+      if (!data.canManage || data.cancelled || data.flow.economyClosed || pendingRef.current || data.legacyCount && !data.flow.legacyConfirmed)
+        throw new Error('Kontrollera att projektet är öppet för fakturering.')
+      const rows = billingPurchaseSelection(billingWorklist(data.flow, data), requested)
+      setChecked(Object.fromEntries(rows.map(i => [i.entry.id, amountText(i.availableOre)])))
+      setPane({ kind: 'basis', id: crypto.randomUUID(), fromPurchases: true })
+    } catch (e) {
+      const message = (e as Error).message
+      setError((billingErrors[message] || message) + ' Gå tillbaka till Inköp och kontrollera urvalet.')
     }
-    if (queueActive) setVisited(true)
-  }
+  }, [active, data, showSchedule])
   useEffect(() => {
     if (!active || running.current || costDirty || pendingRef.current) return
-    setError(''); void load(!showSchedule).catch(e => { setError(e.message); setUnavailable(e.code === 'BILLING_SCHEMA_REQUIRED') })
+    setError(''); void load(!showSchedule && !purchaseRequest.current).catch(e => { setError(e.message); setUnavailable(e.code === 'BILLING_SCHEMA_REQUIRED') })
     return invalidateLoad
   }, [active, showSchedule, load, costDirty, invalidateLoad])
   useEffect(() => { onDirty(busy || !!pending || costDirty || legacyDirty) }, [busy, pending, costDirty, legacyDirty, onDirty])
@@ -248,6 +239,8 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
     const fresh = await tryCommand(command)
     if (!fresh) return
     rememberOriginals(originalSelectionKey(fresh.userId, caseId, id), decision.originals)
+    setOther(false)
+    schedule?.onSaved()
     const transfer = decision.transfer
     if (!transfer) {
       setReceipt('Fakturaunderlaget är sparat.')
@@ -312,7 +305,7 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
       setPdfBasisId('')
     } catch (e) { setError((e as Error).message) } finally { setBusy(false) }
   }
-  const tabId = useId(), agreement = data?.flow.agreements.find(a => a.id === selected), flow = data?.flow
+  const agreement = data?.flow.agreements.find(a => a.id === selected), flow = data?.flow
   const list = useMemo(() => data ? billingWorklist(data.flow, data) : null, [data])
   const available = list?.items ?? []
   const editable = !!data?.canManage && !data.cancelled && !busy && !pending && !costDirty && !legacyDirty && !readRequired
@@ -322,20 +315,29 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
   const canNavigate = !busy && !pending && !costDirty && !legacyDirty
   const budget = agreement && flow ? billingBudget(flow, agreement.key) : null
   const recovery = pending && pending.command.operation !== 'save_cost' ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).then(() => { setPane(null); setCostDirty(false) }).catch(() => undefined)}>Bekräfta tidigare försök</button> : readRequired && !pending ? <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void load(!showSchedule).catch(e => setError(e.message))}>Hämta aktuella uppgifter</button> : null
-  const note = (operation: string) => ({
-    save_planned_payment: 'Delbetalning sparad i planen', remove_planned_payment: 'Planerad delbetalning borttagen',
-    queue_planned_payments: 'Delbetalningar flyttade till Att fakturera', return_planned_payment: 'Delbetalning återförd till planen',
-    review_suppliers: 'Leverantörskostnader granskade tillsammans', forget_supplier_default: 'Förval för moment borttaget', register_agreement: 'Överenskommelse registrerad', save_cost: 'Kostnad sparad', review_cost: 'Kostnad granskad', create_entry: 'Faktureringspost skapad', reserve_basis: 'Underlag reserverat', register_invoice: 'Faktura registrerad', record_opening_invoice: 'Tidigare kundfaktura registrerad', match_supplier: 'Leverantörsfaktura kopplad', credit_entry: 'Kreditpost skapad', confirm_legacy: 'Tidigare fakturering avstämd', budget_review: 'Budgetavstämning', close_economy: 'Faktureringsavstämning klar', reopen_economy: 'Faktureringsavstämning återöppnad', cancel_basis: 'Underlag makulerat', export_basis: 'PDF-underlag fryst', waive_entry: 'Debitering avstådd', waive_cost: 'Kostnad undantagen från debitering', unreview_cost: 'Kostnad öppnad för rättning' }[operation] || operation)
-  if (schedule) return <ProjectInvoiceSchedule view={schedule} data={data} busy={busy} editable={editable}
-    onCommand={tryCommand} onQueue={() => { setTab('queue'); schedule.onQueue() }}
+  const drawer = data && list && pane && pane.kind !== 'cost' && <BillingCommandDrawer caseId={caseId} onReserve={reserve}
+    key={`${pane.kind}:${pane.id}`} pane={pane} data={data} agreement={agreement} selection={checked} list={list}
+    busy={busy || !!pending || readRequired} error={error} recovery={recovery} onSubmit={tryCommand}
+    onClose={() => {
+      if (running.current) return
+      setPane(null)
+      if (pane.kind === 'basis' && (schedule || pane.fromPurchases)) setChecked({})
+      if (pane.fromPurchases && !pending) onBackToPurchases?.()
+    }} />
+  if (schedule) return <><ProjectInvoiceSchedule view={schedule} data={data} busy={busy} editable={editable}
+    onCommand={tryCommand} onReview={lines => {
+      setError(''); setReceipt('')
+      setChecked(Object.fromEntries(lines.map(line => [line.id, amountText(line.netOre)])))
+      const planned = lines.filter(l => l.planned).map(l => ({ id: l.id, agreementId: crypto.randomUUID() }))
+      setPane({ kind: 'basis', id: crypto.randomUUID(), planned: planned.length ? planned : undefined })
+    }}
     notice={error || (pending && !busy) || readRequired ? <div className="gbf-error" role="alert">
       {error || (pending ? 'En tidigare sparning behöver bekräftas.' : 'Hämta aktuella uppgifter.')}
       {!busy && (recovery ?? <button className="gizmo-text-button" type="button" onClick={() => void load(false).catch(e => setError(e.message))}>Hämta igen</button>)}
-    </div> : null} />
+    </div> : null} />{drawer}</>
   return <section className="gbf" aria-label="Projektets fakturering">
     {error && <div role="alert" className="gbf-error">{error}{pending && <button type="button" className="gizmo-text-button" disabled={busy} onClick={() => void perform(pending.command, pending).catch(() => undefined)}>Försök igen</button>}{(readRequired || !data) && !pending && <button type="button" className="gizmo-text-button" onClick={() => void load().catch(e => setError(e.message))}>Hämta aktuellt</button>}</div>}
     {receipt && !error && <div role="status" className="gbf-status">{receipt}
-      {!busy && <button type="button" className="gizmo-text-button" onClick={() => setTab('bases')}>Visa underlag</button>}
     </div>}
     {pending && !error && <p role="status">{busy ? 'Sparar…' : 'En tidigare sparning behöver bekräftas.'}{!busy && <button type="button" className="gizmo-text-button" onClick={() => void perform(pending.command, pending).catch(() => undefined)}>Försök igen</button>}</p>}
     {!data && !error && <p role="status">Hämtar fakturering…</p>}
@@ -343,25 +345,22 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
       {!data.canManage && <p className="gbf-status">Skrivskyddat. Projektansvarig hanterar faktureringen.</p>}
       {flow.economyClosed && <div className="gbf-status"><LockKeyhole size={16} />Faktureringsavstämning klar{editable && <button type="button" className="gizmo-text-button" onClick={() => open('reopen')}>Öppna avstämningen igen</button>}</div>}
       {data.legacyCount > 0 && !flow.legacyConfirmed && <div className="gbf-warning">{data.legacyCount} tidigare fakturaunderlag behöver stämmas av.{editable && <button type="button" className="gizmo-button" onClick={() => open('legacy')}>Stäm av tidigare fakturering</button>}</div>}
-      <div className="gbf-heading">
-        <div role="tablist" aria-label="Faktureringsvyer" className="gbf-tabs" onKeyDown={e => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return
-          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=tab]')], index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-          e.preventDefault(); buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length - 1 : (index + (e.key === 'ArrowRight' ? 1 : -1) + buttons.length) % buttons.length]?.click()
-          buttons.find(b => b.getAttribute('aria-selected') === 'true')?.blur()
-          setTimeout(() => buttons.find(b => b.getAttribute('aria-selected') === 'true')?.focus(), 0)
-        }}>{[['queue', 'Att fakturera'], ['bases', 'Underlag och fakturor'], ['history', 'Historik']].map(([key, label]) => <button key={key} id={`${tabId}-${key}`} type="button" role="tab" tabIndex={tab === key ? 0 : -1} aria-controls={`${tabId}-panel`} aria-selected={tab === key} onClick={() => setTab(key)}>{label}</button>)}</div>
-        <dl className="gbf-summary">
-          <div><dt>Att debitera exkl. moms</dt><dd>{money(available.reduce((s, e) => s + Math.max(0, e.availableOre), 0))}</dd></div>
-          <div><dt>Att kreditera exkl. moms</dt><dd>{money(-available.reduce((s, e) => s + Math.min(0, e.availableOre), 0))}</dd></div>
-        </dl>
-        <button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load().catch(e => setError(e.message))}><RefreshCw size={16} /></button>
-      </div>
-      <div id={`${tabId}-panel`} role="tabpanel" aria-labelledby={`${tabId}-${tab}`}>
-      {tab === 'queue' && <>
+        <div className="gbf-toolbar gbf-register-bar">
+          <label className="sir-search"><Search size={16} aria-hidden />
+            <input type="search" aria-label="Sök fakturaunderlag" placeholder="Sök underlag, inköp eller kundfaktura" value={basisSearch} onChange={e => setBasisSearch(e.target.value)} />
+          </label>
+          <div>
+            <button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load().catch(e => setError(e.message))}><RefreshCw size={16} /></button>
+            <button type="button" className="gizmo-button" aria-expanded={other} disabled={busy || costDirty} onClick={() => { setOther(!other); setChecked({}) }}>Övrig fakturering</button>
+            <button type="button" className="gizmo-text-button" disabled={!editable || !flow.agreements.some(a => a.mode === 'fixed') || flow.economyClosed} onClick={() => open('opening')}>Registrera tidigare fastprisfaktura</button><button type="button" className="gizmo-button" disabled={!editable || flow.economyClosed || !flow.bases.some(b => b.lines.some(l => billingBasisRemaining(flow, b.id, l.id)))} onClick={() => open('invoice')}>Registrera Fortnox-faktura</button></div>
+        </div>
+      {other && <section className="gbf-other-expanded" aria-label="Övrig fakturering">
         <SupplierBillingQueue key={data.contextHash + ':' + data.revision} data={data} editable={editable && !flow.economyClosed}
           selected={agreement} focusInvoice={supplierInvoiceId} onOpenSupplier={onOpenSupplier}
-          list={list} checked={checked} onSelect={setChecked} onAction={open}
+          list={{ ...list, items: list.items.filter(i =>
+            !i.draft && (!i.entry.fromPlan || !!i.invoicedOre) &&
+            (!i.supplier?.source.customerBilling || !!i.invoicedOre || i.entry.netOre < 0 || i.stale)
+          ) }} checked={checked} onSelect={setChecked} onAction={open}
           onCost={(agreementId, supplierKey, costId) => {
             setSelected(agreementId)
             setPane({ kind: 'cost', id: costId ?? crypto.randomUUID(), supplierKey: costId ? undefined : supplierKey })
@@ -389,14 +388,7 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
           {!costs.length && <p className="gbf-empty">Inga registrerade kostnader på denna överenskommelse.</p>}
         </>}
         </details>
-      </>}
-      {tab === 'bases' && <>
-        <div className="gbf-toolbar gbf-register-bar">
-          <label className="sir-search"><Search size={16} aria-hidden />
-            <input type="search" aria-label="Sök fakturaunderlag" placeholder="Sök underlag, inköp eller kundfaktura" value={basisSearch} onChange={e => setBasisSearch(e.target.value)} />
-          </label>
-          <div><button type="button" className="gizmo-text-button" disabled={!editable || !flow.agreements.some(a => a.mode === 'fixed') || flow.economyClosed} onClick={() => open('opening')}>Registrera tidigare fastprisfaktura</button><button type="button" className="gizmo-button" disabled={!editable || flow.economyClosed || !flow.bases.some(b => b.lines.some(l => billingBasisRemaining(flow, b.id, l.id)))} onClick={() => open('invoice')}>Registrera Fortnox-faktura</button></div>
-        </div>
+      </section>}
         <BillingBasisRegister data={data} checks={draftChecks} selection={basisId} filter={basisFilter} onFilter={setBasisFilter} search={basisSearch}
           onOpenSupplier={canNavigate ? onOpenSupplier : undefined} actions={b => {
           const action = draftActionLabel(data, b, draftChecks[b.id])
@@ -417,24 +409,6 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
         {!!flow.invoices.length && <details className="gbf-other"><summary>Registrerade kundfakturor i Gizmo ({flow.invoices.length}) · {money(available.reduce((s, e) => s + e.invoicedOre, 0))} netto exkl. moms</summary>
           <div className="gbf-table"><table><thead><tr><th>Fakturanummer</th><th>Datum</th><th>Gizmo-poster exkl. moms</th><th>Övrigt på fakturan exkl. moms</th></tr></thead><tbody>{flow.invoices.map(i => <tr key={i.id}><td>{i.kind === 'credit' ? 'Kredit ' : ''}{i.number}</td><td>{i.date}</td><td>{money(i.lines.reduce((s, l) => s + l.netOre, 0))}</td><td>{money(i.externalNetOre)}</td></tr>)}</tbody></table></div>
         </details>}
-      </>}
-      {tab === 'history' && <>
-        <div className="gbf-filters">
-          <input type="search" aria-label="Sök i historik" placeholder="Sök underlag, faktura eller händelse" value={historySearch} onChange={e => setHistorySearch(e.target.value)} />
-        </div>
-        <h4>Äldre och makulerade underlag</h4>
-        <BillingBasisRegister data={data} checks={draftChecks} filter="history" search={historySearch}
-          onOpenSupplier={canNavigate ? onOpenSupplier : undefined} />
-        <h4>Händelser</h4>
-        <div className="gbf-table gbf-register"><table><thead><tr><th>Händelse</th><th>Utförd av</th><th>Tid</th></tr></thead>
-          <tbody>{data.history.map(e => {
-            const event = draftEvents[e.operation] || note(e.operation)
-            const at = new Date(e.at).toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' })
-            return [event, e.actor, at].join(' ').toLocaleLowerCase('sv-SE').includes(historySearch.trim().toLocaleLowerCase('sv-SE'))
-              ? <tr key={e.id}><td>{event}</td><td>{e.actor}</td><td>{at}</td></tr> : null
-          })}</tbody></table></div>
-      </>}
-      </div>
       <div className="gbf-close"><button type="button" className="gizmo-text-button" disabled={!editable || flow.economyClosed} onClick={() => void tryCommand({ operation: 'close_economy', confirmed: true })}><Check size={16} />Bekräfta faktureringsavstämning klar</button></div>
       {pdfBasis && active && (draftPreview
         ? <BillingBasisReview key={pdfBasisId} caseId={caseId} data={data}
@@ -452,7 +426,7 @@ export default function ProjectBillingFlow({ caseId, active, schedule, onDirty, 
           selectionKey={originalSelectionKey(data.userId, caseId, pdfBasisId)} error={error} recovery={recovery}
           onClose={closePdf} onDownload={keys => void print(pdfBasis, keys)} />)}
       {pane?.kind === 'cost' && <CostDrawer key={pane.id} caseId={caseId} id={pane.id} data={data} agreementId={selected} supplierKey={pane.supplierKey} perform={perform} recovery={recovery} readRequired={readRequired} onReload={load} onDirty={setCostDirty} onClose={() => { setPane(null); setCostDirty(false); void load().catch(e => setError(e.message)) }} />}
-      {pane && pane.kind !== 'cost' && <BillingCommandDrawer caseId={caseId} onReserve={reserve} key={`${pane.kind}:${pane.id}`} pane={pane} data={data} agreement={agreement} selection={checked} list={list} busy={busy || !!pending || readRequired} error={error} recovery={recovery} onSubmit={tryCommand} onClose={() => { if (!running.current) setPane(null) }} />}
+      {drawer}
     </>}
     {(data?.legacyCount || unavailable) && <details className="gbf-legacy" onToggle={e => setLegacyOpen(e.currentTarget.open)}><summary>{unavailable ? 'Befintliga fakturaunderlag' : 'Tidigare manuella fakturaunderlag'}</summary>{legacyOpen && <ProjectInvoiceBasis caseId={caseId} active={active} onDirty={setLegacyDirty} readOnly={!!data?.revision} />}</details>}
   </section>
@@ -597,7 +571,7 @@ export function BillingCommandDrawer({ caseId, onReserve, pane, data, agreement,
   const selectedItems = adjustment ? [adjustment] : pane.kind === 'basis' ? items.filter(i => i.entry.id in selection) : []
   const supplierRows = selectedItems.flatMap(i => i.draft && i.supplier ? [i.supplier] : [])
   const [agreementIds] = useState(() => new Map(supplierRows.map(r => [r.candidate!.key, crypto.randomUUID()])))
-  const [lineIds] = useState(() => new Map(selectedItems.map(({ entry }) => [entry.id, {
+  const [lineIds] = useState(() => new Map([...selectedItems.map(i => i.entry.id), ...(pane.planned ?? []).map(p => p.id)].map(id => [id, {
     line: crypto.randomUUID(), entry: crypto.randomUUID(), cost: crypto.randomUUID(),
   }])))
   const budgetChecks = pane.kind === 'basis' ? supplierBudgetChecks(data.flow, supplierRows, agreementIds) : []
@@ -627,7 +601,7 @@ export function BillingCommandDrawer({ caseId, onReserve, pane, data, agreement,
     } : undefined
     if (pane.kind === 'agreement') command = { operation: 'register_agreement', id: pane.id, key: candidate?.key, fingerprint: candidate?.fingerprint, vatRate: Number(form.vatRate), evidence: form.evidence || '', approvedBy: form.approvedBy, approvedOn: form.date }
     else if (pane.kind === 'fixed') command = { operation: 'create_entry', id: pane.id, agreementId: agreement?.id, costId: null, description: agreement?.title, netOre: n('net'), fulfilled: form.reason, date: form.date }
-    else if (pane.kind === 'basis') command = { operation: 'reserve_basis', id: pane.id, title: form.title, date: form.date, note: form.note || '', lines: Object.entries(selection).map(([entryId, value]) => ({ id: lineIds.get(entryId)!.line, entryId: entries.get(entryId) ?? entryId, netOre: billingParseAmount(value) })) }
+    else if (pane.kind === 'basis') command = { operation: 'reserve_basis', planned: pane.planned, id: pane.id, title: form.title, date: form.date, note: form.note || '', lines: Object.entries(selection).map(([entryId, value]) => ({ id: lineIds.get(entryId)!.line, entryId: entries.get(entryId) ?? entryId, netOre: billingParseAmount(value) })) }
     else if (pane.kind === 'invoice') command = { operation: 'register_invoice', id: pane.id, number: form.number, issuer: data.issuer, date: form.date, kind: form.kind, confirmed, note: form.note || '', externalNetOre: n('external'), lines: data.flow.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.filter(l => `${b.id}:${l.id}` in invoiceAmounts).map(l => ({ basisId: b.id, lineId: l.id, netOre: billingParseAmount(invoiceAmounts[`${b.id}:${l.id}`]) }))) }
     else if (pane.kind === 'opening') command = { operation: 'record_opening_invoice', id: pane.id, basisId: ids.basis, number: form.number, date: form.date, confirmed, note: form.note || '', externalNetOre: n('external'), lines: Object.entries(invoiceAmounts).map(([agreementId, value]) => ({ id: crypto.randomUUID(), entryId: crypto.randomUUID(), agreementId, netOre: billingParseAmount(value) })) }
     else if (pane.kind === 'budget') command = { operation: 'budget_review', agreementId: agreement?.id, date: form.date, remainingOre: n('remaining'), participants: form.participants, decision: form.reason, evidence: form.evidence }
@@ -667,7 +641,7 @@ export function BillingCommandDrawer({ caseId, onReserve, pane, data, agreement,
   </>
   if (pane.kind === 'basis' && caseId && onReserve) return <BillingBasisReview
     caseId={caseId} data={data} busy={busy} buildCommand={buildCommand} onSubmit={submit}
-    count={selectedItems.length} onClose={onClose} error={localError || error} recovery={recovery}>
+    count={Object.keys(selection).length} onClose={onClose} error={localError || error} recovery={recovery}>
     {field('title', 'Rubrik', { required: true })}
     {field('date', 'Datum', { type: 'date', required: true })}
     {field('note', 'Notering till kundens underlag', { multiline: true })}

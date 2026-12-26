@@ -389,7 +389,16 @@ test('invoice status and external edits are informational, not a request to repa
   assert.equal(s.state.revision, version)
   s.links()[0].includeOnSend = true
   assert.deepEqual(await s.request('reconcile'), { number: '123', state: 'booked', attachment: 'original', amountChanged: false, booked: true, sent: false, updated: true })
+  const confirmedRevision = s.state.revision
+  assert.deepEqual(await s.request('status'), { completed: false })
+  flags.remote = { Sent: true, Booked: false }
+  assert.deepEqual(await s.request('status'), { completed: false })
+  flags.remote = { Sent: true, Booked: true, Cancelled: true }
+  assert.deepEqual(await s.request('status'), { completed: false })
+  flags.remote = { Booked: true }
   flags.remote.Sent = true
+  assert.deepEqual(await s.request('status'), { completed: true })
+  assert.equal(s.state.revision, confirmedRevision)
   s.links()[0].fileId = 'changed'
   assert.equal((await s.request('reconcile')).attachment, 'external')
   s.links().pop()

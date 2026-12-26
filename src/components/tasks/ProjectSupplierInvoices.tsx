@@ -1,5 +1,8 @@
 'use client'
+import type { PurchaseSelection } from '@/lib/action-cases/billingFlow'
 import ProjectInvoiceReview from './ProjectInvoiceReview'
+import { useConfirmedInvoiceBases } from './useConfirmedInvoiceBases'
+import { reservedDrafts } from '@/lib/supplier-invoices/listView'
 import { fileValid, invoiceJson as json } from './SupplierInvoicePanel'
 import { InvoiceOriginalImage } from './InvoiceReviewFrame'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -19,7 +22,7 @@ function fortnoxTotal({ amountOre, currency }: FortnoxSupplierInvoiceInboxEntry)
   return new Intl.NumberFormat('sv-SE', { style: 'currency', currency, maximumFractionDigits: 2 }).format(amountOre / 100)
 }
 
-export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBasis, openInvoiceId, onOpened, basisBlocked = false, items = [] }: { caseId: string; active: boolean; onDirty: (dirty: boolean) => void; onBasis: (id: string, basisId?: string | string[]) => void; openInvoiceId?: string; onOpened?: () => void; basisBlocked?: boolean; items?: { id: string; estimatedCost: number | null }[] }) {
+export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBasis, onCreate, openInvoiceId, onOpened, basisBlocked = false, items = [] }: { caseId: string; active: boolean; onDirty: (dirty: boolean) => void; onCreate?: (selection: PurchaseSelection) => void; onBasis: (id: string, basisId?: string | string[]) => void; openInvoiceId?: string; onOpened?: () => void; basisBlocked?: boolean; items?: { id: string; estimatedCost: number | null }[] }) {
   const [data, setData] = useState<ProjectInvoiceWorkspace | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(false)
   const [fortnox, setFortnox] = useState<FortnoxSupplierInvoiceInboxWorkspace | null>(null)
   const [fortnoxReadError, setFortnoxReadError] = useState(false)
@@ -28,6 +31,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const detachRequest = useRef(false)
   const [search, setSearch] = useState(''), [filter, setFilter] = useState('all'), [page, setPage] = useState(0)
   const [billingFilter, setBillingFilter] = useState('all')
+  const [picked, setPicked] = useState<string[]>([])
   const [listView, setListView] = useState<InvoiceListView>(DEFAULT_INVOICE_LIST_VIEW)
   const listKey = data ? `gizmo:project-invoice-list:${data.userId}:${caseId}:v1` : null
   useEffect(() => {
@@ -119,7 +123,9 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId && !a.otherTarget).reduce((s, a) => s + a.amountOre, 0)), 0)
   const otherTotal = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => a.otherTarget).reduce((s, a) => s + a.amountOre, 0)), 0)
   const pendingDistribution = live.filter(i => ['unassigned', 'partial'].includes(projectInvoiceDistribution(i, caseId).status)).length
-  const stages = new Map(data?.invoices.map(i => [i.id, projectInvoiceWorkStatus(i, caseId, data.billingProgress?.[i.id])]))
+  const confirmed = useConfirmedInvoiceBases(active ? Object.values(data?.billingProgress ?? {})
+    .flatMap(progress => reservedDrafts(progress).map(id => caseId + ':' + id)) : [], data)
+  const stages = new Map(data?.invoices.map(i => [i.id, projectInvoiceWorkStatus(i, caseId, data.billingProgress?.[i.id], confirmed)]))
   const pendingBilling = live.filter(i => stages.get(i.id)?.key !== 'done').length
   const hasOriginal = (invoice: SupplierInvoice) => projectInvoiceHasOriginal(invoice, data?.invoiceImports)
   const givenNumber = (invoice: SupplierInvoice) => projectInvoiceGivenNumber(invoice, data?.invoiceImports)
@@ -140,9 +146,16 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     if (billingFilter === 'missing') return !hasOriginal(i)
     if (billingFilter === 'unassigned') return distribution === 'unassigned' || distribution === 'partial'
     return distribution === billingFilter
-  }) ?? [], listView, caseId, targets, data?.billingProgress, data?.invoiceImports)
+  }) ?? [], listView, caseId, targets, data?.billingProgress, data?.invoiceImports, confirmed)
   const lastPage = Math.max(0, Math.ceil(list.length / listView.pageSize) - 1), currentPage = Math.min(page, lastPage)
   const closed = data?.status === 'completed' || data?.status === 'cancelled'
+  const choose = !!onCreate && !closed
+  const billable = choose ? list.filter(i => stages.get(i.id)?.key === 'ready') : []
+  const selected = billable.filter(i => picked.includes(i.id))
+  const allPicked = !!billable.length && selected.length === billable.length
+  const selection = selected.map(i => ({ invoiceId: i.id, revision: i.revision, availableOre: data!.billingProgress![i.id].availableOre ?? 0 }))
+  const selectionTotal = selection.reduce((sum, p) => sum + p.availableOre, 0)
+  const pickingBlocked = loading || !!editor || basisBlocked || detaching
   const routed = fortnox?.entries.filter(entry => entry.status === 'project' && entry.projectCaseId === caseId) ?? []
   const pendingFortnox = routed.filter(entry => !entry.invoiceId)
   const editorFortnox = editor?.invoice?.source === 'fortnox' ? routed.find(entry => entry.invoiceId === editor.id) : undefined
@@ -198,10 +211,10 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     <header className="psi-toolbar sir-bar">
       <h3>Inköp</h3>
       <label className="sir-search"><Search size={16} aria-hidden />
-        <input type="search" aria-label="Sök leverantör, löpnummer eller fakturanummer" placeholder="Leverantör, löpnr eller fakturanr" value={search} onChange={e => { setSearch(e.target.value); setPage(0) }} />
+        <input type="search" aria-label="Sök leverantör, löpnummer eller fakturanummer" placeholder="Leverantör, löpnr eller fakturanr" value={search} onChange={e => { setPicked([]); setSearch(e.target.value); setPage(0) }} />
       </label>
       <label className="sir-project">
-        <select aria-label="Fler fakturafilter" value={billingFilter} onChange={e => { setBillingFilter(e.target.value); setPage(0) }}>
+        <select aria-label="Fler fakturafilter" value={billingFilter} onChange={e => { setPicked([]); setBillingFilter(e.target.value); setPage(0) }}>
           <option value="all">Alla fakturor</option>
           <option value="todo">Kvar att hantera ({pendingBilling})</option>
           <option value="unassigned">Kvar att fördela</option>
@@ -241,11 +254,11 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         </table></div>
     </section>}
     {data && <>
-      {!data.billingProgress && <span role="status">Kundfaktureringsstatus är inte tillgänglig. Öppna Fakturering för kontroll.</span>}
+      {!data.billingProgress && <span role="status">Kundfaktureringsstatus är inte tillgänglig. Öppna Underlag och fakturor för kontroll.</span>}
       <div className="sir-tools">
         <div role="group" aria-label="Filtrera fakturor">
           {filterOptions.map(option => <button key={option.key} type="button" data-status={option.status} aria-pressed={filter === option.key}
-            onClick={() => { setFilter(option.key); setPage(0) }}>{option.label}</button>)}
+            onClick={() => { setPicked([]); setFilter(option.key); setPage(0) }}>{option.label}</button>)}
         </div>
         {list.length > listView.pageSize && <nav className="sir-pages" aria-label="Sidindelning för projektets fakturor">
           <button type="button" title="Föregående sida" aria-label="Föregående sida" disabled={!currentPage} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={17} /></button>
@@ -253,9 +266,19 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
           <button type="button" title="Nästa sida" aria-label="Nästa sida" disabled={currentPage >= lastPage} onClick={() => setPage(currentPage + 1)}><ChevronRight size={17} /></button>
         </nav>}
       </div>
+      {!!selection.length && <div className="psi-batch" role="group" aria-label="Masshantering av inköp">
+        <span role="status">{selection.length} valda · Kundbelopp {money(selectionTotal)} exkl. moms</span>
+        <button type="button" className="gizmo-text-button" onClick={() => setPicked([])}>Avmarkera alla</button>
+        <button type="button" className="gizmo-button gizmo-primary" disabled={pickingBlocked}
+          onClick={() => onCreate?.(selection)}>Skapa fakturaunderlag</button>
+      </div>}
       <div className="sir-scroll psi-invoice-list" role="region" aria-label="Projektets fakturalista" tabIndex={0}><table className="sir-table">
         <caption className="sr-only">Projektets leverantörsfakturor, belopp exklusive moms</caption>
         <thead><tr>
+          {choose && <th className="psi-pick"><input type="checkbox" aria-label="Välj alla fakturerbara inköp i urvalet"
+            checked={allPicked} disabled={pickingBlocked || !billable.length || billable.length > 100}
+            ref={input => { if (input) input.indeterminate = !!selection.length && !allPicked }}
+            onChange={e => setPicked(e.target.checked ? billable.map(i => i.id) : [])} /></th>}
           {sortHeading('given', 'Löpnr')}{sortHeading('supplier', 'Leverantör')}{sortHeading('number', 'Fakturanr')}{sortHeading('date', 'Fakturadatum')}
           {sortHeading('target', 'Moment / val / ÄTA')}{sortHeading('amount', 'Kostnad exkl. moms')}{sortHeading('billing', 'Status')}
           <th scope="col" title="Fakturans original"><FileText size={15} aria-hidden="true" /><span className="sr-only">Original</span></th>
@@ -264,9 +287,14 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         const targetLabel = projectInvoiceTargetLabel(i, caseId, targets)
         const stage = stages.get(i.id)!, status = i.approvalStatus === 'void' ? 'void' : i.approvalStatus === 'disputed' ? 'attention' : stage.key
         const original = hasOriginal(i)
-        const reserved = stage.key === 'reserved'
+        const reserved = stage.key === 'reserved' || stage.key === 'done'
           ? data.billingProgress?.[i.id]?.bases.filter(b => b.reserved).map(b => b.id) ?? [] : []
         return <tr key={i.id} data-status={status} data-invoice-id={i.id} onClick={() => { if (!detaching) { setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) } }}>
+          {choose && <td className="psi-pick" onClick={e => e.stopPropagation()}>
+            {stage.key === 'ready' && <input type="checkbox" aria-label={`Välj ${i.supplierName}, faktura ${i.invoiceNumber}`}
+              checked={picked.includes(i.id)} disabled={pickingBlocked || selection.length >= 100 && !picked.includes(i.id)}
+              onChange={e => setPicked(e.target.checked ? [...picked, i.id] : picked.filter(id => id !== i.id))} />}
+          </td>}
           <td>{givenNumber(i) || '–'}</td>
           <td><button type="button" className="psi-open" title={i.supplierName} aria-label={`Öppna faktura ${i.invoiceNumber} från ${i.supplierName}`} disabled={detaching} onClick={e => { e.stopPropagation(); setDetachError(''); setEditor({ id: i.id, invoice: i, file: null }) }}>{i.supplierName}</button></td>
           <td title={`${i.documentKind === 'credit' ? 'Kreditfaktura ' : ''}${i.invoiceNumber}`}><span className="psi-list-truncate">{i.invoiceNumber}</span></td>
@@ -275,7 +303,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
           <td className="psi-money" title={money(cost(i))}>{money(cost(i))}</td>
           <td>{reserved.length && !basisBlocked && !detaching
             ? <button type="button" className="psi-basis-link" title="Öppna fakturaunderlag"
-                aria-label={`I underlag · ${i.supplierName} ${i.invoiceNumber}`}
+                aria-label={`${invoiceWorkLabels[stage.key]} · ${i.supplierName} ${i.invoiceNumber}`}
                 onClick={event => { event.stopPropagation(); onBasis(i.id, reserved.length === 1 ? reserved[0] : reserved) }}>
                 {invoiceWorkLabels[stage.key]}</button>
             : invoiceWorkLabels[stage.key]}</td>

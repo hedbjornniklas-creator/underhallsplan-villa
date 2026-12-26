@@ -103,7 +103,9 @@ export async function testProjectSupplierInvoices(base, output, original) {
     await page.click('.psi-row-billing button')
     assert.match(await page.$eval('.psi-billing-detail-row', e => e.textContent), /fast pris och ger ingen extra kunddebitering/)
     await click('Stäng')
-    await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(e => e.textContent === 'Fakturering').click())
+    await page.evaluate(() => [...document.querySelectorAll('[role=tab]')].find(e => e.textContent === 'Underlag och fakturor').click())
+    await page.waitForSelector('.gbf-register-bar', { visible: true })
+    await click('Övrig fakturering')
     await page.waitForSelector('.gbf-supplier-handoff')
     assert.equal(await page.$$eval('.gbf-supplier-row', nodes => nodes.filter(n => n.textContent.includes('F-124')).length), 2)
     assert.equal(await page.evaluate(() => window.fixture.billing().flow.costs.length), 0, 'Navigation alone never registers costs or billing')
@@ -161,7 +163,7 @@ export async function testProjectInvoiceList(base, output) {
     for (const stage of ['review', 'ready', 'done']) {
       await page.click('.sir-tools button[data-status="' + stage + '"]')
       assert.deepEqual(await page.$$eval('.psi-invoice-list tbody tr', rows => [...new Set(rows.map(row => row.dataset.status))]), [stage])
-      assert.deepEqual(await page.$$eval('.psi-invoice-list tbody td:nth-child(7)', cells => [...new Set(cells.map(c => c.textContent))]),
+      assert.deepEqual(await page.$$eval('.psi-invoice-list tbody td:nth-last-child(2)', cells => [...new Set(cells.map(c => c.textContent))]),
         [{ review: 'Att granska', ready: 'Att fakturera', done: 'Klar' }[stage]])
     }
     await page.click('.sir-tools button:first-child')

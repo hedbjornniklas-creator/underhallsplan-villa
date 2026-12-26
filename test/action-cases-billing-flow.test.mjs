@@ -28,6 +28,22 @@ const plan = (i, patch = {}) => cmd('save_planned_payment', { id: uuid(), key: c
   fingerprint: contractParts[i].fingerprint, grossOre: i ? 6250000 : 13337500, vatRate: 25, date: day, description: contractParts[i].title, ...patch })
 const transfer = (...rows) => cmd('queue_planned_payments', { lines: rows.map(p => ({ id: p.id, agreementId: uuid() })) })
 
+test('direct plan review is atomic, cannot queue unselected payments or reserve twice', () => {
+  const payments = [plan(0), plan(1)]
+  const source = payments.reduce((flow, row) => run(flow, row, contract), emptyBillingFlow())
+  const planned = transfer(...payments).lines
+  const lines = source.plannedPayments.map(row => ({ id: uuid(), entryId: row.id, netOre: row.netOre }))
+  const saved = reserve(source, { planned, lines }, contract)
+  assert.equal(saved.bases[0].lines.length, 2)
+  assert.equal(saved.plannedPayments.length, 0)
+  assert.throws(() => reserve(saved, { planned, lines }, contract), /SOURCE_CHANGED/)
+  assert.throws(() => reserve(source, { planned, lines: lines.slice(1) }, contract), /SOURCE_CHANGED/)
+  assert.throws(() => reserve(source, { planned, lines: lines.map(l => ({ ...l, netOre: l.netOre - 1 })) }, contract), /SOURCE_CHANGED/)
+  assert.equal(source.entries.length, 0)
+  assert.equal(source.plannedPayments.length, 2)
+  assert.equal(source.bases.length, 0)
+})
+
 test('Gåshaga: saved payments stay out of invoicing until explicitly selected, then share a basis', () => {
   const [a,b,c] = [plan(0), plan(1), plan(0, { date: '2026-12-09' })]
   const f = [a,b,c].reduce((state, p) => run(state, p, contract), emptyBillingFlow())

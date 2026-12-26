@@ -26,10 +26,13 @@ export async function previewUnsavedDraft(ctx: Context, caseId: string, basisId:
 
 async function handleDraft(ctx: Context, caseId: string, basisId: string, payload: Record<string, unknown>, data: BillingWorkspace) {
   if (!data.fortnoxDraftEnabled || !data.canManage || data.cancelled || data.flow.economyClosed) billingFail('FORBIDDEN')
-  if (payload.revision !== data.revision || payload.contextHash !== data.contextHash) billingFail('STALE')
+  const statusOnly = payload.operation === 'status'
+  if (!statusOnly && (payload.revision !== data.revision || payload.contextHash !== data.contextHash)) billingFail('STALE')
   const basis = data.flow.bases.find(b => b.id === basisId) ?? billingFail('NOT_FOUND')
   const saved = data.flow.fortnoxDrafts?.find(d => d.basisId === basisId)
-  const checking = payload.operation === 'reconcile'
+  // List views can read a confirmed link, never create, reconcile or change a draft.
+  if (statusOnly && saved?.stage !== 'ready') billingFail('DRAFT_INVALID')
+  const checking = payload.operation === 'reconcile' || statusOnly
   if (checking && (!saved || !['creating', 'attaching', 'ready'].includes(saved.stage) ||
       data.flow.invoices.some(i => i.lines.some(l => l.basisId === basisId)))) billingFail('DRAFT_INVALID')
   if (saved && ((!checking && saved.stage === 'ready') || saved.busyUntil > Date.now())) billingFail('DRAFT_LOCKED')
@@ -60,6 +63,10 @@ async function handleDraft(ctx: Context, caseId: string, basisId: string, payloa
   const totals = billingTotals(basis.lines)
   const vatRate = basis.lines[0].vatRate
   const api = fortnoxInvoiceDraft(access.accessToken)
+  if (statusOnly) {
+    if (!prior || prior.stage !== 'ready') billingFail('DRAFT_INVALID')
+    return { completed: await api.completed({ ...prior, ...totals, vatRate }) }
+  }
   if (checking && prior) {
     const target = { ...prior, ...totals, vatRate }
     const number = prior.number || await api.find(target)

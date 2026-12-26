@@ -60,6 +60,6 @@ function App() {
   const [dirty, setDirty] = useState(false)
   const [schedule, setSchedule] = useState(plan)
   return <main className="gizmo-project-page" style={{ maxWidth: 1240, margin: 'auto', padding: 20 }}><h1>Fiktivt faktureringsprojekt</h1><span data-testid="dirty">{dirty ? 'dirty' : 'clean'}</span><ProjectBillingFlow caseId={caseId} active onDirty={setDirty}
-    schedule={schedule ? { version: 1, document: <p>Låst avtalsvillkor</p>, onQueue: () => setSchedule(false) } : undefined} /></main>
+    schedule={schedule ? { version: 1, document: <p>Låst avtalsvillkor</p>, onSaved: () => setSchedule(false) } : undefined} /></main>
 }
 createRoot(document.getElementById('root')!).render(<div className="uppdrag-scope uppdrag-page"><div className="gizmo-workspace"><App /></div></div>)

@@ -172,6 +172,10 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
         !/^[1-9]\d{0,14}$/.test(number)) return fail('UNKNOWN')
       return number
     },
+    async completed(d: Invoice) {
+      const invoice = await readInvoice(d)
+      return invoice.Booked === true && invoice.Sent === true && invoice.Cancelled === false
+    },
     // A user may have edited the text or replaced the PDF in Fortnox. Never repair it on read.
     async inspect(d: Invoice): Promise<DraftCheck> {
       const invoice = await readInvoice(d)

@@ -485,9 +485,39 @@ export function billingWorklist(flow: BillingFlow, ctx: BillingContext, rates?: 
   return { suppliers, items }
 }
 
+export type PurchaseSelection = { invoiceId: string; revision: number; availableOre: number }[]
+
+// Match the exact purchases and amounts shown in Inköp, using only this project's worklist.
+export function billingPurchaseSelection(list: ReturnType<typeof billingWorklist>, selection: PurchaseSelection) {
+  const lines = selection.flatMap(purchase => {
+    const items = list.items.filter(i => i.supplier?.source.invoiceId === purchase.invoiceId && i.availableOre)
+    if (!items.length || items.some(i => i.supplier!.source.revision !== purchase.revision) ||
+        items.reduce((sum, i) => sum + i.availableOre, 0) !== purchase.availableOre) billingFail('SOURCE_CHANGED')
+    return items
+  })
+  if (!lines.length || new Set(lines.map(i => i.entry.id)).size !== lines.length) billingFail('DUPLICATE')
+  if (lines.length > 100) billingFail('LIMIT')
+  if (lines.some(i => Math.sign(i.availableOre) !== Math.sign(lines[0].availableOre))) billingFail('CREDIT_SEPARATE')
+  return lines
+}
+
 export function applyBillingCommand(previous: BillingFlow, input: unknown, ctx: BillingContext, now: string): BillingFlow {
   if (!ctx.canManage || ctx.cancelled) billingFail('FORBIDDEN')
   const flow = structuredClone(previous), action = object(input)
+  // Preview and save run the same transition on a copy. No intermediate queue is persisted.
+  if (action.planned !== undefined) {
+    if (action.operation !== 'reserve_basis' || action.supplierReview !== undefined ||
+        !Array.isArray(action.planned) || !Array.isArray(action.lines)) billingFail()
+    const amounts = new Map(action.lines.map(raw => {
+      const line = object(raw)
+      return [id(line.entryId), line.netOre] as const
+    }))
+    for (const raw of action.planned) {
+      const payment = flow.plannedPayments?.find(p => p.id === object(raw).id)
+      if (!payment || amounts.get(payment.id) !== payment.netOre) billingFail('SOURCE_CHANGED')
+    }
+    applyStep(flow, { operation: 'queue_planned_payments', lines: action.planned }, ctx, now)
+  }
   const combined = action.supplierReview !== undefined
   if (combined && action.operation !== 'reserve_basis' && action.operation !== 'waive_entry') billingFail()
   if (action.operation === 'review_suppliers' || combined) {

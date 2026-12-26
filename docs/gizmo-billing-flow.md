@@ -34,7 +34,11 @@ etapp. Äldre fakturaunderlags beräkningssätt ändras inte.
 
 ## Arbetsgång
 
-Öppna **Ekonomi → Fakturering**.
+Öppna **Ekonomi → Inköp** eller **Betalningsplan**. Markera poster och välj
+**Skapa fakturaunderlag**. Båda använder samma granskning med PDF och bilageval.
+Förhandsgranskningen låser inga belopp. Spara underlaget eller skapa ett obokfört
+utkast i Fortnox. Om överföringen avbryts finns det sparade underlaget kvar
+under **Underlag och fakturor**. Bokföring och utskick görs i Fortnox.
 
 ### Överblick över kundfakturering
 
@@ -67,7 +71,13 @@ uppfinner inga fakturanummer eller fakturerade belopp. Status är en läsande
 sammanställning, inte ett nytt redigerbart faktureringsfält. Inga befintliga
 fakturor, priser, avtal eller reservationer migreras.
 
-**Att fakturera** visar leverantörsrader med fullständiga villkor direkt när
+För ett reserverat inköp kontrolleras kopplade Fortnox-fakturor vid inläsning.
+Alla berörda underlag behöver ha en bekräftad, bokförd, skickad och inte makulerad
+kundfaktura för att inköpet ska visas som **Klar**. Saknat besked ger inte grönt.
+Detta är enbart en visningsstatus. Den ersätter inte registrering i Gizmo och
+ändrar inte betalningar, fakturabelopp, reservationer eller avtalsvillkor.
+
+Filtret **Att fakturera** i Inköp visar leverantörsrader med fullständiga villkor när
 projektets andel är fördelad på moment, val eller ÄTA. Ingen separat granskningsruta
 eller ändring av fakturans registreringsstatus behövs. Bestridda och makulerade
 fakturor kan inte gå vidare. Tidigare uttryckliga granskningar bevaras.
@@ -103,17 +113,15 @@ motsvara det fasta priset. Datum eller belopp tolkas inte ur villkorstext.
 1. Välj **Ny delbetalning** och ange avtalsdel, beskrivning, datum, moms och
    belopp inklusive moms. **Spara delbetalning** påverkar bara planen.
    Planerade och redan registrerade belopp räknas av från samma avtalsdel.
-2. Markera en eller flera planerade delbetalningar och välj **Lägg i Att fakturera**.
-   Bara de valda raderna blir fakturerbara. En avtalsdel hämtas från den låsta
-   versionen utan att skapa ett nytt kundgodkännande. Hela urvalet sparas tillsammans.
-3. **Visa Att fakturera** öppnar projektets vanliga kö. Inget underlag eller
-   Fortnox-utkast skapas förrän användaren väljer det där.
-4. En oanvänd, oförändrad delbetalning kan flyttas tillbaka med **Tillbaka till planen**.
+2. Markera en eller flera delbetalningar och välj **Skapa fakturaunderlag**.
+   Vid sparning omvandlas bara de valda raderna till faktureringsposter och
+   reserveras i samma transaktion. Även tidigare kölagda rader kan väljas.
+3. En tidigare kölagd, oanvänd delbetalning kan flyttas tillbaka med **Tillbaka till planen**.
    Historiken bevaras. En rad som ingår i underlag eller faktura kan inte flyttas tillbaka.
 
 För övriga poster och manuell registrering:
 
-1. Under **Att fakturera → Överenskommelser, egna timmar och övriga poster**,
+1. Under **Underlag och fakturor → Övrig fakturering → Överenskommelser, egna timmar och övriga poster**,
    välj **Hämta överenskommelse**. Befintlig avtalsdel,
    betalplansrad eller ÄTA hämtas utan att skriva om dess pris. Ange vem som
    godkänt, datum och hänvisning till avtal/beställning/mejl samt kundmoms.
@@ -129,7 +137,7 @@ För övriga poster och manuell registrering:
 4. **Granska och gör fakturerbart** använder den dokumenterade prisversionens
    timpris eller påslag. Det är ett uttryckligt steg, inte autosparning av ett
    godkännande. Saknat påslag eller timpris förblir okänt, aldrig automatiskt 0.
-5. Under **Att fakturera**, markera poster och justera vid behov delbelopp.
+5. Under **Övrig fakturering**, markera poster och justera vid behov delbelopp.
    Delbelopp lämnar resten kvar. **Justera kundpris** sänker i stället
    slutpriset permanent. Skäl är frivilligt vid en prisjustering. Ange slutpriset inklusive eller
    exklusive moms, eller total rabatt i kronor exklusive moms eller procent.
@@ -235,6 +243,9 @@ fiktiv testvy och lokala testdata, aldrig riktiga projekt eller mejlutskick.
 
 ## Beslutslogg
 
+- 2026-12-26: skapa underlag direkt från Inköp och Betalningsplan. Ekonomifliken
+  Underlag och fakturor ersätter Fakturering och dess underflikar. Historik sparas
+  men har ingen egen flik. En ny flik för timmar är inte del av denna ändring.
 - 2026-12-26: kompakt ekonominavigering, sorterbara kolumner och statusfilter.
   **Att fakturera** visar färgade arbetslägen, **Underlag och fakturor** är
   neutral. Fakturakunden ändras i Projektegenskaper. Ingen ändring av belopp,
