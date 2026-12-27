@@ -2,16 +2,17 @@
 import { useCustomerPriceDisplay } from './CustomerPriceDisplay'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronRight, Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import { categoryOptions, currentCategoryChoice, legacyChoiceCategories, type CustomerChoiceCategory, type CustomerChoiceFileRef, type CustomerPlannedItem, type CustomerPlanning } from '@/lib/action-cases/customerPlanning'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
 
-import { choiceCalculatedPrice, type CustomerChoiceCosting } from '@/lib/action-cases/customerChoiceCosting'
+import { choiceCalculatedPrice, choiceRows, type CustomerChoiceCosting } from '@/lib/action-cases/customerChoiceCosting'
 import { choiceOfferBudget, choiceOfferForEditing, choicePriceLabel, synchronizeChoiceOffers } from '@/lib/action-cases/choiceOffer'
 import { retainNewerDraft } from '@/lib/action-cases/draftSave'
 import CustomerChoiceOptionSheet from './CustomerChoiceOptionSheet'
 import ProjectEditorRow from './ProjectEditorRow'
+import { CalculationColumns, CalculationRow } from './CalculationList'
 import { useCustomerPlanningAutosave, type CustomerPlanningSnapshot } from './useCustomerPlanningAutosave'
 import CustomerPlanningSaveStatus from './CustomerPlanningSaveStatus'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
@@ -165,18 +166,20 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
   }
   if (!ready) return <section className="mx-auto max-w-5xl"><p role="status" className="border-l-4 border-amber-400 bg-amber-50 p-3 text-sm">Kategorier och kundval behöver aktiveras av administratören.</p><CustomerPlannedItems items={items} /></section>
   const incomplete = !categories.length || categories.some((c) => !c.title.trim() || !c.optionIds.length) || items.some((i) => !i.title.trim() || !i.scope.trim())
-  return <section className="gizmo-choice-categories mx-auto max-w-5xl py-6 text-[#252A2D]" aria-label="Val och tillval">
-    <div className="mb-4 flex flex-wrap items-start justify-between gap-3 border-b border-[#D5DCDD] pb-4">
-      <div><h2 className="text-xl">Val och tillval</h2><p className="mt-2 text-sm text-[#596368]">Inte beställda · Påverkar inte avtalet</p></div>
+  const calculationLabel = vatText('Kalkyl inkl. moms'), priceLabel = vatText('Kundpris inkl. moms')
+  return <section className="gizmo-project-work gizmo-choice-categories" aria-label="Val och tillval">
+    <div className="gizmo-section-heading">
+      <div><h2>Val och tillval</h2><p>{categories.length} {categories.length === 1 ? 'kategori' : 'kategorier'} · {items.length} alternativ</p></div>
       <div className="flex max-w-full flex-wrap items-center gap-3"><CustomerPlanningSaveStatus pending={saving || Boolean(busy)} error={saveError} refreshing={busy === 'refresh'} onRetry={() => void autosave.retry()} /><button type="button" className={iconButton} title="Uppdatera kundval" aria-label="Uppdatera kundval" disabled={Boolean(busy) || saving || saveError} onClick={() => void refreshChoices()}><RefreshCw size={17} /></button></div>
     </div>
     <fieldset disabled={!ready || Boolean(busy)} className="min-w-0 divide-y divide-[#D5DCDD] border-b border-[#D5DCDD]">
+      {categories.length > 0 && <CalculationColumns amount={calculationLabel} last={priceLabel} />}
       {categories.map((category) => {
         const options = categoryOptions(category, items), choice = currentCategoryChoice(saved.sharedChoices, category.id)
         const chosen = saved.sharedChoices?.items.find((i) => i.id === choice?.optionId)
         const previous = saved.sharedChoices?.choices.find((c) => c.categoryId === category.id)
         const summary = [`${options.length} alternativ`, chosen ? `Kundens val: ${chosen.title}` : previous?.optionId ? 'Nytt kundval behövs' : 'Inget alternativ valt', category.decisionBy && `Beslut ${category.decisionBy}`].filter(Boolean).join(' · ')
-        return <ProjectEditorRow key={category.id} title={category.title || 'Ny kategori'} summary={summary} open={expanded === category.id} onToggle={() => setExpanded(expanded === category.id ? null : category.id)}>
+        return <section key={category.id} className="gizmo-choice-group"><ProjectEditorRow title={category.title || 'Ny kategori'} summary={summary} open={expanded === category.id} onToggle={() => setExpanded(expanded === category.id ? null : category.id)}>
           <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
             <label className="text-sm">Kategori<input aria-label={`Kategori: ${category.title || 'Ny kategori'}`} className={field} value={category.title} maxLength={250} onChange={(e) => patchCategory(category.id, { title: e.target.value })} /></label>
             <label className="text-sm">Önskat beslutsdatum<input aria-label={`Beslutsdatum för ${category.title}`} className={field} type="date" max="9999-12-31" value={category.decisionBy} onChange={(e) => patchCategory(category.id, { decisionBy: e.target.value })} /></label>
@@ -184,14 +187,30 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
             <label className="text-sm sm:col-span-3">Gemensam specifikation<textarea aria-label={`Specifikation för ${category.title}`} className={field} rows={3} maxLength={12000} value={category.specification} onChange={(e) => patchCategory(category.id, { specification: e.target.value })} /></label>
           </div>
           {pendingDelete === category.id && <div role="alert" className="mb-4 border-l-4 border-amber-500 bg-amber-50 p-3 text-sm"><p>Ta bort kategorin {category.title} och dess {options.length} alternativ ur den interna planeringen?</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setPendingDelete(null)}>Avbryt</button><button type="button" className={`${button} bg-white text-rose-700`} onClick={() => removeCategory(category.id)}><Trash2 size={16} /> Ta bort kategori</button></div></div>}
-          <div className="flex justify-between gap-3 bg-[#EDF1F1] px-3 py-2 text-xs font-semibold"><span>Alternativ</span><span className="text-right">{vatText("Prisunderlag inkl. moms")}</span></div>
-          <div className="divide-y divide-[#D5DCDD]">
-            {options.map((option) => <h4 key={option.id}><button type="button" className="flex min-h-12 w-full items-center gap-3 px-3 py-3 text-left text-sm hover:bg-[#F4F6F6]" aria-haspopup="dialog" aria-label={`Redigera ${option.title || 'Nytt alternativ'}`} onClick={() => setExpandedOption(option.id)}>
-              <span className="min-w-0 flex-1 break-words font-semibold">{option.title || 'Nytt alternativ'}</span>{optionFiles.some((r) => r.optionId === option.id) && <span className="inline-flex shrink-0 items-center gap-1 text-xs text-[#596368]"><Paperclip size={14} /><span>{optionFiles.filter((r) => r.optionId === option.id).length} PDF</span></span>}<span className="max-w-[45%] break-words text-right tabular-nums">{choicePriceLabel(option, money)}</span><ChevronRight size={17} className="shrink-0" /></button></h4>)}
-          </div>
+        </ProjectEditorRow>
+        <ul className="gizmo-work-rows" aria-label={category.title || 'Ny kategori'}>
+          {options.map(option => {
+            const rows = choiceRows(costing[option.id], option.id)
+            let sum = null
+            try { sum = choiceCalculatedPrice(rows) } catch { /* Invalid drafts are still editable. */ }
+            const need = !option.title.trim() || !option.scope.trim() ? 'Omfattning' : !rows.length ? 'Kalkyl saknas'
+              : !sum ? 'Komplettera kalkyl' : rows.some(r => !r.complete) ? 'Granska rader' : 'Klart'
+            const status = chosen?.id === option.id ? 'Kundens val' : sum && rows.every(r => r.complete) ? 'Kalkyl klar' : 'Utkast'
+            const count = optionFiles.filter(r => r.optionId === option.id).length
+            return <li key={option.id}>
+              <CalculationRow title={option.title || 'Nytt alternativ'} onClick={() => setExpandedOption(option.id)}
+                aria-label={`Redigera ${option.title || 'Nytt alternativ'}`} aria-expanded={expandedOption === option.id}
+                status={status} need={<>{need}{count > 0 && <small className="ml-2 inline-flex items-center gap-1"><Paperclip size={14} />{count} PDF</small>}</>}
+                amountLabel={calculationLabel} amount={<b>{sum ? money(sum.grossOre) : '–'}</b>}>
+                <span className="gizmo-work-amount gizmo-work-margin"><span className="gizmo-work-amount-label">{priceLabel}</span><b>{choicePriceLabel(option, money)}</b></span>
+              </CalculationRow>
+            </li>
+          })}
+        </ul>
+        <div className="px-3 pb-3">
           <button type="button" className={`${button} mt-3`} disabled={items.length >= 200} onClick={() => addOption(category)}><Plus size={16} /> Lägg till alternativ</button>
           {chosen && <p className="mt-3 text-sm text-[#596368]">Registrerat i delad version: {chosen.title}</p>}
-        </ProjectEditorRow>
+        </div></section>
       })}
     </fieldset>
     {!categories.length && <p className="py-5 text-sm text-[#596368]">Inga kategorier har lagts till.</p>}
@@ -209,7 +228,7 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
         {saved.sharedItems.length > 0 && <button type="button" className={button} disabled={!ready || Boolean(busy) || saving || saveError} onClick={() => void action('unshare')}>{busy === 'unshare' ? <Loader2 size={17} className="animate-spin" /> : <EyeOff size={17} />} Dölj val och tillval</button>}
       </div>
     </section>
-    {items.filter((i) => i.id === expandedOption).map((option) => <CustomerChoiceOptionSheet key={option.id} caseId={caseId} revision={saved.revision} offerAvailable={saved.offerAvailable === true} option={option} categories={categories} files={projectFiles} references={optionFiles} filesAvailable={saved.filesAvailable === true} costing={costing[option.id]} costingAvailable={saved.costingAvailable === true} rowCostingAvailable={saved.rowCostingAvailable === true} busy={Boolean(busy)} saving={saving} saveError={saveError} onRetry={() => void autosave.retry()}
+    {items.filter((i) => i.id === expandedOption).map((option) => <CustomerChoiceOptionSheet key={option.id} caseId={caseId} flush={autosave.flush} revision={saved.revision} offerAvailable={saved.offerAvailable === true} option={option} categories={categories} files={projectFiles} references={optionFiles} filesAvailable={saved.filesAvailable === true} costing={costing[option.id]} costingAvailable={saved.costingAvailable === true} rowCostingAvailable={saved.rowCostingAvailable === true} busy={Boolean(busy)} saving={saving} saveError={saveError} onRetry={() => void autosave.retry()}
       onChange={(patch) => patchOption(option.id, patch)} onMove={(id) => moveOption(option.id, id)} onFiles={setProjectFiles}
       onReferences={(refs) => { setOptionFiles(refs); setConfirmed(false) }} onCosting={(value) => {
         setCosting({ ...costing, [option.id]: value }); setConfirmed(false)

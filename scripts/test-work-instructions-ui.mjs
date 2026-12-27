@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
+import { normalizeCustomerChoiceCosting } from '../src/lib/action-cases/customerChoiceCosting.ts'
 import { instructionSaveRequest, instructionFileKey } from '../src/lib/action-cases/workInstructions.ts'
 
 const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
@@ -20,7 +21,7 @@ await new Promise((done, fail) => webpack({ mode: 'development', devtool: false,
 }, (error, stats) => error || stats.hasErrors() ? fail(error || Error(stats.toString('errors-only'))) : done()))
 const source = (await readFile('src/app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../../test/fixtures/work-instructions-view.tsx";')
 let css = (await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })).css
-for (const name of ['uppdrag-theme.css','action-case-costs.css','work-instructions.css']) css += '\n' + await readFile(`src/components/tasks/${name}`, 'utf8')
+for (const name of ['uppdrag-theme.css','action-case-costs.css','work-instructions.css','customer-choice-costs.css']) css += '\n' + await readFile(`src/components/tasks/${name}`, 'utf8')
 css += '\n[data-testid=protected-state],[data-testid=instruction-dirty]{display:none}'
 const js = await readFile(resolve(output,'view.js')), png = await readFile('public/landing/renovering-editorial-v2.png')
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`, caseId = id(1), itemId = id(2), endpoint = `/api/action-cases/${caseId}/items/${itemId}/instructions`
@@ -51,7 +52,15 @@ const server = createServer(async(req,res)=>{
     }
     if(url.pathname===`/api/action-cases/${caseId}/diary/photos`)return send({images:[diaryPhoto],nextCursor:null})
     if(url.pathname.includes('/attachments/')||url.pathname.includes('/diary/photos/')){res.setHeader('Content-Type','image/png');return res.end(png)}
+    if(url.pathname===`/api/action-cases/${caseId}/customer-planning` && req.method==='POST'){
+      const data=JSON.parse(await bytes(req))
+      assert.equal(data.operation,'save')
+      const costing=normalizeCustomerChoiceCosting(data.costing,data.items)
+      return send({...data,costing,revision:data.revision+1,sharedItems:[],available:true,categoriesStored:true,
+        offerAvailable:true,filesAvailable:true,costingAvailable:true,rowCostingAvailable:true,categoriesAvailable:true})
+    }
     if(url.pathname===endpoint){
+      if(process.argv.includes('--choice'))assert.equal(url.searchParams.get('choice'),'1')
       if(req.method==='GET'){
         if(url.searchParams.has('history')){let rows=[...versions].reverse();if(url.searchParams.has('before'))rows=rows.filter(v=>v.revision<Number(url.searchParams.get('before')));return send({versions:rows.slice(0,20),nextBeforeRevision:rows.length>20?rows[19].revision:null})}
         const latest=versions.at(-1);return send({revision:latest?.revision||0,body:latest?.body||{text:'',files:[]},files:latest?.files||[],projectFiles:allFiles().filter(file=>file.source==='project'),updatedAt:latest?.createdAt||null,updatedBy:latest?.actorName||'',cacheScope:'fictitious:test',readOnly})
@@ -83,5 +92,5 @@ const server = createServer(async(req,res)=>{
 async function bytes(req,text=true){const data=[];for await(const part of req)data.push(part);const all=Buffer.concat(data);return text?all.toString('utf8'):all}
 server.listen(Number(process.argv.find(arg=>arg.startsWith('--port='))?.slice(7))||0,'127.0.0.1',async()=>{
   const base=`http://127.0.0.1:${server.address().port}`;await writeFile(resolve(output,'url.txt'),base);console.log(base)
-  if(process.argv.includes('--test')){try{const {testWorkInstructions}=await import('../test/helpers/work-instructions-browser.mjs');await testWorkInstructions(base,process.env.INSTRUCTIONS_TEST_OUTPUT||output)}catch(error){console.error(error);process.exitCode=1}finally{server.closeAllConnections();server.close()}}
+  if(process.argv.includes('--test')){try{const test=process.argv.includes('--choice')?(await import('../test/helpers/choice-sheet-browser.mjs')).testChoiceSheet:(await import('../test/helpers/work-instructions-browser.mjs')).testWorkInstructions;await test(base,process.env.INSTRUCTIONS_TEST_OUTPUT||output)}catch(error){console.error(error);process.exitCode=1}finally{server.closeAllConnections();server.close()}}
 })

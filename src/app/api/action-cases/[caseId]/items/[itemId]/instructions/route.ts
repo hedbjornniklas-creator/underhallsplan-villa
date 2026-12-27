@@ -34,13 +34,13 @@ async function body(request: Request) {
 }
 export async function GET(request: Request, route: Route) {
   try {
-    const ctx = await customerOfferContext(), { caseId, itemId } = await route.params, search = new URL(request.url).searchParams
+    const ctx = { ...await customerOfferContext(), choice: new URL(request.url).searchParams.get('choice') === '1' }, { caseId, itemId } = await route.params, search = new URL(request.url).searchParams
     return json(search.has('history') ? await getWorkInstructionHistory(ctx, caseId, itemId, search.get('before')) : await getWorkInstructions(ctx, caseId, itemId))
   } catch (error) { return failure(error) }
 }
 export async function POST(request: Request, route: Route) {
   try {
-    const ctx = await customerOfferContext(), { caseId, itemId } = await route.params, data = await body(request)
+    const ctx = { ...await customerOfferContext(), choice: new URL(request.url).searchParams.get('choice') === '1' }, { caseId, itemId } = await route.params, data = await body(request)
     if (data.operation === 'prepare' || data.operation === 'complete') return json(await uploadWorkInstructionFile(ctx, caseId, itemId, data))
     return json(await saveWorkInstructions(ctx, caseId, itemId, data))
   } catch (error) { return failure(error) }

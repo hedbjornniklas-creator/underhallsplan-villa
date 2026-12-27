@@ -22,6 +22,7 @@ import { supabase } from '@/lib/supabaseClient'
 import ActionCaseImageBank from './ActionCaseImageBank'
 import NativeProjectFiles, { writeNativeFile } from './NativeProjectFiles'
 import ActionCaseItemSheet from './ActionCaseItemSheet'
+import { CalculationColumns, CalculationRow } from './CalculationList'
 import ActionCaseRequestSheet, { ActionCaseRequestsPanel } from './ActionCaseQuoteRequests'
 import { actionCaseItemCompletion } from '@/lib/action-cases/domain'
 import { workItemGuidance } from '@/lib/action-cases/workItemGuidance'
@@ -635,10 +636,7 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
   return <>
     <section className="gizmo-project-work" hidden={section !== 'work'} aria-label="Kalkyl">
       <div className="gizmo-section-heading"><div><h2>Kalkyl</h2><p>{selectedCase.items.length} åtgärder · {selectedCase.items.filter((item) => completion(item) === 100).length} kalkylklara</p></div></div>
-      <div className="gizmo-work-columns" aria-hidden="true">
-        <span>Åtgärd</span><span>Behöver hanteras</span><span>Status</span><span className="gizmo-work-amount">{vatText('Kalkyl inkl. moms')}</span>
-        <span className="gizmo-work-amount">Marginal exkl. moms</span><span />
-      </div>
+      <CalculationColumns amount={vatText('Kalkyl inkl. moms')} last="Marginal exkl. moms" />
       <ul className="gizmo-work-rows" aria-label="Projektets åtgärder">{selectedCase.items.map((item) => {
         const save = scopeAutosave.states[item.id]
         const calculationEntries = Object.values(calculation.states).filter(entry => entry.edit.itemId === item.id)
@@ -652,21 +650,19 @@ export default function ActionCaseWorkspace({ initialWorkspace, initialError, pe
         const guidance = workItemGuidance(item, saveIssue)
         const hintId = `gizmo-work-guidance-${item.id}`
         const showHint = section === 'work' && !activeWorkId && workHint?.id === item.id
-        return <li key={item.id}><button type="button" onClick={() => selectWorkItem(item.id)} className="gizmo-work-row" aria-haspopup="dialog" aria-expanded={selectedItem?.id === item.id} aria-describedby={hintId}
+        return <li key={item.id}><CalculationRow title={item.title} onClick={() => selectWorkItem(item.id)} aria-expanded={selectedItem?.id === item.id} aria-describedby={hintId}
           onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setWorkHint({ id: item.id, source: 'keyboard' }) }}
-          onBlur={() => setWorkHint(current => current?.id === item.id ? null : current)}>
-          <strong>{item.title}</strong>
-          <span className="gizmo-work-need">
+          onBlur={() => setWorkHint(current => current?.id === item.id ? null : current)}
+          need={<>
             <span className="gizmo-work-need-label" onPointerEnter={event => {
               if (event.pointerType !== 'touch') setWorkHint(current => current?.id === item.id ? current : { id: item.id, source: 'pointer' })
             }} onPointerLeave={() => setWorkHint(current => current?.id === item.id && current.source === 'pointer' ? null : current)}>{guidance.label}</span>
             {showHint && <span className="gizmo-work-hint" aria-hidden="true"><span>{guidance.reason}</span>{guidance.recommendation && <span>{guidance.recommendation}</span>}</span>}
-          </span>
-          <span>{item.contractWork?.locked ? 'Låst' : saveIssue ?? ITEM_STATUS[item.status]}</span>
-          <span className="gizmo-work-amount"><span className="gizmo-work-amount-label">{vatText('Kalkyl inkl. moms')}</span><b>{sumLabel(sum.amountOre)}</b>{excluded ? <small>Ej i totalsumman</small> : sum.partial && sum.amountOre !== null ? <small>Preliminärt</small> : null}</span>
+          </>}
+          status={item.contractWork?.locked ? 'Låst' : saveIssue ?? ITEM_STATUS[item.status]}
+          amountLabel={vatText('Kalkyl inkl. moms')} amount={<><b>{sumLabel(sum.amountOre)}</b>{excluded ? <small>Ej i totalsumman</small> : sum.partial && sum.amountOre !== null ? <small>Preliminärt</small> : null}</>}>
           <WorkMargin value={margin} />
-          <ChevronRight size={18} aria-hidden="true" />
-        </button><span id={hintId} hidden>{guidance.reason} {guidance.recommendation}</span></li>
+        </CalculationRow><span id={hintId} hidden>{guidance.reason} {guidance.recommendation}</span></li>
       })}</ul>
       {!selectedCase.items.length && <p className="gizmo-empty">Inga åtgärder ännu.</p>}
       <div className="gizmo-work-total" aria-label="Kalkylens totalsumma">

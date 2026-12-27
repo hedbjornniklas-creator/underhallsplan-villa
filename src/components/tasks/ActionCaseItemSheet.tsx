@@ -1,6 +1,6 @@
 'use client'
 
-import { Fragment, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, Fragment, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BookOpen, Calculator, Check, ChevronDown, ClipboardList, ListChecks, Loader2, LockKeyhole, Mail, MoreHorizontal, Plus, Printer, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import type { ActionCaseCostLineView, ActionCaseCostSuggestion, ActionCaseItemView, ActionCaseView } from '@/lib/action-cases/contracts'
@@ -29,7 +29,25 @@ import WorkInstructions, { type WorkInstructionsHandle } from './WorkInstruction
 import './action-case-costs.css'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 
-type Props = {
+type ChoiceSheet = {
+  category: string
+  available: boolean
+  mixed: boolean
+  scopeFiles: ReactNode
+  pricing: ReactNode
+  footer: (close: () => void, disabled: boolean) => ReactNode
+  notice: ReactNode
+  afterTable: ReactNode
+  flush: () => Promise<boolean>
+  editLine: (id: string, data: Record<string, unknown>) => void
+  completeLine: (id: string, complete: boolean) => void
+  removeLine: (id: string) => void
+}
+type ProjectCommands = {
+  onSave: (payload: Record<string, unknown>) => Promise<boolean>
+  onCostAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>
+}
+type Props = ({ choice: ChoiceSheet; onSave?: never; onCostAction?: never } | (ProjectCommands & { choice?: never })) & {
   item: ActionCaseItemView
   caseId?: string
   projectTitle?: string
@@ -42,7 +60,6 @@ type Props = {
   onOpenRequest?: (requestId: string) => void
   busy: boolean
   onClose: () => void
-  onSave: (payload: Record<string, unknown>) => Promise<boolean>
   onReadinessChange?: (field: WorkReadinessField, value: boolean) => Promise<boolean>
   scopeSave?: ScopeSaveState
   scopeBlocked: boolean
@@ -57,7 +74,6 @@ type Props = {
   onScopeRetry: () => void
   onDirtyChange?: (dirty: boolean) => void
   onDelete?: () => Promise<boolean>
-  onCostAction: (action: string, payload: Record<string, unknown>) => Promise<boolean>
 }
 const inputClass = 'mt-1 min-h-11 w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 text-sm font-normal text-slate-950 focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-100'
 const secondary = 'inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40'
@@ -73,7 +89,8 @@ const groups = [
   { key: 'other', title: 'Övrigt', categories: ['waste', 'transport', 'other'], ready: 'wasteSolutionReady' },
 ] as const
 
-function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedded, onDirty, readOnly = false }: {
+function CostLineForm({ choice, initial, category, busy, onSave, onCancel, auto, embedded, onDirty, readOnly = false }: {
+  choice?: Pick<ChoiceSheet, 'mixed'>
   initial?: ActionCaseCostLineView; category: string; busy: boolean
   onSave: (payload: Record<string, unknown>) => Promise<boolean>; onCancel: () => void
   auto?: { entry?: CalculationEntry; onChange: (data: Record<string, unknown>) => void; onRetry: () => void }
@@ -85,6 +102,7 @@ function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedde
     category: initial?.category ?? category, description: initial?.description ?? '',
     quantity: initial?.quantity?.toString() ?? '', unit: initial?.unit ?? (category === 'own_labor' ? 'tim' : 'st'),
     unitCost: initial?.unitCost?.toString() ?? '', markupPercent: initial?.markupPercent?.toString() ?? '20', reservePercent: initial?.reservePercent?.toString() ?? '0',
+    ...(choice ? { fixedMarkup: initial?.fixedMarkupOre == null ? '' : String(initial.fixedMarkupOre / 100), chargeType: initial?.chargeType ?? 'fixed' } : {}),
     priceSource: initial?.priceSource ?? 'manual', sourceUrl: initial?.sourceUrl ?? '',
     quantityBasis: initial?.quantityBasis ?? 'provided', notes: initial?.notes ?? '', verified: initial?.verified ?? false,
     ...(auto?.entry?.edit.operation === 'line' ? auto.entry.edit.data as Partial<{ category: string; description: string; quantity: string; unit: string; unitCost: string; markupPercent: string; reservePercent: string; priceSource: string; sourceUrl: string; quantityBasis: string; notes: string; verified: boolean }> : {}),
@@ -101,7 +119,7 @@ function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedde
   let valid = false
   try { normalizeCostLine(cost); valid = true } catch { /* Keep the form open until valid. */ }
   const field = (key: 'description' | 'quantity' | 'unit' | 'unitCost' | 'markupPercent' | 'reservePercent' | 'sourceUrl', label: string, type = 'text') => (
-    <label className="min-w-0 text-xs font-semibold text-slate-600">{label}<input name={key} autoFocus={key === 'description' && (!embedded || auto?.entry?.fresh)} className={inputClass} type={type} step={type === 'number' ? 'any' : undefined} value={cost[key]} onChange={(e) => set(key, e.target.value)} /></label>
+    <label className="min-w-0 text-xs font-semibold text-slate-600">{label}<input name={key} autoFocus={key === 'description' && (!embedded || auto?.entry?.fresh)} className={inputClass} type={type} maxLength={choice && key === 'description' ? 200 : key === 'unit' ? 30 : undefined} step={type === 'number' ? 'any' : undefined} value={cost[key]} onChange={(e) => set(key, e.target.value)} /></label>
   )
   return <form className="space-y-4 border-y border-violet-200 bg-violet-50/30 py-4" onSubmit={(e) => {
     e.preventDefault(); if (readOnly || auto || !valid || busy) return
@@ -117,6 +135,8 @@ function CostLineForm({ initial, category, busy, onSave, onCancel, auto, embedde
       <div className="grid min-w-0 grid-cols-2 gap-2">{field('quantity', 'Mängd', 'number')}{field('unit', 'Enhet *')}</div>
       {field('unitCost', 'Kostnad/enhet exkl. moms (kr)', 'number')}
       {field('reservePercent', 'Kalkylreserv, %', 'number')}{field('markupPercent', 'Entreprenörsarvode, %', 'number')}
+      {choice && <label className="text-xs font-semibold text-slate-600">Fast påslag exkl. moms (kr, valfritt)<input className={inputClass} name="fixedMarkup" type="number" step="0.01" min="0" value={cost.fixedMarkup} onChange={event => set('fixedMarkup', event.target.value)} /></label>}
+      {choice?.mixed && <label className="text-xs font-semibold text-slate-600">Prisform för raden<select className={inputClass} value={cost.chargeType} onChange={event => set('chargeType', event.target.value)}><option value="fixed">Fast del</option><option value="running">Löpande del</option></select></label>}
       <label className="text-xs font-semibold text-slate-600">Mängdunderlag<select className={inputClass} value={cost.quantity ? cost.quantityBasis : 'unknown'} disabled={!cost.quantity} onChange={(e) => set('quantityBasis', e.target.value)}>{Object.entries(basisLabels).filter(([key]) => key !== 'unknown' || !cost.quantity).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       <label className="text-xs font-semibold text-slate-600">Priskälla<select className={inputClass} value={cost.priceSource} onChange={(e) => set('priceSource', e.target.value)}>{Object.entries(sourceLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       {field('sourceUrl', 'Källänk', 'url')}
@@ -147,7 +167,8 @@ function Proposal({ proposal, stale, busy, onApply }: {
   </section>
 }
 
-export default function ActionCaseItemSheet({ item, caseId, projectTitle, deliveryAddress, attachments = [], participants = [], initialCostLineId, initialTab, onRequest, onOpenRequest, busy, onClose, onSave, onReadinessChange, scopeSave, scopeBlocked, calculation, customerPricingEntry, onCustomerPricingChange, onCustomerPricingRetry, onCustomerPricingReload, onReloadCalculation, onScopeChange, onScopeFlush, onScopeRetry, onDirtyChange, onDelete, onCostAction }: Props) {
+const unavailableAction = async (): Promise<boolean> => { throw new Error('Project command unavailable for a choice') }
+export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle, deliveryAddress, attachments = [], participants = [], initialCostLineId, initialTab, onRequest, onOpenRequest, busy, onClose, onSave = unavailableAction, onReadinessChange, scopeSave, scopeBlocked, calculation, customerPricingEntry, onCustomerPricingChange, onCustomerPricingRetry, onCustomerPricingReload, onReloadCalculation, onScopeChange, onScopeFlush, onScopeRetry, onDirtyChange, onDelete, onCostAction = unavailableAction }: Props) {
   const dialog = useRef<HTMLDivElement>(null)
   const backdropPress = useRef(false)
   const tabId = useId()
@@ -193,7 +214,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   const selectLines = (lineIds: string[], checked: boolean) => setSelectedLineIds((ids) => checked ? [...new Set([...ids, ...lineIds])] : ids.filter((id) => !lineIds.includes(id)))
   const working = busy || pending || instructionWorking
   const costDirty = (!calculation && lineDirty) || quoteEditing || partEditing || bulkEditing || lumpDirty || agreedPriceDirty
-  useProjectSaveProtection({ label: `Kalkyl · ${item.title}`, pending: costDirty, view: 'work', detail: agreedPriceDirty ? 'Kundprisvillkor är påbörjade men inte använda.' : 'Kalkylformuläret har osparade ändringar.' })
+  useProjectSaveProtection({ label: `Kalkyl · ${item.title}`, pending: costDirty, view: choice ? 'choices' : 'work', detail: agreedPriceDirty ? 'Kundprisvillkor är påbörjade men inte använda.' : 'Kalkylformuläret har osparade ändringar.' })
   const mutationBlocked = working || locked
   useEffect(() => { onDirtyChange?.(costDirty || instructionDirty); return () => onDirtyChange?.(false) }, [costDirty, instructionDirty, onDirtyChange])
   const dirty = scopeBlocked
@@ -214,13 +235,16 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
   const addLine = () => {
     setQuoteLineId(null)
     setLineDirty(false)
-    if (!calculation) { setEditing({ category: 'own_labor' }); return }
+    if (!calculation && !choice) { setEditing({ category: 'own_labor' }); return }
     const id = crypto.randomUUID()
     const edit: CalculationEdit = { key: `line:${id}`, itemId: item.id, operation: 'line', data: { id, create: true, category: 'own_labor', description: '', quantity: '', unit: 'tim', unitCost: '', markupPercent: '20', reservePercent: '0', priceSource: 'manual', sourceUrl: '', quantityBasis: 'unknown', notes: '', verified: false } }
-    calculation.change(edit, item.updatedAt)
+    if (choice) choice.editLine(id, edit.data)
+    else calculation?.change(edit, item.updatedAt)
     setEditing({ category: 'own_labor', line: overlayCalculation(item, [edit]).costLines.find(line => line.id === id) })
   }
-  const lineAuto = (line: ActionCaseCostLineView) => calculation ? {
+  const lineAuto = (line: ActionCaseCostLineView) => choice ? {
+    onChange: (data: Record<string, unknown>) => choice.editLine(line.id, data), onRetry: onScopeRetry,
+  } : calculation ? {
     entry: calculation.states[`line:${line.id}`], onRetry: () => calculation.retry(`line:${line.id}`),
     onChange: (data: Record<string, unknown>) => changeCalculation(`line:${line.id}`, 'line', { ...data, id: line.id, create: calculation.states[`line:${line.id}`]?.fresh === true }),
   } : undefined
@@ -278,7 +302,10 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
     navigating.current = true; setPending(true)
     try {
       if (instructions.current && !await instructions.current.flush() && !instructions.current.canRecover?.()) return
-      onScopeFlush(); setDeleting(null); setTab(next)
+      if (next === 'instructions' && choice) {
+        if (!await choice.flush()) return
+      } else onScopeFlush()
+      setDeleting(null); setTab(next)
     } finally { navigating.current = false; setPending(false) }
   }
   const generate = () => void run(async () => {
@@ -315,7 +342,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
     }}>
     <div className="flex h-full flex-col">
       <header className="gizmo-item-header shrink-0 border-b border-slate-200 px-4 pt-3 sm:px-6">
-        <div className="min-w-0"><p className="text-xs font-semibold text-violet-700">Åtgärd</p><h2 id="action-item-title" className="mt-1 break-words text-xl font-semibold">{item.title}</h2></div>
+        <div className="min-w-0"><p className="text-xs font-semibold text-violet-700">{choice?.category ?? 'Åtgärd'}</p><h2 id="action-item-title" className="mt-1 break-words text-xl font-semibold">{item.title || 'Nytt alternativ'}</h2></div>
       <div role="tablist" aria-label="Åtgärdens innehåll" className="gizmo-register-tabs gizmo-item-tabs" onKeyDown={(event) => {
         if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
         event.preventDefault()
@@ -328,10 +355,11 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
       </div>
         <div className="gizmo-item-header-actions flex shrink-0 gap-2">
           {onDelete && <button type="button" className={`${secondary} h-11 w-11 px-0 text-rose-700`} aria-label="Ta bort åtgärd" title={locked ? 'Momentet ingår i ett låst avtal' : 'Ta bort åtgärd'} disabled={mutationBlocked || costDirty || dirty} onClick={() => setConfirmDelete(true)}><Trash2 size={18} /></button>}
-          <button type="button" className={`${secondary} h-11 w-11 px-0`} aria-label="Stäng åtgärd" title="Stäng" disabled={working} onClick={close}><X size={20} /></button>
+          <button type="button" className={`${secondary} h-11 w-11 px-0`} aria-label={choice ? 'Stäng alternativ' : 'Stäng åtgärd'} title="Stäng" disabled={working} onClick={close}><X size={20} /></button>
         </div>
       </header>
       <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+        {choice?.notice}
         {item.contractWork && (locked || item.contractWork.price.editable || item.contractWork.customerPricing?.terms) && <div className="mb-4 border-l-2 border-[#3D6763] bg-[#EDF1F0] p-3 text-sm" role="status">
           <strong className="flex items-center gap-2">{locked && <LockKeyhole size={16} />}{locked ? `Ingår i låst avtal · version ${item.contractWork.version}` : 'Kopplad till Avtal'}</strong>
           <p className="mt-1">{locked ? 'Omfattning, avtalat pris och kalkyl är låsta.' : 'Omfattning och avtalat kundpris hålls lika i Kalkyl och Avtal.'}</p>
@@ -343,19 +371,21 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
           {dirty && <p className="mt-2 text-sm">Osparade ändringar i åtgärden kastas.</p>}
           <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondary} disabled={working} onClick={() => setConfirmDelete(false)}>Avbryt</button><button type="button" className={`${secondary} text-rose-700`} disabled={working} onClick={() => void run(onDelete)}>{working ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}Ta bort permanent</button></div>
         </section>}
-        {tab === 'instructions' && caseId ? <WorkInstructions ref={instructions} caseId={caseId} itemId={item.id} projectFiles={attachments} onDirty={setInstructionDirty} onWorking={setInstructionWorking} /> : tab === 'scope' ? <fieldset disabled={mutationBlocked} className="space-y-5">
-          <label className="block text-sm font-semibold">Rubrik *<input className={inputClass} value={title} onChange={(e) => changeScope({ title: e.target.value })} /></label>
-          <label className="block text-sm font-semibold">Arbetets omfattning<textarea className={`${inputClass} py-3 leading-6`} rows={5} value={scope} onChange={(e) => changeScope({ scope: e.target.value })} /></label>
+        {tab === 'instructions' && caseId ? <WorkInstructions ref={instructions} caseId={caseId} itemId={item.id} choice={Boolean(choice)} projectFiles={attachments} onDirty={setInstructionDirty} onWorking={setInstructionWorking} /> : tab === 'scope' ? <fieldset disabled={mutationBlocked} className="space-y-5">
+          <label className="block text-sm font-semibold">Rubrik *<input className={inputClass} maxLength={choice ? 250 : undefined} value={title} onChange={(e) => changeScope({ title: e.target.value })} /></label>
+          <label className="block text-sm font-semibold">Arbetets omfattning<textarea className={`${inputClass} py-3 leading-6`} rows={5} maxLength={choice ? 12000 : undefined} value={scope} onChange={(e) => changeScope({ scope: e.target.value })} /></label>
+          {(!choice || item.scopeConditionsAvailable) && <>
           <label className="block text-sm font-semibold">Förutsättningar (valfritt)<textarea className={`${inputClass} py-3 leading-6`} rows={3} maxLength={6000} disabled={!item.scopeConditionsAvailable} value={scopeConditions} onChange={(e) => changeScope({ scopeConditions: e.target.value })} /></label>
           {!item.scopeConditionsAvailable && <p role="status" className="text-sm text-slate-600">Fältet Förutsättningar behöver aktiveras av administratören.</p>}
           <label className="block text-sm font-semibold">Ingår inte (valfritt)<textarea className={`${inputClass} py-3 leading-6`} rows={3} maxLength={6000} disabled={!item.scopeNotesAvailable} value={scopeExclusions} onChange={(e) => changeScope({ scopeExclusions: e.target.value })} /></label>
           <label className="block text-sm font-semibold">Avrådan (valfritt)<textarea className={`${inputClass} py-3 leading-6`} rows={3} maxLength={6000} disabled={!item.scopeNotesAvailable} value={scopeAdvice} onChange={(e) => changeScope({ scopeAdvice: e.target.value })} /></label>
           {!item.scopeNotesAvailable && <p role="status" className="text-sm text-slate-600">Fälten Ingår inte och Avrådan behöver aktiveras av administratören.</p>}
-          <section className="border-t border-slate-200 pt-4" aria-label="Åtgärdens underlag">
+          </>}
+          {choice ? choice.scopeFiles : <section className="border-t border-slate-200 pt-4" aria-label="Åtgärdens underlag">
             <h3 className="font-semibold">Bilder och dokument <span className="ml-2 text-sm font-normal text-slate-500">{selectedFiles.length} valda</span></h3>
             <ActionCaseAttachmentPicker caseId={caseId} files={attachments} selectedIds={selectedFiles} inputName="scopeAttachment" selectionLabel="Använd i åtgärden" disabled={working} onChange={(id, checked) => changeScope({ scopeAttachmentIds: checked ? [...new Set([...selectedFiles, id])] : selectedFiles.filter((value) => value !== id) })} />
             {selectedFiles.some((id) => !attachments.some((file) => file.id === id)) ? <p role="status" className="mt-3 text-sm text-amber-800">En vald fil finns inte längre. <button type="button" className="underline" onClick={() => changeScope({ scopeAttachmentIds: selectedFiles.filter((id) => attachments.some((file) => file.id === id)) })}>Ta bort otillgängliga val</button></p> : null}
-          </section>
+          </section>}
         </fieldset> : <>
           {!onCustomerPricingChange && item.contractWork && <ActionCaseContractPrice link={item.contractWork} busy={working || dirty || Boolean(editing) || quoteEditing || bulkEditing || partEditing || lumpDirty || calculation?.hasUnsaved === true} onDirty={setAgreedPriceDirty} onSave={price => run(() => onCostAction('update_contract_work_price', { revision: item.contractWork!.revision, price }))} />}
           {item.lumpSum && <div className="gizmo-cost-toolbar"><div><h3>Intern kalkyl</h3><p>Exklusive moms</p></div><ActionCaseCostHelp /></div>}
@@ -367,17 +397,17 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
               return await calculation.flushAll()
             } } : undefined}
             onSave={(lumpSum) => run(async () => { const saved = await onSave({ lumpSum }); if (saved) { setSelectedLineIds([]); setLumpDirty(false) } return saved })} />}
-          {!item.lumpSum && <>
+          {!item.lumpSum && (!choice || choice.available) && <>
           <div className="gizmo-cost-toolbar"><div><h3>Intern kalkyl</h3><p>Exklusive moms</p></div><div className="gizmo-cost-commands">
-            <button type="button" className={primary} disabled={mutationBlocked || (!calculation && dirty) || costDirty || Boolean(calculation?.states[`lump:${item.id}`] && calculation.states[`lump:${item.id}`].status !== 'saved')} onClick={addLine}><Plus size={17} />Lägg till rad</button>
-            <ActionCaseCostHelp />
+            <button type="button" className={primary} disabled={mutationBlocked || Boolean(choice && item.costLines.length >= 50) || (!calculation && dirty) || costDirty || Boolean(calculation?.states[`lump:${item.id}`] && calculation.states[`lump:${item.id}`].status !== 'saved')} onClick={addLine}><Plus size={17} />Lägg till rad</button>
+            {!choice && <><ActionCaseCostHelp />
             <details ref={tools} className="gizmo-cost-tools"><summary className={`${secondary} h-11 w-11 px-0`} title="Fler verktyg" aria-label="Fler verktyg"><MoreHorizontal size={20} /></summary><div>
               <button type="button" disabled={working || dirty || costDirty} onClick={() => tool(() => { setSelectMode(!selectMode); setSelectedLineIds([]) })}><ListChecks size={17} />{selectMode ? 'Avsluta markering' : 'Markera rader'}</button>
               <button type="button" disabled={mutationBlocked || dirty || costDirty} onClick={() => tool(() => { setAdvanced(advanced === 'parts' ? null : 'parts'); setPartFilter('') })}><Settings2 size={17} />Arbetsdelar</button>
               <button type="button" disabled={mutationBlocked || dirty || costDirty} onClick={() => tool(() => { setAdvanced(advanced === 'categories' ? null : 'categories'); setPartFilter('') })}><Settings2 size={17} />Kostnadsslag</button>
               {item.lumpSumAvailable && <button type="button" disabled={mutationBlocked || dirty || costDirty} onClick={() => tool(() => { setAdvanced(advanced === 'pricing' ? null : 'pricing'); setPartFilter('') })}><Calculator size={17} />Prisunderlag</button>}
               <button type="button" disabled={mutationBlocked || dirty || !scope.trim() || costDirty} onClick={() => tool(generate)}><Sparkles size={17} />{item.costSuggestion ? 'Nytt AI-förslag' : 'Föreslå kalkyl med AI'}</button>
-            </div></details>
+            </div></details></>}
           </div></div>
           {dirty ? <p className="mt-3 text-sm text-slate-600">{calculation ? 'Omfattningen sparas i bakgrunden.' : 'Kalkylen kan ändras när omfattningen har sparats.'}</p> : !scope.trim() ? <p className="mt-3 text-sm text-amber-800">Arbetets omfattning saknas.</p> : null}
           {generating ? <p role="status" aria-live="polite" className="mt-3 flex items-center gap-2 text-sm text-violet-800"><Loader2 size={16} className="shrink-0 animate-spin" />AI bearbetar omfattningen. Befintliga kalkylrader är oförändrade.</p> : null}
@@ -408,19 +438,20 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                 const rowEntries = ['line', 'markup', 'complete'].map(key => calculation?.states[`${key}:${line.id}`]).filter((entry): entry is CalculationEntry => Boolean(entry))
                 const rowEntry = rowEntries.find(entry => entry.status === 'error' || entry.status === 'invalid') ?? rowEntries.find(entry => entry.status !== 'saved') ?? rowEntries[0]
                 const description = line.description || 'Ny kalkylrad'
-                const quoteNote = line.coveredByQuoteId ? 'Ingår i vald offert' : groupQuote ? 'Grupppris' : null
+                const quoteNote = choice?.mixed ? line.chargeType === 'running' ? 'Löpande' : 'Fast pris' : line.coveredByQuoteId ? 'Ingår i vald offert' : groupQuote ? 'Grupppris' : null
                 const quantity = line.quantity === null ? (quotePriced ? `— ${line.unit}` : 'Mängd saknas') : `${line.quantity.toLocaleString('sv-SE', { maximumFractionDigits: 10 })} ${line.unit}`
                 const cost = line.coveredByQuoteId ? 'Ingår' : rowTotals.internalCost === null && line.unitCost === null ? 'Pris saknas' : amount(rowTotals.internalCost)
                 const reserve = !line.coveredByQuoteId && line.reservePercent ? `${line.reservePercent.toLocaleString('sv-SE')} %` : null
-                const fee = line.coveredByQuoteId ? 'Ingår' : `${line.markupPercent.toLocaleString('sv-SE')} %`
+                const fee = line.coveredByQuoteId ? 'Ingår' : `${line.markupPercent.toLocaleString('sv-SE')} %` + (line.fixedMarkupOre ? ` + ${amount(line.fixedMarkupOre / 100)}` : '')
                 const customerPrice = line.coveredByQuoteId ? 'Ingår' : amount(rowTotals.customerPrice)
                 const closeLine = () => { setEditing(null); setQuoteLineId(null); setLineDirty(false); setDeleting(null) }
-                const completeLocked = mutationBlocked || dirty || costDirty || (!calculation && Boolean(editing)) || quotePriced || !['scope_needed', 'pricing_needed', 'waiting_subcontractor', 'ready_for_quote'].includes(item.status) || (!line.verified && (line.quantity === null || line.unitCost === null))
+                const completeLocked = mutationBlocked || dirty || costDirty || Boolean(choice && !line.description.trim()) || (!calculation && Boolean(editing)) || quotePriced || !['scope_needed', 'pricing_needed', 'waiting_subcontractor', 'ready_for_quote'].includes(item.status) || (!line.verified && (line.quantity === null || line.unitCost === null))
                 return <Fragment key={line.id}><tr className="gizmo-cost-summary" data-select-mode={selectMode} data-open={open} data-selected={selectedLineIds.includes(line.id)} data-toggle-row={!toggleBlocked || undefined} onClick={event => {
                   if (!toggleBlocked && !(event.target as Element).closest('button,input,select,label,textarea,a')) toggleLine(line, quotePriced)
                 }}>
                   {selectMode && <td className="gizmo-cost-check"><label><input type="checkbox" name="costLineSelection" aria-label={`Markera ${line.description}`} checked={selectedLineIds.includes(line.id)} disabled={working || dirty || costDirty} onChange={e => selectLines([line.id], e.target.checked)} /></label></td>}
                   <td className="gizmo-cost-check gizmo-cost-done"><label title={quotePriced ? 'Styrs av valt offertunderlag' : line.quantity === null || line.unitCost === null ? 'Ange mängd och pris' : 'Klar'}><input type="checkbox" aria-label={`Klar: ${line.description}`} checked={line.verified || Boolean(line.coveredByQuoteId)} disabled={completeLocked} onChange={e => {
+                    if (choice) { choice.completeLine(line.id, e.target.checked); return }
                     const entry = calculation?.states[`line:${line.id}`]
                     if (calculation) changeCalculation(`line:${line.id}`, entry?.edit.operation === 'line' && entry.status !== 'saved' ? 'line' : 'complete', entry?.edit.operation === 'line' && entry.status !== 'saved' ? { ...entry.edit.data, verified: e.target.checked } : { id: line.id, complete: e.target.checked }, true)
                     else void run(() => onCostAction('set_cost_line_complete', { costLineId: line.id, complete: e.target.checked, expectedUpdatedAt: item.updatedAt }))
@@ -439,20 +470,21 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
                   <div className="gizmo-cost-row-header">
                     <div className="gizmo-cost-row-info">
                     <button type="button" className="gizmo-cost-row-toggle" disabled={toggleBlocked} aria-expanded={open} aria-controls={editorId} onClick={() => toggleLine(line, quotePriced)}><ChevronDown size={17} />{locked ? 'Visa kalkylrad · läsläge' : 'Redigera kalkylrad'}</button>
-                    {quoteEditing ? <span role="status" className="text-xs text-[#596368]">Offert ej sparad</span> : calculation ? <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation.retry(rowEntry?.edit.key ?? `line:${line.id}`)} /> : <span role="status" className="text-xs text-[#596368]">{lineDirty ? 'Inte sparat' : 'Sparat'}</span>}
+                    {choice ? null : quoteEditing ? <span role="status" className="text-xs text-[#596368]">Offert ej sparad</span> : calculation ? <CalculationSaveStatus entry={rowEntry} onRetry={() => calculation.retry(rowEntry?.edit.key ?? `line:${line.id}`)} /> : <span role="status" className="text-xs text-[#596368]">{lineDirty ? 'Inte sparat' : 'Sparat'}</span>}
                     </div>
                     {!deleteLocked && !locked && <div className="gizmo-cost-row-delete-controls" ref={deleting === line.id ? rowDelete : undefined}>
                       <button type="button" className="gizmo-cost-row-delete" title="Ta bort rad" aria-label={`Ta bort rad: ${line.description || 'Ny kalkylrad'}`} aria-expanded={deleting === line.id} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => setDeleting(previous => previous === line.id ? null : line.id)}><Trash2 size={16} /></button>
                       {deleting === line.id && <button type="button" className="gizmo-cost-row-confirm" aria-label={`Radera kalkylrad: ${line.description || 'Ny kalkylrad'}`} disabled={mutationBlocked || dirty || quoteEditing} onClick={() => {
                         if (mutationBlocked || dirty || quoteEditing) return
+                        if (choice) { choice.removeLine(line.id); closeLine(); return }
                         if (calculation) { calculation.removeLine(item.id, line.id, item.updatedAt); closeLine(); selectLines([line.id], false); return }
                         void run(() => onCostAction('delete_cost_line', { costLineId: line.id })).then(saved => { if (saved) { closeLine(); selectLines([line.id], false) } })
                       }}>Radera</button>}
                     </div>}
                   </div>
-                  {(!quotePriced || locked) && <CostLineForm key={line.id} initial={line} category={line.category} embedded readOnly={locked} onDirty={locked ? undefined : setLineDirty} busy={mutationBlocked || quoteEditing || (!calculation && dirty)} auto={locked ? undefined : lineAuto(line)} onCancel={closeLine} onSave={payload => run(() => onCostAction('update_cost_line', payload))} />}
+                  {(!quotePriced || locked) && <CostLineForm choice={choice} key={line.id} initial={line} category={line.category} embedded readOnly={locked} onDirty={locked ? undefined : setLineDirty} busy={mutationBlocked || quoteEditing || (!calculation && dirty)} auto={locked ? undefined : lineAuto(line)} onCancel={closeLine} onSave={payload => run(() => onCostAction('update_cost_line', payload))} />}
                   {quotePriced && <p className="py-2 text-sm text-[#596368]">{groupQuote ? 'Ingår i grupppris' : coveringQuote || line.coveredByQuoteId ? 'Ingår i vald offert' : line.selectedQuoteId ? 'Vald leverantörsoffert används i kalkylen' : 'Ingen leverantörsoffert vald'}</p>}
-                  {(['own_labor', 'subcontractor'].includes(line.category) || quotePriced) && <section className="gizmo-cost-row-quotes">
+                  {!choice && (['own_labor', 'subcontractor'].includes(line.category) || quotePriced) && <section className="gizmo-cost-row-quotes">
                     <button type="button" className="gizmo-cost-row-toggle" aria-expanded={quoteLineId === line.id} aria-controls={quotesId} disabled={working || quoteEditing || (!calculation && lineDirty)} onClick={() => { setEditing({ category: line.category, line }); setQuoteLineId(quoteLineId === line.id ? null : line.id) }}><ChevronDown size={17} className={quoteLineId === line.id ? '' : '-rotate-90'} />Leverantörsofferter{line.quotes?.length ? ` (${line.quotes.length})` : ''}</button>
                     <div id={quotesId} hidden={quoteLineId !== line.id}>
                       {quoteLineId === line.id && (groupQuote || coveringQuote) ? <button type="button" className={secondary} disabled={working || costDirty || dirty || !requestId || !onOpenRequest} onClick={() => { if (requestId) onOpenRequest?.(requestId) }}><Mail size={16} />Öppna offertförfrågan</button> : quoteLineId === line.id ? <ActionCaseWorkQuotes key={line.id} offersOnly line={line} item={item} caseId={caseId} attachments={attachments} participants={participants} calculation={calculation} busy={mutationBlocked || (!calculation && (dirty || lineDirty)) || partEditing || bulkEditing} onEditing={setQuoteEditing} onRequest={locked ? undefined : onRequest} onOpenRequest={onOpenRequest} onAction={(name, payload) => run(() => onCostAction(name, payload))} /> : null}
@@ -467,12 +499,15 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
           {incomplete && <p className="gizmo-cost-warning" id={`${tabId}-cost-warning`} role="status"><strong>Ofullständig kalkyl.</strong> {[coverage.missingQuantity ? `${coverage.missingQuantity} ${coverage.missingQuantity === 1 ? 'rad saknar' : 'rader saknar'} mängd` : '', coverage.missingPrice ? `${coverage.missingPrice} ${coverage.missingPrice === 1 ? 'rad saknar' : 'rader saknar'} pris` : ''].filter(Boolean).join(' · ')}. Summan omfattar bara rader med både mängd och pris. {coverage.knownTotals.customerPrice === null ? 'Inga rader kan räknas ut ännu.' : 'Belopp på 0 kr räknas med.'}</p>}
           {editing && !editing.line && <div className="mt-4"><CostLineForm key={`new-${editing.category}`} category={editing.category} busy={mutationBlocked || dirty} onDirty={setLineDirty} onCancel={() => { setEditing(null); setLineDirty(false) }} onSave={payload => run(async () => { const saved = await onCostAction('create_cost_line', payload); if (saved && payload.pricingMethod === 'quotes') setQuoteLineId(String(payload.costLineId)); return saved })} /></div>}
           </>}
+          {choice?.afterTable}
+          {choice?.pricing}
           {onCustomerPricingChange && <ActionCaseCustomerPricing item={item} entry={customerPricingEntry}
             blocked={working || dirty || costSaves.length > 0 || Boolean(editing) || quoteEditing || Boolean(quoteLineId) || partEditing || bulkEditing || lumpDirty}
             onChange={onCustomerPricingChange} onRetry={() => onCustomerPricingRetry?.()} onReload={() => onCustomerPricingReload?.()} onDraftDirty={setAgreedPriceDirty} />}
         </>}
       </div>
       <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6">
+        {choice ? choice.footer(close, working) : <>
         {tab === 'scope' && scopeStatus}
         {tab === 'instructions' && <div className="flex justify-end"><button type="button" className={secondary} disabled={working} onClick={() => void close()}><Check size={16} />Stäng åtgärd</button></div>}
         {tab === 'cost' && <>
@@ -498,6 +533,7 @@ export default function ActionCaseItemSheet({ item, caseId, projectTitle, delive
             <button type="button" className={secondary} disabled={working} onClick={close}><Check size={16} /> Stäng åtgärd</button>
             </div>
           </div>
+        </>}
         </>}
       </footer>
     </div>

@@ -10,7 +10,7 @@ import './work-instructions.css'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 
 export type WorkInstructionsHandle = { flush: () => Promise<boolean>; isBusy: () => boolean; canRecover?: () => boolean }
-type Props = { caseId: string; itemId: string; projectFiles: ActionCaseAttachmentView[]; onDirty: (dirty: boolean) => void; onWorking: (working: boolean) => void }
+type Props = { choice?: boolean; caseId: string; itemId: string; projectFiles: ActionCaseAttachmentView[]; onDirty: (dirty: boolean) => void; onWorking: (working: boolean) => void }
 type Upload = { id: string; file: File; status: 'queued' | 'uploading' | 'error'; error?: string; signed?: { bucket: string; filePath: string; token: string; contentType: string }; uploaded?: boolean }
 const empty = (): InstructionBody => ({ text: '', files: [] })
 const stamp = (value: string) => new Intl.DateTimeFormat('sv-SE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Stockholm' }).format(new Date(value))
@@ -28,7 +28,7 @@ function InstructionHistory({ caseId, endpoint, revision }: { caseId: string; en
     if (running.current) return
     running.current = true; setBusy(true); setError('')
     try {
-      const result = await request(`${endpoint}?history=1${cursor ? `&before=${cursor}` : ''}`)
+      const result = await request(`${endpoint}${endpoint.includes('?') ? '&' : '?'}history=1${cursor ? `&before=${cursor}` : ''}`)
       if (!Array.isArray(result.versions)) throw new Error('Historiken kunde inte hämtas.')
       setVersions(old => cursor ? [...old, ...result.versions.filter((version: InstructionVersion) => !old.some(previous => previous.revision === version.revision))] : result.versions)
       setBefore(result.nextBeforeRevision)
@@ -44,8 +44,8 @@ function InstructionHistory({ caseId, endpoint, revision }: { caseId: string; en
   </details>
 }
 
-const WorkInstructions = forwardRef<WorkInstructionsHandle, Props>(function WorkInstructions({ caseId, itemId, projectFiles, onDirty, onWorking }, ref) {
-  const endpoint = `/api/action-cases/${caseId}/items/${itemId}/instructions`
+const WorkInstructions = forwardRef<WorkInstructionsHandle, Props>(function WorkInstructions({ choice, caseId, itemId, projectFiles, onDirty, onWorking }, ref) {
+  const endpoint = `/api/action-cases/${caseId}/items/${itemId}/instructions${choice ? '?choice=1' : ''}`
   const [workspace, setWorkspace] = useState<InstructionWorkspace | null>(null), [body, setBody] = useState<InstructionBody>(empty), [knownFiles, setKnownFiles] = useState<InstructionFile[]>([])
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [uploads, setUploads] = useState<Upload[]>([]), [uploadBusy, setUploadBusy] = useState(false)
   const currentBody = useRef(body), fileInput = useRef<HTMLInputElement>(null), uploadQueue = useRef<Upload[]>([]), transferring = useRef(false), mounted = useRef(true)
@@ -81,7 +81,7 @@ const WorkInstructions = forwardRef<WorkInstructionsHandle, Props>(function Work
   useEffect(() => { callbacks.current.onDirty(dirty); return () => callbacks.current.onDirty(false) }, [dirty])
   useEffect(() => { callbacks.current.onWorking(uploadBusy || loading); return () => callbacks.current.onWorking(false) }, [uploadBusy, loading])
   useProjectSaveProtection({ label: 'Kalkyl · Instruktioner', pending: dirty, lossRisk: uploads.length > 0 || !autosave.local,
-    detail: uploads.length ? `${uploads.length} filer är inte färdiguppladdade.` : autosave.error || (autosave.local ? 'Textutkastet finns på den här enheten.' : 'Texten kunde inte sparas på den här enheten.'), view: 'work',
+    detail: uploads.length ? `${uploads.length} filer är inte färdiguppladdade.` : autosave.error || (autosave.local ? 'Textutkastet finns på den här enheten.' : 'Texten kunde inte sparas på den här enheten.'), view: choice ? 'choices' : 'work',
     flush: async () => !transferring.current && !uploadQueue.current.length && await auto.current.flush() })
   useImperativeHandle(ref, () => ({ flush: async () => !transferring.current && !uploadQueue.current.length && await auto.current.flush(), isBusy: () => transferring.current || auto.current.isBusy(), canRecover: () => !uploadQueue.current.length && auto.current.isLocal() }), [])
   function change(next: InstructionBody) {

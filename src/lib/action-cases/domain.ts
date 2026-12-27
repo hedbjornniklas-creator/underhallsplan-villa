@@ -1,10 +1,11 @@
 import type { ActionCaseCostLineView, ActionCaseItemView } from './contracts'
 
-type PricedCostLine = Pick<ActionCaseCostLineView, 'quantity' | 'unitCost' | 'markupPercent' | 'reservePercent'>
+type PricedCostLine = Pick<ActionCaseCostLineView, 'quantity' | 'unitCost' | 'markupPercent' | 'reservePercent' | 'fixedMarkupOre' | 'legacyChoiceOre'>
 
 export function costLineCustomerAmount(line: PricedCostLine): number | null {
   if (line.quantity === null || line.unitCost === null) return null
-  return line.quantity * line.unitCost * (1 + (line.reservePercent ?? 0) / 100) * (1 + line.markupPercent / 100)
+  if (line.legacyChoiceOre) return line.legacyChoiceOre.price / 100
+  return line.quantity * line.unitCost * (1 + (line.reservePercent ?? 0) / 100) * (1 + line.markupPercent / 100) + (line.fixedMarkupOre ?? 0) / 100
 }
 
 export function calculateActionCaseCostTotals(
@@ -14,7 +15,7 @@ export function calculateActionCaseCostTotals(
   if (!lines.length || lines.some((line) => line.quantity === null || line.unitCost === null)) {
     return { internalCost: null, customerPrice: null }
   }
-  const internalCost = lines.reduce((sum, line) => sum + line.quantity! * line.unitCost!, 0)
+  const internalCost = lines.reduce((sum, line) => sum + (line.legacyChoiceOre ? line.legacyChoiceOre.cost / 100 : line.quantity! * line.unitCost!), 0)
   const customerPrice = lines.reduce(
     (sum, line) => sum + costLineCustomerAmount(line)!,
     0

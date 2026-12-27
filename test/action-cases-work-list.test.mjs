@@ -7,6 +7,7 @@ import * as domain from '../src/lib/action-cases/domain.ts'
 import { workReadinessCommand } from '../src/lib/action-cases/workReadiness.ts'
 
 const source = readFileSync(new URL('../src/components/tasks/ActionCaseWorkspace.tsx', import.meta.url), 'utf8')
+const list = readFileSync(new URL('../src/components/tasks/CalculationList.tsx', import.meta.url), 'utf8')
 const css = postcss.parse(readFileSync(new URL('../src/components/tasks/uppdrag-theme.css', import.meta.url), 'utf8'))
 function declarations(selector) {
   const rule = css.nodes.find((node) => node.type === 'rule' && node.selectors.includes(selector))
@@ -16,8 +17,9 @@ function declarations(selector) {
 
 test('action rows remain native buttons in a named list and expose the open dialog', () => {
   assert.match(source, /<ul className="gizmo-work-rows" aria-label="Projektets åtgärder">/)
-  assert.match(source, /<li key=\{item.id\}><button type="button" onClick=\{\(\) => selectWorkItem\(item.id\)\}/)
-  assert.match(source, /aria-haspopup="dialog" aria-expanded=\{selectedItem\?\.id === item.id\}/)
+  assert.match(source, /<li key=\{item.id\}><CalculationRow title=\{item.title\} onClick=\{\(\) => selectWorkItem\(item.id\)\}/)
+  assert.match(list, /<button type="button" className="gizmo-work-row" aria-haspopup="dialog" \{\.\.\.button\}>/)
+  assert.match(source, /aria-expanded=\{selectedItem\?\.id === item.id\}/)
   assert.match(source, /workItemGuidance\(item, saveIssue\)/)
   assert.match(source, /saveIssue \?\? ITEM_STATUS\[item.status\]/)
 })
@@ -60,7 +62,8 @@ test('guidance works with mouse and keyboard without becoming an extra control o
 })
 
 test('only the guidance label opens a pointer hint and the label has no underline', () => {
-  assert.match(source, /<span className="gizmo-work-need">\s*<span className="gizmo-work-need-label" onPointerEnter=\{[\s\S]*?onPointerLeave=\{[^\n]*\}>\{guidance\.label\}<\/span>/)
+  assert.match(list, /<span className="gizmo-work-need">\{need\}/)
+  assert.match(source, /need=\{<>\s*<span className="gizmo-work-need-label" onPointerEnter=\{[\s\S]*?onPointerLeave=\{[^\n]*\}>\{guidance\.label\}<\/span>/)
   const label = declarations('.gizmo-work-need-label')
   assert.equal(label.display, 'inline')
   assert.equal(label['text-decoration'], 'none')

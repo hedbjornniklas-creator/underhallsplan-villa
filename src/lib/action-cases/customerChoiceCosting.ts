@@ -1,7 +1,14 @@
 // @ts-expect-error Node strip-types tests require the explicit extension.
 import { normalizeCustomerOfferCosting, type CustomerOfferCostCalculation } from './customerOfferCosting.ts'
 
-export type CustomerChoiceCostRow = {
+import type { ActionCaseCostLineView } from './contracts'
+// @ts-expect-error Node strip-types tests require the explicit extension.
+import { calculateActionCaseCostTotals, costLineCustomerAmount } from './domain.ts'
+// @ts-expect-error Node strip-types tests require the explicit extension.
+import { normalizeCostLine } from './costing.ts'
+
+export type CustomerChoiceCostRow = Partial<Pick<ActionCaseCostLineView,
+  'reservePercent' | 'quantityBasis' | 'priceSource' | 'sourceUrl' | 'notes'>> & {
   id: string
   title: string
   costOre: number | null
@@ -11,13 +18,14 @@ export type CustomerChoiceCostRow = {
   quantity?: number | null
   unit?: string
   unitCostOre?: number | null
-  category?: 'own_labor' | 'material' | 'subcontractor' | 'other'
+  category?: ActionCaseCostLineView['category']
   chargeType?: 'fixed' | 'running'
 }
 export type CustomerChoiceCalculation = {
   version: 2 | 3
   priceMode: 'calculated' | 'manual'
   rows: CustomerChoiceCostRow[]
+  scopeAdvice?: string
 }
 export type CustomerChoiceCosting = Record<string, CustomerChoiceCalculation | CustomerOfferCostCalculation>
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
@@ -39,22 +47,52 @@ export function choiceRowCost(row: CustomerChoiceCostRow): number | null {
   const total = (BigInt(millis) * BigInt(row.unitCostOre) + BigInt(500)) / BigInt(1000)
   return total > BigInt(maximum) ? fail() : Number(total)
 }
+// The choice store uses ore and basis points. The project sheet works in SEK and percent.
+export function choiceCostLine(row: CustomerChoiceCostRow, index: number): ActionCaseCostLineView {
+  const unitCostOre = row.unitCostOre === undefined ? row.costOre : row.unitCostOre
+  const quantity = row.quantity === undefined ? 1 : row.quantity
+  // Older rows rounded cost and markup separately. Editing a line sets reservePercent,
+  // so only untouched rows carry their original ore amounts into the shared worksheet.
+  let legacyChoiceOre: ActionCaseCostLineView['legacyChoiceOre']
+  if (row.reservePercent === undefined) {
+    const cost = choiceRowCost(row)
+    if (cost !== null) {
+      const markup = (BigInt(cost) * BigInt(row.markupBasisPoints ?? 0) + BigInt(5000)) / BigInt(10000)
+      legacyChoiceOre = { cost, price: cost + Number(markup) + (row.fixedMarkupOre ?? 0) }
+    }
+  }
+  return {
+    ...(legacyChoiceOre && { legacyChoiceOre }),
+    id: row.id, category: row.category ?? 'other', description: row.title, quantity,
+    unit: row.unit ?? 'paket', unitCost: unitCostOre === null ? null : unitCostOre / 100,
+    markupPercent: (row.markupBasisPoints ?? 0) / 100, fixedMarkupOre: row.fixedMarkupOre,
+    reservePercent: row.reservePercent ?? 0, quantityBasis: row.quantityBasis ?? (quantity === null ? 'unknown' : 'provided'),
+    chargeType: row.chargeType ?? 'fixed', priceSource: row.priceSource ?? 'manual',
+    sourceUrl: row.sourceUrl ?? null, sourceCheckedAt: null, notes: row.notes ?? null,
+    vatRate: 25, verified: row.complete, sortOrder: index,
+  }
+}
+
+export function choiceRowAmount(row: CustomerChoiceCostRow): number | null {
+  if (choiceRowCost(row) === null) return null
+  const price = costLineCustomerAmount(choiceCostLine(row, 0))
+  if (price === null) return null
+  amount(Math.round(price * 100))
+  return price
+}
 export function choiceRowPrice(row: CustomerChoiceCostRow): number | null {
-  const rowCost = choiceRowCost(row)
-  if (rowCost === null) return null
-  const cost = BigInt(rowCost)
-  const markup = (cost * BigInt(row.markupBasisPoints ?? 0) + BigInt(5_000)) / BigInt(10_000)
-  const result = cost + markup + BigInt(row.fixedMarkupOre ?? 0)
-  if (result > BigInt(maximum)) return fail()
-  return Number(result)
+  const price = choiceRowAmount(row)
+  return price === null ? null : Math.round(price * 100)
 }
 export function choiceCalculatedPrice(rows: readonly CustomerChoiceCostRow[]) {
   if (!rows.length || rows.some(row => choiceRowCost(row) === null || !row.title.trim())) return null
-  const cost = rows.reduce((sum, row) => sum + BigInt(choiceRowCost(row)!), BigInt(0))
-  const net = rows.reduce((sum, row) => sum + BigInt(choiceRowPrice(row)!), BigInt(0))
-  const vat = (net * BigInt(25) + BigInt(50)) / BigInt(100)
-  if (net + vat > BigInt(maximum) || cost > BigInt(maximum)) return fail()
-  return { costOre: Number(cost), netOre: Number(net), vatOre: Number(vat), grossOre: Number(net + vat) }
+  const totals = calculateActionCaseCostTotals(rows.map(choiceCostLine))
+  if (totals.internalCost === null || totals.customerPrice === null) return null
+  const costOre = Math.round(totals.internalCost * 100)
+  const netOre = Math.round(totals.customerPrice * 100)
+  const vatOre = Math.round(netOre / 4)
+  amount(costOre); amount(netOre + vatOre)
+  return { costOre, netOre, vatOre, grossOre: netOre + vatOre }
 }
 
 // A legacy worksheet is projected, never converted by reading or opening a panel.
@@ -89,16 +127,27 @@ export function normalizeCustomerChoiceCosting(value: unknown, items: readonly {
       const safe: CustomerChoiceCostRow = { id: row.id, title: row.title.trim(), costOre: amount(row.costOre), markupBasisPoints: amount(row.markupBasisPoints, 100_000), fixedMarkupOre: amount(row.fixedMarkupOre), complete: row.complete }
       if (raw.version === 3) {
         if ((row.quantity !== null && (typeof row.quantity !== 'number' || !Number.isFinite(row.quantity) || row.quantity < 0 || row.quantity > 1_000_000_000)) ||
-          typeof row.unit !== 'string' || !row.unit.trim() || row.unit.length > 30 || !['own_labor', 'material', 'subcontractor', 'other'].includes(String(row.category)) || !['fixed', 'running'].includes(String(row.chargeType))) return fail()
+          typeof row.unit !== 'string' || !row.unit.trim() || row.unit.length > 30 || !['own_labor', 'material', 'subcontractor', 'other', 'transport', 'waste'].includes(String(row.category)) || !['fixed', 'running'].includes(String(row.chargeType))) return fail()
         Object.assign(safe, { quantity: row.quantity, unit: row.unit.trim(), unitCostOre: amount(row.unitCostOre), category: row.category, chargeType: row.chargeType })
         if (safe.costOre !== choiceRowCost(safe)) return fail()
+        if ('reservePercent' in row || 'quantityBasis' in row || 'priceSource' in row || 'notes' in row || 'sourceUrl' in row) {
+          try {
+            const parsed = normalizeCostLine({ ...choiceCostLine(safe, 0), description: safe.title || 'Ny kalkylrad',
+              quantity: safe.quantity === 0 ? 1 : safe.quantity, quantityBasis: row.quantityBasis, priceSource: row.priceSource,
+              reservePercent: row.reservePercent ?? 0, sourceUrl: row.sourceUrl, notes: row.notes })
+            Object.assign(safe, { reservePercent: parsed.reservePercent, quantityBasis: parsed.quantityBasis,
+              priceSource: parsed.priceSource, sourceUrl: parsed.sourceUrl, notes: parsed.notes })
+          } catch { return fail() }
+        }
       }
       if (safe.complete && (safe.costOre === null || !safe.title)) return fail()
       choiceRowPrice(safe)
       return safe
     })
     choiceCalculatedPrice(rows)
-    return [[id, { version: raw.version as 2 | 3, priceMode: raw.priceMode, rows }]]
+    const advice = 'scopeAdvice' in raw ? raw.scopeAdvice : undefined
+    if (advice !== undefined && (typeof advice !== 'string' || advice.length > 6000)) return fail()
+    return [[id, { version: raw.version as 2 | 3, priceMode: raw.priceMode, rows, ...(advice ? { scopeAdvice: advice } : {}) }]]
   }))
 }
 

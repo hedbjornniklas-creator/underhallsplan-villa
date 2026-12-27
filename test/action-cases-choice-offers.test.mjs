@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { choiceOfferForEditing, normalizeChoiceOffer, synchronizeChoiceOffers, calculatedChoicePricing, choiceOfferBudget, choicePriceLabel, choiceTimeText } from '../src/lib/action-cases/choiceOffer.ts'
 import { choiceOfferSections } from '../src/lib/action-cases/choiceOfferDocument.ts'
 import { normalizeCustomerChoiceCosting, choiceRowCost, choiceCalculatedPrice, guardChoiceCostingDowngrade } from '../src/lib/action-cases/customerChoiceCosting.ts'
+import { choiceWorksheet, choiceLineEdit } from '../src/lib/action-cases/choiceWorksheet.ts'
+import { calculateActionCaseCostTotals } from '../src/lib/action-cases/domain.ts'
 import { normalizePlannedItems } from '../src/lib/action-cases/customerPlanning.ts'
 
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -82,4 +84,44 @@ test('PDF/public projection includes customer running terms and time, not privat
   for (const phrase of ['750,00', '15 %', 'Moms tillkommer', 'inte ett fast pris', '3 arbetsdagar']) assert.ok(text.includes(phrase), phrase)
   assert.doesNotMatch(text, /123456789|private|costOre|Fast pris inklusive/)
   assert.match(choiceTimeText({ status: 'extension', workingDays: null, explanation: '' }), /inte fastställd/)
+})
+
+test('unchanged older rows keep per-line rounding even alongside new rows', () => {
+  const prior = { quantity: 1, unitCostOre: 1, costOre: 1, markupBasisPoints: 5000 }
+  const lines = [row(3, prior), row(4, prior)]
+  const costs = normalizeCustomerChoiceCosting({ [item.id]: {
+    version: 3, priceMode: 'calculated', rows: lines,
+  } }, [item])
+  const priorRows = costs[item.id].rows
+  assert.equal(choiceCalculatedPrice(priorRows).netOre, 4)
+  assert.equal(calculateActionCaseCostTotals(choiceWorksheet(item, costs[item.id]).costLines).customerPrice, 0.04)
+  assert.equal(calculatedChoicePricing(offer({}), priorRows).rows.reduce((sum, r) => sum + r.amountOre, 0), 5)
+  const updated = priorRows.map(r => ({ ...r, reservePercent: 0 }))
+  assert.equal(choiceCalculatedPrice(updated).netOre, 3)
+  assert.equal(choiceCalculatedPrice([...priorRows, ...updated]).netOre, 7)
+})
+test('option, project and PDF share aggregate rounding, reserve and markup; internal notes stay private', () => {
+  const draft = { category: 'transport', description: 'Prov', quantity: '1', unit: 'st', unitCost: '0.01',
+    reservePercent: '0', markupPercent: '50', quantityBasis: 'provided', priceSource: 'manual', notes: 'Privat rad' }
+  const lines = [choiceLineEdit(draft, id(2)), choiceLineEdit(draft, id(3)), choiceLineEdit({
+    ...draft, category: 'waste', quantity: '2', unitCost: '500', reservePercent: '10', markupPercent: '15',
+    fixedMarkup: '5', sourceUrl: 'https://example.com/price',
+  }, id(4))]
+  const data = { version: 3, priceMode: 'calculated', scopeAdvice: 'Intern avrådan', rows: lines }
+  const costs = normalizeCustomerChoiceCosting({ [item.id]: data }, [item])
+  const projected = choiceWorksheet(item, costs[item.id])
+  assert.equal(projected.scopeAdvice, data.scopeAdvice)
+  assert.equal(projected.costLines[2].category, 'waste')
+  const projectTotals = calculateActionCaseCostTotals(projected.costLines)
+  const totals = choiceCalculatedPrice(costs[item.id].rows)
+  assert.equal(projectTotals.customerPrice, 1270.03)
+  assert.equal(totals.netOre, 127003)
+  assert.equal(totals.costOre, Math.round(projectTotals.internalCost * 100))
+  const [proposal] = synchronizeChoiceOffers([{...item,offer:offer({priceSource:'calculation'})}], costs)
+  assert.equal(proposal.budgetOre, totals.grossOre)
+  assert.doesNotMatch(JSON.stringify(choiceOfferSections(proposal)), /Intern avrådan|Privat rad|reservePercent|example.com/)
+  for (const patch of [{ reservePercent: -1 }, { reservePercent: 1001 }, { sourceUrl: 'invalid' }, { notes: 'x'.repeat(2001) }]) {
+    const bad = { ...data, rows: [{ ...lines[2], ...patch }] }
+    assert.throws(() => normalizeCustomerChoiceCosting({[item.id]:bad},[item]), /INVALID/)
+  }
 })

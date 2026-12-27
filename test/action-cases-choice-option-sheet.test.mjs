@@ -2,6 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import * as choiceWorksheet from '../src/lib/action-cases/choiceWorksheet.ts'
+import * as costing from '../src/lib/action-cases/customerChoiceCosting.ts'
 import { choiceOfferForEditing } from '../src/lib/action-cases/choiceOffer.ts'
 
 const source = readFileSync(new URL('../src/components/tasks/CustomerChoiceOptionSheet.tsx', import.meta.url), 'utf8')
@@ -22,9 +24,13 @@ function harness(overrides = {}) {
     'lucide-react': new Proxy({}, { get: (_, key) => `icon:${String(key)}` }),
     '@/lib/supabaseClient': { supabase: {} },
     '@/lib/action-cases/choiceOffer': { choiceOfferForEditing },
+    '@/lib/action-cases/choiceWorksheet': choiceWorksheet,
+    '@/lib/action-cases/customerChoiceCosting': costing,
+    '@/lib/action-cases/customerOffers': { money: String },
+    './customer-choice-costs.css': {},
     './ProjectSaveProtection': { useProjectSaveProtection() {} },
   }
-  for (const name of ['CustomerOfferPriceInput', 'CustomerChoiceCostTable', 'CustomerPlanningSaveStatus', 'CustomerChoicePriceTime']) dependencies[`./${name}`] = { default: name }
+  for (const name of ['CustomerOfferPriceInput', 'ActionCaseItemSheet', 'CustomerPlanningSaveStatus', 'CustomerChoicePriceTime']) dependencies[`./${name}`] = { default: name }
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', 'document', compiled)(name => { assert.ok(name in dependencies, name); return dependencies[name] }, mod, mod.exports, document)
   const props = {
@@ -33,69 +39,50 @@ function harness(overrides = {}) {
     categories: [{ id: 'windows', title: 'Fonster', optionIds: ['option'] }], files: [], references: [],
     filesAvailable: true, costingAvailable: true, rowCostingAvailable: true,
     busy: false, saving: false, saveError: false,
-    ...Object.fromEntries(['onRetry', 'onChange', 'onMove', 'onReferences', 'onFiles', 'onCosting', 'onRemove', 'onClose'].map(name => [name, (...args) => changes.push([name, ...args])])),
+    ...Object.fromEntries(['flush', 'onRetry', 'onChange', 'onMove', 'onReferences', 'onFiles', 'onCosting', 'onRemove', 'onClose'].map(name => [name, (...args) => changes.push([name, ...args])])),
     ...overrides,
   }
   const render = () => { cursor = 0; tree = mod.exports.default(props) }
-  const nodes = () => {
-    const result = []
-    const visit = node => {
-      if (Array.isArray(node)) return node.forEach(visit)
-      if (!node || typeof node !== 'object') return
-      result.push(node); visit(node.props?.children)
-    }
-    visit(tree); return result
-  }
-  const find = predicate => { const node = nodes().find(predicate); assert.ok(node, 'Element is rendered'); return node }
   render()
-  return { props, document, changes, nodes, find, render, tab: name => find(node => node.props.role === 'tab' && node.props.children.includes(name)) }
+  assert.equal(tree.type, 'ActionCaseItemSheet')
+  return { props, changes, sheet: tree.props, choice: tree.props.choice }
 }
 
-test('choice tabs reuse the work sheet register styling, icons and accessible panel links', () => {
-  const h = harness(), before = structuredClone(h.props.option)
-  assert.equal(h.find(node => node.props.role === 'tablist').props.className, 'gizmo-register-tabs gizmo-choice-tabs')
-  for (const [name, icon, child] of [['Omfattning', 'ClipboardList', null], ['Kalkyl', 'Calculator', 'CustomerChoiceCostTable'], ['Pris och tid', 'Banknote', 'CustomerChoicePriceTime']]) {
-    const tab = h.tab(name)
-    assert.equal(tab.props.className, 'gizmo-register-tab')
-    assert.equal(tab.props.children[0].type, `icon:${icon}`)
-    assert.equal(tab.props.children[0].props['aria-hidden'], 'true')
-    tab.props.onClick(); h.render()
-    assert.equal(h.tab(name).props['aria-selected'], true)
-    assert.equal(h.tab(name).props.tabIndex, 0)
-    assert.equal(h.nodes().filter(node => node.props.role === 'tab' && node.props.tabIndex === 0).length, 1)
-    const panel = h.find(node => node.props.role === 'tabpanel')
-    assert.equal(panel.props['aria-labelledby'], h.tab(name).props.id)
-    assert.equal(panel.props.id, h.tab(name).props['aria-controls'])
-    if (child) assert.ok(h.nodes().some(node => node.type === child))
-  }
-  assert.deepEqual(h.props.option, before)
-  assert.deepEqual(h.changes, [], 'Tab navigation must not save prices, scope, files or contracts')
+test('the project sheet owns the option tabs, scope and row editor; opening writes nothing', () => {
+  const { sheet, choice, changes } = harness()
+  assert.equal(sheet.item.title, 'Fiktivt fonster')
+  assert.equal(sheet.item.scope, 'Befintlig omfattning')
+  assert.equal(sheet.item.contractWork, undefined)
+  assert.equal(sheet.onCostAction, undefined)
+  assert.equal(sheet.onSave, undefined)
+  assert.equal(choice.category, 'Fonster')
+  assert.equal(choice.available,true)
+  assert.equal(harness({busy:true}).sheet.busy,true)
+  assert.equal(harness({rowCostingAvailable:false}).choice.available,false)
+  assert.deepEqual(changes,[])
+  sheet.onScopeChange({ title: 'Ändrat', scope: 'Ny omfattning', scopeConditions: 'Skydd', scopeExclusions: '', scopeAdvice: '' })
+  assert.equal(changes[0][0], 'onChange')
+  assert.equal(changes[0][1].offer.conditions, 'Skydd')
+  assert.equal(changes[0][1].offer.pricing.totalOre,100000)
 })
 
-test('choice tabs support arrows, Home and End without intercepting normal Tab navigation', () => {
-  const h = harness(), names = ['Omfattning', 'Kalkyl', 'Pris och tid']
-  const controls = names.map(name => ({ focus() { h.document.activeElement = this }, click() { h.tab(name).props.onClick(); h.render() } }))
-  h.document.activeElement = controls[0]
-  let prevented = 0
-  const press = key => h.find(node => node.props.role === 'tablist').props.onKeyDown({ key, preventDefault() { prevented++ }, currentTarget: { querySelectorAll: () => controls } })
-  for (const [key, selected] of [['ArrowRight', 1], ['ArrowRight', 2], ['ArrowRight', 0], ['ArrowLeft', 2], ['Home', 0], ['End', 2]]) {
-    press(key)
-    assert.equal(h.document.activeElement, controls[selected])
-    assert.equal(h.tab(names[selected]).props['aria-selected'], true)
-  }
-  assert.equal(prevented, 6)
-  press('Tab')
-  assert.equal(prevented, 6)
-  assert.deepEqual(h.changes, [])
-})
-
-test('busy sheets keep tabs disabled and pre-migration sheets do not reference missing tabs', () => {
-  const busy = harness({ busy: true })
-  assert.ok(busy.nodes().filter(node => node.props.role === 'tab').every(node => node.props.disabled))
-  busy.find(node => node.props.role === 'tablist').props.onKeyDown({ key: 'ArrowRight', preventDefault() {}, currentTarget: { querySelectorAll: () => [] } })
-  assert.equal(busy.tab('Omfattning').props['aria-selected'], true)
-  const legacy = harness({ offerAvailable: false })
-  assert.ok(!legacy.nodes().some(node => node.props.role === 'tablist' || node.props.role === 'tab' || node.props.role === 'tabpanel'))
-  assert.ok(legacy.nodes().some(node => node.type === 'CustomerChoiceCostTable'))
-  assert.deepEqual(legacy.changes, [])
+test('row commands and private advice only change the choice worksheet', () => {
+  const h = harness()
+  const id = 'a0000000-0000-4000-8000-000000000001'
+  h.choice.editLine(id,{description:'Arbete',category:'own_labor',quantity:'10',unit:'tim',unitCost:'100',
+    reservePercent:'10',markupPercent:'15',fixedMarkup:'5',quantityBasis:'provided',priceSource:'manual',
+    notes:'Internt',chargeType:'running'})
+  const [action, sheet] = h.changes[0]
+  assert.equal(action,'onCosting')
+  assert.equal(sheet.rows[0].costOre,100000)
+  assert.equal(costing.choiceCalculatedPrice(sheet.rows).netOre,127000)
+  const next = harness({costing:sheet})
+  assert.equal(next.sheet.item.costLines[0].notes,'Internt')
+  next.choice.completeLine(id,true)
+  assert.equal(next.changes[0][1].rows[0].complete,true)
+  next.sheet.onScopeChange({scopeAdvice:'Intern avrådan'})
+  assert.equal(next.changes[1][1].scopeAdvice,'Intern avrådan')
+  next.choice.removeLine(id)
+  assert.equal(next.changes[2][1].rows.length,0)
+  assert.ok(next.changes.every(([action])=>action==='onCosting'))
 })

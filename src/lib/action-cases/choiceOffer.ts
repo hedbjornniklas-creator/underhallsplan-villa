@@ -3,7 +3,7 @@ import { contractFixedAmount, contractPricingIssues, normalizeContractPricing, t
 import type { CustomerPlannedItem } from './customerPlanning'
 import type { CustomerChoiceCostRow, CustomerChoiceCosting } from './customerChoiceCosting'
 // @ts-expect-error Explicit extensions support the shared Node test runner.
-import { choiceCalculatedPrice, choiceRowPrice, choiceRows, isChoiceCalculation } from './customerChoiceCosting.ts'
+import { choiceCalculatedPrice, choiceRowAmount, choiceRows, isChoiceCalculation } from './customerChoiceCosting.ts'
 
 export type ChoiceOffer = {
   version: 1
@@ -59,15 +59,16 @@ export function choiceTimeText(time: ChoiceOffer['time']) {
 
 export function calculatedChoicePricing(offer: ChoiceOffer, rows: CustomerChoiceCostRow[]): ContractPricing {
   const p = offer.pricing
-  const sums = { fixed: 0, running: 0 }, gross = { fixed: 0, running: 0 }
+  const sums = { fixed: 0, running: 0 }
+  const gross = { fixed: 0, running: 0 }
   return { ...p, basis: 'rows', split: 'combined', totalOre: null, labourOre: null, materialOre: null,
     rows: rows.map(row => ({ id: row.id, title: row.title, kind: row.chargeType ?? 'fixed', amountOre: (() => {
-      const net = choiceRowPrice(row)
+      const net = choiceRowAmount(row)
       if (net === null || !row.title.trim()) return null
       // Allocate VAT rounding so displayed rows equal the calculated total, also for mixed pricing.
       const bucket = p.mode === 'mixed' && row.chargeType === 'running' ? 'running' : 'fixed'
       sums[bucket] += net
-      const next = Math.round(sums[bucket] * 1.25), amount = next - gross[bucket]
+      const next = Math.round(Math.round(sums[bucket] * 100) * 1.25), amount = next - gross[bucket]
       gross[bucket] = next
       return amount
     })(), labourOre: null, materialOre: null })) }

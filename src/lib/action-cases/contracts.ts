@@ -67,6 +67,9 @@ export type ActionCaseCostLineView = {
   unit: string
   unitCost: number | null
   markupPercent: number
+  fixedMarkupOre?: number | null
+  legacyChoiceOre?: { cost: number; price: number }
+  chargeType?: 'fixed' | 'running'
   reservePercent?: number
   vatRate: number
   priceSource: 'manual' | 'beijer' | 'subcontractor' | 'price_book' | 'ai_suggestion' | 'other'

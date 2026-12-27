@@ -70,9 +70,10 @@ test('stale clients cannot remove a live row worksheet; deleting an option and e
 
 test('choice UI reuses the project table, never the offer calculator or apply-price step', () => {
   const sheet = readFileSync(new URL('../src/components/tasks/CustomerChoiceOptionSheet.tsx', import.meta.url), 'utf8')
-  const table = readFileSync(new URL('../src/components/tasks/CustomerChoiceCostTable.tsx', import.meta.url), 'utf8')
-  assert.match(sheet, /CustomerChoiceCostTable/)
-  assert.doesNotMatch(sheet, /CustomerOfferCostCalculator|onApply|Använd kundpris/)
-  for (const text of ['Kalkylrad', 'Kostnad', 'Påslag', 'Kundpris', 'Klar', 'Ångra borttagning', 'Samlat kundpris']) assert.ok(table.includes(text))
-  assert.doesNotMatch(table, /customer-contract|contractDetails|paymentPlan|fetch\(/)
+  const table = readFileSync(new URL('../src/components/tasks/ActionCaseItemSheet.tsx', import.meta.url), 'utf8')
+  assert.match(sheet, /<ActionCaseItemSheet /)
+  assert.doesNotMatch(sheet, /CustomerOfferCostCalculator|CustomerChoiceCostTable|onApply|Använd kundpris|<table|role="tablist"/)
+  for (const text of ['Kalkylrad', 'Kostnad', 'Entreprenörsarvode', 'Kundpris', 'Klar', 'Instruktioner']) assert.ok(table.includes(text))
+  for (const text of ['Ångra borttagning','Samlat kundpris','Pris och tid']) assert.ok(sheet.includes(text))
+  assert.doesNotMatch(sheet, /customer-contract|contractDetails|paymentPlan/)
 })

@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import ActionCaseItemSheet from '@/components/tasks/ActionCaseItemSheet'
+import CustomerPlanningEditor from '@/components/tasks/CustomerPlanningEditor'
+import { AppToastProvider } from '@/components/ui/AppToastProvider'
 import UppdragScope from '@/components/tasks/UppdragScope'
 import UppdragBrand from '@/components/tasks/UppdragBrand'
 import type { ActionCaseItemView } from '@/lib/action-cases/contracts'
@@ -20,4 +22,16 @@ function App() {
     {open && <ActionCaseItemSheet item={item} caseId={id(1)} attachments={[]} busy={false} onClose={() => setOpen(false)} onSave={async () => { setMutations(n => n + 1); return false }} onCostAction={async () => { setMutations(n => n + 1); return false }} scopeBlocked={false} onScopeChange={() => setMutations(n => n + 1)} onScopeFlush={() => undefined} onScopeRetry={() => undefined} onDirtyChange={setDirty} initialTab={new URLSearchParams(location.search).has('instructions') ? 'instructions' : 'scope'} />}
   </main></UppdragScope>
 }
-createRoot(document.getElementById('root')!).render(<App />)
+const noop = () => undefined
+function ChoiceApp() {
+  return <AppToastProvider><UppdragScope><main className="gizmo-workspace">
+    <CustomerPlanningEditor caseId={id(1)} onDirty={noop} onSaved={noop} initial={{
+      available: true, offerAvailable: true, rowCostingAvailable: true, costingAvailable: true,
+      categoriesAvailable: true, categoriesStored: true, filesAvailable: true, revision: 1, sharedItems: [],
+      categories: [{ id: id(4), title: 'Badrum', specification: '', decisionBy: '', optionIds: [id(2), id(5)] }],
+      items: [2, 5].map(n => ({ id: id(n), title: n === 2 ? 'Underarbete och tätskikt' : 'Annat alternativ',
+        scope: 'Fiktivt prov', status: 'planned', budgetOre: 82500000, decisionBy: '' })),
+    }} />
+  </main></UppdragScope></AppToastProvider>
+}
+createRoot(document.getElementById('root')!).render(location.search.includes('choice') ? <ChoiceApp /> : <App />)

@@ -114,7 +114,8 @@ try {
     await page.$eval('.gizmo-cost-row-header', node => node.scrollIntoView({ block: 'start' }))
     const header = await page.$eval('.gizmo-cost-row-header', node => {
       const title = node.querySelector('.gizmo-cost-row-toggle').getBoundingClientRect(), status = node.querySelector('[role="status"]').getBoundingClientRect(), remove = node.querySelector('.gizmo-cost-row-delete').getBoundingClientRect()
-      return { overlaps: title.right > status.left || status.right > remove.left, sameLine: Math.abs(title.top - remove.top) < 10 }
+      const overlaps = (a,b) => a.right > b.left && b.right > a.left && a.bottom > b.top && b.bottom > a.top
+      return { overlaps: overlaps(title,status) || overlaps(status,remove) || overlaps(title,remove), sameLine: Math.abs(title.top - remove.top) < 10 }
     })
     assert.equal(header.overlaps, false); assert.equal(header.sameLine, true)
     await page.screenshot({ path: resolve(evidence, `row-${width}.png`), fullPage: true })
