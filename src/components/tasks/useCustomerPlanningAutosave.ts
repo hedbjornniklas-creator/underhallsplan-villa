@@ -6,19 +6,19 @@ import type { CustomerPlanning, CustomerChoiceCategory, CustomerChoiceFileRef, C
 import type { CustomerChoiceCosting } from '@/lib/action-cases/customerChoiceCosting'
 
 export type CustomerPlanningSnapshot = { items: CustomerPlannedItem[]; categories: CustomerChoiceCategory[]; costing: CustomerChoiceCosting; optionFiles: CustomerChoiceFileRef[] }
-type SaveEntry = { snapshot: CustomerPlanningSnapshot; status: 'pending' | 'saving' | 'saved' | 'error' }
+type SaveEntry<T> = { snapshot: T; status: 'pending' | 'saving' | 'saved' | 'error' }
 
 // Independent queue: never invoke the offer/contract autosave or publication APIs.
-export function useCustomerPlanningAutosave({ initialRevision, save, onSaved, onError }: {
+export function useRevisionAutosave<T, R extends { revision: number }>({ initialRevision, save, onSaved, onError }: {
   initialRevision: number
-  save: (snapshot: CustomerPlanningSnapshot, revision: number) => Promise<CustomerPlanning>
-  onSaved: (result: CustomerPlanning, snapshot: CustomerPlanningSnapshot) => void
+  save: (snapshot: T, revision: number) => Promise<R>
+  onSaved: (result: R, snapshot: T) => void
   onError: (error: unknown) => void
 }) {
-  const revision = useRef(initialRevision), entry = useRef<SaveEntry | null>(null)
+  const revision = useRef(initialRevision), entry = useRef<SaveEntry<T> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const pending = useRef<Promise<unknown> | null>(null), mounted = useRef(true)
-  const [state, setState] = useState<SaveEntry | null>(null)
+  const [state, setState] = useState<SaveEntry<T> | null>(null)
   const publish = () => { if (mounted.current) setState(entry.current ? { ...entry.current } : null) }
   const queue = useAutosaveQueue<true, void>({ protectUnload: false, save: async () => {
     const submitted = entry.current
@@ -49,7 +49,7 @@ export function useCustomerPlanningAutosave({ initialRevision, save, onSaved, on
     return mounted.current && entry.current?.status !== 'error'
   }
   const flushRef = useRef(flush); flushRef.current = flush
-  const change = (snapshot: CustomerPlanningSnapshot) => {
+  const change = (snapshot: T) => {
     const failed = entry.current?.status === 'error'
     entry.current = { snapshot, status: failed ? 'error' : 'pending' }; publish()
     clearTimeout(timer.current)
@@ -67,3 +67,5 @@ export function useCustomerPlanningAutosave({ initialRevision, save, onSaved, on
   return { state, change, flush, retry, reset, getRevision: () => revision.current,
     isPending: () => entry.current?.status === 'pending' || entry.current?.status === 'saving' }
 }
+
+export const useCustomerPlanningAutosave = useRevisionAutosave<CustomerPlanningSnapshot, CustomerPlanning>

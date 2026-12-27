@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID as id } from 'node:crypto'
-import { additionIssues, additionPrice, newAdditionTerms, normalizeAdditionTerms } from '../src/lib/action-cases/choiceOrder.ts'
+import { additionIssues, additionPrice, editableAdditionTerms, newAdditionTerms, normalizeAdditionTerms } from '../src/lib/action-cases/choiceOrder.ts'
 import { choiceOfferForEditing } from '../src/lib/action-cases/choiceOffer.ts'
 import { billingSourceContext } from '../src/lib/action-cases/billingFlowSources.ts'
 import {
@@ -10,6 +10,19 @@ import {
 } from '../src/lib/action-cases/billingFlow.ts'
 
 const manager = id(), customer = id(), now = '2027-01-02T11:00:00Z', date = now.slice(0,10)
+test('only withdrawn locked versions seed a replacement plan for the same option, without signing data',()=>{
+  const optionId=id(), fileIds=[id(),id(),id(),id()]
+  const plan={version:1,installments:[24750000,24750000,24750000,8250000].map((amountOre,i)=>({
+    id:id(),title:'Del '+(i+1),condition:'Efter etapp '+(i+1),plannedDate:date,amountOre}))}
+  const terms={plan,conditions:{version:1,days:10,standardText:''},terms:'Test',vat:25,fileIds}
+  const row={status:'withdrawn',withdrawnFromLock:true,snapshot:{...terms,optionId,customer:'Test',title:'Badrum'}}
+  const files=fileIds.map(id=>({id}))
+  assert.deepEqual(editableAdditionTerms(row,optionId,files),terms)
+  assert.deepEqual(editableAdditionTerms(row,optionId,files.slice(1)).fileIds,fileIds.slice(1))
+  assert.equal(editableAdditionTerms(row,id(),files),null)
+  assert.equal(editableAdditionTerms({...row,withdrawnFromLock:false},optionId,files),null)
+  for(const status of ['approved','locked','replaced']) assert.equal(editableAdditionTerms({...row,status},optionId,files),null)
+})
 function example(amounts = [24750000,33000000,24750000]) {
   const item = { id:id(), title:'Badrum', scope:'Bygg och montage', budgetOre:82500000 }
   item.offer = choiceOfferForEditing(item)

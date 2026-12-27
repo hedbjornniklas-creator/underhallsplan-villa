@@ -13,7 +13,7 @@ import type { AdditionTerms } from './choiceOrder'
 // @ts-expect-error Shared with the Node strip-types tests.
 import { paymentConditionsText } from './customerPaymentPlan.ts'
 
-export type ChoicePdfInput = { order?: AdditionTerms & { customer: string; project: string; preview: boolean }; item: CustomerPlannedItem; category: string; specification: string; propertyAddress: string; issuer: string; reference: string; date: string; files: string[]; customerPresentation?: CustomerPresentation | null }
+export type ChoicePdfInput = { order?: AdditionTerms & { customer: string; project: string }; item: CustomerPlannedItem; category: string; specification: string; propertyAddress: string; issuer: string; reference: string; date: string; files: string[]; customerPresentation?: CustomerPresentation | null }
 let fonts = false
 function registerFonts() {
   if (fonts) return
@@ -39,7 +39,7 @@ const s = StyleSheet.create({
 export async function renderChoiceOfferPdf(input: ChoicePdfInput): Promise<Buffer> {
   registerFonts()
   const order = input.order
-  const kind = order ? (order.preview ? 'UTKAST · TILLÄGGSBESTÄLLNING' : 'TILLÄGGSBESTÄLLNING')
+  const kind = order ? 'TILLÄGGSBESTÄLLNING'
     : choiceOfferBudget(choiceOfferForEditing(input.item)) === 0 ? 'VAL' : 'PRISFÖRSLAG'
   const sections = [
     ...(input.specification ? [{ title: 'Gemensam specifikation', paragraphs: [input.specification] }] : []),
@@ -63,9 +63,9 @@ export async function renderChoiceOfferPdf(input: ChoicePdfInput): Promise<Buffe
           ...section.rows!.slice(chunk * 10, chunk * 10 + 10).map((row, r) => h(View, { style: s.row, key: r, wrap: false }, ...row.map((cell, c) => h(Text, { style: c === 0 ? [s.cell, s.first] : s.cell, key: c }, cell || ' ')))))) : []),
         ...(section.paragraphs ?? []).map((text, i) => h(Text, { style: s.paragraph, key: `p-${i}`, orphans: 2, widows: 2 }, text)))),
       order ? h(View, { wrap: false, style: s.note },
-        h(Text, {}, order.preview ? 'Utkast. Inte för underskrift.' : 'Beställningen avser endast tillägget ovan. Grundavtalet kvarstår i övrigt.'),
-        ...(!order.preview ? ['Beställare', 'Entreprenör'].map(label =>
-          h(Text, { key: label, style: { marginTop: 32 } }, label + ' · Datum, namn och underskrift: __________________________________')) : []))
+        h(Text, {}, 'Beställningen avser endast tillägget ovan. Grundavtalet kvarstår i övrigt.'),
+        ...['Beställare', 'Entreprenör'].map(label =>
+          h(Text, { key: label, style: { marginTop: 32 } }, label + ' · Datum, namn och underskrift: __________________________________')))
         : h(Text, { style: s.note }, 'Underlag för separat överenskommelse. Ett val i kundvyn är inte en beställning. Denna PDF innebär inte att något har godkänts och ändrar inte grundavtalet. Vid godkännande per mejl: hänvisa till underlagsreferensen och bifoga samma PDF och bilagor.'),
       h(Text, { style: s.footer, fixed: true }, `Underlag ${input.reference}`)))
   return renderPdfDocument(document)

@@ -1,4 +1,5 @@
 import 'server-only'
+import { choiceDocumentIssuer } from './choiceDocumentIssuerServer'
 import { randomUUID } from 'node:crypto'
 import { PDFDocument } from 'pdf-lib'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
@@ -41,8 +42,9 @@ export async function readChoiceOrder(ctx: Actor, caseId: string, order: string,
     return Response.redirect(result.data.signedUrl, 302)
   }
   return Response.json({ customer: project.customer_name,
-    history: history.map(({order_id,version,revision,status,snapshot,approved_on,approved_by}) =>
-      ({order_id,version,revision,status,snapshot,approved_on,approved_by})) }, { headers: { 'Cache-Control': 'private, no-store' } })
+    history: history.map(({order_id,version,revision,status,snapshot,approved_on,approved_by,document_path}) =>
+      ({order_id,version,revision,status,snapshot,approved_on,approved_by,
+        withdrawnFromLock:status === 'withdrawn' && !!document_path})) }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
 
 export async function changeChoiceOrder(ctx: Actor, caseId: string, order: string, body: Record<string, unknown>) {
@@ -82,6 +84,7 @@ export async function changeChoiceOrder(ctx: Actor, caseId: string, order: strin
   }
   if (!['save','preview','lock'].includes(String(operation)) || current?.status === 'locked' || !body.terms) return fail('INVALID')
   const optionId = offerId(body.optionId)
+  if (current?.status === 'draft' && current.snapshot.optionId !== optionId) return fail('STALE')
   const planning = await getCustomerPlanning(ctx,caseId)
   if (!planning.available || planning.revision !== body.planningRevision) return fail('STALE')
   const item = planning.items.find(i => i.id === optionId)
@@ -96,12 +99,17 @@ export async function changeChoiceOrder(ctx: Actor, caseId: string, order: strin
   if (billing.error) return fail('UNAVAILABLE')
   const snapshot = { ...terms, optionId, category:category.title, title:item.title, planningRevision:planning.revision,
     project:project.title, customer:project.customer_name, totalOre, customerId:billing.data?.customer_id ?? null }
-  if (operation === 'save') return write('save',{ snapshot })
+  if (operation === 'save') {
+    await write('save',{ snapshot })
+    // write_choice_order inserts a new draft at revision 1, then increments once per save.
+    const same = current?.status === 'draft'
+    return { saved:true, draft:{ order_id:order, status:'draft', snapshot,
+      version:same ? current.version : Number(version)+1, revision:same ? current.revision+1 : 2 } }
+  }
   const preview = operation === 'preview'
   if (!preview && (!snapshot.customer?.trim() || additionIssues(item,terms).length)) return fail('INVALID')
   const next = current?.status === 'draft' ? current.version : Number(version)+1
-  const issuer = await db.from('organizations').select('name').eq('id',ctx.orgId).maybeSingle()
-  if (!issuer.data?.name) return fail('INVALID')
+  const issuer = await choiceDocumentIssuer(ctx.orgId, caseId)
   const attachments = terms.fileIds.length ? await db.from('action_case_attachments')
     .select('id,file_name,file_path,storage_bucket,content_type,file_size_bytes')
     .eq('org_id',ctx.orgId).eq('action_case_id',caseId).in('id',terms.fileIds) : {data:[]}
@@ -113,8 +121,8 @@ export async function changeChoiceOrder(ctx: Actor, caseId: string, order: strin
   })
   if (files.reduce((sum,f) => sum + f.file_size_bytes,0) > 20_000_000) return fail('FILES')
   const bytes = await renderChoiceOfferPdf({item, category:category.title, specification:category.specification,
-    propertyAddress:project.property_address ?? '', issuer:issuer.data.name, date:today(),
-    files:files.map(f=>f.file_name), reference:order.slice(0,8) + '-v' + next, order:{...snapshot,preview} })
+    propertyAddress:project.property_address ?? '', issuer, date:today(),
+    files:files.map(f=>f.file_name), reference:order.slice(0,8) + '-v' + next, order:snapshot })
   // Archive a single immutable customer PDF. Project originals can change independently.
   const pdf = await PDFDocument.load(bytes)
   for (const f of files) {

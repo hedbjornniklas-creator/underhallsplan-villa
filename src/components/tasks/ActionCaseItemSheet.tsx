@@ -2,7 +2,7 @@
 
 import { type ReactNode, Fragment, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { BookOpen, Calculator, Check, ChevronDown, ClipboardList, ListChecks, Loader2, LockKeyhole, Mail, MoreHorizontal, Plus, Printer, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
+import { BookOpen, Calculator, Check, ChevronDown, ClipboardList, FileSignature, ListChecks, Loader2, LockKeyhole, Mail, MoreHorizontal, Plus, Printer, Save, Settings2, Sparkles, Trash2, X } from 'lucide-react'
 import type { ActionCaseCostLineView, ActionCaseCostSuggestion, ActionCaseItemView, ActionCaseView } from '@/lib/action-cases/contracts'
 import { actionCaseCostCoverage, calculateActionCaseCostTotals } from '@/lib/action-cases/domain'
 import { normalizeCostLine } from '@/lib/action-cases/costing'
@@ -35,7 +35,9 @@ type ChoiceSheet = {
   mixed: boolean
   scopeFiles: ReactNode
   pricing: ReactNode
-  footer: (close: () => void, disabled: boolean) => ReactNode
+  footer: ReactNode
+  order?: ReactNode
+  flushOrder: () => Promise<boolean>
   notice: ReactNode
   afterTable: ReactNode
   flush: () => Promise<boolean>
@@ -175,7 +177,7 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
   const deleteConfirmation = useRef<HTMLElement>(null)
   const rowDelete = useRef<HTMLDivElement>(null)
   const inFlight = useRef(false)
-  const [tab, setTab] = useState<'scope' | 'cost' | 'instructions'>(initialCostLineId ? 'cost' : initialTab ?? 'scope')
+  const [tab, setTab] = useState<'scope' | 'cost' | 'order' | 'instructions'>(initialCostLineId ? 'cost' : initialTab ?? 'scope')
   const instructions = useRef<WorkInstructionsHandle>(null), navigating = useRef(false)
   const [instructionDirty, setInstructionDirty] = useState(false), [instructionWorking, setInstructionWorking] = useState(false)
   const draft = scopeSave?.draft ?? actionScopeDraft(item, scopeAttachmentIds(item, attachments))
@@ -294,16 +296,18 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
     if (costDirty && !window.confirm(agreedPriceDirty ? 'Stäng utan att använda de påbörjade kundprisvillkoren?' : 'Stäng utan att spara kalkyländringarna?')) return
     navigating.current = true; setPending(true)
     try {
+      if (tab === 'order' && choice && !await choice.flushOrder()) return
       if (instructions.current && !await instructions.current.flush() && !instructions.current.canRecover?.() && !window.confirm('Instruktionerna är inte sparade. Stäng ändå? Text som inte finns i ett lokalt utkast och filer som inte är uppladdade kan gå förlorade.')) return
       onClose()
     } finally { navigating.current = false; setPending(false) }
   }
-  const selectTab = async (next: 'scope' | 'cost' | 'instructions') => {
+  const selectTab = async (next: typeof tab) => {
     if (next === tab || costDirty || working || navigating.current) return
     navigating.current = true; setPending(true)
     try {
+      if (tab === 'order' && choice && !await choice.flushOrder()) return
       if (instructions.current && !await instructions.current.flush() && !instructions.current.canRecover?.()) return
-      if (next === 'instructions' && choice) {
+      if ((next === 'instructions' || next === 'order') && choice) {
         if (!await choice.flush()) return
       } else onScopeFlush()
       setDeleting(null); setTab(next)
@@ -329,7 +333,7 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
       backdropPress.current = false
       if (outside) close()
     }}>
-    <div ref={dialog} role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="action-item-title" className={`h-dvh w-full max-w-3xl bg-white text-slate-950 shadow-2xl outline-none ${tab === 'cost' ? 'gizmo-cost-sheet' : ''}`} onKeyDown={(event) => {
+    <div ref={dialog} role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="action-item-title" className={`h-dvh w-full ${choice ? 'gizmo-choice-sheet' : 'max-w-3xl'} bg-white text-slate-950 shadow-2xl outline-none ${tab === 'cost' ? 'gizmo-cost-sheet' : ''}`} onKeyDown={(event) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         if (deleting) { rowDelete.current?.querySelector('button')?.focus(); setDeleting(null) }
@@ -352,14 +356,14 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
         const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (index + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length
         tabs[next]?.focus(); tabs[next]?.click()
       }}>
-        {([['scope', 'Omfattning', ClipboardList], ['cost', 'Kalkyl', Calculator], ...(caseId ? [['instructions', 'Instruktioner', BookOpen] as const] : [])] as const).map(([key, label, Icon]) => <button key={key} type="button" role="tab" id={`${tabId}-${key}`} aria-controls={`${tabId}-panel`} aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} disabled={(costDirty || working) && tab !== key} onClick={() => void selectTab(key)} className="gizmo-register-tab"><Icon size={17} aria-hidden="true" />{label}</button>)}
+        {([['scope', 'Omfattning', ClipboardList], ['cost', 'Kalkyl', Calculator], ...(choice?.order ? [['order', 'Beställning', FileSignature] as const] : []), ...(caseId ? [['instructions', 'Instruktioner', BookOpen] as const] : [])] as const).map(([key, label, Icon]) => <button key={key} type="button" role="tab" id={`${tabId}-${key}`} aria-controls={`${tabId}-panel`} aria-selected={tab === key} tabIndex={tab === key ? 0 : -1} disabled={(costDirty || working) && tab !== key} onClick={() => void selectTab(key)} className="gizmo-register-tab"><Icon size={17} aria-hidden="true" />{label}</button>)}
       </div>
         <div className="gizmo-item-header-actions flex shrink-0 gap-2">
           {onDelete && <button type="button" className={`${secondary} h-11 w-11 px-0 text-rose-700`} aria-label="Ta bort åtgärd" title={locked ? 'Momentet ingår i ett låst avtal' : 'Ta bort åtgärd'} disabled={mutationBlocked || costDirty || dirty} onClick={() => setConfirmDelete(true)}><Trash2 size={18} /></button>}
           <button type="button" className={`${secondary} h-11 w-11 px-0`} aria-label={choice ? 'Stäng alternativ' : 'Stäng åtgärd'} title="Stäng" disabled={working} onClick={close}><X size={20} /></button>
         </div>
       </header>
-      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} className="min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+      <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} className={tab === 'order' ? 'min-h-0 flex-1 overflow-auto' : 'min-h-0 flex-1 overflow-y-auto px-4 py-5 sm:px-6'}>
         {choice?.notice}
         {item.contractWork && (locked || item.contractWork.price.editable || item.contractWork.customerPricing?.terms) && <div className="mb-4 border-l-2 border-[#3D6763] bg-[#EDF1F0] p-3 text-sm" role="status">
           <strong className="flex items-center gap-2">{locked && <LockKeyhole size={16} />}{locked ? `Ingår i låst avtal · version ${item.contractWork.version}` : 'Kopplad till Avtal'}</strong>
@@ -372,7 +376,7 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
           {dirty && <p className="mt-2 text-sm">Osparade ändringar i åtgärden kastas.</p>}
           <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondary} disabled={working} onClick={() => setConfirmDelete(false)}>Avbryt</button><button type="button" className={`${secondary} text-rose-700`} disabled={working} onClick={() => void run(onDelete)}>{working ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}Ta bort permanent</button></div>
         </section>}
-        {tab === 'instructions' && caseId ? <WorkInstructions ref={instructions} caseId={caseId} itemId={item.id} choice={Boolean(choice)} projectFiles={attachments} onDirty={setInstructionDirty} onWorking={setInstructionWorking} /> : tab === 'scope' ? <fieldset disabled={mutationBlocked} className="space-y-5">
+        {tab === 'order' ? choice?.order : tab === 'instructions' && caseId ? <WorkInstructions ref={instructions} caseId={caseId} itemId={item.id} choice={Boolean(choice)} projectFiles={attachments} onDirty={setInstructionDirty} onWorking={setInstructionWorking} /> : tab === 'scope' ? <fieldset disabled={mutationBlocked} className="space-y-5">
           <label className="block text-sm font-semibold">Rubrik *<input className={inputClass} maxLength={choice ? 250 : undefined} value={title} onChange={(e) => changeScope({ title: e.target.value })} /></label>
           <label className="block text-sm font-semibold">Arbetets omfattning<textarea className={`${inputClass} py-3 leading-6`} rows={5} maxLength={choice ? 12000 : undefined} value={scope} onChange={(e) => changeScope({ scope: e.target.value })} /></label>
           {(!choice || item.scopeConditionsAvailable) && <>
@@ -507,8 +511,8 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
             onChange={onCustomerPricingChange} onRetry={() => onCustomerPricingRetry?.()} onReload={() => onCustomerPricingReload?.()} onDraftDirty={setAgreedPriceDirty} />}
         </>}
       </div>
-      <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6">
-        {choice ? choice.footer(close, working) : <>
+      {tab !== 'order' && <footer className="shrink-0 border-t border-slate-200 bg-white px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-6">
+        {choice ? choice.footer : <>
         {tab === 'scope' && scopeStatus}
         {tab === 'instructions' && <div className="flex justify-end"><button type="button" className={secondary} disabled={working} onClick={() => void close()}><Check size={16} />Stäng åtgärd</button></div>}
         {tab === 'cost' && <>
@@ -536,7 +540,7 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
           </div>
         </>}
         </>}
-      </footer>
+      </footer>}
     </div>
     {purchaseListOpen && <ActionCasePurchaseList lines={selectedProducts} projectTitle={projectTitle} workTitle={item.title} deliveryAddress={deliveryAddress} onClose={() => setPurchaseListOpen(false)} />}
     </div>

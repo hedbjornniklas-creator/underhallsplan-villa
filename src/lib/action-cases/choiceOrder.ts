@@ -22,12 +22,20 @@ export type AdditionRecord = {
   order_id: string; version: number; revision: number
   status: 'draft' | 'locked' | 'withdrawn' | 'approved' | 'replaced'
   snapshot: AdditionSnapshot
+  withdrawnFromLock?: boolean
   approved_by?: string | null; approved_on?: string | null
 }
 
 export function additionPrice(item: CustomerPlannedItem) {
   const offer = choiceOfferForEditing(item)
   return choiceOfferBudget(offer)
+}
+
+export function editableAdditionTerms(row: AdditionRecord | undefined, optionId: string, files: {id:string}[]) {
+  if (!row || row.snapshot.optionId !== optionId ||
+      !(row.status === 'draft' || (row.status === 'withdrawn' && row.withdrawnFromLock))) return null
+  const { plan, conditions, terms, vat, fileIds } = row.snapshot
+  return { plan, conditions, terms, vat, fileIds: fileIds.filter(id => files.some(f => f.id === id)) }
 }
 
 export function newAdditionTerms(item: CustomerPlannedItem): AdditionTerms {

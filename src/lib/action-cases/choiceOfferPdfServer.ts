@@ -1,4 +1,5 @@
 import 'server-only'
+import { choiceDocumentIssuer } from './choiceDocumentIssuerServer'
 import { createHash } from 'node:crypto'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { getCustomerPlanning } from './customerOffersServer'
@@ -16,8 +17,8 @@ export async function downloadChoiceOfferPdf(ctx: { orgId: string; userId: strin
   if (!item) throw new Error('CUSTOMER_OFFER_NOT_FOUND')
   const db = createSupabaseAdminClient(), category = planning.categories?.find(c => c.optionIds.includes(optionId))
   const project = await db.from('action_cases').select('property_address').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle()
-  const issuer = await db.from('organizations').select('name').eq('id', ctx.orgId).maybeSingle()
-  if (project.error || !project.data || issuer.error || !issuer.data) throw new Error('CUSTOMER_CHOICE_PDF_FAILED')
+  if (project.error || !project.data) throw new Error('CUSTOMER_CHOICE_PDF_FAILED')
+  const issuer = await choiceDocumentIssuer(ctx.orgId, caseId)
   const ids = (planning.optionFiles ?? []).filter(ref => ref.optionId === optionId).map(ref => ref.fileId)
   const files: string[] = []
   if (ids.length) {
@@ -30,7 +31,7 @@ export async function downloadChoiceOfferPdf(ctx: { orgId: string; userId: strin
     }
   }
   const presentation = await getProjectCustomerPresentation(ctx, caseId)
-  const content = { item, category: category?.title ?? '', specification: category?.specification ?? '', propertyAddress: project.data.property_address || '', issuer: issuer.data.name || '', files, customerPresentation: presentation.value }
+  const content = { item, category: category?.title ?? '', specification: category?.specification ?? '', propertyAddress: project.data.property_address || '', issuer, files, customerPresentation: presentation.value }
   const digest = createHash('sha256').update(JSON.stringify(content)).digest('hex').slice(0, 12)
   const reference = `${optionId.slice(0, 8)}-v${revision}-${digest}`
   const input: ChoicePdfInput = { ...content, reference, date: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }) }

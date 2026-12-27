@@ -35,7 +35,7 @@ let versions = [], failBefore=false, loseAfter=false, delay=0, failComplete=fals
 const attempts = new Map(), uploads = new Map(), metrics = { saves:0, mutations:0, prepares:0, completeCalls:0 }
 const allFiles = () => [...projectFiles,diaryFile,...[...uploads.values()].flatMap(upload=>upload.registered?[upload.registered]:[])]
 const currentFiles = body => body.files.map(ref=>{ const file=allFiles().find(file=>file.id===instructionFileKey(ref)); assert.ok(file); return file })
-let order, orderPdf
+let order, orderPdf, failOrderSave=false
 const server = createServer(async(req,res)=>{
   const url=new URL(req.url,`http://${req.headers.host}`), send=(body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body))}
   try {
@@ -44,12 +44,19 @@ const server = createServer(async(req,res)=>{
       res.setHeader('Content-Type','text/javascript')
       return res.end(await readFile('public'+url.pathname))
     }
+    if (url.pathname === '/test/order-failure') { failOrderSave=true; return send({ok:true}) }
     if (url.pathname === '/test/reset-order') { order=null; return send({ok:true}) }
     if (url.pathname.includes('/choice-orders/')) {
       if (url.searchParams.has('file')) {res.setHeader('Content-Type','application/pdf');return res.end(orderPdf)}
       if (req.method==='GET') return send({customer:'Testkund',history:order?[order]:[]})
       const body=JSON.parse(await bytes(req))
       assert.equal(body.revision,order?.revision??0)
+      assert.equal(body.version,order?.version??0)
+      if(body.operation==='withdraw') {
+        order={...order,withdrawnFromLock:order.status==='locked',status:'withdrawn',revision:order.revision+1}
+        return send({saved:true})
+      }
+      if(body.operation==='save' && failOrderSave) {failOrderSave=false;return send({error:'Sparfel i test'},503)}
       if(body.operation==='prepare') {
         uploads.set('signed.pdf',{})
         return send({upload:{filePath:'signed.pdf',ticket:'test',bucket:'test',token:'test',contentType:'application/pdf'}})
@@ -67,11 +74,13 @@ const server = createServer(async(req,res)=>{
       item.offer.time.status='none'
       orderPdf=await renderChoiceOfferPdf({item,
         category:'Badrum',propertyAddress:'Test',issuer:'Exempel',date:'2027-01-01',reference:'ABC',files:[],
-        order:{...snapshot,preview:body.operation==='preview'}})
+        order:snapshot})
       if(body.operation==='preview') {res.setHeader('Content-Type','application/pdf');return res.end(orderPdf)}
       assert.ok(['save','lock'].includes(body.operation))
-      order={snapshot,revision:body.revision+1,version:1,order_id:id(4),status:body.operation==='lock'?'locked':'draft'}
-      return send({saved:true})
+      const same=order?.status==='draft'
+      order={snapshot,revision:same?body.revision+1:2,version:same?body.version:body.version+1,
+        order_id:url.pathname.split('/').at(-1),status:body.operation==='lock'?'locked':'draft'}
+      return send({saved:true,draft:order})
     }
     if(url.pathname==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css)}
     if(url.pathname.startsWith('/uppdrag/brand/')){res.setHeader('Content-Type',url.pathname.endsWith('.ttf')?'font/ttf':'image/svg+xml');return res.end(await readFile(resolve('public',url.pathname.slice(1))))}

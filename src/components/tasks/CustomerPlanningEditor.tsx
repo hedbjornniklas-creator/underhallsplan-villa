@@ -2,7 +2,7 @@
 import { useCustomerPriceDisplay } from './CustomerPriceDisplay'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Tags, Trash2, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Tags, Trash2, Undo2 } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import { categoryOptions, currentCategoryChoice, legacyChoiceCategories, type CustomerChoiceCategory, type CustomerChoiceFileRef, type CustomerPlannedItem, type CustomerPlanning } from '@/lib/action-cases/customerPlanning'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
@@ -12,12 +12,15 @@ import { choiceOfferBudget, choiceOfferForEditing, choicePriceLabel, synchronize
 import { retainNewerDraft } from '@/lib/action-cases/draftSave'
 import CustomerChoiceOptionSheet from './CustomerChoiceOptionSheet'
 import ProjectEditorRow from './ProjectEditorRow'
-import { CalculationColumns, CalculationRow, WorkMargin } from './CalculationList'
+import { WorkMargin } from './CalculationList'
 import { choiceListAmounts } from '@/lib/action-cases/choiceWorksheet'
 import { useCustomerPlanningAutosave, type CustomerPlanningSnapshot } from './useCustomerPlanningAutosave'
 import CustomerPlanningSaveStatus from './CustomerPlanningSaveStatus'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 
+const stages = { review:'Kalkyl ej klar', ready:'För godkännande', done:'Klar' }
+type Stage = keyof typeof stages
+type SortKey = 'title' | 'category' | 'status' | 'calculation' | 'price' | 'margin'
 const field = 'mt-1 block w-full rounded-md border border-[#D5DCDD] bg-white px-3 py-2 text-sm'
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#D5DCDD] px-3 py-2 text-sm font-semibold disabled:opacity-50'
 const iconButton = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#D5DCDD] disabled:opacity-50'
@@ -40,6 +43,8 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
   const [optionTitle, setOptionTitle] = useState('')
   const [categoryId, setCategoryId] = useState('')
   const [categoryTitle, setCategoryTitle] = useState('')
+  const [filter,setFilter] = useState<Stage | 'all'>('all')
+  const [sort,setSort] = useState<{key:SortKey; desc:boolean}>()
   const [expanded, setExpanded] = useState<string | null>(null), [expandedOption, setExpandedOption] = useState<string | null>(null)
   const [removed, setRemoved] = useState<{ categories: CustomerChoiceCategory[]; items: CustomerPlannedItem[]; costing: CustomerChoiceCosting; files: CustomerChoiceFileRef[]; index: number } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
@@ -193,6 +198,31 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
     const previous = saved.sharedChoices?.choices.find(c => c.categoryId === category.id)
     return { category, options: categoryOptions(category, items), chosen, needsChoice: Boolean(previous?.optionId && !chosen) }
   })
+  const columns: [SortKey,string][] = [['title','Alternativ'],['category','Kategori'],['status','Status'],
+    ['calculation',calculationLabel],['price',priceLabel],['margin','Marginal exkl. moms']]
+  const entries = groups.flatMap(({category,options,chosen})=>options.map(option=>{
+    const rows = choiceRows(costing[option.id],option.id)
+    let amounts = null
+    try { amounts = choiceListAmounts(option,rows) } catch { /* Invalid drafts remain editable. */ }
+    const price = option.offer ? choiceOfferBudget(option.offer) : option.budgetOre
+    const orders = saved.orders?.filter(r=>r.orderId === category.id && r.optionId === option.id) ?? []
+    const approved = orders.some(r=>r.status === 'approved') && !orders.some(r=>r.status !== 'approved')
+    const confirmedFree = price === 0 && chosen?.id === option.id && JSON.stringify(chosen) === JSON.stringify(option)
+    const status: Stage = approved || confirmedFree ? 'done'
+      : amounts?.sum && rows.length && rows.every(r=>r.complete) ? 'ready' : 'review'
+    return {option,title:option.title || 'Nytt alternativ',category:category.title || 'Namnlös kategori',
+      status, price, calculation:amounts?.sum?.grossOre ?? null, margin:amounts?.margin.resultOre ?? null,
+      result:amounts?.margin, count:optionFiles.filter(r=>r.optionId === option.id).length}
+  }))
+  const visible = entries.filter(row=>filter === 'all' || row.status === filter)
+  if (sort) visible.sort((a,b)=>{
+    const x = a[sort.key], y = b[sort.key]
+    if (x == null || y == null) return Number(x == null)-Number(y == null)
+    const diff = typeof x === 'number' && typeof y === 'number' ? x-y
+      : sort.key === 'status' ? Object.keys(stages).indexOf(a.status)-Object.keys(stages).indexOf(b.status)
+      : String(x).localeCompare(String(y),'sv',{numeric:true})
+    return sort.desc ? -diff : diff
+  })
   return <section className="gizmo-project-work gizmo-choice-categories" aria-label="Val och tillval">
     <div className="gizmo-section-heading">
       <h2>Val och tillval</h2>
@@ -222,36 +252,32 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
           </ProjectEditorRow>
         })}
       </section>}
-      <CalculationColumns withMargin title="Alternativ" detail="Kategori" amount={calculationLabel} last={priceLabel} />
-      <ul className="gizmo-work-rows" aria-label="Projektets tillval">
-        {groups.flatMap(({ category, options, chosen, needsChoice }) => options.map(option => {
-          const rows = choiceRows(costing[option.id], option.id)
-          let amounts = null
-          try { amounts = choiceListAmounts(option, rows) } catch { /* Invalid drafts are still editable. */ }
-          const sum = amounts?.sum
-          const ordered = saved.orders?.find(row => row.orderId === category.id && row.status === 'approved')
-          const pendingOrder = saved.orders?.find(row => row.optionId === option.id && row.status !== 'approved')
-          const status = pendingOrder ? pendingOrder.status === 'locked' ? 'För underskrift' : 'Beställningsutkast'
-            : ordered?.optionId === option.id ? 'Beställt'
-            : ordered && chosen?.id === option.id ? 'Ändringsförslag'
-            : chosen?.id === option.id ? 'Kundens val' : needsChoice ? 'Nytt kundval behövs'
-            : !option.title.trim() || !option.scope.trim() ? 'Omfattning saknas'
-            : !rows.length ? 'Kalkyl saknas' : !sum ? 'Komplettera kalkyl'
-            : rows.some(r => !r.complete) ? 'Granska rader' : 'Kalkyl klar'
-          const count = optionFiles.filter(r => r.optionId === option.id).length
-          const label = category.title || 'Namnlös kategori'
-          return <li key={option.id}>
-            <CalculationRow title={option.title || 'Nytt alternativ'} onClick={() => setExpandedOption(option.id)}
-              aria-label={`Redigera ${option.title || 'Nytt alternativ'}`} aria-expanded={expandedOption === option.id}
-              aria-description={`${label}, ${status}`}
-              status={status} need={<>{label}{count > 0 && <small className="ml-2 inline-flex items-center gap-1"><Paperclip size={14} />{count} PDF</small>}</>}
-              amountLabel={calculationLabel} amount={<b>{sum ? money(sum.grossOre) : '–'}</b>}>
-              <span className="gizmo-work-amount gizmo-work-customer-price"><span className="gizmo-work-amount-label">{priceLabel}</span><b>{choicePriceLabel(option, money)}</b></span>
-              <WorkMargin value={amounts?.margin ?? { resultOre: null, margin: null, partial: true }} />
-            </CalculationRow>
-          </li>
-        }))}
-      </ul>
+      <div className="psi sir gizmo-choice-register">
+        <div className="sir-tools"><div role="group" aria-label="Filtrera alternativ">
+          {(['all','review','ready','done'] as const).map(key=><button type="button" key={key}
+            data-status={key} aria-pressed={filter === key} onClick={()=>setFilter(key)}>
+            {key === 'all' ? 'Alla' : stages[key]} ({key === 'all' ? entries.length : entries.filter(e=>e.status === key).length})
+          </button>)}
+        </div></div>
+        <div className="sir-scroll" role="region" aria-label="Projektets tillval" tabIndex={0}>
+          <table className="sir-table" aria-label="Alternativ">
+            <thead><tr>{columns.map(([key,label])=><th key={key} scope="col" data-choice={key}
+              aria-sort={sort?.key !== key ? 'none' : sort.desc ? 'descending' : 'ascending'}>
+              <button type="button" onClick={()=>setSort({key,desc:sort?.key === key && !sort.desc})}>{label}
+                {sort?.key === key && (sort.desc ? <ArrowDown size={14}/> : <ArrowUp size={14}/>)}</button>
+            </th>)}</tr></thead>
+            <tbody>{visible.map(row=><tr key={row.option.id} data-status={row.status} onClick={()=>setExpandedOption(row.option.id)}>
+              <td><button type="button" aria-label={'Redigera '+row.title} aria-haspopup="dialog" title={row.title}>{row.title}</button></td>
+              <td title={row.category}>{row.category}{row.count > 0 && <small className="ml-2 inline-flex items-center gap-1"><Paperclip size={14}/>{row.count} PDF</small>}</td>
+              <td>{stages[row.status]}</td>
+              <td>{row.calculation == null ? '–' : money(row.calculation)}</td>
+              <td>{choicePriceLabel(row.option,money)}</td>
+              <td><WorkMargin value={row.result ?? { resultOre:null,margin:null,partial:true }}/></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        {!!items.length && !visible.length && <p className="gizmo-empty">Inga alternativ i urvalet.</p>}
+      </div>
       {!items.length && <p className="gizmo-empty">Inga alternativ ännu.</p>}
       {removed && <button type="button" className={`${button} mt-3`} onClick={restoreRemoved}><Undo2 size={17} /> Ångra borttagning</button>}
       <form className="gizmo-add-work gizmo-add-choice" onSubmit={event => { event.preventDefault(); addOption() }}>

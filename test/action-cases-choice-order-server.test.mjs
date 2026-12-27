@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import * as crypto from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import * as contractSenderProfile from '../src/lib/action-cases/contractSenderProfile.ts'
 import { PDFDocument } from 'pdf-lib'
 import * as choiceOrder from '../src/lib/action-cases/choiceOrder.ts'
 import * as billingFlowSources from '../src/lib/action-cases/billingFlowSources.ts'
@@ -42,6 +43,9 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   const rows={
     action_cases:{manager_profile_id:ctx.userId,title:'Test',customer_name:'Testkund'},
     action_case_billing:null, organizations:{name:'Fiktivt bolag'},
+    action_case_contract_senders:{snapshot:{version:1,organizationId:ctx.orgId,profileId:id(),profileVersion:1,
+      legalNameVersion:1,legalName:'Projektbolaget AB',organizationNumber:'1234567890',name:'Projektbolaget AB',
+      address:null,postalCode:null,city:null,email:null,phone:null,website:null,logoPath:null,logoDataUrl:null,reportFooterText:null}},
     action_case_attachments:[{id:fileId,content_type:'application/pdf',file_name:'Ritning.pdf',
       file_path:sourcePath,storage_bucket:'action-case-files',file_size_bytes:file.byteLength}],
   }
@@ -72,7 +76,8 @@ test('the locked PDF includes exactly the selected copy and only that version ca
     './customerOffers':{offerId:value=>value,CUSTOMER_OFFER_BUCKET:'test'}}
   const delivery=load('contractSigningDeliveryServer',{...shared,'./customerSharingServer':{},
     '@/lib/assignments/tokens':{},'./customerContractParties':{},'./contractSigningServer':{}})
-  const {changeChoiceOrder}=load('choiceOrderServer',{...shared,'pdf-lib':{PDFDocument},
+  const issuer = load('choiceDocumentIssuerServer',{...shared,'./contractSenderProfile':contractSenderProfile})
+  const {changeChoiceOrder}=load('choiceOrderServer',{...shared,'./choiceDocumentIssuerServer':issuer,'pdf-lib':{PDFDocument},
     './billingFlowSources':billingFlowSources,'./choiceOrder':choiceOrder,'./choiceOfferPdf':{renderChoiceOfferPdf},'./contractSigningDeliveryServer':delivery,
     './customerOffersServer':{getCustomerPlanning:async()=>({revision:2,available:true,items:[item],
       categories:[{id:category,title:'Tillval',optionIds:[item.id]}],optionFiles:[{optionId:item.id,fileId}]})}})
@@ -85,13 +90,33 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   await assert.rejects(change({...lock,planningRevision:1}),/ORDER_STALE/)
   await assert.rejects(changeChoiceOrder({...ctx,userId:id()},project,category,lock),/ORDER_FORBIDDEN/)
   const preview=await change({...lock,operation:'preview'})
-  assert.equal((await PDFDocument.load(await preview.arrayBuffer())).getPageCount(),2)
+  const previewBytes = await preview.arrayBuffer()
+  const draft = await PDFDocument.load(previewBytes)
+  assert.equal(draft.getPageCount(),2)
+  assert.equal(draft.getAuthor(),'Projektbolaget AB')
+  assert.doesNotMatch(draft.getTitle(),/utkast/i)
   assert.equal(files.size,1)
   assert.deepEqual(commands,[])
   await change(lock)
   const {snapshot,path}=commands[0].p_data
   const copy=files.get(path)
-  const pdf=await PDFDocument.load(await copy.arrayBuffer())
+  const finalBytes=await copy.arrayBuffer()
+  const pdf=await PDFDocument.load(finalBytes)
+  assert.equal(pdf.getAuthor(),draft.getAuthor())
+  assert.equal(pdf.getTitle(),draft.getTitle())
+  const {getDocument}=await import('pdfjs-dist/legacy/build/pdf.mjs')
+  async function text(buffer) {
+    const task=getDocument({data:new Uint8Array(buffer),verbosity:0})
+    try {
+      const first=await (await task.promise).getPage(1)
+      return (await first.getTextContent()).items.map(i=>i.str).join(' ')
+    } finally { await task.destroy() }
+  }
+  const header=await text(previewBytes)
+  assert.match(header,/Projektbolaget AB/)
+  assert.match(header,/namn och underskrift/)
+  assert.doesNotMatch(header,/utkast|Fiktivt bolag/i)
+  assert.equal(await text(finalBytes),header)
   assert.equal(pdf.getPageCount(),2)
   assert.equal(pdf.getPage(1).getWidth(),421)
   assert.equal(snapshot.totalOre,82500000)

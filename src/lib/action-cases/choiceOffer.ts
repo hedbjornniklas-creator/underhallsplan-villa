@@ -42,8 +42,13 @@ export function normalizeChoiceOffer(input: unknown): ChoiceOffer {
     time: { status: time.status as ChoiceOffer['time']['status'], workingDays: time.workingDays as number | null, explanation: text(time.explanation, 3000) } }
 }
 
+export function choiceUsesPriceRows(pricing: ContractPricing): boolean {
+  return pricing.mode !== 'fixed' || pricing.basis !== 'total' || pricing.display !== 'total'
+}
+
 export function choiceOfferIssues(offer: ChoiceOffer): string[] {
-  const errors = offer.priceNeutral ? [] : contractPricingIssues(offer.pricing)
+  const { pricing } = offer
+  const errors = offer.priceNeutral ? [] : contractPricingIssues(choiceUsesPriceRows(pricing) ? pricing : { ...pricing, rows: [] })
   if (offer.time.status === 'extension' && (!offer.time.workingDays || !offer.time.explanation.trim())) errors.push('Ange tidsförlängning i arbetsdagar och förklaring.')
   return errors
 }

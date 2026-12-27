@@ -1,17 +1,18 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, Download, Eye, LockKeyhole, Save, Share2, Upload } from 'lucide-react'
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react'
+import { ArrowRight, Download, Eye, LockKeyhole, Share2, Upload } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
 import type { ChoiceOrderState, CustomerChoiceCategory, CustomerPlannedItem } from '@/lib/action-cases/customerPlanning'
-import { additionIssues, additionPrice, newAdditionTerms, type AdditionRecord, type AdditionTerms } from '@/lib/action-cases/choiceOrder'
+import { additionIssues, additionPrice, editableAdditionTerms, newAdditionTerms, type AdditionRecord, type AdditionTerms } from '@/lib/action-cases/choiceOrder'
 import { signedContractResponse, uploadSignedContract, type SignedContractUploadAttempt } from '@/lib/action-cases/contractSignedUpload'
 import { billingMoney } from '@/lib/action-cases/billingFlow'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { CustomerPriceDisplay } from './CustomerPriceDisplay'
 import { PaymentPlanEditor, PaymentPlanDocument } from './CustomerPaymentPlan'
-import InvoiceReviewFrame from './InvoiceReviewFrame'
+import { InvoiceSplitView } from './InvoiceReviewFrame'
+import { useRevisionAutosave } from './useCustomerPlanningAutosave'
 import SupplierInvoicePdfPreview from './SupplierInvoicePdfPreview'
 import './supplier-invoice-register.css'
 import './billing-basis-review.css'
@@ -19,7 +20,7 @@ import './billing-basis-review.css'
 type Props = {
   caseId: string; item: CustomerPlannedItem; category: CustomerChoiceCategory
   revision: number; files: ActionCaseAttachmentView[]
-  onClose: () => void; onOpenPlan?: () => void
+  orderRef: Ref<{ flush: () => Promise<boolean> }>; onOpenPlan?: () => void
   onOrders?: (orderId:string, rows:ChoiceOrderState[]) => void
 }
 type State = { customer: string; history: AdditionRecord[] }
@@ -28,16 +29,15 @@ const button = 'gizmo-button'
 const primary = 'gizmo-button gizmo-primary'
 const message = (e: unknown) => e instanceof Error ? e.message : 'Kunde inte hämta beställningen.'
 
-export default function ChoiceOrderReview({caseId, onOrders, item, category, revision, files, onClose, onOpenPlan}: Props) {
+export default function ChoiceOrderReview({caseId, onOrders, item, category, revision, files, orderRef, onOpenPlan}: Props) {
   const url = '/api/action-cases/' + caseId + '/choice-orders/' + category.id
   const [data,setData] = useState<State>()
   const [terms,setTerms] = useState<AdditionTerms>(() => newAdditionTerms(item))
   const [editing,setEditing] = useState(false)
-  const [dirty,setDirty] = useState(false)
   const [busy,setBusy] = useState(false)
   const [error,setError] = useState('')
   const [notice,setNotice] = useState('')
-  const [confirm,setConfirm] = useState<'leave' | 'withdraw' | 'share'>()
+  const [confirm,setConfirm] = useState<'withdraw' | 'share'>()
   const [name,setName] = useState(''), [date,setDate] = useState('')
   const [attempt,setAttempt] = useState<SignedContractUploadAttempt>()
   const [preview,setPreview] = useState<File>()
@@ -49,8 +49,47 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
   const approved = data?.history.find(row => row.status === 'approved')
   const locked = current?.status === 'locked'
   const document = locked ? current : approved
-  const pending = dirty || Boolean(attempt) || busy
-  useProjectSaveProtection({label:'Tilläggsbeställning',pending,view:'choices',detail:'Beställningen har inte sparats.'})
+  const latest = useRef<AdditionRecord | undefined>(undefined)
+  const restoreVersion = useRef<number | null>(null)
+  function showOrders(history: AdditionRecord[]) {
+    onOrders?.(category.id, history.flatMap(row =>
+      row.status === 'approved' || row.status === 'draft' || row.status === 'locked'
+        ? [{orderId:category.id,version:row.version,status:row.status,optionId:row.snapshot.optionId}] : []))
+  }
+  const autosave = useRevisionAutosave<AdditionTerms,AdditionRecord>({
+    initialRevision:1,
+    async save(snapshot, expected) {
+      const row = latest.current
+      const result = await signedContractResponse(await fetch(url,{method:'POST',
+        signal:AbortSignal.timeout(45000),headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({operation:'save',version:row?.version ?? 0,revision:row?.revision ?? 0,
+          planningRevision:revision,optionId:item.id,terms:snapshot})}))
+      const draft = result.draft as AdditionRecord | undefined
+      if (!draft || draft.order_id !== category.id || draft.snapshot.optionId !== item.id ||
+          draft.status !== 'draft' || draft.revision !== expected+1) throw new Error('Utkastet kunde inte bekräftas.')
+      return draft
+    },
+    onSaved(draft) {
+      latest.current = draft
+      const history = [draft,...(data?.history ?? []).filter(r=>r.version !== draft.version)]
+      setData({customer:draft.snapshot.customer,history})
+      showOrders(history)
+      setNotice('')
+      setError('')
+    },
+    onError(e) { setError(message(e)) },
+  })
+  const failed = autosave.state?.status === 'error'
+  const pending = autosave.isPending() || failed || Boolean(attempt) || busy
+  async function flush() {
+    if (running.current || restoreVersion.current !== null) return false
+    if (attempt && !window.confirm('Lämna utan att registrera den valda underskrivna kopian?')) return false
+    if (failed) return window.confirm('Ändringarna är inte sparade. Vill du lämna och förlora de osparade ändringarna?')
+    return autosave.flush()
+  }
+  useImperativeHandle(orderRef, () => ({flush}))
+  useProjectSaveProtection({label:'Tilläggsbeställning',pending,view:'choices',detail:'Beställningen har inte sparats.',
+    flush:async () => !attempt && !running.current && restoreVersion.current === null && await autosave.flush()})
 
   useEffect(() => {
     const controller = new AbortController()
@@ -61,25 +100,30 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
       const state = result as State
       const first = state.history[0]
       setData(state); setName(state.customer || '')
-      onOrders?.(category.id, state.history.flatMap(row =>
-        row.status === 'approved' || row.status === 'draft' || row.status === 'locked'
-          ? [{orderId:category.id,version:row.version,status:row.status,optionId:row.snapshot.optionId}] : []))
-      setEditing(first?.status === 'draft' || (first?.status !== 'locked' && !state.history.some(row => row.status === 'approved')))
-      const draft = first?.status === 'draft' && first.snapshot.optionId === item.id ? first.snapshot : null
-      if (draft) setTerms({ plan:draft.plan, conditions:draft.conditions, terms:draft.terms, vat:draft.vat,
-        fileIds:draft.fileIds.filter(id=>files.some(f=>f.id===id)) })
-      else setTerms(newAdditionTerms(item))
-    }).catch(e => { if (!controller.signal.aborted) setError(message(e)) })
+      latest.current = first
+      showOrders(state.history)
+      autosave.reset(first?.status === 'draft' ? first.revision : 1)
+      const restored = editableAdditionTerms(first,item.id,files)
+      const recovering = !!restored && first.status === 'withdrawn'
+      const requested = restoreVersion.current === first?.version
+      restoreVersion.current = null
+      setEditing(first?.status === 'draft' || (first?.status !== 'locked' &&
+        (!state.history.some(row => row.status === 'approved') || (recovering && requested))))
+      setTerms(restored ?? newAdditionTerms(item))
+      if (recovering && requested) {
+        autosave.change(restored)
+        void autosave.flush()
+      } else if (recovering && !state.history.some(row => row.status === 'approved')) {
+        setNotice('Betalningsplan från återkallad version. Ändringar sparas i ett nytt utkast.')
+      }
+    }).catch(e => { if (!controller.signal.aborted) { restoreVersion.current = null; setError(message(e)) } })
     return () => controller.abort()
   },[url,reload,item.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   function update(patch: Partial<AdditionTerms>) {
-    setTerms(previous=>({...previous,...patch})); setDirty(true); setPreview(undefined); setNotice(''); setError('')
-  }
-  function close() {
-    if (busy) return
-    if (pending) setConfirm('leave')
-    else onClose()
+    const next = {...terms,...patch}
+    setTerms(next); autosave.change(next); setPreview(undefined); setNotice('')
+    if (!failed) setError('')
   }
   function href(row: AdditionRecord, signed = false, download = false) {
     return url + '?version=' + row.version + '&file=' + (signed ? 'signed' : 'order') + (download ? '&download=1' : '')
@@ -89,11 +133,12 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
   if (data && !data.customer?.trim()) issues.push('Fyll i projektets beställare.')
   if (editingOther) issues.unshift('Ett utkast finns för ' + current.snapshot.title + '. Öppna det alternativet först.')
   const source = editing ? preview : document && href(document,showCopy && document.status === 'approved')
-  async function submit(operation: 'save'|'lock'|'withdraw'|'preview'|'approve'|'share') {
+  async function submit(operation: 'lock'|'withdraw'|'preview'|'approve'|'share') {
     if (!data || running.current) return
     running.current = true; setBusy(true); setConfirm(undefined); setError(''); setNotice('')
     try {
-      const version = current?.version ?? 0
+      if (!await autosave.flush()) return
+      const version = latest.current?.version ?? 0
       if (operation === 'share' && locked) {
         const response = await fetch(href(current))
         if (!response.ok) throw new Error('PDF-filen kunde inte hämtas.')
@@ -108,7 +153,7 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
           body:JSON.stringify({...JSON.parse(String(init?.body)),version,name,date})}))
       } else {
         const response = await fetch(url,{method:'POST', headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({operation,version,revision:current?.revision ?? 0,planningRevision:revision,optionId:item.id,terms})})
+          body:JSON.stringify({operation,version,revision:latest.current?.revision ?? 0,planningRevision:revision,optionId:item.id,terms})})
         if (operation === 'preview' && response.ok) {
           setPreview(new File([await response.blob()],'Beställning.pdf',{type:'application/pdf'}))
           setPreviewRequest(n=>n+1)
@@ -116,24 +161,26 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
         }
         await signedContractResponse(response)
       }
-      setNotice(({ save:'Utkast sparat.',lock:'Version låst för underskrift.',withdraw:'Version återkallad.',approve:'Beställning godkänd.',share:'',preview:'' })[operation])
-      setData(undefined); setAttempt(undefined); setShowCopy(false); setDirty(false); setPreview(undefined); setReload(n=>n+1)
+      if (operation === 'withdraw' && locked && current.snapshot.optionId === item.id) restoreVersion.current = version
+      setNotice(({ lock:'Version låst för underskrift.',withdraw:'Version återkallad.',approve:'Beställning godkänd.',share:'',preview:'' })[operation])
+      setData(undefined); setAttempt(undefined); setShowCopy(false); setPreview(undefined); setReload(n=>n+1)
     } catch (e) { if (!(e instanceof Error && e.name === 'AbortError')) setError(message(e)) }
     finally { running.current = false; setBusy(false) }
   }
   const controls = confirm ? <>
-    <span>{confirm === 'leave' ? 'Lämna utan att spara ändringarna?' : confirm === 'withdraw' ?
-      'Återkalla den här versionen? Den kan inte godkännas senare.' :
+    <span>{confirm === 'withdraw' ?
+      (locked ? 'Återkalla versionen och fortsätta i ett nytt utkast med samma betalningsplan?' : 'Kassera utkastet och betalningsplanen?') :
       'Dela PDF med bilagor för ' + document?.snapshot.customer + '? Välj mottagare i nästa steg.'}</span>
     <button className={button} type="button" onClick={()=>setConfirm(undefined)}>Avbryt</button>
-    <button className={primary} type="button" onClick={()=>confirm === 'leave' ? onClose() : void submit(confirm)}>
-      {confirm === 'leave' ? 'Lämna' : confirm === 'share' ? 'Välj mottagare' : 'Återkalla'}
+    <button className={primary} type="button" onClick={()=>void submit(confirm)}>
+      {confirm === 'share' ? 'Välj mottagare' : 'Återkalla'}
     </button>
   </> : <>
     {!data && error && <button className={button} onClick={()=>{setError(''); setReload(n=>n+1)}}>Försök igen</button>}
     {data && editing && !editingOther && <>
-      <button type="button" className={button} disabled={busy} onClick={()=>void submit('save')}><Save size={16}/>Spara utkast</button>
-      <button type="button" className={primary} disabled={busy || !!issues.length} onClick={()=>void submit('lock')}><LockKeyhole size={16}/>Lås för underskrift</button>
+      {failed && <button type="button" className={button} onClick={()=>void autosave.retry()}>Försök igen</button>}
+      <button type="button" className={button} disabled={busy || failed} onClick={()=>void submit('preview')}><Eye size={16}/>Granska PDF</button>
+      <button type="button" className={primary} disabled={busy || failed || !!issues.length} onClick={()=>void submit('lock')}><LockKeyhole size={16}/>Lås för underskrift</button>
     </>}
     {locked && <button type="button" className={primary} disabled={busy || !attempt || !date || !name.trim()}
       onClick={()=>void submit('approve')}><Upload size={16}/>Registrera underskriven kopia</button>}
@@ -141,20 +188,13 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
       Öppna betalningsplan<ArrowRight size={16}/></button>}
   </>
 
-  return <div className="sir gbf-basis-review">
-    <InvoiceReviewFrame supplier={'Tillägg · ' + category.title} blocked={busy} onClose={close}
-      previewRequest={previewRequest} navigation={editing && data
-        ? <div className="flex"><button type="button" className={button} disabled={busy || editingOther} onClick={()=>void submit('preview')}><Eye size={16}/>Granska PDF</button></div>
-        : document && <span>Version {document.version}</span>}
-      preview={<aside className="sir-original gbf-document" aria-label="Beställning">
-        <strong>{editing ? 'Förhandsgranskning' : showCopy ? 'Underskriven kopia' : 'Beställning'}</strong>
+  return <div className="sir gbf-basis-review gizmo-order">
+    <section className="sir-review" aria-label="Tilläggsbeställning">
+      <InvoiceSplitView previewRequest={previewRequest} preview={<aside className="sir-original gbf-document" aria-label="Beställning">
+        <strong>{editing ? 'Förhandsgranskning · Utkast' : showCopy ? 'Underskriven kopia' : 'Beställning'}</strong>
         {source && <SupplierInvoicePdfPreview source={locked && showCopy && attempt ? attempt.file : source} label="Tilläggsbeställning" maxBytes={20_000_000}/>}
-      </aside>}
-      footer={<footer className="flex flex-wrap items-center gap-2">
-        {error && <span role="alert" className="text-sm text-red-800">{error}</span>}
-        {busy || notice ? <span role="status">{busy ? 'Arbetar…' : notice}</span> : null}
-        {controls}
-      </footer>}>
+      </aside>}>
+      <div className="sir-review-body">
       {!data ? <p role="status">{error || 'Hämtar beställningen…'}</p> :
       <CustomerPriceDisplay><fieldset disabled={busy} className="min-w-0 space-y-4">
         {approved && (editing || locked) && <p className="text-sm">Vid nytt godkännande behåller oförändrade delar sina planerade fakturadatum. Ändrade delar behöver planeras på nytt.</p>}
@@ -215,15 +255,24 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
           }}>Förbered ändringsförslag</button>}
         </> : null}
         {editing && issues.length>0 && <p className="text-sm text-amber-900" role="status">{issues[0]}</p>}
-        {(locked || current?.status === 'draft' && !editingOther) && <button className={button} type="button" onClick={()=>setConfirm('withdraw')}>
-          {locked ? 'Återkalla version' : 'Återkalla utkast'}
+        {((locked && current.snapshot.optionId === item.id) || current?.status === 'draft' && !editingOther) && <button className={button} type="button" onClick={()=>setConfirm('withdraw')}>
+          {locked ? 'Återkalla version' : 'Kassera utkast'}
         </button>}
-        {data.history.length>1 && <details><summary className="cursor-pointer">Tidigare versioner</summary>
-          {data.history.slice(1).map(row=><p key={row.version} className="my-2 text-sm">Version {row.version} · {row.snapshot.title}
+        {data.history.some(row=>row !== current || row.status === 'withdrawn') && <details><summary className="cursor-pointer">Tidigare versioner</summary>
+          {data.history.filter(row=>row !== current || row.status === 'withdrawn').map(row=><p key={row.version} className="my-2 text-sm">Version {row.version} · {row.snapshot.title}{row.status === 'withdrawn' && ' · Återkallad'}
             {row.approved_on && <a className="ml-3 underline" href={href(row,true,true)}>Underskriven {row.approved_on}</a>}
           </p>)}
         </details>}
       </fieldset></CustomerPriceDisplay>}
-    </InvoiceReviewFrame>
+      </div>
+      </InvoiceSplitView>
+      <footer className="flex flex-wrap items-center gap-2">
+        <span role="status">{busy ? 'Arbetar…' : autosave.isPending() ? 'Sparar…'
+          : failed ? 'Inte sparat' : notice || (editing ? current?.status === 'draft' && !editingOther ? 'Utkast · Sparat' : 'Utkast'
+            : document ? 'Version ' + document.version : '')}</span>
+        {error && <span role="alert" className="text-sm text-red-800">{error}</span>}
+        {controls}
+      </footer>
+    </section>
   </div>
 }
