@@ -1,9 +1,11 @@
 import type { ComponentPropsWithoutRef, ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 
-export function CalculationColumns({ amount, last }: { amount: string; last: string }) {
+export function CalculationColumns({ title = 'Åtgärd', detail = 'Behöver hanteras', amount, last }: {
+  title?: string; detail?: string; amount: string; last: string
+}) {
   return <div className="gizmo-work-columns" aria-hidden="true">
-    <span>Åtgärd</span><span>Behöver hanteras</span><span>Status</span>
+    <span>{title}</span><span>{detail}</span><span>Status</span>
     <span className="gizmo-work-amount">{amount}</span><span className="gizmo-work-amount">{last}</span><span />
   </div>
 }

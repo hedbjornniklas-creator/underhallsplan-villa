@@ -2,7 +2,7 @@
 import { useCustomerPriceDisplay } from './CustomerPriceDisplay'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
+import { Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Tags, Trash2, Undo2 } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
 import { categoryOptions, currentCategoryChoice, legacyChoiceCategories, type CustomerChoiceCategory, type CustomerChoiceFileRef, type CustomerPlannedItem, type CustomerPlanning } from '@/lib/action-cases/customerPlanning'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
@@ -34,6 +34,10 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
   const [costing, setCosting] = useState<CustomerChoiceCosting>(initial.costing ?? {})
   const [optionFiles, setOptionFiles] = useState(initial.optionFiles ?? []), [projectFiles, setProjectFiles] = useState(files)
   const [busy, setBusy] = useState(''), [confirmed, setConfirmed] = useState(false)
+  const [managing, setManaging] = useState(false)
+  const [optionTitle, setOptionTitle] = useState('')
+  const [categoryId, setCategoryId] = useState('')
+  const [categoryTitle, setCategoryTitle] = useState('')
   const [expanded, setExpanded] = useState<string | null>(null), [expandedOption, setExpandedOption] = useState<string | null>(null)
   const [removed, setRemoved] = useState<{ categories: CustomerChoiceCategory[]; items: CustomerPlannedItem[]; costing: CustomerChoiceCosting; files: CustomerChoiceFileRef[]; index: number } | null>(null)
   const [pendingDelete, setPendingDelete] = useState<string | null>(null)
@@ -79,10 +83,22 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
     const next = items.map((i) => i.id === id ? { ...i, ...patch } : i)
     try { changeItems(synchronizeChoiceOffers(next, costing)) } catch { changeItems(next) }
   }
-  function addOption(category: CustomerChoiceCategory) {
+  const destination = categories.find(c => c.id === categoryId) ?? (categories.length === 1 && categoryId !== 'new' ? categories[0] : undefined)
+  const creatingCategory = !categories.length || categoryId === 'new'
+  const canAdd = items.length < 200 && Boolean(optionTitle.trim()) && (creatingCategory
+    ? categories.length < 200 && Boolean(categoryTitle.trim()) : Boolean(destination))
+  function addOption() {
+    if (!canAdd || busy || !ready) return
     const id = crypto.randomUUID()
-    changeItems([...items, { id, title: '', scope: '', status: 'planned', budgetOre: null, decisionBy: '' }])
-    patchCategory(category.id, { optionIds: [...category.optionIds, id] }); setExpandedOption(id)
+    if (creatingCategory) {
+      const newId = crypto.randomUUID()
+      changeCategories([...categories, { id: newId, title: categoryTitle.trim(), specification: '', decisionBy: '', optionIds: [id] }])
+      setCategoryId(newId)
+    } else if (destination) {
+      patchCategory(destination.id, { optionIds: [...destination.optionIds, id] })
+    } else return
+    changeItems([...items, { id, title: optionTitle.trim(), scope: '', status: 'planned', budgetOre: null, decisionBy: '' }])
+    setOptionTitle(''); setCategoryTitle(''); setExpandedOption(id)
   }
   function removeOption(id: string) {
     const category = categories.find((c) => c.optionIds.includes(id))
@@ -104,10 +120,11 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
     changeItems(items.filter((i) => !category.optionIds.includes(i.id)))
     setCosting(current => Object.fromEntries(Object.entries(current).filter(([key]) => !category.optionIds.includes(key))))
     setPendingDelete(null); setExpanded(null)
+    if (categoryId === id) setCategoryId('')
+    if (categories.length === 1) setManaging(false)
   }
   function moveOption(optionId: string, destination: string) {
     changeCategories(categories.map((category) => ({ ...category, optionIds: category.id === destination ? [...category.optionIds, optionId] : category.optionIds.filter((id) => id !== optionId) })))
-    setExpanded(destination)
   }
   function restoreRemoved() {
     if (!removed) return
@@ -165,62 +182,84 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
     finally { running.current = false; setBusy('') }
   }
   if (!ready) return <section className="mx-auto max-w-5xl"><p role="status" className="border-l-4 border-amber-400 bg-amber-50 p-3 text-sm">Kategorier och kundval behöver aktiveras av administratören.</p><CustomerPlannedItems items={items} /></section>
-  const incomplete = !categories.length || categories.some((c) => !c.title.trim() || !c.optionIds.length) || items.some((i) => !i.title.trim() || !i.scope.trim())
+  const needsCategory = categories.some(c => !c.title.trim() || !c.optionIds.length)
+  const incomplete = !categories.length || needsCategory || items.some(i => !i.title.trim() || !i.scope.trim())
   const calculationLabel = vatText('Kalkyl inkl. moms'), priceLabel = vatText('Kundpris inkl. moms')
+  const groups = categories.map(category => {
+    const choice = currentCategoryChoice(saved.sharedChoices, category.id)
+    const chosen = saved.sharedChoices?.items.find(i => i.id === choice?.optionId)
+    const previous = saved.sharedChoices?.choices.find(c => c.categoryId === category.id)
+    return { category, options: categoryOptions(category, items), chosen, needsChoice: Boolean(previous?.optionId && !chosen) }
+  })
   return <section className="gizmo-project-work gizmo-choice-categories" aria-label="Val och tillval">
     <div className="gizmo-section-heading">
-      <div><h2>Val och tillval</h2><p>{categories.length} {categories.length === 1 ? 'kategori' : 'kategorier'} · {items.length} alternativ</p></div>
-      <div className="flex max-w-full flex-wrap items-center gap-3"><CustomerPlanningSaveStatus pending={saving || Boolean(busy)} error={saveError} refreshing={busy === 'refresh'} onRetry={() => void autosave.retry()} /><button type="button" className={iconButton} title="Uppdatera kundval" aria-label="Uppdatera kundval" disabled={Boolean(busy) || saving || saveError} onClick={() => void refreshChoices()}><RefreshCw size={17} /></button></div>
+      <h2>Val och tillval</h2>
+      <div className="gizmo-choice-actions flex max-w-full flex-wrap items-center justify-end gap-2">
+        <CustomerPlanningSaveStatus pending={saving || Boolean(busy)} error={saveError} refreshing={busy === 'refresh'} onRetry={() => void autosave.retry()} />
+        {categories.length > 0 && <button type="button" className={needsCategory ? button : iconButton}
+          title="Hantera kategorier" aria-label="Hantera kategorier" aria-expanded={managing} disabled={Boolean(busy)}
+          onClick={() => { setManaging(!managing); setPendingDelete(null) }}>
+          <Tags size={17} />{needsCategory && 'Ofullständig kategori'}
+        </button>}
+        <button type="button" className={iconButton} title="Uppdatera kundval" aria-label="Uppdatera kundval"
+          disabled={Boolean(busy) || saving || saveError} onClick={() => void refreshChoices()}><RefreshCw size={17} /></button>
+      </div>
     </div>
-    <fieldset disabled={!ready || Boolean(busy)} className="min-w-0 divide-y divide-[#D5DCDD] border-b border-[#D5DCDD]">
-      {categories.length > 0 && <CalculationColumns amount={calculationLabel} last={priceLabel} />}
-      {categories.map((category) => {
-        const options = categoryOptions(category, items), choice = currentCategoryChoice(saved.sharedChoices, category.id)
-        const chosen = saved.sharedChoices?.items.find((i) => i.id === choice?.optionId)
-        const previous = saved.sharedChoices?.choices.find((c) => c.categoryId === category.id)
-        const summary = [`${options.length} alternativ`, chosen ? `Kundens val: ${chosen.title}` : previous?.optionId ? 'Nytt kundval behövs' : 'Inget alternativ valt', category.decisionBy && `Beslut ${category.decisionBy}`].filter(Boolean).join(' · ')
-        return <section key={category.id} className="gizmo-choice-group"><ProjectEditorRow title={category.title || 'Ny kategori'} summary={summary} open={expanded === category.id} onToggle={() => setExpanded(expanded === category.id ? null : category.id)}>
-          <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
-            <label className="text-sm">Kategori<input aria-label={`Kategori: ${category.title || 'Ny kategori'}`} className={field} value={category.title} maxLength={250} onChange={(e) => patchCategory(category.id, { title: e.target.value })} /></label>
-            <label className="text-sm">Önskat beslutsdatum<input aria-label={`Beslutsdatum för ${category.title}`} className={field} type="date" max="9999-12-31" value={category.decisionBy} onChange={(e) => patchCategory(category.id, { decisionBy: e.target.value })} /></label>
-            <button type="button" className={`${iconButton} sm:mt-6`} aria-label={`Ta bort kategori ${category.title}`} title="Ta bort kategori" onClick={() => setPendingDelete(category.id)}><Trash2 size={17} /></button>
-            <label className="text-sm sm:col-span-3">Gemensam specifikation<textarea aria-label={`Specifikation för ${category.title}`} className={field} rows={3} maxLength={12000} value={category.specification} onChange={(e) => patchCategory(category.id, { specification: e.target.value })} /></label>
-          </div>
-          {pendingDelete === category.id && <div role="alert" className="mb-4 border-l-4 border-amber-500 bg-amber-50 p-3 text-sm"><p>Ta bort kategorin {category.title} och dess {options.length} alternativ ur den interna planeringen?</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setPendingDelete(null)}>Avbryt</button><button type="button" className={`${button} bg-white text-rose-700`} onClick={() => removeCategory(category.id)}><Trash2 size={16} /> Ta bort kategori</button></div></div>}
-        </ProjectEditorRow>
-        <ul className="gizmo-work-rows" aria-label={category.title || 'Ny kategori'}>
-          {options.map(option => {
-            const rows = choiceRows(costing[option.id], option.id)
-            let sum = null
-            try { sum = choiceCalculatedPrice(rows) } catch { /* Invalid drafts are still editable. */ }
-            const need = !option.title.trim() || !option.scope.trim() ? 'Omfattning' : !rows.length ? 'Kalkyl saknas'
-              : !sum ? 'Komplettera kalkyl' : rows.some(r => !r.complete) ? 'Granska rader' : 'Klart'
-            const status = chosen?.id === option.id ? 'Kundens val' : sum && rows.every(r => r.complete) ? 'Kalkyl klar' : 'Utkast'
-            const count = optionFiles.filter(r => r.optionId === option.id).length
-            return <li key={option.id}>
-              <CalculationRow title={option.title || 'Nytt alternativ'} onClick={() => setExpandedOption(option.id)}
-                aria-label={`Redigera ${option.title || 'Nytt alternativ'}`} aria-expanded={expandedOption === option.id}
-                status={status} need={<>{need}{count > 0 && <small className="ml-2 inline-flex items-center gap-1"><Paperclip size={14} />{count} PDF</small>}</>}
-                amountLabel={calculationLabel} amount={<b>{sum ? money(sum.grossOre) : '–'}</b>}>
-                <span className="gizmo-work-amount gizmo-work-margin"><span className="gizmo-work-amount-label">{priceLabel}</span><b>{choicePriceLabel(option, money)}</b></span>
-              </CalculationRow>
-            </li>
-          })}
-        </ul>
-        <div className="px-3 pb-3">
-          <button type="button" className={`${button} mt-3`} disabled={items.length >= 200} onClick={() => addOption(category)}><Plus size={16} /> Lägg till alternativ</button>
-          {chosen && <p className="mt-3 text-sm text-[#596368]">Registrerat i delad version: {chosen.title}</p>}
-        </div></section>
-      })}
+    <fieldset disabled={Boolean(busy)} className="min-w-0">
+      {managing && categories.length > 0 && <section aria-label="Kategorier" className="mb-4 divide-y divide-[#D5DCDD] border-y border-[#D5DCDD]">
+        {groups.map(({ category, options, chosen, needsChoice }) => {
+          const summary = [`${options.length} alternativ`, chosen ? `Kundens val: ${chosen.title}` : needsChoice ? 'Nytt kundval behövs' : 'Inget alternativ valt', category.decisionBy && `Beslut ${category.decisionBy}`].filter(Boolean).join(' · ')
+          return <ProjectEditorRow key={category.id} title={category.title || 'Ny kategori'} summary={summary} open={expanded === category.id} onToggle={() => { setExpanded(expanded === category.id ? null : category.id); setPendingDelete(null) }}>
+            <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
+              <label className="text-sm">Kategori<input aria-label={`Kategori: ${category.title || 'Ny kategori'}`} className={field} value={category.title} maxLength={250} onChange={(e) => patchCategory(category.id, { title: e.target.value })} /></label>
+              <label className="text-sm">Önskat beslutsdatum<input aria-label={`Beslutsdatum för ${category.title}`} className={field} type="date" max="9999-12-31" value={category.decisionBy} onChange={(e) => patchCategory(category.id, { decisionBy: e.target.value })} /></label>
+              <button type="button" className={`${iconButton} sm:mt-6`} aria-label={`Ta bort kategori ${category.title}`} title="Ta bort kategori" onClick={() => setPendingDelete(category.id)}><Trash2 size={17} /></button>
+              <label className="text-sm sm:col-span-3">Gemensam specifikation<textarea aria-label={`Specifikation för ${category.title}`} className={field} rows={3} maxLength={12000} value={category.specification} onChange={(e) => patchCategory(category.id, { specification: e.target.value })} /></label>
+            </div>
+            {pendingDelete === category.id && <div role="alert" className="mb-4 border-l-4 border-amber-500 bg-amber-50 p-3 text-sm"><p>Ta bort kategorin {category.title} och dess {options.length} alternativ ur den interna planeringen?</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setPendingDelete(null)}>Avbryt</button><button type="button" className={`${button} bg-white text-rose-700`} onClick={() => removeCategory(category.id)}><Trash2 size={16} /> Ta bort kategori</button></div></div>}
+          </ProjectEditorRow>
+        })}
+      </section>}
+      <CalculationColumns title="Alternativ" detail="Kategori" amount={calculationLabel} last={priceLabel} />
+      <ul className="gizmo-work-rows" aria-label="Projektets tillval">
+        {groups.flatMap(({ category, options, chosen, needsChoice }) => options.map(option => {
+          const rows = choiceRows(costing[option.id], option.id)
+          let sum = null
+          try { sum = choiceCalculatedPrice(rows) } catch { /* Invalid drafts are still editable. */ }
+          const status = chosen?.id === option.id ? 'Kundens val' : needsChoice ? 'Nytt kundval behövs'
+            : !option.title.trim() || !option.scope.trim() ? 'Omfattning saknas'
+            : !rows.length ? 'Kalkyl saknas' : !sum ? 'Komplettera kalkyl'
+            : rows.some(r => !r.complete) ? 'Granska rader' : 'Kalkyl klar'
+          const count = optionFiles.filter(r => r.optionId === option.id).length
+          const label = category.title || 'Namnlös kategori'
+          return <li key={option.id}>
+            <CalculationRow title={option.title || 'Nytt alternativ'} onClick={() => setExpandedOption(option.id)}
+              aria-label={`Redigera ${option.title || 'Nytt alternativ'}`} aria-expanded={expandedOption === option.id}
+              aria-description={`${label}, ${status}`}
+              status={status} need={<>{label}{count > 0 && <small className="ml-2 inline-flex items-center gap-1"><Paperclip size={14} />{count} PDF</small>}</>}
+              amountLabel={calculationLabel} amount={<b>{sum ? money(sum.grossOre) : '–'}</b>}>
+              <span className="gizmo-work-amount gizmo-work-margin"><span className="gizmo-work-amount-label">{priceLabel}</span><b>{choicePriceLabel(option, money)}</b></span>
+            </CalculationRow>
+          </li>
+        }))}
+      </ul>
+      {!items.length && <p className="gizmo-empty">Inga alternativ ännu.</p>}
+      {removed && <button type="button" className={`${button} mt-3`} onClick={restoreRemoved}><Undo2 size={17} /> Ångra borttagning</button>}
+      <form className="gizmo-add-work gizmo-add-choice" onSubmit={event => { event.preventDefault(); addOption() }}>
+        <label>Nytt alternativ<input required name="optionTitle" maxLength={250} placeholder="Beskriv alternativet kort"
+          value={optionTitle} onChange={event => setOptionTitle(event.target.value)} /></label>
+        {categories.length > 0 && <label>Kategori<select name="categoryId" required value={creatingCategory ? 'new' : destination?.id ?? ''}
+          onChange={event => setCategoryId(event.target.value)}>
+          {categories.length > 1 && <option value="" disabled>Välj kategori</option>}
+          {categories.map(c => <option key={c.id} value={c.id}>{c.title || 'Namnlös kategori'}</option>)}
+          {categories.length < 200 && <option value="new">Ny kategori…</option>}
+        </select></label>}
+        {creatingCategory && <label>Ny kategori<input required name="categoryTitle" maxLength={250} placeholder="Kategorinamn"
+          value={categoryTitle} onChange={event => setCategoryTitle(event.target.value)} /></label>}
+        <button type="submit" className="gizmo-button" disabled={!canAdd}><Plus size={17} /> Lägg till alternativ</button>
+      </form>
     </fieldset>
-    {!categories.length && <p className="py-5 text-sm text-[#596368]">Inga kategorier har lagts till.</p>}
-    <div className="flex flex-wrap gap-3 py-4">
-      <button type="button" className={button} disabled={!ready || Boolean(busy) || categories.length >= 200} onClick={() => {
-        const id = crypto.randomUUID(); changeCategories([...categories, { id, title: '', specification: '', decisionBy: '', optionIds: [] }]); setExpanded(id)
-      }}><Plus size={17} /> Lägg till kategori</button>
-      {removed && <button type="button" className={button} disabled={!ready || Boolean(busy)} onClick={restoreRemoved}><Undo2 size={17} /> Ångra borttagning</button>}
-    </div>
-    <section className="mt-2 border-t border-[#D5DCDD] py-4"><h3 className="font-semibold">Kundens vy</h3>
+    <section className="py-4"><h3 className="font-semibold">Kundens vy</h3>
       <p className="mt-2 text-sm text-[#596368]">{saved.sharedItems.length ? `${saved.sharedChoices?.categories.length ?? legacyChoiceCategories(saved.sharedItems).length} kategorier visas för beställaren.` : 'Planeringen är intern.'}{saved.sharedItems.length && !shared ? ' Det finns ändringar som inte visas för beställaren.' : ''}</p>
       {!shared && categories.length > 0 && <label className="mt-4 flex items-start gap-3 text-sm"><input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[#206961]" checked={confirmed} disabled={!ready || Boolean(busy) || saving || saveError} onChange={(e) => setConfirmed(e.target.checked)} />Jag har granskat kategorier, alternativ, kundpriser och PDF-bilagor för beställaren. Valen är inte beställningar och påverkar inte avtalet.</label>}
       <div className="mt-3 flex flex-wrap gap-3">

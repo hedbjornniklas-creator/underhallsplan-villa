@@ -1,5 +1,11 @@
-.gizmo-choice-group .gizmo-editor-row-toggle { background-color: var(--uppdrag-table-head); }
-.gizmo-choice-group .gizmo-work-amount { overflow-wrap: anywhere; }
+.gizmo-choice-actions [role="status"]:not(:has(button)) { width: 86px; }
+.gizmo-choice-actions button[aria-expanded="true"] { background: var(--uppdrag-selected); }
+.gizmo-add-choice select { display: block; width: 100%; margin-top: 6px; border: 1px solid var(--uppdrag-line); padding: 10px 12px; background: white; }
+.gizmo-add-choice :is(input, select) { height: 46px; }
+.gizmo-add-choice button { flex-shrink: 0; min-height: 46px; }
+@container gizmo-project-work (max-width: 740px) {
+  .gizmo-add-work.gizmo-add-choice { flex-direction: column; align-items: stretch; }
+}
 .gizmo-choice-price-total { max-width: 400px; margin: 12px 0 0 auto; font-size: 14px; font-variant-numeric: tabular-nums; }
 .gizmo-choice-price-total > div { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; }
 .gizmo-choice-price-total > div:last-child { border-top: 1px solid #D5DCDD; font-weight: 600; }
