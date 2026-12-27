@@ -1,9 +1,13 @@
 import type { ActionCaseItemView } from './contracts'
 import type { CustomerPlannedItem } from './customerPlanning'
 // @ts-expect-error Node strip-types tests require the explicit extension.
-import { choiceCostLine, choiceRowCost, choiceRows, isChoiceCalculation, type CustomerChoiceCosting, type CustomerChoiceCostRow, type CustomerChoiceCalculation } from './customerChoiceCosting.ts'
+import { choiceCalculatedPrice, choiceCostLine, choiceRowCost, choiceRows, isChoiceCalculation, type CustomerChoiceCosting, type CustomerChoiceCostRow, type CustomerChoiceCalculation } from './customerChoiceCosting.ts'
 // @ts-expect-error Node strip-types tests require the explicit extension.
-import { choiceOfferForEditing } from './choiceOffer.ts'
+import { choiceOfferBudget, choiceOfferForEditing } from './choiceOffer.ts'
+// @ts-expect-error Node strip-types tests require the explicit extension.
+import { displayedCustomerAmount } from './customerPresentation.ts'
+// @ts-expect-error Node strip-types tests require the explicit extension.
+import { workItemMargin } from './workSums.ts'
 
 type Costing = CustomerChoiceCosting[string] | undefined
 const numberOrNull = (v: unknown) => v == null || v === '' ? null : Number(v)
@@ -52,4 +56,13 @@ export function editChoiceWorksheet(option: CustomerPlannedItem, current: Costin
       return { ...row, quantity: line.quantity, unit: line.unit, unitCostOre: row.costOre, category: line.category, chargeType: line.chargeType }
     }),
   }
+}
+
+export function choiceListAmounts(option: Pick<CustomerPlannedItem, 'offer' | 'budgetOre'>, rows: CustomerChoiceCostRow[]) {
+  const sum = choiceCalculatedPrice(rows)
+  // Mixed and running prices have no comparable whole-option revenue.
+  const gross = option.offer ? choiceOfferBudget(option.offer) : option.budgetOre
+  const net = sum && !option.offer?.priceNeutral ? displayedCustomerAmount(gross, 'excl') : null
+  const margin = workItemMargin({ costLines: rows.map(choiceCostLine) }, { amountOre: net, partial: net === null })
+  return { sum, margin }
 }

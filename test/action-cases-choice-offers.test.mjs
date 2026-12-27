@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { choiceOfferForEditing, normalizeChoiceOffer, synchronizeChoiceOffers, calculatedChoicePricing, choiceOfferBudget, choicePriceLabel, choiceTimeText } from '../src/lib/action-cases/choiceOffer.ts'
 import { choiceOfferSections } from '../src/lib/action-cases/choiceOfferDocument.ts'
 import { normalizeCustomerChoiceCosting, choiceRowCost, choiceCalculatedPrice, guardChoiceCostingDowngrade } from '../src/lib/action-cases/customerChoiceCosting.ts'
-import { choiceWorksheet, choiceLineEdit } from '../src/lib/action-cases/choiceWorksheet.ts'
+import { choiceWorksheet, choiceLineEdit, choiceListAmounts } from '../src/lib/action-cases/choiceWorksheet.ts'
 import { calculateActionCaseCostTotals } from '../src/lib/action-cases/domain.ts'
 import { normalizePlannedItems } from '../src/lib/action-cases/customerPlanning.ts'
 
@@ -84,6 +84,25 @@ test('PDF/public projection includes customer running terms and time, not privat
   for (const phrase of ['750,00', '15 %', 'Moms tillkommer', 'inte ett fast pris', '3 arbetsdagar']) assert.ok(text.includes(phrase), phrase)
   assert.doesNotMatch(text, /123456789|private|costOre|Fast pris inklusive/)
   assert.match(choiceTimeText({ status: 'extension', workingDays: null, explanation: '' }), /inte fastställd/)
+})
+
+test('option margin uses agreed net revenue and costs with reserve, excluding all markups', () => {
+  const bath = { budgetOre: 82500000 }
+  const lines = [
+    row(2, { quantity: 1, costOre: 38192200, unitCostOre: 38192200, fixedMarkupOre: 10000 }),
+    row(3, { quantity: 54, costOre: 2160000, unitCostOre: 40000, reservePercent: 14 / 54 * 100, markupBasisPoints: 3750 }),
+  ]
+  const { margin } = choiceListAmounts(bath, lines)
+  assert.equal(margin.resultOre, 25087800)
+  assert.equal(margin.margin.toFixed(1), '38.0')
+  assert.equal(choiceListAmounts({budgetOre: 50000000}, lines).margin.resultOre, -912200)
+  assert.equal(choiceListAmounts({budgetOre: null}, lines).margin.resultOre, null)
+  assert.equal(choiceListAmounts(bath, []).margin.resultOre, null)
+  assert.equal(choiceListAmounts(bath, [...lines, row(5, {unitCostOre: null, costOre: null})]).margin.resultOre, null)
+  for (const mode of ['running','mixed']) {
+    assert.equal(choiceListAmounts({...bath, offer:offer({pricing:{...offer({}).pricing,mode}})}, lines).margin.resultOre, null)
+  }
+  assert.equal(choiceListAmounts({...bath,offer:offer({priceNeutral:true})}, lines).margin.resultOre, null)
 })
 
 test('unchanged older rows keep per-line rounding even alongside new rows', () => {

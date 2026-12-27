@@ -25,7 +25,11 @@ export function workItemCost(item: Pick<ActionCaseItemView, 'costLines' | 'lumpS
     const amountOre = item.lumpSum.internalCost === null ? null : ore(item.lumpSum.internalCost)
     return { amountOre, partial: amountOre === null }
   }
-  const coverage = actionCaseCostCoverage(item.costLines.map(line => ({ ...line, markupPercent: 0 })))
+  // Keep the reserve in the cost base, never the fee or any fixed markup.
+  const coverage = actionCaseCostCoverage(item.costLines.map(line => ({
+    ...line, markupPercent: 0, fixedMarkupOre: null,
+    legacyChoiceOre: line.legacyChoiceOre && { cost: line.legacyChoiceOre.cost, price: line.legacyChoiceOre.cost },
+  })))
   const reservedCost = coverage.knownTotals.customerPrice
   const amountOre = reservedCost === null ? null : ore(reservedCost)
   return { amountOre, partial: amountOre === null || coverage.missingQuantity > 0 || coverage.missingPrice > 0 }

@@ -22,7 +22,7 @@ import { supabase } from '@/lib/supabaseClient'
 import ActionCaseImageBank from './ActionCaseImageBank'
 import NativeProjectFiles, { writeNativeFile } from './NativeProjectFiles'
 import ActionCaseItemSheet from './ActionCaseItemSheet'
-import { CalculationColumns, CalculationRow } from './CalculationList'
+import { CalculationColumns, CalculationRow, sumLabel, WorkMargin } from './CalculationList'
 import ActionCaseRequestSheet, { ActionCaseRequestsPanel } from './ActionCaseQuoteRequests'
 import { actionCaseItemCompletion } from '@/lib/action-cases/domain'
 import { workItemGuidance } from '@/lib/action-cases/workItemGuidance'
@@ -60,20 +60,6 @@ const ITEM_STATUS: Record<ActionCaseItemView['status'], string> = {
   offered: 'Offererad', approved: 'Godkänd', declined: 'Avböjd', scheduled: 'Planerad',
   in_progress: 'Pågår', ready_for_review: 'Klar för kontroll', completed: 'Slutförd', cancelled: 'Avbruten',
 }
-const sumFormat = new Intl.NumberFormat('sv-SE', { style: 'currency', currency: 'SEK' })
-const sumLabel = (value: number | null) => value === null ? 'Ej beräknat' : sumFormat.format(value / 100)
-const marginPercent = new Intl.NumberFormat('sv-SE', { style: 'percent', maximumFractionDigits: 1 })
-
-function WorkMargin({ value, showPartial = true }: { value: ReturnType<typeof workItemMargin>; showPartial?: boolean }) {
-  return <span className="gizmo-work-amount gizmo-work-margin">
-    <span className="gizmo-work-margin-label">Marginal exkl. moms</span>
-    <span className="gizmo-work-margin-values"><b>{sumLabel(value.resultOre)}</b>
-      {value.resultOre !== null && <span>{value.margin === null ? '—' : marginPercent.format(value.margin / 100)}</span>}
-    </span>
-    {showPartial && value.partial && value.resultOre !== null && <small>Preliminärt</small>}
-  </span>
-}
-
 function completion(item: ActionCaseItemView) {
   return actionCaseItemCompletion(item)
 }

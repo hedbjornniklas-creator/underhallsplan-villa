@@ -12,7 +12,8 @@ import { choiceOfferBudget, choiceOfferForEditing, choicePriceLabel, synchronize
 import { retainNewerDraft } from '@/lib/action-cases/draftSave'
 import CustomerChoiceOptionSheet from './CustomerChoiceOptionSheet'
 import ProjectEditorRow from './ProjectEditorRow'
-import { CalculationColumns, CalculationRow } from './CalculationList'
+import { CalculationColumns, CalculationRow, WorkMargin } from './CalculationList'
+import { choiceListAmounts } from '@/lib/action-cases/choiceWorksheet'
 import { useCustomerPlanningAutosave, type CustomerPlanningSnapshot } from './useCustomerPlanningAutosave'
 import CustomerPlanningSaveStatus from './CustomerPlanningSaveStatus'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
@@ -220,12 +221,13 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
           </ProjectEditorRow>
         })}
       </section>}
-      <CalculationColumns title="Alternativ" detail="Kategori" amount={calculationLabel} last={priceLabel} />
+      <CalculationColumns withMargin title="Alternativ" detail="Kategori" amount={calculationLabel} last={priceLabel} />
       <ul className="gizmo-work-rows" aria-label="Projektets tillval">
         {groups.flatMap(({ category, options, chosen, needsChoice }) => options.map(option => {
           const rows = choiceRows(costing[option.id], option.id)
-          let sum = null
-          try { sum = choiceCalculatedPrice(rows) } catch { /* Invalid drafts are still editable. */ }
+          let amounts = null
+          try { amounts = choiceListAmounts(option, rows) } catch { /* Invalid drafts are still editable. */ }
+          const sum = amounts?.sum
           const status = chosen?.id === option.id ? 'Kundens val' : needsChoice ? 'Nytt kundval behövs'
             : !option.title.trim() || !option.scope.trim() ? 'Omfattning saknas'
             : !rows.length ? 'Kalkyl saknas' : !sum ? 'Komplettera kalkyl'
@@ -238,7 +240,8 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
               aria-description={`${label}, ${status}`}
               status={status} need={<>{label}{count > 0 && <small className="ml-2 inline-flex items-center gap-1"><Paperclip size={14} />{count} PDF</small>}</>}
               amountLabel={calculationLabel} amount={<b>{sum ? money(sum.grossOre) : '–'}</b>}>
-              <span className="gizmo-work-amount gizmo-work-margin"><span className="gizmo-work-amount-label">{priceLabel}</span><b>{choicePriceLabel(option, money)}</b></span>
+              <span className="gizmo-work-amount gizmo-work-customer-price"><span className="gizmo-work-amount-label">{priceLabel}</span><b>{choicePriceLabel(option, money)}</b></span>
+              <WorkMargin value={amounts?.margin ?? { resultOre: null, margin: null, partial: true }} />
             </CalculationRow>
           </li>
         }))}
