@@ -27,21 +27,57 @@ export async function testBillingFlow(base, output) {
     control.dispatchEvent(new Event(control.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
   }, label, value)
   const saved = async () => { await page.waitForFunction(() => document.querySelector('[data-testid=dirty]').textContent === 'clean'); await new Promise(r => setTimeout(r, 100)) }
+  const checkPlanWidth = async () => assert.ok(await page.$eval('.gbf-plan .sir-scroll', e => e.scrollWidth <= e.clientWidth + 1))
   try {
     await page.setViewport({ width: 1440, height: 1000 })
+    const filter = '[aria-label="Visa avtal eller tillägg"]'
+    const bathroom = '00000000-0000-4000-8000-000000000005'
+    await page.goto(base + '?plan=1&addition=1&milestones=1', { waitUntil: 'networkidle0' })
+    await page.waitForSelector(filter)
+    await page.select(filter, bathroom)
+    await page.waitForFunction(() => document.querySelectorAll('.gbf-plan-rows tbody tr').length === 4)
+    assert.ok(await page.$$eval('.gbf-plan-rows tbody td[data-field="date"]', cells => cells.length === 4 && cells.every(e => e.innerText.trim() === '–')))
+    await page.click('.gbf-plan-rows input[aria-label*="Flytspackling"]')
+    for (const width of [1440, 390]) {
+      await page.setViewport({ width, height: 940 })
+      await page.screenshot({path: resolve(output, 'schedule-milestones-' + width + '.png'), fullPage:true})
+      await checkPlanWidth()
+    }
+    assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)
+    await click('Skapa fakturaunderlag')
+    await click('Spara underlag')
+    await page.waitForFunction(() => window.fixture.data().flow.bases.length === 1, { timeout: 5000 })
+    await saved()
+    assert.deepEqual(await page.evaluate(() => {
+      const {entries, bases, plannedPayments} = window.fixture.data().flow
+      return [entries.length, bases[0].lines.map(l => l.netOre), entries[0].undatedPlan, (plannedPayments ?? []).length]
+    }), [1, [19800000], true, 0])
+    await page.setViewport({ width: 1440, height: 1000 })
     await page.goto(base + '?plan=1&addition=1', { waitUntil: 'networkidle0' })
-    await click('Planera')
+    await page.waitForSelector('[aria-label="Välj Badrum · Slutbetalning"]')
+    assert.equal(await page.$$eval('.gbf-plan table',nodes=>nodes.length),1)
+    assert.equal(await page.evaluate(()=>window.fixture.calls.length),0)
+    assert.equal(await page.$eval('.gbf-plan-rows tbody tr:first-child [data-field=date]',e=>e.innerText),'2027-01-31')
+    await page.click('[aria-label="Planerat fakturadatum för Badrum · Slutbetalning"]')
     await page.waitForSelector('[role=dialog]')
     assert.equal(await page.$eval('[role=dialog] input[type=date]', e=>e.value), '2027-01-31')
-    assert.ok(await page.$('[role=dialog] input[readonly]'))
+    assert.ok(await page.$('[role=dialog] input[inputmode=decimal][readonly]'))
+    await fill('Planerat fakturadatum','')
     await click('Spara delbetalning')
+    await page.waitForFunction(()=>!document.querySelector('[role=dialog]'))
     await page.waitForSelector('[aria-label="Välj Badrum · Slutbetalning"]')
     await saved()
+    assert.equal(await page.evaluate(()=>window.fixture.data().flow.plannedPayments[0].date),'')
+    await page.click('[aria-label="Ta bort planering för Badrum · Slutbetalning"]')
+    await click('Ta bort')
+    await page.waitForFunction(()=>!document.querySelector('[role=dialog]'))
+    await saved()
+    assert.equal(await page.evaluate(()=>window.fixture.data().flow.plannedPayments.length),0)
     await page.click('[aria-label="Välj Badrum · Slutbetalning"]')
     for (const width of [1440,390]) {
       await page.setViewport({ width, height: 940 })
       await page.screenshot({path: resolve(output, 'schedule-addition-' + width + '.png'), fullPage:true})
-      assert.ok(await page.evaluate(() => [...document.querySelectorAll('.gbf-plan .gbf-table')].every(e => e.scrollWidth <= e.clientWidth + 1)))
+      await checkPlanWidth()
     }
     await click('Skapa fakturaunderlag')
     await click('Spara underlag')
@@ -49,16 +85,26 @@ export async function testBillingFlow(base, output) {
     await saved()
     assert.deepEqual(await page.evaluate(() => window.fixture.data().flow.bases[0].lines.map(l => [l.netOre, l.vatRate])), [[66000000, 25]])
     await page.reload({waitUntil:'networkidle0'})
-    const filter = '[aria-label="Visa avtal eller tillägg"]'
     await page.waitForSelector(filter)
-    await page.select(filter, '00000000-0000-4000-8000-000000000005')
+    await page.select(filter, bathroom)
     const balance = await page.$eval('[aria-label="Tilläggets saldo inklusive moms"]', e=>e.innerText.replace(/\s/g,''))
     assert.match(balance,/Reserverat:825000,00kr/)
     assert.match(balance,/Kvarförnyaunderlaginkl.moms:0,00kr/)
     assert.equal(await page.$$('.gbf-plan-rows input').then(nodes=>nodes.length),0)
     await page.setViewport({ width: 1440, height: 1000 })
     await page.goto(base + '?plan=1', { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.gbf-plan-rows tbody tr')
+    assert.equal(await page.$$eval('.gbf-plan-rows tbody tr',rows=>rows.length),2)
+    assert.equal(await page.$$eval('.gbf-plan-rows td[data-field=date]',nodes=>nodes.every(e=>e.innerText==='–')),true)
+    await page.click('.gbf-pay-date')
+    await page.waitForSelector('[role=dialog] input[inputmode=decimal][readonly]')
+    await click('Avbryt')
+    await page.waitForFunction(() => !document.querySelector('[role=dialog]'))
+    await page.click('.gbf-plan [data-field="amount"] button')
+    assert.equal(await page.$eval('.gbf-plan-rows th[data-field="amount"]',el=>el.ariaSort),'ascending')
+    await page.click('.gbf-plan .sir-tools [data-status=done]')
     await page.waitForSelector('.gbf-plan-empty')
+    await page.click('.gbf-plan .sir-tools [data-status=all]')
     assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)
     for (const [part, desc, gross, date] of [[0, 'Bygg december', '133 375', '2026-12-31'],
       [1, 'Etablering december', '62500', '2026-12-31'], [0, 'Bygg januari', '133375', '2027-01-31']]) {
@@ -79,11 +125,12 @@ export async function testBillingFlow(base, output) {
     }
     await page.reload({ waitUntil: 'networkidle0' })
     await page.waitForSelector('.gbf-plan-rows')
+    assert.equal(await page.$$eval('.gbf-plan-rows tbody tr',rows=>rows.length),5)
     assert.equal(await page.evaluate(() => window.fixture.data().flow.entries.length), 0)
     for (const label of ['Bygg december','Etablering december']) await page.click('[aria-label="Välj ' + label + '"]')
     for (const width of [1440,390]) {
       await page.setViewport({ width, height: 940 })
-      assert.ok(await page.evaluate(() => [...document.querySelectorAll('.gbf-plan .gbf-table')].every(e => e.scrollWidth <= e.clientWidth + 1)))
+      await checkPlanWidth()
       await page.screenshot({path: resolve(output, 'schedule-' + width + '.png'), fullPage:true})
     }
     const beforePreview = await page.evaluate(() => JSON.stringify(window.fixture.data().flow))

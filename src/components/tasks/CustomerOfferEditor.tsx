@@ -830,6 +830,7 @@ export default function CustomerOfferEditor({
             purchases={purchases} onBackToPurchases={() => { setPurchases(undefined); setPaymentView('supplier') }}
             schedule={showSchedule ? {
               version: locked ? planOffer.version : 0, orderId:paymentOrder,
+              installments: locked ? planOffer.snapshot.paymentPlan?.installments : undefined,
               document: locked && <PaymentPlanDocument plan={planOffer.snapshot.paymentPlan} paymentTerms={planOffer.snapshot.paymentTerms} conditions={planOffer.snapshot.paymentConditions} />,
               onSaved: () => { setBillingBasisId(undefined); setBillingSupplierId(undefined); setPaymentView('basis') },
             } : undefined}

@@ -1,22 +1,36 @@
 'use client'
 
 import { useId, useState, type ReactNode } from 'react'
-import { ArrowRight, LockKeyhole, Pencil, Plus, Trash2, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, CalendarDays, LockKeyhole, Pencil, Plus, Trash2, Undo2 } from 'lucide-react'
 import {
-  billingCanReturnPayment, billingEntryBalance, billingMoney as money, billingNet, billingParseAmount,
+  billingCanReturnPayment, billingUnplannedAmount, type AgreedPayment, billingMoney as money, billingNet, billingParseAmount,
   billingPlanBalance, billingPlanSettlement, billingPlanPart, billingTotals, billingSelectionMatches, type BillingCandidate, type BillingEntry,
   type BillingFlow, type BillingRate, type BillingWorkspace, type PlannedPayment,
 } from '@/lib/action-cases/billingFlow'
 import Drawer from './BillingDrawer'
 
-export type ScheduleView = { version: number; orderId?: string; document: ReactNode; onSaved: () => void }
+export type ScheduleView = { version: number; installments?: { id: string; plannedDate: string }[]; orderId?: string; document: ReactNode; onSaved: () => void }
 type ScheduleProps = {
   view: ScheduleView; data: BillingWorkspace | null; editable: boolean; busy: boolean; notice: ReactNode
   onCommand: (command: Record<string, unknown>) => Promise<BillingWorkspace | null>
-  onReview: (lines: { id: string; netOre: number; planned: boolean }[]) => void
+  onReview: (lines: { id: string; netOre: number; planned: boolean; agreed?: AgreedPayment }[]) => void
 }
 const gross = (netOre: number, vatRate: BillingRate) => billingTotals([{ netOre, vatRate }]).grossOre
 const inputValue = (ore: number) => (ore / 100).toFixed(2).replace('.', ',')
+
+type ScheduleRow = {
+  id:string; part?:BillingCandidate; description:string; date:string; stage:string; amount:number; vatRate:BillingRate
+  selectable:number; entry?:BillingEntry; payment?:PlannedPayment; agreed?:AgreedPayment
+  settlement?:ReturnType<typeof billingPlanSettlement>
+}
+const filters=[['all','Alla'],['ready','Att fakturera'],['reserved','I underlag'],['done','Klar'],['review','Stäm av']] as const
+const columns=[['source','Avser'],['description','Delbetalning'],['condition','Villkor'],['date','Planerat datum'],['amount','Belopp inkl. moms'],['stage','Status']] as const
+function stageGroup(stage:string) {
+  if (['Enligt villkor','Planerad','Att fakturera'].includes(stage)) return 'ready'
+  if (stage==='I underlag') return 'reserved'
+  if (['Fakturerad','Krediterad','Avstådd'].includes(stage)) return 'done'
+  return 'review'
+}
 
 function entryStage(b: ReturnType<typeof billingPlanSettlement>) {
   if (b.cancelled) return 'Stäm av makulering'
@@ -29,8 +43,10 @@ function entryStage(b: ReturnType<typeof billingPlanSettlement>) {
 }
 
 export default function ProjectInvoiceSchedule({ data, view, editable, busy, notice, onCommand, onReview }: ScheduleProps) {
+  const [stageFilter,setStageFilter]=useState<typeof filters[number][0]>('all')
+  const [sort,setSort]=useState<{key:typeof columns[number][0];desc:boolean}>({key:'date',desc:false})
   const [picked, setPicked] = useState<string[]>([])
-  const [dialog, setDialog] = useState<{ revision: number; editor?: PlannedPayment | 'new'; partKey?: string; remove?: PlannedPayment } | null>(null)
+  const [dialog, setDialog] = useState<{ revision: number; editor?: PlannedPayment | 'new'; partKey?: string; dateOnly?: boolean; remove?: PlannedPayment } | null>(null)
   // A retry can complete via the shared save handler, outside this dialog.
   const { editor, remove, partKey } = dialog && dialog.revision === data?.revision ? dialog : {}
   const [receipt, setReceipt] = useState('')
@@ -47,37 +63,72 @@ export default function ProjectInvoiceSchedule({ data, view, editable, busy, not
   const needsReview = !!data?.legacyCount && !flow?.legacyConfirmed
   const writable = editable && !flow?.economyClosed && !needsReview
   const known = (p: PlannedPayment) => balances.some(b => b.part.key === p.key && b.part.fingerprint === p.fingerprint && !b.stale)
-  const rows = [
-    ...drafts.map(p => ({ key: p.key, row: p, stage: known(p) ? 'Planerad' : 'Ändrat avtal' })),
-    ...(flow?.entries ?? []).flatMap(e => {
-      const a = flow?.agreements.find(t => t.id === e.agreementId)
-      if (!flow || e.superseded || !a || !billingPlanPart(a) || !visible(a.key)) return []
-      const settlement = billingPlanSettlement(flow, e, data?.invoiceStatus)
-      return [{ key:a.key, row:e, settlement, stage:entryStage(settlement) }]
-    }),
-  ].filter(r=>visible(r.key)).sort((a,b) => a.row.date.localeCompare(b.row.date))
-  const summary = orders.has(chosen) ? rows.reduce((totals, r) => {
-    if ('settlement' in r) {
-      const { row, settlement } = r
-      totals.invoiced += gross(settlement.invoicedOre, row.vatRate)
-      totals.reserved += gross(settlement.reservedOre, row.vatRate)
-      totals.remaining += gross(Math.max(0,settlement.availableOre), row.vatRate)
-    } else if (known(r.row)) {
-      totals.remaining += gross(r.row.netOre, r.row.vatRate)
-    }
-    return totals
-  }, { invoiced:0, reserved:0, remaining:balances.reduce((n,b)=>n+gross(Math.max(0,b.remaining),b.vat),0) }) : null
-  const selectable = (row: PlannedPayment | BillingEntry) => {
-    if (!('agreementId' in row)) return known(row) ? row.netOre : 0
-    return flow && row.fromPlan ? billingEntryBalance(flow, row).availableOre : 0
-  }
-  const selected = rows.flatMap(({ row }) => {
-    const netOre = selectable(row)
-    return picked.includes(row.id) && netOre > 0
-      ? [{ id: row.id, netOre, vatRate: row.vatRate, planned: !('agreementId' in row) }] : []
+  const contractDate = (part?:BillingCandidate) => part?.addition?.date ??
+    view.installments?.find(i=>'base:payment:'+i.id === part?.key)?.plannedDate ?? ''
+  const suggestions = balances.flatMap(b => {
+    if (b.remaining <= 0) return []
+    const {part} = b
+    const amount = billingUnplannedAmount(part,b)
+    const date = contractDate(part)
+    const stage = b.stale ? 'Ändrat avtal' : gross(b.remaining,b.vat) !== amount ? 'Stäm av moms'
+      : part.addition && part.fixedGrossOre !== amount ? 'Stäm av belopp' : date ? 'Planerad' : 'Enligt villkor'
+    const agreed = {key:part.key, fingerprint:part.fingerprint, vatRate:b.vat, date}
+    return [{part, id:'agreed:'+part.key, description:part.title, date, stage, amount, agreed,
+      selectable:stageGroup(stage)==='ready' ? b.remaining : 0, vatRate:b.vat}]
   })
-  const exact = billingSelectionMatches(selected)
-  const agreed = selected.reduce((sum,row) => sum + gross(row.netOre,row.vatRate),0)
+  const rows: ScheduleRow[] = [
+    ...suggestions,
+    ...drafts.filter(p=>visible(p.key)).map(p=>({
+      id:p.id, description:p.description, date:p.date, payment:p, part:parts.find(c=>c.key===p.key),
+      stage:!known(p) ? 'Ändrat avtal' : p.date ? 'Planerad' : 'Enligt villkor',
+      selectable:known(p) ? p.netOre : 0, vatRate:p.vatRate, amount:gross(p.netOre,p.vatRate),
+    })),
+    ...(flow?.entries ?? []).flatMap(e=>{
+      const a=flow?.agreements.find(t=>t.id===e.agreementId)
+      if (!flow || e.superseded || !a || !billingPlanPart(a) || !visible(a.key)) return []
+      const settlement=billingPlanSettlement(flow,e,data?.invoiceStatus)
+      const selectable=e.fromPlan && !settlement.cancelled && !settlement.mismatch && !settlement.blocked
+        ? Math.max(0,settlement.availableOre) : 0
+      return [{id:e.id,part:a,entry:e,settlement,stage:entryStage(settlement),selectable,
+        date:e.undatedPlan ? '' : e.date,description:e.description,vatRate:e.vatRate,
+        amount:gross(e.netOre-(e.adjustedOre ?? 0)-e.waivedOre,e.vatRate)}]
+    }),
+  ]
+  const summary=rows.reduce((totals,r)=>{
+    if (r.settlement) {
+      totals.invoiced+=gross(r.settlement.invoicedOre,r.vatRate)
+      totals.reserved+=gross(r.settlement.reservedOre,r.vatRate)
+    }
+    totals.remaining+=gross(r.selectable,r.vatRate)
+    return totals
+  },{invoiced:0,reserved:0,remaining:0})
+  const filtered=rows.filter(row=>stageFilter==='all' || stageGroup(row.stage)===stageFilter)
+  const sortValue=(row:ScheduleRow) => {
+    if (sort.key==='source') return row.part?.addition?.title ?? 'Grundavtal'
+    if (sort.key==='condition') return row.part?.conditions ?? ''
+    return row[sort.key]
+  }
+  filtered.sort((a,b)=>{
+    const x=sortValue(a), y=sortValue(b)
+    if (sort.key==='date' && (!x || !y)) return Number(!x)-Number(!y)
+    return (sort.desc ? -1 : 1)*(typeof x==='number' && typeof y==='number' ? x-y
+      : String(x).localeCompare(String(y),'sv',{numeric:true}))
+  })
+  const eligible=filtered.filter(r=>r.selectable>0)
+  const selected=eligible.filter(r=>picked.includes(r.id)).map(r=>({
+    id:r.id,netOre:r.selectable,vatRate:r.vatRate,planned:!r.entry,agreed:r.agreed,
+  }))
+  const exact=billingSelectionMatches(selected)
+  const agreed=selected.reduce((sum,row)=>sum+gross(row.netOre,row.vatRate),0)
+  const canSplit=balances.some(b=>!b.part.addition && !b.stale && b.remaining>0)
+  function edit(row:ScheduleRow, dateOnly = false) {
+    if (!data || !writable || row.entry || (row.agreed && row.stage==='Ändrat avtal')) return
+    setDialog({revision:data.revision, editor:row.payment ?? 'new', partKey:row.part?.key, dateOnly})
+  }
+  function toggle(row:ScheduleRow) {
+    setReceipt('')
+    setPicked(old=>old.includes(row.id) ? old.filter(id=>id!==row.id) : [...old,row.id])
+  }
 
   async function save(command: Record<string, unknown>, message: string) {
     setReceipt('')
@@ -86,104 +137,127 @@ export default function ProjectInvoiceSchedule({ data, view, editable, busy, not
     setDialog(null); setPicked([]); setReceipt(message)
   }
 
-  return <section data-additions={!!orders.size} className="gbf gbf-plan" aria-label="Betalningsplan">
-    <div className="gbf-toolbar"><h3>Avtalad betalningsplan</h3>
-      {orders.size > 0 && <select className="min-w-0 max-w-full rounded border p-2 text-sm" aria-label="Visa avtal eller tillägg"
-        value={chosen} onChange={event=>{setFilter(event.target.value); setPicked([]); setDialog(null); setReceipt('')}}>
-        <option value="">Alla avtal och tillägg</option>
-        {available.some(p=>!p.addition) && <option value="base">Grundavtal</option>}
-        {Array.from(orders,([id,title])=><option key={id} value={id}>Tillägg · {title}</option>)}
-      </select>}
-      {view.version > 0 && !orders.size && <span className="gbf-plan-lock"><LockKeyhole size={15} />Låst · Version {view.version}</span>}
+  return <section className="gbf gbf-plan" aria-label="Betalningsplan">
+    <div className="psi sir gbf-schedule">
+      <div className="sir-bar">
+        {orders.size > 0 && <select aria-label="Visa avtal eller tillägg" value={chosen}
+          onChange={event=>{setFilter(event.target.value); setStageFilter('all'); setPicked([]); setDialog(null); setReceipt('')}}>
+          <option value="">Alla avtal och tillägg</option>
+          {available.some(p=>!p.addition) && <option value="base">Grundavtal</option>}
+          {Array.from(orders,([id,title])=><option key={id} value={id}>Tillägg · {title}</option>)}
+        </select>}
+        {view.version > 0 && !orders.size && <span className="gbf-plan-lock"><LockKeyhole size={15}/>Grundavtal · Version {view.version}</span>}
+        {data?.canManage && canSplit && <button className="gizmo-button" type="button" disabled={!writable}
+          onClick={()=>setDialog({revision:data.revision, editor:'new'})}><Plus size={16}/>Ny delbetalning</button>}
+      </div>
+      {!editor && !remove && notice}
+      {!data && !notice && <p role="status">Hämtar betalningsplan…</p>}
+      {data && flow && <>
+        {!parts.length && <p className="gbf-warning">Det finns ingen komplett låst betalningsplan för den här avtalsversionen.</p>}
+        {needsReview && <p className="gbf-warning">Tidigare underlag behöver stämmas av under Underlag och fakturor.</p>}
+        {(!data.canManage || data.cancelled || flow.economyClosed) && <p className="gbf-status">Betalningsplanen är skrivskyddad.</p>}
+        {!!rows.length && <>
+          <div className="sir-tools">
+            <div role="group" aria-label="Filtrera delbetalningar">{filters.map(([key,label])=>{
+              const count=key==='all' ? rows.length : rows.filter(r=>stageGroup(r.stage)===key).length
+              if (!count && key==='review' && stageFilter!==key) return null
+              return <button type="button" key={key} data-status={key} aria-pressed={stageFilter===key}
+                onClick={()=>{setStageFilter(key);setPicked([]);setReceipt('')}}>{label} ({count})</button>
+            })}</div>
+            {data.canManage && <span className="gbf-selection">
+              {!!selected.length && <strong>{selected.length} {selected.length === 1 ? 'vald' : 'valda'} · {money(agreed)} inkl. moms</strong>}
+              <button type="button" className="gizmo-button gizmo-primary" disabled={!exact || !writable || !selected.length}
+                onClick={()=>onReview(selected.map(row=>row.agreed ? {...row,id:crypto.randomUUID()} : row))}>
+                Skapa fakturaunderlag<ArrowRight size={16}/></button>
+            </span>}
+          </div>
+          {!exact && <p className="gbf-warning" role="alert">Underlaget blir {money(billingTotals(selected).grossOre)} efter momsavrundning. Välj delarna var för sig.</p>}
+          <div className="sir-scroll" role="region" tabIndex={0} aria-label="Betalningsplanens rader">
+            <table aria-label="Delbetalningar" className="sir-table gbf-plan-rows">
+              <thead><tr>
+                <th scope="col" className="gbf-pay-check">{data.canManage && !!eligible.length && <input type="checkbox"
+                  aria-label="Välj alla delbetalningar i urvalet" checked={selected.length===eligible.length}
+                  ref={e=>{if(e) e.indeterminate=!!selected.length && selected.length!==eligible.length}}
+                  disabled={!writable || eligible.length>100}
+                  onChange={e=>setPicked(e.target.checked ? eligible.map(r=>r.id) : [])}/>}</th>
+                {columns.map(([key,label])=><th key={key} scope="col" data-field={key}
+                  aria-sort={sort.key!==key ? 'none' : sort.desc ? 'descending' : 'ascending'}>
+                  <button type="button" onClick={()=>setSort({key,desc:sort.key===key && !sort.desc})}>{label}
+                    {sort.key===key && (sort.desc ? <ArrowDown size={14}/> : <ArrowUp size={14}/>)}</button>
+                </th>)}
+                <th scope="col" className="gbf-pay-tools" aria-label="Åtgärder"/>
+              </tr></thead>
+              <tbody>{filtered.map(row=>{
+                const {part,entry,payment,description}=row
+                const checked=selected.some(p=>p.id===row.id)
+                const canEdit=!entry && data.canManage && !!parts.length && !(row.agreed && row.stage==='Ändrat avtal')
+                const canPick=row.selectable>0 && data.canManage && writable && (checked || selected.length<100)
+                const addition=part?.addition
+                const prefix=addition ? 'Tillägg · '+addition.title+' · ' : ''
+                const title=prefix && description.startsWith(prefix) ? description.slice(prefix.length) : description
+                const contract=part && description!==part.title && !description.startsWith(part.title+' · ') ? part.title : ''
+                return <tr key={row.id} data-status={stageGroup(row.stage)} data-picked={checked}
+                  onClick={()=>{if(canPick) toggle(row)}} data-selectable={canPick}>
+                  <td className="gbf-pay-check" onClick={e=>e.stopPropagation()}>{row.selectable>0 && data.canManage &&
+                    <input type="checkbox" checked={checked} aria-label={'Välj '+description} disabled={!canPick} onChange={()=>toggle(row)}/>}</td>
+                  <td data-field="source">{addition?.title ?? 'Grundavtal'}</td>
+                  <td data-field="description">{title}{contract && <small>{contract}</small>}</td>
+                  <td data-field="condition">{part?.conditions || '–'}{contractDate(part) && contractDate(part)!==row.date &&
+                    <small>Avtalat datum: {contractDate(part)}</small>}</td>
+                  <td data-field="date">{canEdit ? <button type="button" className="gbf-pay-date" disabled={!writable}
+                    aria-label={'Planerat fakturadatum för '+description} title="Ändra planerat fakturadatum"
+                    onClick={e=>{e.stopPropagation();edit(row,true)}}><CalendarDays size={14}/>{row.date || '–'}</button>
+                    : row.date ? <time>{row.date}</time> : '–'}</td>
+                  <td data-field="amount">{money(row.amount)}
+                    {row.selectable>0 && gross(row.selectable,row.vatRate)!==row.amount && <small>Kvar: {money(gross(row.selectable,row.vatRate))}</small>}</td>
+                  <td data-field="stage">{row.stage}
+                    {entry && flow.bases.filter(b=>b.status!=='cancelled' && b.lines.some(l=>l.entryId===entry.id)).map(b=>{
+                      const check=data.invoiceStatus?.checks[b.id]
+                      return check && <small key={b.id}>Faktura {check.number}{check.booked && ' · Bokförd'}{check.sent && ' · Skickad'}</small>
+                    })}
+                  </td>
+                  <td className="gbf-pay-tools" onClick={e=>e.stopPropagation()}><div className="gbf-row-actions">
+                    {canEdit && <button type="button" title="Ändra delbetalning" aria-label={'Ändra '+description} disabled={!writable}
+                      onClick={()=>edit(row)}><Pencil size={15}/></button>}
+                    {payment && data.canManage && <button type="button" title="Ta bort planering" aria-label={'Ta bort planering för '+description}
+                      disabled={!writable} onClick={()=>setDialog({revision:data.revision,remove:payment})}><Trash2 size={15}/></button>}
+                    {entry && data.canManage && parts.some(c=>c.key===part?.key) && billingCanReturnPayment(flow,entry) &&
+                      <button type="button" title="Tillbaka till planen" aria-label={'Tillbaka till planen: '+description} disabled={!writable}
+                        onClick={()=>void save({operation:'return_planned_payment',id:entry.id,newId:crypto.randomUUID()},'Delbetalningen är tillbaka i planen.')}><Undo2 size={16}/></button>}
+                  </div></td>
+                </tr>
+              })}</tbody>
+            </table>
+          </div>
+          {!filtered.length && <p className="gbf-plan-empty">Inga delbetalningar i urvalet.</p>}
+        </>}
+        {!!parts.length && <div className="gbf-schedule-totals" aria-label={orders.has(chosen) ? 'Tilläggets saldo inklusive moms' : 'Saldo inklusive moms'}>
+          <span>Avtalat inkl. moms: {money(parts.reduce((sum,p)=>sum+(p.fixedGrossOre ?? 0),0))}</span>
+          <span>Reserverat: {money(summary.reserved)}</span>
+          <span>Fakturerat: {money(summary.invoiced)}</span>
+          <strong>Kvar för nya underlag inkl. moms: {money(summary.remaining)}</strong>
+        </div>}
+      </>}
     </div>
-    {balances.length ? <>
-      <div className="gbf-table gbf-register"><table className="gbf-plan-contracts" aria-label="Avtalade belopp inklusive moms">
-        <thead><tr>{!!orders.size && <th>Avser</th>}<th>Avtalsdel</th><th className="gbf-number">Avtalat inkl. moms</th><th className="gbf-number">Kvar att planera</th>{!!orders.size && <th aria-label="Planering"/>}</tr></thead>
-        <tbody>{balances.map(b => <tr key={b.part.key}>
-          {!!orders.size && <td>{b.part.addition?.title ?? 'Grundavtal'}</td>}
-          <td>{b.part.title}{b.part.addition && <small>{b.part.conditions} {b.part.addition.date}</small>}</td>
-          <td className="gbf-number">{money(b.part.fixedGrossOre!)}</td>
-          <td className="gbf-number">{b.stale ? 'Ändrat avtal' : money(gross(b.remaining, b.vat))}</td>
-          {!!orders.size && <td>{b.part.addition && b.remaining > 0 && data?.canManage &&
-            <button type="button" className="gizmo-button" disabled={!writable || b.stale}
-              onClick={()=>setDialog({revision:data.revision,editor:'new',partKey:b.part.key})}>Planera</button>}</td>}
-        </tr>)}</tbody>
-        <tfoot><tr><td colSpan={orders.size ? 2 : 1}>Summa</td><td className="gbf-number">{money(parts.reduce((sum,p)=>sum+(p.fixedGrossOre ?? 0),0))}</td>
-          <td className="gbf-number">{!balances.some(b => b.stale) && money(balances.reduce((sum,b) => sum + gross(b.remaining,b.vat), 0))}</td>
-          {!!orders.size && <td/>}
-        </tr></tfoot>
-      </table></div>
-      {parts.some(p=>!p.addition) && <details className="gbf-plan-terms"><summary>Avtalade villkor</summary>{view.document}</details>}
-      {summary && <div className="flex flex-wrap gap-x-5 gap-y-1 py-2 text-sm" aria-label="Tilläggets saldo inklusive moms">
-        <span>Reserverat: {money(summary.reserved)}</span>
-        <span>Fakturerat: {money(summary.invoiced)}</span>
-        <strong>Kvar för nya underlag inkl. moms: {money(summary.remaining)}</strong>
-      </div>}
-    </> : view.document}
-    <div className="gbf-toolbar"><h3>Faktureringsplan</h3>
-      <div>
-        {data?.canManage && parts.length > 0 && <button className="gizmo-button" type="button" onClick={() => setDialog({ revision: data.revision, editor: 'new' })}
-          disabled={!writable || !balances.some(b => !b.stale && b.remaining > 0)}><Plus size={16} />Ny delbetalning</button>}</div>
-    </div>
-    {!editor && !remove && notice}
-    {!data && !notice && <p role="status">Hämtar faktureringsplan…</p>}
+    {data && view.document && (!balances.length ? view.document : parts.some(p=>!p.addition) &&
+      <details className="gbf-plan-terms"><summary>Avtalade villkor</summary>{view.document}</details>)}
     {data && flow && <>
-      {!parts.length && <p className="gbf-warning">Det finns ingen komplett låst betalningsplan för den här avtalsversionen.</p>}
-      {needsReview && <p className="gbf-warning">Tidigare underlag behöver stämmas av under Underlag och fakturor.</p>}
-      {(!data.canManage || data.cancelled || flow.economyClosed) && <p className="gbf-status">Faktureringsplanen är skrivskyddad.</p>}
-      {!rows.length && parts.length > 0 && <p className="gbf-plan-empty">Inga delbetalningar planerade.</p>}
-      {rows.length > 0 && <div className="gbf-table gbf-register"><table aria-label="Delbetalningar" className="gbf-plan-rows">
-        <thead><tr><th aria-label="Välj" /><th>Planerat datum</th>{!!orders.size && <th>Avser</th>}<th>Delbetalning</th><th className="gbf-number">Belopp inkl. moms</th><th>Status</th><th aria-label="Åtgärder" /></tr></thead>
-        <tbody>{rows.map(({ row, key, stage }) => {
-          const draft = !('agreementId' in row)
-          const pickedNow = selected.some(p => p.id === row.id)
-          const part = parts.find(c => c.key === key) ?? flow.agreements.find(a => a.key === key)
-          const title = part?.title
-          return <tr key={row.id} data-picked={pickedNow}>
-            <td>{selectable(row) > 0 && <input type="checkbox" aria-label={'Välj ' + row.description} checked={pickedNow}
-              disabled={!writable || (!pickedNow && selected.length >= 100)}
-              onChange={() => { setReceipt(''); setPicked(pickedNow ? picked.filter(v => v !== row.id) : [...picked,row.id]) }} />}</td>
-            <td><time>{row.date}</time></td>
-            {!!orders.size && <td>{part?.addition?.title ?? 'Grundavtal'}</td>}
-            <td>{row.description}{title !== row.description && <small>{title}</small>}{part?.addition && <small>{part.conditions}</small>}</td>
-            <td className="gbf-number">{money(gross(draft ? row.netOre : row.netOre - (row.adjustedOre ?? 0) - row.waivedOre, row.vatRate))}</td>
-            <td><span className="gbf-plan-stage" data-stage={stage}>{stage}</span>
-              {!draft && flow.bases.filter(b=>b.status !== 'cancelled' && b.lines.some(l=>l.entryId===row.id)).map(b=>{
-                const check=data.invoiceStatus?.checks[b.id]
-                return check && <small key={b.id}>Faktura {check.number}{check.booked && ' · Bokförd'}{check.sent && ' · Skickad'}</small>
-              })}</td>
-            <td><div className="gbf-row-actions">
-              {draft && data.canManage && <>
-                <button className="gizmo-text-button" type="button" title="Ändra delbetalning" aria-label={'Ändra ' + row.description} disabled={!writable || !parts.length} onClick={() => setDialog({ revision: data.revision, editor: row })}><Pencil size={16} /></button>
-                <button className="gizmo-text-button" type="button" title="Ta bort delbetalning" aria-label={'Ta bort ' + row.description} disabled={!writable} onClick={() => setDialog({ revision: data.revision, remove: row })}><Trash2 size={16} /></button>
-              </>}
-              {!draft && data.canManage && parts.some(c => c.key === key) && billingCanReturnPayment(flow,row) &&
-                <button className="gizmo-text-button" type="button" title="Tillbaka till planen" aria-label={'Tillbaka till planen: ' + row.description} disabled={!writable}
-                  onClick={() => void save({ operation: 'return_planned_payment', id: row.id, newId: crypto.randomUUID() }, 'Delbetalningen är tillbaka i planen.')}><Undo2 size={16} /></button>}
-            </div></td>
-          </tr>
-        })}</tbody>
-      </table></div>}
-      {rows.some(({ row }) => selectable(row) > 0) && data.canManage && <div className="gbf-toolbar">
-        <strong>{selected.length} valda · {money(agreed)} inkl. moms</strong>
-        {!exact && <span role="alert">Underlaget blir {money(billingTotals(selected).grossOre)} efter momsavrundning. Välj delarna var för sig.</span>}
-        <button type="button" className="gizmo-button gizmo-primary" disabled={!exact || !writable || !selected.length}
-          onClick={() => onReview(selected)}>Skapa fakturaunderlag<ArrowRight size={16} /></button>
-      </div>}
       {receipt && !notice && <p role="status" className="gbf-status">{receipt}</p>}
-      {editor && parts.length > 0 && <PaymentEditor flow={flow} partKey={partKey} parts={parts} payment={editor === 'new' ? null : editor}
-        disabled={!writable} notice={notice} onClose={() => { if (!busy) setDialog(null) }} onSave={command => void save(command, 'Delbetalning sparad.')} />}
-      {remove && <Drawer title="Ta bort delbetalning?" onClose={() => { if (!busy) setDialog(null) }}
+      {editor && parts.length > 0 && <PaymentEditor contractDate={contractDate} flow={flow} partKey={partKey} parts={parts} payment={editor === 'new' ? null : editor}
+        dateOnly={dialog?.dateOnly} disabled={!writable} notice={notice} onClose={() => { if (!busy) setDialog(null) }} onSave={command => void save(command, 'Delbetalning sparad.')} />}
+      {remove && <Drawer title="Ta bort planeringen?" onClose={() => { if (!busy) setDialog(null) }}
         footer={<><button type="button" className="gizmo-button" disabled={busy} onClick={() => setDialog(null)}>Avbryt</button>
-          <button type="button" className="gizmo-button gizmo-primary" disabled={!writable} onClick={() => void save({ operation: 'remove_planned_payment', id: remove.id }, 'Delbetalning borttagen.')}>Ta bort</button></>}>
-        {notice}<p>{remove.date} · {remove.description} · {money(gross(remove.netOre, remove.vatRate))} inkl. moms</p>
+          <button type="button" className="gizmo-button gizmo-primary" disabled={!writable} onClick={() => void save({ operation: 'remove_planned_payment', id: remove.id }, 'Planeringen borttagen. Avtalsbeloppet finns kvar.')}>Ta bort</button></>}>
+        {notice}<p>{remove.date && remove.date+' · '}{remove.description} · {money(gross(remove.netOre, remove.vatRate))} inkl. moms</p>
       </Drawer>}
     </>}
   </section>
 }
 
-function PaymentEditor({ flow, parts, partKey, payment, disabled, notice, onClose, onSave }: {
+function PaymentEditor({ contractDate, flow, parts, partKey, dateOnly, payment, disabled, notice, onClose, onSave }: {
+  dateOnly?: boolean
   partKey?: string; flow: BillingFlow; parts: BillingCandidate[]; payment: PlannedPayment | null; disabled: boolean; notice: ReactNode
+  contractDate: (part?:BillingCandidate)=>string
   onClose: () => void; onSave: (command: Record<string, unknown>) => void
 }) {
   const formId = useId()
@@ -192,15 +266,17 @@ function PaymentEditor({ flow, parts, partKey, payment, disabled, notice, onClos
     return b.remaining > 0 && !b.stale
   })?.key)
   const initialPart = parts.find(p=>p.key === key)
-  const [date, setDate] = useState(payment?.date ?? initialPart?.addition?.date ?? '')
-  const [description, setDescription] = useState(payment?.description ?? (initialPart?.addition ? initialPart.title : ''))
+  const initialBalance = initialPart && billingPlanBalance(flow,initialPart,25)
+  const [date, setDate] = useState(payment?.date ?? contractDate(initialPart))
+  const [description, setDescription] = useState(payment?.description ?? (initialPart && (partKey || initialPart.addition) ? initialPart.title : ''))
   const [value, setValue] = useState(payment ? inputValue(gross(payment.netOre, payment.vatRate)) :
-    initialPart?.addition ? inputValue(initialPart.fixedGrossOre!) : '')
+    initialPart && initialBalance && (partKey || initialPart.addition) ? inputValue(billingUnplannedAmount(initialPart,initialBalance)) : '')
   const [vat, setVat] = useState<BillingRate>(payment?.vatRate ?? 25)
   const part = parts.find(p => p.key === key)
   const base = payment ? { ...flow, plannedPayments: flow.plannedPayments?.filter(p => p.id !== payment.id) } : flow
   const balance = part && billingPlanBalance(base, part, vat)
   const vatRate = balance?.vat ?? vat
+  const fixedAmount = dateOnly || !!part?.addition || (!!partKey && !payment)
   const remaining = balance && gross(balance.remaining, vatRate)
   let amount: number | null = null
   try { amount = billingParseAmount(value.replaceAll(/\s/g,'')) } catch { /* Invalid while typing. */ }
@@ -208,8 +284,8 @@ function PaymentEditor({ flow, parts, partKey, payment, disabled, notice, onClos
     !amount || amount <= 0 ? 'Ange ett positivt belopp med högst två decimaler.' :
     amount > (remaining ?? 0) ? 'Beloppet överstiger vad som återstår av avtalsdelen.' :
     gross(billingNet(amount, vatRate), vatRate) !== amount ? 'Justera med ett öre för att få exakt belopp med vald moms.' : ''
-  const valid = !disabled && !problem && date && description.trim() && amount
-  return <Drawer title={payment ? 'Ändra delbetalning' : 'Ny delbetalning'} onClose={onClose} footer={<>
+  const valid = !disabled && !problem && description.trim() && amount
+  return <Drawer title={dateOnly ? 'Planerat fakturadatum' : payment || partKey ? 'Ändra delbetalning' : 'Ny delbetalning'} onClose={onClose} footer={<>
     <button className="gizmo-button" type="button" onClick={onClose}>Avbryt</button>
     <button className="gizmo-button gizmo-primary" type="submit" form={formId} disabled={!valid}>Spara delbetalning</button>
   </>}>
@@ -220,10 +296,10 @@ function PaymentEditor({ flow, parts, partKey, payment, disabled, notice, onClos
         key: part.key, fingerprint: part.fingerprint, grossOre: amount, vatRate, date, description })
     }}>
       <fieldset className="gbf-fields" disabled={disabled}>
-        <label className="gbf-wide">Avtalsdel<select value={part?.key ?? ''} required disabled={!!payment && !!initialPart?.addition} onChange={e => {
+        <label className="gbf-wide">Avtalsdel<select value={part?.key ?? ''} required disabled={!!partKey || (!!payment && !!initialPart?.addition)} onChange={e => {
           const next = parts.find(p=>p.key === e.target.value)
           if (part?.addition || next?.addition) {
-            setDate(next?.addition?.date ?? ''); setDescription(next?.addition ? next.title : '')
+            setDate(contractDate(next)); setDescription(next?.addition ? next.title : '')
             setValue(next?.addition ? inputValue(next.fixedGrossOre!) : '')
           }
           setKey(e.target.value)
@@ -232,13 +308,13 @@ function PaymentEditor({ flow, parts, partKey, payment, disabled, notice, onClos
           {parts.map(p => <option value={p.key} key={p.key}>{p.title}</option>)}
         </select></label>
         {part?.conditions && <p className="gbf-wide gbf-plan-condition">{part.conditions}</p>}
-        <label className="gbf-wide">Beskrivning på underlaget<input required maxLength={1500} value={description} onChange={e => setDescription(e.target.value)} /></label>
-        <label>Planerat fakturadatum<input required type="date" value={date} onChange={e => setDate(e.target.value)} /></label>
-        <label>Moms<select value={vatRate} disabled={balance?.fixedVat} onChange={e => setVat(Number(e.target.value) as BillingRate)}>
+        <label className="gbf-wide">Beskrivning på underlaget<input readOnly={dateOnly} required maxLength={1500} value={description} onChange={e => setDescription(e.target.value)} /></label>
+        <label>Planerat fakturadatum<input type="date" value={date} onChange={e => setDate(e.target.value)} /><small>Valfritt</small></label>
+        <label>Moms<select value={vatRate} disabled={dateOnly || balance?.fixedVat} onChange={e => setVat(Number(e.target.value) as BillingRate)}>
           {[25,12,6,0].map(rate => <option key={rate} value={rate}>{rate} %</option>)}
         </select></label>
-        <label>Belopp inkl. moms (kr)<input readOnly={!!part?.addition} required inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} /></label>
-        {!part?.addition && remaining !== undefined && !balance?.stale && <div className="gbf-plan-remainder">Kvar att planera inkl. moms
+        <label>Belopp inkl. moms (kr)<input readOnly={fixedAmount} required inputMode="decimal" value={value} onChange={e => setValue(e.target.value)} /></label>
+        {!fixedAmount && remaining !== undefined && !balance?.stale && <div className="gbf-plan-remainder">Kvar att planera inkl. moms
           <button type="button" className="gizmo-text-button" disabled={remaining <= 0} title="Använd återstående belopp" onClick={() => setValue(inputValue(remaining))}>{money(remaining)}</button></div>}
       </fieldset>
       {problem && <p role="alert" className="gbf-error">{problem}</p>}

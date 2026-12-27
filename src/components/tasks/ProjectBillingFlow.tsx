@@ -3,6 +3,7 @@ import { useProjectSaveProtection } from './ProjectSaveProtection'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import Drawer from './BillingDrawer'
 import ProjectInvoiceSchedule, { type ScheduleView } from './ProjectInvoiceSchedule'
+import type { AgreedPayment } from '@/lib/action-cases/billingFlow'
 import BillingBasisReview, { initialOriginals, type BasisDecision } from './BillingBasisReview'
 import BillingBasisRegister, { type DraftStatus } from './BillingBasisRegister'
 import { InvoiceStatusNotice, refreshInvoiceStatus } from './InvoiceStatusNotice'
@@ -24,7 +25,7 @@ export type DraftPreview = {
   retry: boolean; resume: boolean; netOre: number; vatOre: number; grossOre: number; vatRate: number
 }
 export type BillingPayload = { requestId: string; revision: number; contextHash: string; command: Command }
-type Pane = { fromPurchases?: boolean; planned?: { id: string; agreementId: string }[]; kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
+type Pane = { fromPurchases?: boolean; planned?: { id: string; agreementId: string; agreed?: AgreedPayment }[]; kind: 'agreement' | 'cost' | 'fixed' | 'basis' | 'invoice' | 'opening' | 'budget' | 'match' | 'credit' | 'waive' | 'legacy' | 'cancel' | 'release' | 'reopen' | 'waiveCost'; id: string; supplierKey?: string; candidateKey?: string }
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
 const amountText = (ore: number) => String(ore / 100).replace('.', ',')
 const originalSelectionKey = (userId: string, caseId: string, basisId: string) => `billing-originals:${userId}:${caseId}:${basisId}`
@@ -342,7 +343,7 @@ export default function ProjectBillingFlow({ caseId, active, schedule, purchases
     onCommand={tryCommand} onReview={lines => {
       setError(''); setReceipt('')
       setChecked(Object.fromEntries(lines.map(line => [line.id, amountText(line.netOre)])))
-      const planned = lines.filter(l => l.planned).map(l => ({ id: l.id, agreementId: crypto.randomUUID() }))
+      const planned = lines.filter(l => l.planned).map(l => ({ id: l.id, agreementId: crypto.randomUUID(), agreed:l.agreed }))
       setPane({ kind: 'basis', id: crypto.randomUUID(), planned: planned.length ? planned : undefined })
     }}
     notice={error || (pending && !busy) || readRequired ? <div className="gbf-error" role="alert">

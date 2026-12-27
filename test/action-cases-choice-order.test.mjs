@@ -77,6 +77,30 @@ test('a payment plan requires a fixed price, scope, time decision, terms and an 
   assert.throws(()=>normalizeAdditionTerms({...snapshot,fileIds:['same','same']}))
 })
 
+test('undated milestones go directly to a basis, alongside scheduled payments, with no duplicate reservation',()=>{
+  const {payments,apply,reserve,ctx}=example([24750000,24750000,24750000,8250000])
+  const flow=apply(emptyBillingFlow(),payments[1])
+  const command=reserve(payments)
+  for (const [i,p] of payments.entries()) {
+    if (i!==1) command.planned[i].agreed={key:p.key,fingerprint:p.fingerprint,vatRate:p.vatRate,date:''}
+  }
+  const before=JSON.stringify(flow)
+  const reviewed=apply(flow,command)
+  assert.equal(JSON.stringify(flow),before)
+  assert.equal(reviewed.plannedPayments.length,0)
+  assert.equal(reviewed.entries.filter(e=>e.undatedPlan).length,3)
+  assert.equal(billingTotals(reviewed.bases[0].lines).grossOre,82500000)
+  assert.ok(ctx.candidates.every(part=>billingPlanBalance(reviewed,part,25).remaining===0))
+  assert.throws(()=>apply(reviewed,command),/SOURCE_CHANGED/)
+  const bad=structuredClone(command)
+  bad.lines[0].netOre--
+  assert.throws(()=>apply(flow,bad),/SOURCE_CHANGED/)
+  assert.throws(()=>applyBillingCommand(flow,command,{...ctx,customerId:id()},now),/ORDER_RECIPIENT/)
+  const cancelled=apply(reviewed,{operation:'cancel_basis',id:command.id,reason:'Avbrutet test',confirmed:true})
+  const returned=apply(cancelled,{operation:'return_planned_payment',id:payments[0].id,newId:id()})
+  assert.equal(returned.plannedPayments[0].date,'')
+})
+
 test('the actual selection must match the signed gross amounts, not just each part and the total', () => {
   const {payments,apply,reserve} = example([24750001,33000001,24749998])
   const flow = payments.reduce(apply,emptyBillingFlow())

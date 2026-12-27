@@ -11,7 +11,8 @@ const initial: BillingWorkspace = { available: true, userId: user, title: 'Fikti
   suppliers: [{ key: '00000000-0000-4000-8000-000000000003:00000000-0000-4000-8000-000000000004', invoiceId: '00000000-0000-4000-8000-000000000003', allocationId: '00000000-0000-4000-8000-000000000004', revision: 1, targetKey: 'change:windows', title: 'Testleverantör / A100', date: '2026-11-09', netOre: 980000, reviewed: true, original: true, legacy: false }], flow: emptyBillingFlow(), history: [] }
 const plan = new URLSearchParams(location.search).has('plan')
 const addition = new URLSearchParams(location.search).has('addition')
-const serverKey = addition ? 'billing-addition-fixture' : plan ? 'billing-plan-fixture' : 'billing-fixture-server'
+const milestones = new URLSearchParams(location.search).has('milestones')
+const serverKey = milestones ? 'billing-milestones-fixture' : addition ? 'billing-addition-fixture' : plan ? 'billing-plan-fixture' : 'billing-fixture-server'
 if (plan) {
   initial.paymentPlanVersion = 1
   initial.baseFixedGrossOre = 78350000
@@ -24,6 +25,15 @@ if (plan) {
       fingerprint: 'addition-part-1', title: 'Badrum · Slutbetalning', fixedGrossOre: 82500000, customerVatRate: 25,
       reference: 'Tillägg · version 1', addition: { orderId, optionId: caseId, title: 'Badrum', totalOre: 82500000,
         version: 1, date: '2027-01-31', customerId: null } })
+    if (milestones) {
+      const sample=initial.candidates.pop()!
+      const steps=['Flytspackling med fall','Tätskikt','Plattsättning','Slutbesiktning']
+      steps.forEach((step,i)=>initial.candidates.push({...sample,
+        key:'addition:'+orderId+':00000000-0000-4000-8000-00000000001'+i,
+        title:'Tillägg · Badrum · '+(i+1)+'/4 · '+step,
+        conditions:i===3 ? 'Godkänd slutbesiktning av badrummet' : step+' färdig och kontrollerad',
+        fingerprint:'step-'+i,fixedGrossOre:i===3 ? 8250000 : 24750000,addition:{...sample.addition!,date:''}}))
+    }
   }
 }
 const data: BillingWorkspace = JSON.parse(localStorage.getItem(serverKey) || 'null') || initial
