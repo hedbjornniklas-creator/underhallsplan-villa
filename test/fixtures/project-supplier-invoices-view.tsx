@@ -240,9 +240,31 @@ window.fetch = async (url, options) => {
     if (!b || b.status !== 'exported') return response({ error: 'Underlag saknas' }, 404)
     return nativeFetch('/preview-invoice-basis-pdf', { method: 'POST', body: JSON.stringify({ id: b.id, revision: b.version, updatedAt: b.exportedAt, projectTitle: b.projectTitle, frozen: true, details: billingPdfDetails(billing.flow, b), originals: query.getAll('original'), body: { version: 1, title: b.title, date: b.date, period: '', issuer: b.issuer, recipient: b.recipient, note: b.note, lines: b.lines.map(l => ({ id: l.id, description: l.description, quantity: 1, unit: 'post', unitPriceOre: l.netOre, vatRate: l.vatRate })) } }) })
   }
+  if (path.endsWith('/billing-flow') && options?.method !== 'POST' && params.has('overview')) {
+    const addition = { orderId:id(201), optionId:id(202), title:'Gästhus', totalOre:50000000 }
+    return response({ ...billing, baseFixedGrossOre:100000000,
+      candidates:Array(4).fill({addition,customerVatRate:25}),
+      flow:{ ...emptyBillingFlow(),
+        costs:[{id:'cost',supplier:{targetKey:'m',targetTitle:'Material och maskinhyra'}}],
+        entries:[{id:'material',costId:'cost'}],
+        bases:[{id:'doc',status:'reserved',lines:[{id:'sale',entryId:'material',netOre:12345678,vatRate:25,
+          details:{price:{feeOre:1500000,discountOre:50000}}}]}],
+        fortnoxDrafts:[{basisId:'doc',number:'1'}] },
+      invoiceStatus:{checks:{doc:{number:'1',booked:true,sent:true,amountChanged:false,state:'sent'}}}
+    })
+  }
   if (path.endsWith('/billing-flow') && options?.method !== 'POST') return response(billingContext())
   if (options?.method !== 'POST') {
     if (path.endsWith('/supplier-invoices') && fail === 'supplier_read') { fail = ''; return response({ error: 'Syntetiskt fel vid hämtning av leverantörsutfall.' }, 502) }
+    if (path.endsWith('/supplier-invoices') && params.has('overview')) {
+      const invoice = sample(411,'Testleverantör')
+      invoice.netAmountOre = invoice.allocations[0].amountOre = 11895678
+      const credit = sample(412,'Testleverantör')
+      credit.documentKind = 'credit'
+      const ignored = sample(413,'Testleverantör')
+      ignored.approvalStatus = 'void'
+      return response({ ...data,invoices:[invoice,credit,ignored] })
+    }
     data.billingFlowActive = billing.revision > 0
     data.billingDefaults = Object.fromEntries([...billingSupplierDefaults(billing.flow)].map(([key, a]) =>
       [key, { markupPercent: a.markupPercent, vatRate: a.vatRate, evidence: a.evidence }]))
@@ -308,6 +330,10 @@ function App() {
   </main>
   const budgetItems = [{ id: id(13), title: 'Golvläggning', status: 'in_progress', costLines: [{ category: 'own_labor', quantity: 100, unitCost: 400, markupPercent: 15, reservePercent: 5, vatRate: 25 }] }, { id: id(10), title: 'Grundarbete', status: 'pricing_needed', costLines: [{ category: 'material', quantity: null, unitCost: 200, markupPercent: 10, vatRate: 25 }] }] as unknown as ActionCaseItemView[]
   const budgetDocument = emptyCustomerOffer('Fiktiv budget')
+  if (params.has('overview')) return <main className="gizmo-economy" style={{padding:'0 3%'}}>
+    <ProjectBudget active locked caseId={caseId} items={budgetItems} document={budgetDocument}
+      targets={[{key:'item:'+id(10),title:'Grundarbete',lines:[{id:'a',title:'Arbete',hours:800,reserve:20}]}]}/>
+  </main>
   budgetDocument.contractPricing = { ...contractPricingForEditing(budgetDocument), basis: 'total', mode: 'fixed', totalOre: params.get('budget') === 'priced' ? 7500000 : null }
   return <main className="gizmo-workspace" style={{ margin: 'auto', padding: 20 }}><h1>Testprojekt · Ekonomi</h1><div role="tablist" className="gizmo-register-tabs gizmo-payment-tabs">{['supplier', 'basis', 'budget'].map(key => <button className="gizmo-register-tab" key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)}>{key === 'basis' ? 'Underlag och fakturor' : key === 'budget' ? 'Budget' : 'Inköp'}</button>)}</div><span data-testid="dirty">{dirty || basisDirty ? 'dirty' : 'clean'}</span><div hidden={view !== 'supplier'}><ProjectSupplierInvoices openInvoiceId={openInvoice} onOpened={() => setOpenInvoice(undefined)} caseId={caseId} items={[{ id: id(10), estimatedCost: 12000 }]} active={view === 'supplier'} onDirty={setDirty} basisBlocked={basisDirty}
     onCreate={lines => { setPurchases(lines); setSupplierId(undefined); setBasisId(undefined); setVersion(v => v + 1); setView('basis') }}

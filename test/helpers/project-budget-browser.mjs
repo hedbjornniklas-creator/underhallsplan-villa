@@ -10,13 +10,16 @@ export async function testProjectBudget(base, output) {
     page.on('pageerror', error => errors.push(error.message))
     const goto = async (query) => {
       await page.goto(`${base}/?${query}`)
-      await page.waitForSelector('.gizmo-budget-summary', { visible: true })
+      await page.waitForSelector('.go-row summary', { visible: true })
       await page.click('.go-details summary')
     }
     const summary = () => page.$$eval('.go-estimate > div', cells =>
       Object.fromEntries(cells.map(cell => [cell.querySelector('dt').textContent, cell.querySelector('dd').childNodes[0].textContent.replace(/\s+/gu, ' ')])))
     await page.setViewport({ width: 1440, height: 900 })
     await goto('budget=unpriced')
+    const mainValues = () => page.$$eval('.go-row summary strong', els => els.map(el=>el.textContent.replace(/\s+/gu,' ')))
+    assert.equal((await mainValues())[2],'—')
+    assert.equal((await mainValues())[3],'—')
     assert.deepEqual(await summary(), {
       'Preliminärt kundpris': '48 300,00 kr',
       'Beräknad internkostnad': '42 000,00 kr',
@@ -30,6 +33,7 @@ export async function testProjectBudget(base, output) {
     await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
     await goto('budget=unpriced&supplier-read-error=1')
     await page.waitForSelector('.gizmo-budget-error', { visible: true })
+    assert.equal((await mainValues())[1],'—')
     assert.deepEqual(await summary(), forecast)
     assert.equal(await page.$eval('.gizmo-budget-table-wrap tfoot td:nth-child(4)', node => node.textContent), '—')
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
@@ -47,12 +51,41 @@ export async function testProjectBudget(base, output) {
     assert.match(await page.$eval('.gizmo-budget-table-wrap tbody', node => node.innerText), /I klumpsumman/)
     await goto('budget=locked')
     assert.equal((await summary())['Preliminärt resultat'], '—')
-    await page.waitForSelector('.go-facts[aria-label="Nedlagd tid"]')
-    await page.click('.go-details summary')
-    await page.screenshot({path:resolve(output,'overview-mobile.png')})
-    assert.ok(await page.$$eval('.go-wrap', els=>els.every(el=>el.scrollWidth<=el.clientWidth+1)))
+    assert.equal((await mainValues())[2],'20 000 kr')
+    await page.goto(base+'/?overview')
+    await page.waitForFunction(()=>document.querySelector('[data-row=time] strong')?.textContent==='820 tim')
+    const values=await mainValues()
+    assert.equal(values.length,4)
+    assert.equal(values[0],'123 457 kr')
+    assert.equal(values[1],'108 957 kr')
+    assert.equal(await page.$eval('[data-row=cost] .go-hint',el=>el.textContent),'2 leverantörsfakturor')
+    assert.equal(values[2],'1 200 000 kr')
+    assert.equal(await page.$$eval('.gizmo-budget details[open]',els=>els.length),0)
+    for (const width of [1440,768,390,320]) {
+      await page.setViewport({width,height:820})
+      const rightEdges=await page.$$eval('.go-row summary strong',els=>els.map(el=>el.getBoundingClientRect().right))
+      assert.ok(Math.max(...rightEdges)-Math.min(...rightEdges)<1)
+      if (width===1440 || width===390) await page.screenshot({path:resolve(output,width===1440?'overview-desktop.png':'overview-mobile.png')})
+      for (const key of ['sales','cost','fixed','time']) {
+        const row = '.go-row[data-row='+key+']'
+        await page.click(row+' summary')
+        await page.waitForSelector(row+'[open] dl',{visible:true,timeout:2500})
+        const text = await page.$eval(row+' dl',el=>el.innerText.replace(/\s+/gu,' '))
+        if (key==='sales') {
+          assert.match(text,/123 456,78 kr/)
+          assert.match(text,/15 000,00 kr/)
+          assert.match(text,/500,00 kr/)
+          if (width===1440) await page.screenshot({path:resolve(output,'overview-expanded.png')})
+        }
+        if (key==='cost') assert.match(text,/Grundarbete 108 956,78 kr/)
+        if (key==='fixed') assert.equal(text.match(/Gästhus/gu)?.length,1)
+        if (key==='time') assert.match(text,/Reserv 20 tim/)
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth))
+        await page.click(row+' summary')
+      }
+    }
+    assert.deepEqual(await page.evaluate(()=>window.fixture.calls),[])
     await page.setViewport({width:1440,height:920})
-    await page.screenshot({path:resolve(output,'overview-desktop.png')})
     await page.goto(base+'/?time')
     await page.waitForSelector('[aria-label="Timmar rad 1"]')
     const saved = () => page.waitForFunction(()=>document.querySelector('.gt-status')?.textContent==='Sparat',{timeout:5000})

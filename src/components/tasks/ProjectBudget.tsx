@@ -1,6 +1,6 @@
 'use client'
-import { useEffect, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { useEffect, useState, type ReactNode } from 'react'
+import { Calculator, ChevronDown, Clock3, FileOutput, FileSignature, ReceiptText, RefreshCw, type LucideIcon } from 'lucide-react'
 import type { ActionCaseItemView } from '@/lib/action-cases/contracts'
 import type { CustomerOfferDraft } from '@/lib/action-cases/customerOffers'
 import type { ProjectInvoiceWorkspace } from '@/lib/supplier-invoices/contracts'
@@ -11,6 +11,33 @@ import type { BillingWorkspace } from '@/lib/action-cases/billingFlow'
 import { economyOverview } from '@/lib/action-cases/economyOverview'
 import { timeHundredths, timeLabel, type TimeReport, type timeTargets } from '@/lib/action-cases/projectTime'
 import './project-budget.css'
+
+function headline(ore: number | null) {
+  if (ore === null) return '—'
+  if (ore !== 0 && Math.abs(ore) < 50) return money(ore)
+  return (ore / 100).toLocaleString('sv-SE', { maximumFractionDigits: 0 }) + ' kr'
+}
+
+function OverviewRow({ name, icon: Icon, label, hint, amount, children }: {
+  name: 'sales' | 'cost' | 'fixed' | 'time'; icon: LucideIcon; label: string; hint: string; amount: string; children: ReactNode
+}) {
+  return <details className="go-row" data-row={name}>
+    <summary>
+      <Icon className="go-icon" size={21} aria-hidden="true" />
+      <span className="go-label">{label}</span>
+      <span className="go-hint">{hint}</span>
+      <strong>{amount}</strong>
+      <ChevronDown className="go-arrow" size={18} aria-hidden="true" />
+    </summary>
+    <dl>{children}</dl>
+  </details>
+}
+
+function Line({ label, value, note, total = false }: { label: string; value: string; note?: string; total?: boolean }) {
+  return <div className={total ? 'go-total' : undefined}>
+    <dt>{label}{note && <small>{note}</small>}</dt><dd>{value}</dd>
+  </div>
+}
 
 type OverviewProps = { caseId: string; items: ActionCaseItemView[]; document: CustomerOfferDraft; locked: boolean; approved?: boolean; active: boolean
   targets?:ReturnType<typeof timeTargets>; planning?:CustomerPlanning | null; timeReport?:TimeReport | null; timeDirty?:boolean }
@@ -71,35 +98,82 @@ export default function ProjectBudget({ caseId, items, document, locked, approve
     ...overview.orders.map(o=>({...o,title:'ÄTA · '+o.title})),
   ] : []
   const comparable = !locked || !incomplete
+  const purchases = overview?.purchases ?? []
+  const purchaseTotal = purchases.reduce((sum, p) => sum + p.billed, 0)
+  const feesKnown = purchases.every(p => p.complete)
+  const fees = purchases.reduce((sum, p) => sum + p.fee, 0)
+  const discounts = purchases.reduce((sum, p) => sum + p.discount, 0)
+  const fixedRemaining = fixed !== null && overview ? fixed - overview.fixedBilled : null
+  const timeRemaining = lines.length && hours !== null ? Math.round((budgetHours + reserve - hours) * 100) / 100 : null
+  const assigned = workspace?.invoices.filter(i => i.approvalStatus !== 'void' && i.allocations.some(a => a.caseId === caseId))
+  const costRows = [
+    ...model.rows,
+    ...model.unassigned.map(r => ({ ...r, title: r.id === 'common' ? 'Ej momentfördelat' : r.id === 'other' ? 'Övrigt'
+      : workspace?.targets.find(t => t.id === r.id)?.title || 'Tidigare moment eller ÄTA' })),
+  ].filter(r => r.actualOre !== 0)
+  const billingHint = failed.includes('fakturering') || ledger?.available === false ? 'Uppgifter saknas' : 'Hämtar belopp…'
+  const onlyPurchases = overview && purchases.length > 0 && !overview.fixedBilled && !overview.otherBilled
+  const billedHint = !overview ? billingHint : overview.review ? 'Endast bekräftade belopp'
+    : onlyPurchases ? 'Enbart vidarefakturerade inköp'
+    : !overview.billed ? 'Inget fakturerat netto'
+    : overview.fixedBilled && !overview.otherBilled && !purchases.length ? 'Enbart fast pris' : 'Totalt på projektet'
+  const fixedHint = !overview ? billingHint : fixed === null ? 'Inget godkänt fast pris'
+    : fixedRows.length === 1 ? fixedRows[0].title
+    : overview.base !== null && overview.orders.length === 1 ? 'Grundavtal och ' + overview.orders[0].title
+    : (overview.base !== null ? 'Grundavtal och ' : '') + overview.orders.length + ' godkända tillägg'
+  const timeHint = timeDirty ? 'Osparad tid' : failed.includes('tid') ? 'Uppgifter saknas' : hours === null ? 'Hämtar tid…'
+    : timeLabel(hours) + ' rapporterat' + (lines.length ? '' : ' · ingen timbudget')
+  const costHint = error ? 'Uppgifter saknas' : !assigned ? 'Hämtar inköp…'
+    : assigned.length === 1 ? '1 leverantörsfaktura' : assigned.length + ' leverantörsfakturor'
   return <section className="gizmo-budget" aria-label="Ekonomiöversikt">
-    <header><h3>Projektöversikt <small>exklusive moms</small></h3><button type="button" className="gizmo-text-button" aria-label="Uppdatera budgetutfall" title="Uppdatera ekonomi" disabled={loading} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={17} /></button></header>
-    <dl className="gizmo-budget-summary">
-      <div><dt>Avtalat fast pris</dt><dd>{value(fixed)}</dd></div>
-      <div><dt>Fakturerat totalt</dt><dd>{value(overview?.billed ?? null)}</dd></div>
-      <div><dt>Inköp</dt><dd>{actual(model.actualOre)}</dd></div>
-      <div><dt>Rapporterad tid</dt><dd>{hours === null ? '—' : timeLabel(hours)}</dd></div>
-    </dl>
+    <header>
+      <h3>Översikt</h3><span>Exklusive moms</span>
+      <button type="button" className="gizmo-text-button" aria-label="Uppdatera budgetutfall" title="Uppdatera ekonomi" disabled={loading} onClick={() => setRefresh(n => n + 1)}><RefreshCw size={17} /></button>
+    </header>
     {failed.length > 0 && <p role="alert" className="gizmo-budget-error">Kunde inte hämta {failed.join(' och ')}.</p>}
     {error && <p role="alert" className="gizmo-budget-error">{error}</p>}
     {!!overview?.review && <p role="status">{overview.review} underlag behöver stämmas av. Fakturerat visar bekräftade belopp.</p>}
-    {!!fixedRows.length && overview && fixed !== null && <div className="go-wrap">
-      <table className="go-facts" aria-label="Fasta priser"><thead><tr><th>Avtal och tillägg</th><th>Fast pris</th><th>Fakturerat</th><th>Kvar att fakturera</th></tr></thead>
-      <tbody>{fixedRows.map((o,i)=><tr key={i}><th scope="row">{o.title}</th><td>{money(o.amount)}</td><td>{money(o.billed)}</td><td>{money(o.amount-o.billed)}</td></tr>)}</tbody>
-      <tfoot><tr><th>Summa fast pris</th><td>{money(fixed)}</td><td>{money(overview.fixedBilled)}</td><td>{money(fixed-overview.fixedBilled)}</td></tr></tfoot></table>
-    </div>}
-    {!!overview?.purchases.length && <div className="go-wrap">
-      <table className="go-facts" aria-label="Vidarefakturerade inköp"><thead><tr><th>Vidarefakturerade inköp</th><th>Rabatt</th><th>Varav arvode</th><th>Fakturerat</th></tr></thead>
-      <tbody>{overview.purchases.map((r,i)=><tr key={i}><th scope="row">{r.title}</th><td>{r.complete ? money(r.discount) : '—'}</td><td>{r.complete ? money(r.fee) : '—'}</td><td>{money(r.billed)}</td></tr>)}</tbody>
-      <tfoot><tr><th>Summa vidarefakturerat</th><td>{overview.purchases.every(r=>r.complete) ? money(overview.purchases.reduce((s,r)=>s+r.discount,0)) : '—'}</td>
-        <td>{overview.purchases.every(r=>r.complete) ? money(overview.purchases.reduce((s,r)=>s+r.fee,0)) : '—'}</td><td>{money(overview.purchases.reduce((s,r)=>s+r.billed,0))}</td></tr></tfoot></table>
-    </div>}
-    {!!overview?.otherBilled && <p>Övrigt fakturerat: {money(overview.otherBilled)}</p>}
-    {(lines.length > 0 || hours !== null) && <div className="go-wrap">
-      <table className="go-facts" aria-label="Nedlagd tid"><thead><tr><th>Eget arbete</th><th>Kalkyl</th><th>Reserv</th><th>Rapporterat</th><th>Kvar inkl. reserv</th></tr></thead>
-        <tbody><tr><th>Hela projektet</th><td>{lines.length ? timeLabel(budgetHours) : '—'}</td><td>{lines.length ? timeLabel(reserve) : '—'}</td>
-          <td>{hours === null ? '—' : timeLabel(hours)}</td><td>{hours !== null && lines.length ? timeLabel(budgetHours+reserve-hours) : '—'}</td></tr></tbody></table>
-    </div>}
-    <details className="go-details"><summary>Kalkyl per moment</summary>
+    <h4>Hittills</h4>
+    <OverviewRow name="sales" icon={FileOutput} label="Fakturerat till kund" hint={billedHint} amount={headline(overview?.billed ?? null)}>
+      {overview ? <>
+        {fixedRows.filter(r => r.billed !== 0).map((r, i) => <Line key={i} label={r.title} value={money(r.billed)} />)}
+        {overview.base === null && !!overview.baseBilled && <Line label="Grundavtal" value={money(overview.baseBilled)} />}
+        {purchases.map((r,i) => <Line key={i} label={r.title} value={money(r.billed)}
+          note={!r.complete ? 'Uppdelning saknas' : purchases.length > 1
+            ? [r.fee && 'Varav arvode ' + money(r.fee), r.discount && 'Avdragen rabatt ' + money(r.discount)].filter(Boolean).join(' · ')
+            : undefined} />)}
+        {!!overview.otherBilled && <Line label="Övrigt fakturerat" value={money(overview.otherBilled)} />}
+        {!!purchases.length && !onlyPurchases && <Line label="Varav vidarefakturerade inköp" value={money(purchaseTotal)} />}
+        <Line total label="Fakturerat totalt" value={money(overview.billed)} />
+        {!!purchases.length && <>
+          <Line label="Varav entreprenörsarvode på inköp" value={feesKnown ? money(fees) : '—'} />
+          {(!feesKnown || !!discounts) && <Line label="Redan avdragen rabatt på inköp" value={feesKnown ? money(discounts) : '—'} />}
+        </>}
+      </> : <Line label={billingHint} value="—" />}
+    </OverviewRow>
+    <OverviewRow name="cost" icon={ReceiptText} label="Inköp" hint={costHint} amount={headline(workspace && !error ? model.actualOre : null)}>
+      {workspace && !error ? <>
+        {costRows.map(r => <Line key={r.id} label={r.title} value={money(r.actualOre)} />)}
+        <Line total label="Inköp efter krediteringar" value={money(model.actualOre)} />
+      </> : <Line label={costHint} value="—" />}
+    </OverviewRow>
+    <h4>Återstår</h4>
+    <OverviewRow name="fixed" icon={FileSignature} label="Kvar att fakturera på fast pris" hint={fixedHint} amount={headline(fixedRemaining)}>
+      {fixed !== null && overview && fixedRemaining !== null ? <>
+        {fixedRows.map((o,i) => <Line key={i} label={o.title} value={money(o.amount-o.billed)}
+          note={o.billed ? 'Fakturerat ' + money(o.billed) + ' av ' + money(o.amount) : undefined} />)}
+        <Line total label="Kvar av fast pris" value={money(fixedRemaining)} />
+        <Line label="Avtalat fast pris" value={money(fixed)} />
+        <Line label="Fakturerat på fast pris" value={money(overview.fixedBilled)} />
+      </> : <Line label={fixedHint} value="—" />}
+    </OverviewRow>
+    <OverviewRow name="time" icon={Clock3} label="Kvar av timbudgeten" hint={timeHint} amount={timeRemaining === null ? '—' : timeLabel(timeRemaining)}>
+      <Line label="Planerat eget arbete" value={lines.length ? timeLabel(budgetHours) : '—'} />
+      <Line label="Reserv" value={lines.length ? timeLabel(reserve) : '—'} />
+      <Line label="Rapporterad tid" value={hours === null ? '—' : timeLabel(hours)} />
+      <Line total label="Kvar inklusive reserv" value={timeRemaining === null ? '—' : timeLabel(timeRemaining)} />
+    </OverviewRow>
+    <details className="go-details"><summary><Calculator size={16} aria-hidden="true" />Kalkyl per moment<ChevronDown className="go-arrow" size={16} aria-hidden="true" /></summary>
     {!!overview?.orders.length && <div className="go-wrap"><table className="go-facts" aria-label="Tilläggskalkyl">
       <thead><tr><th>Godkänt tillägg</th><th>Kundpris</th><th>Kalkylkostnad</th><th>Beräknat resultat</th></tr></thead>
       <tbody>{overview.orders.map((o,i)=><tr key={i}><th>{o.title}</th><td>{money(o.amount)}</td><td>{value(o.cost)}</td><td>{value(o.cost === null ? null : o.amount-o.cost)}</td></tr>)}</tbody>
