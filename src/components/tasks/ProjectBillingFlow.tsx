@@ -5,6 +5,7 @@ import Drawer from './BillingDrawer'
 import ProjectInvoiceSchedule, { type ScheduleView } from './ProjectInvoiceSchedule'
 import BillingBasisReview, { initialOriginals, type BasisDecision } from './BillingBasisReview'
 import BillingBasisRegister, { type DraftStatus } from './BillingBasisRegister'
+import { InvoiceStatusNotice, refreshInvoiceStatus } from './InvoiceStatusNotice'
 import type { OriginalOption } from '@/lib/action-cases/billingOriginals'
 import SupplierBillingQueue, { SupplierConfirmation } from './SupplierBillingQueue'
 import { Check, FileDown, Link2, LockKeyhole, Pencil, Plus, RefreshCw, Search, Undo2, X } from 'lucide-react'
@@ -99,11 +100,24 @@ export default function ProjectBillingFlow({ caseId, active, schedule, purchases
   dataRef.current = data; pendingRef.current = pending
   const costKey = (user: string) => `billing-cost:${user}:${caseId}:selected`
   const readWorkspace = useCallback(() => readBillingWorkspace(caseId), [caseId])
-  const reconcile = useCallback(async (workspace: BillingWorkspace, token: number) => {
+  const reconcile = useCallback(async (workspace: BillingWorkspace, token: number, force: boolean) => {
     const drafts = workspace.flow.fortnoxDrafts?.filter(d => workspace.fortnoxDraftEnabled &&
-      ['creating', 'attaching', 'ready'].includes(d.stage) &&
+      ['creating', 'attaching'].includes(d.stage) &&
       !workspace.flow.invoices.some(i => i.lines.some(l => l.basisId === d.basisId))) ?? []
-    setDraftChecks(Object.fromEntries(drafts.map(d => [d.basisId, 'checking'])))
+    setDraftChecks({ ...workspace.invoiceStatus?.checks, ...Object.fromEntries(drafts.map(d => [d.basisId, 'checking' as const])) })
+    if (workspace.invoiceStatus && (force || (workspace.invoiceStatus.pending && !workspace.invoiceStatus.failedAt))) {
+      try {
+        const status = await refreshInvoiceStatus(caseId, force)
+        if (token !== loadToken.current) return
+        if (status) {
+          setDraftChecks(prev => ({ ...prev, ...status.checks }))
+          setData(prev => prev && { ...prev, invoiceStatus: status })
+        }
+      } catch {
+        if (token === loadToken.current) setData(prev => prev?.invoiceStatus ? { ...prev,
+          invoiceStatus: { ...prev.invoiceStatus, failedAt: new Date().toISOString() } } : prev)
+      }
+    }
     // Checks can resolve a lost receipt. Use the resulting revision for the next draft.
     for (const { basisId: id } of drafts) {
       if (token !== loadToken.current) return
@@ -128,7 +142,7 @@ export default function ProjectBillingFlow({ caseId, active, schedule, purchases
       }
     }
   }, [caseId, readWorkspace])
-  const load = useCallback(async (checkDrafts = true) => {
+  const load = useCallback(async (checkDrafts = true, force = false) => {
     const token = ++loadToken.current
     const result = await readWorkspace()
     if (token !== loadToken.current) return result
@@ -148,7 +162,7 @@ export default function ProjectBillingFlow({ caseId, active, schedule, purchases
       }
     } catch { /* Remote state remains authoritative. */ }
     if (pendingRef.current || !result.canManage || result.cancelled || result.flow.economyClosed) setDraftChecks({})
-    else if (checkDrafts) void reconcile(result, token)
+    else if (checkDrafts) void reconcile(result, token, force)
     else setDraftChecks(prev => Object.fromEntries(Object.entries(prev).filter(([, value]) => value !== 'checking')))
     return result
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -350,7 +364,8 @@ export default function ProjectBillingFlow({ caseId, active, schedule, purchases
             <input type="search" aria-label="Sök fakturaunderlag" placeholder="Sök underlag, inköp eller kundfaktura" value={basisSearch} onChange={e => setBasisSearch(e.target.value)} />
           </label>
           <div>
-            <button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load().catch(e => setError(e.message))}><RefreshCw size={16} /></button>
+          <button type="button" className="gizmo-text-button" title="Hämta aktuella uppgifter" aria-label="Uppdatera fakturering" disabled={busy || costDirty || !!pending} onClick={() => void load(true, true).catch(e => setError(e.message))}><RefreshCw size={16} /></button>
+          <InvoiceStatusNotice {...data.invoiceStatus} />
             <button type="button" className="gizmo-button" aria-expanded={other} disabled={busy || costDirty} onClick={() => { setOther(!other); setChecked({}) }}>Övrig fakturering</button>
             <button type="button" className="gizmo-text-button" disabled={!editable || !flow.agreements.some(a => a.mode === 'fixed') || flow.economyClosed} onClick={() => open('opening')}>Registrera tidigare fastprisfaktura</button><button type="button" className="gizmo-button" disabled={!editable || flow.economyClosed || !flow.bases.some(b => b.lines.some(l => billingBasisRemaining(flow, b.id, l.id)))} onClick={() => open('invoice')}>Registrera Fortnox-faktura</button></div>
         </div>

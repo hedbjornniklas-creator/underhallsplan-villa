@@ -130,6 +130,23 @@ export function fortnoxInvoiceDraft(token: string, send: typeof fetch = fetch) {
   }
   return {
     resolveArchiveFileId,
+    // The list is a change hint, never proof of delivery, booking or customer identity.
+    async changedNumbers(customer: string, since: string) {
+      const numbers = new Set<string>()
+      for (let page = 1; page <= 10; page++) {
+        const query = new URLSearchParams({ lastmodified: since, customernumber: customer, limit: '100', page: String(page) })
+        const data = object(await request(FORTNOX_API_BASE_URL + '/invoices?' + query, 'UNKNOWN'))
+        const pages = Number(object(data.MetaInformation)['@TotalPages'])
+        if (!Array.isArray(data.Invoices) || !Number.isSafeInteger(pages) || pages < 0) return fail('UNKNOWN')
+        for (const row of data.Invoices) {
+          const item = object(row)
+          if (item.CustomerNumber !== customer || !/^[1-9]\d{0,14}$/.test(String(item.DocumentNumber))) return fail('MISMATCH')
+          numbers.add(String(item.DocumentNumber))
+        }
+        if (page >= pages) return numbers
+      }
+      return fail('UNKNOWN')
+    },
     async upload(pdf: Uint8Array, basisId: string) {
       if (!/^[0-9a-f]{8}-/i.test(basisId) || !pdf.length) return fail('UPLOAD')
       const { folderId } = await customerInbox('UPLOAD')

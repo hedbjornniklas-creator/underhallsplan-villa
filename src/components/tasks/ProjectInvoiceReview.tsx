@@ -5,6 +5,8 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import type { ActionCaseView } from '@/lib/action-cases/contracts'
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT as endpoint, type FortnoxProjectPart, type FortnoxSupplierInvoiceInboxWorkspace as Inbox } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import FortnoxSupplierInvoiceReview from './FortnoxSupplierInvoiceReview'
+import { LoadFortnoxOriginal } from './FortnoxSupplierInvoiceOriginals'
+import { LoadInvoicePdf } from './SupplierInvoicePdfPreview'
 import RegisteredInvoiceReview from './RegisteredInvoiceReview'
 import SupplierInvoicePanel, { invoiceJson } from './SupplierInvoicePanel'
 import SupplierInvoiceEditor from './SupplierInvoiceEditor'
@@ -17,6 +19,16 @@ type Props = ComponentProps<typeof SupplierInvoicePanel> & {
 }
 
 export default function ProjectInvoiceReview(props: Props) {
+  const { id, invoice, workspace } = props
+  const entry = invoice?.source === 'fortnox' && workspace.invoiceImports?.[id]
+  const form = <ProjectInvoiceForm {...props} />
+  if (entry && entry.original) return <LoadFortnoxOriginal key={entry.id} entry={entry}>{form}</LoadFortnoxOriginal>
+  const pdf = invoice?.source === 'manual' && invoice.attachments.find(file => file.contentType === 'application/pdf')
+  if (pdf) return <LoadInvoicePdf key={pdf.id} source={`/api/supplier-invoices/${id}/attachments/${pdf.id}?inline=1`}>{form}</LoadInvoicePdf>
+  return form
+}
+
+function ProjectInvoiceForm(props: Props) {
   const { workspace, caseId, navigation, onClose, invoice, id, canManageRegister } = props
   const imported = invoice?.source === 'fortnox' && workspace.invoiceImports?.[id]
   const [cases, setCases] = useState<ActionCaseView[]>()

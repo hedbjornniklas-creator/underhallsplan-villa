@@ -1,13 +1,16 @@
 import 'server-only'
 import { getBillingFlow } from '../action-cases/billingFlowServer'
-import { billingSupplierQueue } from '../action-cases/billingFlow'
+import { billingSupplierQueue, confirmedBasisKeys } from '../action-cases/billingFlow'
+import { readInvoiceStatus } from '../action-cases/invoiceStatus'
+import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { supplierInvoiceBillingProgress } from './billingProgress'
-import { projectInvoiceWorkStatus, reservedDrafts, type RegisterWork } from './listView'
+import { confirmedBillingWork, projectInvoiceWorkStatus, reservedDrafts, type RegisterWork } from './listView'
 import type { SupplierInvoice } from './contracts'
 
 // One authorized billing snapshot per project. Only return the derived stages to the company register.
 export async function registerWork(ctx: { orgId: string; userId: string }, invoices: SupplierInvoice[]) {
   const work: RegisterWork = {}
+  const confirmed = new Set<string>()
   const groups = new Map<string, SupplierInvoice[]>()
   for (const invoice of invoices) {
     work[invoice.id] = { revision: invoice.revision, projects: {} }
@@ -21,6 +24,8 @@ export async function registerWork(ctx: { orgId: string; userId: string }, invoi
     await Promise.all(projects.slice(start, start + 4).map(async ([id, group]) => {
       try {
         const data = await getBillingFlow({ userId: ctx.userId, orgId: ctx.orgId }, id)
+        const status = await readInvoiceStatus(createSupabaseAdminClient(), ctx.orgId, id, data.flow)
+        for (const key of confirmedBasisKeys(id, status)) confirmed.add(key)
         const queue = new Map(billingSupplierQueue(data.flow, data).map(r => [r.source.key, r]))
         const revisions = new Map(data.suppliers.map(s => [s.invoiceId, s.revision]))
         for (const invoice of group) {
@@ -38,5 +43,5 @@ export async function registerWork(ctx: { orgId: string; userId: string }, invoi
       }
     }))
   }
-  return work
+  return confirmedBillingWork(work, confirmed)
 }

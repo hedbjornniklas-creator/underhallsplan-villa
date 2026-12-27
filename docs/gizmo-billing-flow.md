@@ -71,7 +71,8 @@ uppfinner inga fakturanummer eller fakturerade belopp. Status är en läsande
 sammanställning, inte ett nytt redigerbart faktureringsfält. Inga befintliga
 fakturor, priser, avtal eller reservationer migreras.
 
-För ett reserverat inköp kontrolleras kopplade Fortnox-fakturor vid inläsning.
+För ett reserverat inköp läser Inköp, Leverantörsfakturor och Underlag och fakturor
+samma sparade Fortnox-besked. Flikbyten startar inte om kontroller av kända svar.
 Alla berörda underlag behöver ha en bekräftad, bokförd, skickad och inte makulerad
 kundfaktura för att inköpet ska visas som **Klar**. Saknat besked ger inte grönt.
 Detta är enbart en visningsstatus. Den ersätter inte registrering i Gizmo och
@@ -242,6 +243,19 @@ och det gamla faktura-API:ts tvåstegssparning. Klicktester använder en isolera
 fiktiv testvy och lokala testdata, aldrig riktiga projekt eller mejlutskick.
 
 ## Beslutslogg
+
+- 2026-12-27: spara senaste verifierade Fortnox-besked per underlag utanför
+  projektets huvudbok. Projektfördelning och PDF hämtas parallellt när ett inköp öppnas.
+  Installera `docs/db/2026-12-27_01_fortnox_invoice_status.sql` efter originalarkivet.
+  Kontrollera att befintligt skyddat jobb för leverantörsfakturor är schemalagt.
+  Det väcks var tionde minut och behåller den separata nattimporten av nya original.
+  Statusjobbet hämtar ändrade fakturor sedan senaste lyckade sökningen med överlapp.
+  Även utan ändringssignal kontrolleras öppna poster efter tio minuter och avslutade
+  efter ett dygn. Uppdatera begär en ny kontroll med spärr mot upprepade klick.
+  Första hämtning och stora uppdateringar fortsätter i omgångar om högst 40 fakturor.
+  Ett avbrott behåller senaste beskedet. Byte av kund, bolag eller anslutningsversion
+  gör den gamla kopian ogiltig. Inga priser, bokföringsposter eller bilagor skrivs.
+  Vid återgång till äldre webbversion kan de separata statusuppgifterna ligga kvar.
 
 - 2026-12-26: skapa underlag direkt från Inköp och Betalningsplan. Ekonomifliken
   Underlag och fakturor ersätter Fakturering och dess underflikar. Historik sparas

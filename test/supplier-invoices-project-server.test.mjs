@@ -5,15 +5,17 @@ import ts from 'typescript'
 import * as domain from '../src/lib/action-cases/projectCompletion.ts'
 import * as economy from '../src/lib/supplier-invoices/economy.ts'
 import * as billingSources from '../src/lib/action-cases/billingFlowSources.ts'
+import * as invoiceStatus from '../src/lib/action-cases/invoiceStatus.ts'
 import * as billingFlow from '../src/lib/action-cases/billingFlow.ts'
 import * as billingProgress from '../src/lib/supplier-invoices/billingProgress.ts'
 import * as listView from '../src/lib/supplier-invoices/listView.ts'
 import { companyInvoiceRows } from '../src/lib/supplier-invoices/companyRegister.ts'
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`, ctx = { orgId: id(1), userId: id(2) }, project = id(3)
 function load(file, dependencies) {
-  const code = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, module = { exports: {} }
-  new Function('require', 'module', 'exports', code)(key => { if (key in dependencies) return dependencies[key]; throw Error(key) }, module, module.exports)
-  return module.exports
+  dependencies['../action-cases/invoiceStatus'] = invoiceStatus
+  const code = ts.transpileModule(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, mod = { exports: {} }
+  new Function('require', 'module', 'exports', code)(key => { if (key in dependencies) return dependencies[key]; throw Error(key) }, mod, mod.exports)
+  return mod.exports
 }
 function harness(options = {}) {
   const reads = [], calls = [], rows = options.sources ?? []
@@ -40,6 +42,7 @@ test('register reads each project once, returns only current stages and never co
   }
   const { registerWork } = load('src/lib/supplier-invoices/registerWorkServer.ts', {
     'server-only': {}, '../action-cases/billingFlowServer': { getBillingFlow },
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => ({}) },
     '../action-cases/billingFlow': billingFlow, './billingProgress': billingProgress, './listView': listView,
   })
   const work = await registerWork({ ...ctx, isOrgAdmin: true }, [first, second])

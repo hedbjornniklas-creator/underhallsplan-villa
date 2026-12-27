@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
 import { runFortnoxCompanySyncBatch } from '@/lib/supplier-invoices/fortnoxCompanySync'
 import { runFortnoxArchiveBatch } from '@/lib/supplier-invoices/fortnoxOriginalArchive'
+import { runInvoiceStatusBatch } from '@/lib/action-cases/invoiceStatusSync'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -19,9 +20,13 @@ export async function GET(request: Request) {
   }
   try {
     const stopAt = Date.now() + 70_000
-    const batch = await runFortnoxCompanySyncBatch()
-    const archive = await runFortnoxArchiveBatch(stopAt).catch(() => ({ unavailable: true }))
-    return NextResponse.json({ ok: batch.failed === 0, ...batch, archive }, { status: batch.failed ? 503 : 200, headers })
+    const [imports, invoiceStatus] = await Promise.all([
+      runFortnoxCompanySyncBatch().then(async batch => ({
+        ...batch, archive: await runFortnoxArchiveBatch(stopAt).catch(() => ({ unavailable: true })),
+      })),
+      runInvoiceStatusBatch(stopAt).catch(() => ({ unavailable: true })),
+    ])
+    return NextResponse.json({ ok: imports.failed === 0, ...imports, invoiceStatus }, { status: imports.failed ? 503 : 200, headers })
   } catch {
     return NextResponse.json({ ok: false, error: 'FORTNOX_SYNC_UNAVAILABLE' }, { status: 503, headers })
   }

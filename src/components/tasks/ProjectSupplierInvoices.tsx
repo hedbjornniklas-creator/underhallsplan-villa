@@ -1,8 +1,8 @@
 'use client'
 import type { PurchaseSelection } from '@/lib/action-cases/billingFlow'
 import ProjectInvoiceReview from './ProjectInvoiceReview'
-import { useConfirmedInvoiceBases } from './useConfirmedInvoiceBases'
-import { reservedDrafts } from '@/lib/supplier-invoices/listView'
+import { InvoiceStatusNotice, refreshInvoiceStatus } from './InvoiceStatusNotice'
+import { confirmedBasisKeys } from '@/lib/action-cases/billingFlow'
 import { fileValid, invoiceJson as json } from './SupplierInvoicePanel'
 import { InvoiceOriginalImage } from './InvoiceReviewFrame'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -72,12 +72,22 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   useEffect(() => { requested.current = { openInvoiceId, onOpened } }, [openInvoiceId, onOpened])
   const token = useRef(0), input = useRef<HTMLInputElement>(null), dirty = useRef(false)
   useEffect(() => { if (!editor) { dirty.current = false; onDirty(false) } }, [editor, onDirty])
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     const current = ++token.current; setLoading(true); setError('')
     try {
       const result = await json(await fetch(`/api/action-cases/${caseId}/supplier-invoices`, { cache: 'no-store', signal: AbortSignal.timeout(30_000) }))
       if (current !== token.current) return
       setData(result)
+      if (result.confirmedBases && (force || (result.statusPending && !result.statusFailedAt))) {
+        void refreshInvoiceStatus(caseId, force).then(status => {
+          if (current !== token.current || !status) return
+          setData(previous => previous && previous === result ? { ...previous, confirmedBases: Array.from(confirmedBasisKeys(caseId, status)),
+            statusPending: status.pending, statusFailedAt: status.failedAt, statusLastCheck: status.lastCheck } : previous)
+        }).catch(() => {
+          if (current === token.current) setData(previous => previous && previous === result
+            ? { ...previous, statusFailedAt: new Date().toISOString() } : previous)
+        })
+      }
       if (requested.current.openInvoiceId) {
         const invoice = result.invoices.find((i: SupplierInvoice) => i.id === requested.current.openInvoiceId)
         if (invoice) setEditor({ id: invoice.id, invoice, file: null })
@@ -100,8 +110,8 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
       if (current === fortnoxToken.current) setFortnoxReadError(true)
     }
   }, [caseId])
-  const refresh = useCallback(() => {
-    void load()
+  const refresh = useCallback((force = false) => {
+    void load(force)
     void loadFortnox()
   }, [load, loadFortnox])
   const invalidateLoads = useCallback(() => { token.current++; fortnoxToken.current++ }, [])
@@ -123,8 +133,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
   const common = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => !a.itemId && !a.changeId && !a.otherTarget).reduce((s, a) => s + a.amountOre, 0)), 0)
   const otherTotal = live.reduce((sum, i) => sum + invoiceSignedAmount(i, projectRows(i).filter(a => a.otherTarget).reduce((s, a) => s + a.amountOre, 0)), 0)
   const pendingDistribution = live.filter(i => ['unassigned', 'partial'].includes(projectInvoiceDistribution(i, caseId).status)).length
-  const confirmed = useConfirmedInvoiceBases(active ? Object.values(data?.billingProgress ?? {})
-    .flatMap(progress => reservedDrafts(progress).map(id => caseId + ':' + id)) : [], data)
+  const confirmed = new Set(data?.confirmedBases)
   const stages = new Map(data?.invoices.map(i => [i.id, projectInvoiceWorkStatus(i, caseId, data.billingProgress?.[i.id], confirmed)]))
   const pendingBilling = live.filter(i => stages.get(i.id)?.key !== 'done').length
   const hasOriginal = (invoice: SupplierInvoice) => projectInvoiceHasOriginal(invoice, data?.invoiceImports)
@@ -225,7 +234,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
         </select>
       </label>
       <div className="psi-list-actions">
-        <button type="button" className="gizmo-text-button" aria-label="Uppdatera leverantörsfakturor" title="Uppdatera" disabled={loading || detaching || !!editor} onClick={refresh}><RefreshCw size={16} /></button>
+        <button type="button" className="gizmo-text-button" aria-label="Uppdatera leverantörsfakturor" title="Uppdatera" disabled={loading || detaching || !!editor} onClick={() => refresh(true)}><RefreshCw size={16} /></button>
         <button type="button" className="gizmo-button" disabled={!data || !!editor || closed || detaching} onClick={() => input.current?.click()}><Upload size={16} />Lägg till fakturor</button>
         <button type="button" className="gizmo-text-button" disabled={!data || !!editor || closed || detaching} onClick={() => begin()}><Plus size={16} />Registrera</button>
       </div>
@@ -237,6 +246,7 @@ export default function ProjectSupplierInvoices({ caseId, active, onDirty, onBas
     {!editor && detachError && <p role="alert" className="psi-error">{detachError}</p>}
     {detachNotice && <p role="status">{detachNotice}</p>}
     {loading && !data && <p role="status">Hämtar fakturor…</p>}
+    <InvoiceStatusNotice pending={data?.statusPending} failedAt={data?.statusFailedAt} lastCheck={data?.statusLastCheck} />
     {pendingFortnox.length > 0 && <section className="psi-fortnox-pending" aria-label="Fortnox-fakturor som väntar på uppgifter">
         <h3>Fortnox-fakturor som väntar på uppgifter</h3>
         <p className="psi-muted">De här fakturorna ingår ännu inte i projektkostnaden. När uppgifterna finns i Fortnox kan du hämta fakturorna igen.</p>

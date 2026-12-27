@@ -7,6 +7,8 @@ import { projectInvoiceCustomerPrices } from './economy'
 import { billingSourceContext } from '../action-cases/billingFlowSources'
 import { billingSupplierDefaults, billingSupplierQueue, billingValidateFlow, emptyBillingFlow } from '../action-cases/billingFlow'
 import { supplierInvoiceBillingProgress } from './billingProgress'
+import { readInvoiceStatus } from '../action-cases/invoiceStatus'
+import { confirmedBasisKeys } from '../action-cases/billingFlow'
 
 type Context = { orgId: string; userId: string }
 function checked(error: { code?: string; message?: string } | null) {
@@ -61,7 +63,10 @@ export async function getProjectSupplierInvoices(ctx: Context, caseId: string): 
   const billingProgress = ledger ? Object.fromEntries(invoices.map(i => [i.id, supplierInvoiceBillingProgress(i, caseId, ledger, links, billing?.suppliers, queue)])) : undefined
   const billingDefaults = ledger && project.rowBillingAvailable ? Object.fromEntries([...billingSupplierDefaults(ledger)]
     .map(([key, a]) => [key, { markupPercent: a.markupPercent!, vatRate: a.vatRate, evidence: a.evidence }])) : undefined
-  return { ...project, billingDefaults, ...(customerPrices ? { customerPrices } : {}), ...(billingCandidates ? { billingCandidates } : {}), ...(billingProgress ? { billingProgress } : {}), invoices, links, billingFlowActive: Boolean(flow.data?.revision), billingClaims }
+  const status = ledger && billing ? await readInvoiceStatus(db, ctx.orgId, caseId, ledger) : undefined
+  return { ...project, billingDefaults, ...(customerPrices ? { customerPrices } : {}), ...(billingCandidates ? { billingCandidates } : {}), ...(billingProgress ? { billingProgress } : {}), invoices, links, billingFlowActive: Boolean(flow.data?.revision), billingClaims,
+    ...(status && { confirmedBases: Array.from(confirmedBasisKeys(caseId, status)), statusPending: status.pending,
+      statusFailedAt: status.failedAt, statusLastCheck: status.lastCheck }) }
 }
 export async function createProjectSupplierBasis(ctx: Context, caseId: string, value: Record<string, unknown>) {
   await getProjectSupplierInvoiceContext(ctx, caseId)

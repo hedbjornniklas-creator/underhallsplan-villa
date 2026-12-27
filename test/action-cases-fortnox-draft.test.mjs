@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 import * as domain from '../src/lib/fortnox/domain.ts'
 import * as flow from '../src/lib/action-cases/billingFlow.ts'
+import * as statuses from '../src/lib/action-cases/invoiceStatus.ts'
 import * as completion from '../src/lib/action-cases/projectCompletion.ts'
 
 function load(file, deps) {
@@ -123,8 +124,75 @@ function setup(flags = {}) {
   const request = (operation, body = {}, selected = basisId) => server.projectFortnoxDraft(ctx, caseId, selected,
     { operation, revision: state.revision, contextHash: state.contextHash, ...body })
   const confirm = async () => ({ ...await request('preview'), originals: ['selected'], confirmed: true })
-  return { state, caseId, server, basisId, request, confirm, run, calls, writes, invoice: () => invoice, links: () => links }
+  return { state, caseId, server, basisId, request, confirm, run, calls, writes, send, invoice: () => invoice, links: () => links }
 }
+
+test('leased batch reads only changes, retains the receipt on failure and notices cancellation', async () => {
+  const flags = { remote: {} }
+  const s = setup(flags)
+  await s.request('create', await s.confirm())
+  Object.assign(flags.remote, { Booked: true, Sent: true })
+  const ledger = structuredClone(s.state.flow)
+  const job = { org_id: ctx.orgId, action_case_id: s.caseId, customer_name: 'Test Kund',
+    customer_number: '0007', tenant_id: '42', connection_version: 1, lease_id: id(), checks: {}, cursor_at: null }
+  const reads = []
+  let changed = false, offline = false
+  const db = {
+    rpc: async name => { assert.equal(name, 'claim_gizmo_invoice_status'); return { data: job } },
+    from(table) {
+      const filters = {}
+      let patch
+      const q = { eq(k, v) { filters[k] = v; return q }, gt: () => q, select: () => q,
+        update(value) { assert.equal(table, 'gizmo_invoice_status'); patch = value; return q },
+        async single() {
+          assert.equal(filters.org_id, ctx.orgId)
+          assert.equal(filters.action_case_id, s.caseId)
+          if (table === 'action_case_billing_flows') return { data: { body: ledger } }
+          assert.equal(filters.lease_id, job.lease_id)
+          Object.assign(job, patch, { lease_id: id() })
+          return {}
+        } }
+      return q
+    },
+  }
+  const sync = load('action-cases/invoiceStatusSync', {
+    './billingFlow': flow, './invoiceStatus': statuses,
+    '@/lib/supabase/admin': { createSupabaseAdminClient: () => db },
+    '@/lib/fortnox/server': { getLeasedInvoiceStatusToken: async () => 'fake' },
+    '@/lib/fortnox/provider': { readFortnoxDirectoryCustomer: async () => ({ number: '0007', name: 'Test Kund' }) },
+    '@/lib/fortnox/invoiceDraft': { fortnoxInvoiceDraft: token => fortnoxInvoiceDraft(token, (url, opts) => {
+      assert.equal(opts.method, 'GET')
+      const { pathname, searchParams } = new URL(url)
+      reads.push(pathname)
+      if (offline) throw Error('timeout')
+      if (pathname === '/3/invoices') {
+        assert.ok(searchParams.has('lastmodified'))
+        assert.equal(searchParams.get('customernumber'), '0007')
+        return Response.json({ Invoices: changed ? [{ CustomerNumber: '0007', DocumentNumber: 123 }] : [], MetaInformation: { '@TotalPages': 1 } })
+      }
+      return s.send(url, opts)
+    }) },
+  })
+  const run = () => sync.syncInvoiceStatus(Date.now() + 20000)
+  const done = () => flow.confirmedBasisKeys(s.caseId, statuses.visibleChecks(statuses.readyInvoices(ledger), job)).size
+  await run()
+  assert.equal(done(), 1)
+  reads.length = 0
+  await run()
+  assert.deepEqual(reads, ['/3/invoices'])
+  offline = true
+  await run()
+  assert.ok(job.failed_at)
+  assert.equal(done(), 1)
+  offline = false
+  changed = true
+  flags.remote.Cancelled = true
+  await run()
+  assert.equal(job.failed_at, null)
+  assert.equal(done(), 0)
+  assert.equal(job.checks[s.basisId].state, 'cancelled')
+  assert.deepEqual(ledger, s.state.flow)
+})
 
 test('unsaved basis preview validates actual amounts, uses a clone and cannot write or submit a draft', async () => {
   const { state, caseId, server, writes, calls, request } = setup({ project: '3111' })

@@ -61,6 +61,7 @@ export type BillingFortnoxDraft = {
   fileId: string; archiveFileId?: string; number: string; busyUntil: number
 }
 export type DraftCheck = {
+  checkedAt?: string
   number: string
   booked: boolean
   sent: boolean
@@ -87,12 +88,25 @@ export type BillingContext = {
   legacyCount: number; openQuestions: number; baseFixedGrossOre: number | null; issuer: string; recipient: string; projectTitle?: string
 }
 export type BillingWorkspace = BillingContext & {
+  invoiceStatus?: InvoiceStatus
   billingCustomerName?: string
   fortnoxDraftEnabled?: boolean
   billingCustomerId?: string
   projectCustomerName?: string
   available: boolean; revision: number; contextHash: string; userId: string; title: string; flow: BillingFlow
   history: { id: string; operation: string; actor: string; at: string }[]
+}
+export type InvoiceStatus = {
+  checks: Record<string, DraftCheck>
+  failedAt?: string
+  pending: boolean
+  lastCheck?: string
+}
+
+export function confirmedBasisKeys(project: string, status?: InvoiceStatus) {
+  return new Set(Object.entries(status?.checks ?? {})
+    .filter(([, check]) => check.booked && check.sent && check.state !== 'cancelled')
+    .map(([id]) => project + ':' + id))
 }
 export const emptyBillingFlow = (): BillingFlow => ({ version: 1, legacyConfirmed: false, legacyNote: '', economyClosed: false, agreements: [], costs: [], entries: [], bases: [], invoices: [], reviews: [], releases: [] })
 export const billingMoney = (ore: number) => `${((ore || 0) / 100).toLocaleString('sv-SE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kr`

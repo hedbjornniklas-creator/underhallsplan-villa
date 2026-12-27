@@ -735,6 +735,27 @@ export async function getFortnoxSupplierInvoiceAccess(orgId: string, originals =
   }
 }
 
+/** Only for a server-issued status lease. No customer data or tokens are accepted from the caller. */
+export async function getLeasedInvoiceStatusToken(orgId: string, tenantId: string, version: number) {
+  const admin = createSupabaseAdminClient()
+  async function verify() {
+    const [company, current] = await Promise.all([
+      admin.from('organizations').select('organization_number').eq('id', orgId).maybeSingle(),
+      loadFortnoxOperationConnection(admin, orgId),
+    ])
+    const name = company.data?.organization_number
+    const scopes = getFortnoxCurrentConnectionScopes(current.granted_scopes)
+    if (company.error || !name || !current.last_verified_at || current.tenant_id !== tenantId ||
+        normalizeConnectionVersion(current.connection_version) !== version || name !== current.company_organization_number ||
+        !scopes?.includes('inbox')) throw new Error('BILLING_DRAFT_SCOPE')
+    return name as string
+  }
+  const organizationNumber = await verify()
+  const token = await verifiedSupplierInvoiceToken(tenantId, organizationNumber, FORTNOX_DRAFT_CONNECTION_SCOPES)
+  if (await verify() !== organizationNumber) throw new Error('BILLING_DRAFT_SCOPE')
+  return token
+}
+
 /** Used only by the protected automatic worker with an organization and connection from a database lease. */
 export async function getLeasedFortnoxSupplierInvoiceToken(
   orgId: string,

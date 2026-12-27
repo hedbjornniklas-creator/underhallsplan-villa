@@ -135,6 +135,14 @@ export async function testBillingFlow(base, output) {
           window.downloaded = new URL(url, location.href).searchParams.getAll('original')
           return new Response('mock')
         }
+        if (url.endsWith('/fortnox-status')) {
+          window.drafts.push({ operation: 'refresh', ...JSON.parse(opts.body) })
+          const data = window.fixture.data()
+          const check = { number: '123', attachment: 'external', state: 'sent',
+            sent: true, booked: false, amountChanged: true, netOre: 1140000 }
+          data.invoiceStatus = { pending: false, checks: { [data.flow.bases[0].id]: check } }
+          return Response.json({ refreshed: true, status: data.invoiceStatus })
+        }
         if (url.endsWith('/fortnox-draft')) {
           const body = JSON.parse(opts.body)
           window.drafts.push(body)
@@ -144,6 +152,8 @@ export async function testBillingFlow(base, output) {
             const updated = draft.stage !== 'ready'
             if (updated) {
               Object.assign(draft, { number: '123', stage: 'ready', externalAttachment: true })
+              data.invoiceStatus = { pending: false, checks: { [draft.basisId]: { number: '123', attachment: 'external',
+                booked: false, sent: false, amountChanged: false, state: 'draft' } } }
               data.revision++
             }
             return Response.json({ number: '123', attachment: 'external', state: window.newAmount ? 'sent' : 'draft',
@@ -251,7 +261,8 @@ export async function testBillingFlow(base, output) {
       assert.ok(await pilot.$eval('.gbf-bases', e => e.scrollWidth <= e.clientWidth + 1))
     }
     assert.equal(await pilot.$('.gbf [role=alert]'), null)
-    assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['reconcile', 'reconcile'])
+    assert.deepEqual(await pilot.evaluate(() => window.drafts.map(d => d.operation)), ['reconcile', 'refresh'])
+    assert.equal(await pilot.evaluate(() => window.drafts.at(-1).force), true)
     await pilot.evaluate(value => localStorage.setItem('billing-fixture-server', value), originalWorkspace)
     await pilot.close()
     const pdfResponse = page.waitForResponse(r => r.url().endsWith('/preview-pdf'))

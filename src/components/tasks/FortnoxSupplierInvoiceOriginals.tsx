@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
 import { FORTNOX_SUPPLIER_INVOICE_INBOX_ENDPOINT, type FortnoxSupplierInvoiceInboxEntry } from '@/lib/supplier-invoices/fortnoxImportContracts'
 import { fortnoxInvoiceRequest } from './FortnoxSupplierInvoiceProjects'
@@ -10,9 +10,27 @@ type OriginalFile = { id: string; name: string; archived?: boolean }
 const inlineImages = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const maxOriginalBytes = 20 * 1024 * 1024
 
-export default function FortnoxSupplierInvoiceOriginals({ entry }: {
-  entry: Pick<FortnoxSupplierInvoiceInboxEntry, 'id' | 'givenNumber'>
-}) {
+type Entry = Pick<FortnoxSupplierInvoiceInboxEntry, 'id' | 'givenNumber'>
+const Original = createContext<ReturnType<typeof useOriginal> | null>(null)
+
+// Scope the download to the open invoice, including while its accounting form loads.
+export function LoadFortnoxOriginal({ entry, children }: { entry: Entry; children: ReactNode }) {
+  const value = useOriginal(entry)
+  return <Original.Provider value={value}>{children}</Original.Provider>
+}
+
+export default function FortnoxSupplierInvoiceOriginals({ entry }: { entry: Entry }) {
+  const shared = useContext(Original)
+  return shared?.entry.id === entry.id ? <OriginalView {...shared} />
+    : <StandaloneOriginal key={entry.id} entry={entry} />
+}
+
+function StandaloneOriginal({ entry }: { entry: Entry }) {
+  const original = useOriginal(entry)
+  return <OriginalView {...original} />
+}
+
+function useOriginal(entry: Entry) {
   const [files, setFiles] = useState<OriginalFile[] | null>(null)
   const [pending, setPending] = useState(false)
   const [selectedId, setSelectedId] = useState('')
@@ -75,6 +93,10 @@ export default function FortnoxSupplierInvoiceOriginals({ entry }: {
     }
   }, [fileName, fileUrl])
 
+  return { entry, listError, files, file, pending, fileName, fileUrl, loadingPreview, previewError, preview, setSelectedId }
+}
+
+function OriginalView({ entry, listError, files, file, pending, fileName, fileUrl, loadingPreview, previewError, preview, setSelectedId }: ReturnType<typeof useOriginal>) {
   return <section aria-label={`Original för faktura ${entry.givenNumber}`} className="sir-original">
       <div className="sir-original-content">
         {listError ? <p role="alert" className="text-sm text-rose-800">{listError}</p>

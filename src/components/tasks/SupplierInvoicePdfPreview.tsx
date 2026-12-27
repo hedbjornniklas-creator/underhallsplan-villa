@@ -1,10 +1,35 @@
 'use client'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Minus, MoveHorizontal, Plus, RefreshCw } from 'lucide-react'
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import './supplier-invoice-pdf-preview.css'
 
 type Source = File | string
+const FirstPdf = createContext<{ source: string; read: () => Promise<Uint8Array> } | null>(null)
+
+function pdfRequest(source: string) {
+  let active: { controller: AbortController; bytes: Promise<Uint8Array> } | undefined
+  return {
+    source,
+    read() {
+      if (!active) {
+        const controller = new AbortController()
+        active = { controller, bytes: pdfBytes(source, controller.signal, INVOICE_MAX_BYTES) }
+      }
+      return active.bytes
+    },
+    cancel() { active?.controller.abort(); active = undefined },
+  }
+}
+
+export function LoadInvoicePdf({ source, children }: { source: string; children: ReactNode }) {
+  const load = useMemo(() => pdfRequest(source), [source])
+  useEffect(() => {
+    void load.read().catch(() => {}) // The mounted preview handles the failure.
+    return load.cancel
+  }, [load])
+  return <FirstPdf.Provider value={load}>{children}</FirstPdf.Provider>
+}
 const INVOICE_MAX_BYTES = 4 * 1024 * 1024
 async function pdfBytes(source: Source, signal: AbortSignal, maxBytes: number) {
   if (typeof source !== 'string') {
@@ -97,6 +122,7 @@ function pageAt(pages: HTMLCollection, y: number) {
 }
 
 export default function SupplierInvoicePdfPreview({ source, label = 'Fakturans original-PDF', maxBytes = INVOICE_MAX_BYTES }: { source: Source; label?: string; maxBytes?: number }) {
+  const firstPdf = useContext(FirstPdf)
   const passwordId = useId()
   const [loaded, setLoaded] = useState<{ source: Source; document: PDFDocumentProxy } | null>(null)
   const [page, setPage] = useState(1), [zoom, setZoom] = useState(1), [width, setWidth] = useState(0), [retry, setRetry] = useState(0)
@@ -123,7 +149,11 @@ export default function SupplierInvoicePdfPreview({ source, label = 'Fakturans o
       setRange([0, 1])
       viewport.current?.scrollTo(0, 0)
       try {
-        const bytes = await pdfBytes(source, controller.signal, maxBytes), pdf = await import('pdfjs-dist')
+        const [bytes, pdf] = await Promise.all([
+          !retry && firstPdf?.source === source && maxBytes === INVOICE_MAX_BYTES
+            ? firstPdf.read().then(b => b.slice()) : pdfBytes(source, controller.signal, maxBytes),
+          import('pdfjs-dist'),
+        ])
         if (stopped) return
         const assets = new URL(`/vendor/pdfjs/${pdf.version}/`, window.location.origin).href
         pdf.GlobalWorkerOptions.workerSrc = assets + 'pdf.worker.min.mjs'
@@ -143,7 +173,7 @@ export default function SupplierInvoicePdfPreview({ source, label = 'Fakturans o
     }
     void load()
     return () => { stopped = true; controller.abort(); providePassword.current = null; void task?.destroy().catch(() => undefined) }
-  }, [source, maxBytes, retry])
+  }, [source, maxBytes, retry, firstPdf])
   const pageWidth = Math.min(8192, Math.floor((width - 18) * zoom))
   useLayoutEffect(() => {
     const view = viewport.current, stack = paper.current

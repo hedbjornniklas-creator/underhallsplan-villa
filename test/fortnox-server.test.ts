@@ -1539,3 +1539,20 @@ test('leased supplier invoice token verifies tenant, company and version without
   const revocation = serverHarness({ ...options, onCompanyRead() { connection.connection_version = 13 } })
   await assert.rejects(revocation.server.getLeasedFortnoxSupplierInvoiceToken(ORG_ID, '123456', 12), /CONNECTION_STALE/)
 })
+
+test('invoice status worker checks organization and tenant before and after authentication', async () => {
+  const scopes = [...CURRENT_SCOPES, 'inbox']
+  const connection: Connection = {
+    org_id: ORG_ID, tenant_id: '123456', connection_version: 12, company_name: 'HusHub Test AB',
+    company_organization_number: ORGANIZATION_NUMBER, granted_scopes: scopes, status: 'connected',
+    connected_at: '2026-09-09T08:00:00.000Z', last_verified_at: '2026-09-09T08:00:00.000Z',
+  }
+  const options = { moduleError: 'UNAUTHORIZED', connections: [connection], clientCredentialsScopes: scopes }
+  const harness = serverHarness(options)
+  await assert.rejects(harness.server.getLeasedInvoiceStatusToken(ORG_ID, '123457', 12), /DRAFT_SCOPE/)
+  await assert.rejects(harness.server.getLeasedInvoiceStatusToken(ORG_ID, '123456', 11), /DRAFT_SCOPE/)
+  assert.equal(harness.providerCalls.length, 0)
+  assert.equal(await harness.server.getLeasedInvoiceStatusToken(ORG_ID, '123456', 12), CLIENT_CREDENTIALS_TOKEN)
+  const changed = serverHarness({ ...options, onCompanyRead() { connection.connection_version = 13 } })
+  await assert.rejects(changed.server.getLeasedInvoiceStatusToken(ORG_ID, '123456', 12), /DRAFT_SCOPE/)
+})

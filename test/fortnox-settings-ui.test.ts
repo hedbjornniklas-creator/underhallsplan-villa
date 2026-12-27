@@ -405,7 +405,11 @@ test('supplier invoice consent is a separate action and a reconnect keeps an exi
     connection: { ...connection, grantedScopes: [...connection.grantedScopes, 'supplierinvoice', 'connectfile', 'archive'] },
   })]) }).settle()
   const reconnect = findElement(withOriginals, (node) => node.type === 'form' && node.props['aria-label'] === 'Anslutning till Fortnox')
-  assert.equal(findElements(withOriginals, (node) => node.type === 'form').length, 1)
+  // Archived supplier originals do not by themselves grant inbox access for customer drafts.
+  assert.equal(findElements(withOriginals, (node) => node.type === 'form').length, 2)
+  const inboxOptIn = findElement(withOriginals, (node) => node.type === 'form' && textContent(node).includes('Aktivera PDF-bilagor för kundfakturor'))
+  assert.equal(findElement(inboxOptIn, (node) => node.type === 'input' && node.props.name === 'customerDrafts').props.value, '1')
+  assert.equal(findElements(reconnect, (node) => node.type === 'input' && node.props.name === 'customerDrafts').length, 0)
   assert.equal(findElement(reconnect, (node) => node.type === 'input' && node.props.name === 'supplierInvoiceOriginals').props.value, '1')
 })
 

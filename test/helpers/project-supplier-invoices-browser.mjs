@@ -291,6 +291,28 @@ export async function testFortnoxProjectSupplierInvoices(base, output) {
     assert.equal(invoice.netAmountOre, 1000000)
     assert.deepEqual(invoice.allocations.map(a => a.amountOre), [1300000, -300000])
     await page.waitForFunction(() => !Object.keys(localStorage).some(key => key.startsWith('supplier-invoice:') && key.endsWith(':pending')), { timeout: 5000 })
+    await page.goto(`${base}?scenario=fortnox&signed&register&view=payments`, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('.psi-invoice-list .psi-open')
+    await page.evaluate(() => {
+      const original = window.fetch
+      window.timings = []
+      window.fetch = async (url, opts) => {
+        const path = String(url)
+        const delay = path.includes('view=register') ? 800 : path.includes('/originals') ? 350 : 0
+        if (delay) {
+          window.timings.push([path.split('/').pop(), Math.round(performance.now() - window.started)])
+          await new Promise(resolve => setTimeout(resolve, delay))
+        }
+        return original(url, opts)
+      }
+      window.started = performance.now()
+    })
+    await page.click('.psi-invoice-list .psi-open')
+    await page.waitForFunction(() => document.querySelector('dialog.sir-review .supplier-pdf-preview canvas')?.width > 0)
+    const measured = await page.evaluate(() => ({ ms: Math.round(performance.now() - window.started), reads: window.timings }))
+    console.log('Synthetic click to first PDF page:', measured)
+    assert.ok(measured.reads.find(([name]) => name === 'originals')[1] < measured.reads.find(([name]) => name.includes('view=register'))[1] + 400)
+    assert.equal(measured.reads.filter(([name]) => name === 'pdf').length, 1)
     await page.goto(`${base}?scenario=fortnox&signed&register&view=payments&supplierInvoice=00000000-0000-4000-8000-000000000340`, { waitUntil: 'networkidle0' })
     await page.waitForSelector('dialog.sir-review .sir-moments .psi-allocation-table', { visible: true, timeout: 5000 })
     assert.equal(await page.$('.sir-project-section summary'), null)

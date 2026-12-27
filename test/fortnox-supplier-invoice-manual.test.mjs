@@ -509,11 +509,12 @@ test('automatic HTTP routes require explicit admin context and a protected cron 
   }
   assert.deepEqual(calls, [['get', context.orgId], ['set', context, payload], ['preview', context, payload]])
 
-  let runs = 0
+  let runs = 0, checks = 0
   const cron = load('src/app/api/cron/fortnox/supplier-invoices/route.ts', {
+    '@/lib/action-cases/invoiceStatusSync': { runInvoiceStatusBatch: async () => { checks++; throw Error('unavailable') } },
     '@/lib/supplier-invoices/fortnoxOriginalArchive': { runFortnoxArchiveBatch: async () => ({ claimed: 0, completed: 0 }) },
     '@/lib/supplier-invoices/fortnoxCompanySync': {
-      runFortnoxCompanySyncBatch: () => { runs++; return { claimed: 1, completed: 0, failed: 1 } },
+      runFortnoxCompanySyncBatch: async () => { runs++; return { claimed: 1, completed: 0, failed: 1 } },
     },
     'next/server': { NextResponse: { json } }, 'node:crypto': crypto,
   })
@@ -524,9 +525,11 @@ test('automatic HTTP routes require explicit admin context and a protected cron 
     process.env.CRON_SECRET = 'test-secret-value'
     assert.equal((await cron.GET(request)).status, 401)
     assert.equal(runs, 0)
+    assert.equal(checks, 0)
     const authorized = new Request('https://example.test', { headers: { authorization: 'Bearer test-secret-value' } })
     assert.equal((await cron.GET(authorized)).status, 503)
     assert.equal(runs, 1)
+    assert.equal(checks, 1)
   } finally {
     if (previous === undefined) delete process.env.CRON_SECRET
     else process.env.CRON_SECRET = previous
