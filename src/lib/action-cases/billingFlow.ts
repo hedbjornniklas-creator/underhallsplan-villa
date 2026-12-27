@@ -288,8 +288,9 @@ export function billingPlanSettlement(flow: BillingFlow, row: BillingEntry, stat
     if (!line) continue
     if (check.state === 'cancelled') { cancelled = true; continue }
     const draft = flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
-    const matching = draft?.number && draft.number === check.number && !check.amountChanged &&
-      check.netOre === billingTotals(basis.lines).netOre
+    // Fortnox returns a separate net amount only when it differs from the basis.
+    const matching = draft?.number && draft.number === check.number && check.amountChanged === false &&
+      (check.netOre === undefined || check.netOre === billingTotals(basis.lines).netOre)
     if (!matching) { mismatch = true; continue }
     if (check.booked && check.sent) confirmed += billingBasisRemaining(flow, basis.id, line.id)
   }

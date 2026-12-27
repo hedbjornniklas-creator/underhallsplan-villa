@@ -2,7 +2,7 @@
 import { useCustomerPriceDisplay } from './CustomerPriceDisplay'
 
 import PendingLink from '@/components/ui/PendingLink'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowDown,
   ArrowLeft,
@@ -58,6 +58,8 @@ import ProjectBillingFlow from './ProjectBillingFlow'
 import type { PurchaseSelection } from '@/lib/action-cases/billingFlow'
 import ProjectSupplierInvoices from './ProjectSupplierInvoices'
 import ProjectBudget from './ProjectBudget'
+import ProjectTime from './ProjectTime'
+import { timeTargets, type TimeReport } from '@/lib/action-cases/projectTime'
 import { useCustomerOfferAutosave } from './useCustomerOfferAutosave'
 import CustomerContractWorkParts from './CustomerContractWorkParts'
 import type { CustomerOfferItem } from '@/lib/action-cases/customerOffers'
@@ -83,7 +85,7 @@ const button =
 export type CustomerEditorView = 'edit' | 'contract' | 'document' | 'offerDocument' | 'customer' | 'planning' | 'payments'
 
 const paymentTabs = [
-  ['plan', 'Betalningsplan'], ['supplier', 'Inköp'], ['basis', 'Underlag och fakturor'], ['budget', 'Budget'],
+  ['budget', 'Översikt'], ['plan', 'Betalningsplan'], ['supplier', 'Inköp'], ['time', 'Tid'], ['basis', 'Underlag och fakturor'],
 ] as const
 type PaymentView = (typeof paymentTabs)[number][0]
 function draftForEditing(workspace: CustomerOfferWorkspace): CustomerOfferDraft {
@@ -175,19 +177,23 @@ export default function CustomerOfferEditor({
   const [supplierDirty, setSupplierDirty] = useState(false)
   const [basisRefresh, setBasisRefresh] = useState(0)
   const [paymentOrder,setPaymentOrder] = useState<string>()
-  const paymentDirty = invoiceDirty || supplierDirty
+  const [timeDirty, setTimeDirty] = useState(false)
+  const [timeReport, setTimeReport] = useState<TimeReport | null>(null)
+  const paymentDirty = invoiceDirty || supplierDirty || timeDirty
   const [paymentView, setPaymentView] = useState<PaymentView>(() => {
-    if (typeof window === 'undefined' || draftTarget !== 'contract') return 'plan'
+    if (typeof window === 'undefined' || draftTarget !== 'contract') return 'budget'
     const query = new URLSearchParams(window.location.search)
-    return query.get('view') === 'payments' && query.has('supplierInvoice') ? 'supplier' : 'plan'
+    return query.get('view') === 'payments' && query.has('supplierInvoice') ? 'supplier' : 'budget'
   })
   const [billingSupplierId, setBillingSupplierId] = useState<string | undefined>()
   const [purchases, setPurchases] = useState<PurchaseSelection>()
   const [supplierToOpen, setSupplierToOpen] = useState<string>()
   const [billingBasisId, setBillingBasisId] = useState<string | string[] | undefined>()
+  const showTimeWarning = timeDirty && (paymentView !== 'time' || view !== 'payments')
   const planningDirtyRef = useRef(planningDirty)
   planningDirtyRef.current = planningDirty
   const [planning, setPlanning] = useState(initial.planning)
+  const timeParts = useMemo(() => timeTargets(actionCase.items, planning), [actionCase.items, planning])
   const [planningReset, setPlanningReset] = useState(0)
   const heading = useRef<HTMLHeadingElement>(null)
   const previousView = useRef(view)
@@ -712,7 +718,7 @@ export default function CustomerOfferEditor({
         </p>}
         <div className="mt-2 flex flex-wrap items-center justify-between gap-4">
           <Heading ref={heading} tabIndex={-1} className="scroll-mt-6">
-            {({ edit: 'Offert', contract: 'Avtal', planning: 'Val och tillval', payments: 'Betalningsplan', document: 'Granska avtal', offerDocument: 'Granska offert', customer: 'Visa som beställare' })[view]}
+            {({ edit: 'Offert', contract: 'Avtal', planning: 'Val och tillval', payments: 'Ekonomi', document: 'Granska avtal', offerDocument: 'Granska offert', customer: 'Visa som beställare' })[view]}
           </Heading>
           <div className="flex h-8 w-60 max-w-full shrink-0 items-center gap-2 text-sm text-slate-500" role="status" data-testid="contract-save-status">
             {autosave.isSaving && <Loader2 size={16} className="shrink-0 animate-spin" />}
@@ -766,8 +772,9 @@ export default function CustomerOfferEditor({
         </>}
         {dirty && !locked && !busy && !autosave.isSaving && autosave.state?.status !== 'error' && <button type="button" className="gizmo-button mt-2" onClick={() => { autosave.change(currentSnapshot.current); void autosave.flush() }}><RefreshCw size={16} />Försök spara nu</button>}
       </section>}
-      {draftTarget === 'contract' && (planningDirty || paymentDirty) && view !== 'customer' && <div className="mb-4 flex flex-wrap items-center gap-2 text-sm print:hidden" role="status">
+      {draftTarget === 'contract' && (planningDirty || invoiceDirty || supplierDirty || showTimeWarning) && view !== 'customer' && <div className="mb-4 flex flex-wrap items-center gap-2 text-sm print:hidden" role="status">
         {planningDirty && <button type="button" className="gizmo-text-button" onClick={() => setView('planning')}>Ändringar i Val och tillval<ArrowRight size={16} /></button>}
+        {showTimeWarning && <button type="button" className="gizmo-text-button" onClick={() => { setPaymentView('time'); setView('payments') }}>Osparad tid<ArrowRight size={16} /></button>}
         {invoiceDirty && <button type="button" className="gizmo-text-button" onClick={() => { setPaymentView('basis'); setView('payments') }}>Osparat fakturaunderlag<ArrowRight size={16} /></button>}
       </div>}
       {!embedded && <nav
@@ -818,7 +825,7 @@ export default function CustomerOfferEditor({
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
             event.preventDefault()
             const tabs = paymentTabs.map(([key]) => key)
-            const next = event.key === 'Home' ? 'plan' : event.key === 'End' ? 'budget' : tabs[(tabs.indexOf(paymentView) + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length]
+            const next = event.key === 'Home' ? tabs[0] : event.key === 'End' ? tabs[tabs.length-1] : tabs[(tabs.indexOf(paymentView) + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length]
             setPaymentView(next)
             event.currentTarget.querySelector<HTMLButtonElement>(`[data-payment-tab="${next}"]`)?.focus()
           }}>
@@ -847,8 +854,11 @@ export default function CustomerOfferEditor({
               setSupplierDirty(false); setBasisRefresh(n => n + 1); setPaymentView('basis')
             }} />}
         </div>
+        <div id={`payment-panel-${actionCase.id}-time`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-time`} hidden={paymentView !== 'time'}>
+          {draftTarget === 'contract' && <ProjectTime key={actionCase.id} caseId={actionCase.id} targets={timeParts} active={active && view === 'payments' && paymentView === 'time'} onDirty={setTimeDirty} onReport={setTimeReport} />}
+        </div>
         <div id={`payment-panel-${actionCase.id}-budget`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-budget`} hidden={paymentView !== 'budget'}>
-          {draftTarget === 'contract' && <ProjectBudget caseId={actionCase.id} items={actionCase.items} document={paymentSource} locked={locked} active={active && view === 'payments' && paymentView === 'budget'} />}
+          {draftTarget === 'contract' && <ProjectBudget key={actionCase.id} caseId={actionCase.id} items={actionCase.items} document={paymentSource} locked={locked} approved={accepted || Boolean(signingVersion?.delivery?.signedCopy)} active={active && view === 'payments' && paymentView === 'budget'} planning={planning} targets={timeParts} timeReport={timeReport} timeDirty={timeDirty} />}
         </div>
       </div>
       {view === 'planning' || (view === 'payments' && showSchedule && locked) ? null : view === 'payments' ? <section id={`payment-editor-${actionCase.id}-plan`} aria-labelledby={`payment-${actionCase.id}-plan`} hidden={paymentView !== 'plan'}>

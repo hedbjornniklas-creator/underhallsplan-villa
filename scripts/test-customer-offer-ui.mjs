@@ -557,10 +557,12 @@ const server = createServer(async (req, res) => {
     json({ ok: true }); return
   }
   if (path.endsWith('/billing') && req.method === 'GET') { json(billing); return }
+  if (path.endsWith('/time-entries') && req.method === 'GET') { json({closed:false,rows:[]}); return }
+  if (path.endsWith('/supplier-invoices') && req.method === 'GET' && process.argv.includes('--economy-navigation')) { json({userId:id(90), invoices:[], targets:[], billingProgress:{}}); return }
   if (path.endsWith('/billing-flow') && req.method === 'GET' && process.argv.includes('--economy-navigation')) {
     const { emptyBillingFlow } = await import('../src/lib/action-cases/billingFlow.ts')
     json({ available: true, revision: 0, contextHash: 'test', userId: id(90), canManage: true, cancelled: false,
-      flow: emptyBillingFlow(), history: [], candidates: [], suppliers: [], legacyCount: 0,
+      flow: emptyBillingFlow(), history: [], candidates: [], suppliers: [], legacyCount: 0, baseFixedGrossOre: null,
       billingCustomerName: registry.customers.find(c => c.id === billing.customerId)?.name })
     return
   }
@@ -1115,15 +1117,17 @@ else {
         await page.goto(url, { waitUntil: 'networkidle0' })
         await page.waitForSelector('[data-payment-tab=plan]', { visible: true, timeout: 5000 })
         assert.deepEqual(await page.$$eval('[data-payment-tab]', tabs => tabs.filter(t => t.getClientRects().length).map(t => t.innerText.trim())),
-          ['Betalningsplan', 'Inköp', 'Fakturering', 'Budget'])
-        await page.focus('[data-payment-tab=plan]')
+          ['Översikt', 'Betalningsplan', 'Inköp', 'Tid', 'Underlag och fakturor'])
+        await page.waitForSelector('[data-payment-tab=budget][aria-selected=true]', { timeout: 5000 })
+        await page.click('[data-payment-tab=plan]')
         await page.keyboard.press('ArrowRight')
         await page.waitForSelector('[data-payment-tab=supplier][aria-selected=true]', { timeout: 5000 })
         await page.keyboard.press('ArrowRight')
+        await page.waitForSelector('[data-payment-tab=time][aria-selected=true]', { timeout: 5000 })
+        await page.waitForSelector('[aria-label="Timmar rad 1"]', { visible: true, timeout: 5000 })
+        await page.keyboard.press('ArrowRight')
         await page.waitForSelector('[data-payment-tab=basis][aria-selected=true]', { timeout: 5000 })
-        await page.waitForSelector('.gbf-customer button', { visible: true, timeout: 5000 })
-        assert.match(await page.$eval('.gbf-customer', el => el.innerText), billing.customerId ? /Anna Test/ : /Välj fakturakund/)
-        await page.click('.gbf-customer button')
+        await page.goto(origin + '/uppdrag/' + projects.cases[0].id + '?view=properties', { waitUntil: 'networkidle0' })
         await page.waitForSelector(customer + ' select', { visible: true, timeout: 5000 })
         assert.equal(new URL(page.url()).searchParams.get('view'), 'properties')
         if (!billing.customerId) {
@@ -1137,7 +1141,7 @@ else {
       assert.equal(billing.revision, 1)
       assert.deepEqual(state.recipient, originalRecipient)
       assert.deepEqual(external, [])
-      console.log('PASS economy tabs, keyboard order, customer link and independent billing customer on desktop and mobile')
+      console.log('PASS economy tabs, keyboard order and independent billing customer on desktop and mobile')
     } else {
     await page.setViewport({ width: 1440, height: 980 })
     await page.goto(origin + '/intern', { waitUntil: 'networkidle0' })

@@ -41,6 +41,11 @@ export async function testBillingFlow(base, output) {
     for (const width of [1440, 390]) {
       await page.setViewport({ width, height: 940 })
       await page.screenshot({path: resolve(output, 'schedule-milestones-' + width + '.png'), fullPage:true})
+      if (width===1440) {
+        const height = await page.$eval('.gbf-plan-rows tbody tr',tr=>tr.getBoundingClientRect().height)
+        assert.ok(height<=37.5, 'Payment row height: '+height)
+        assert.ok(await page.$eval('.gbf-plan',el=>getComputedStyle(el).paddingTop==='0px' && getComputedStyle(el).boxShadow==='none'))
+      }
       await checkPlanWidth()
     }
     assert.equal(await page.evaluate(() => window.fixture.calls.length), 0)

@@ -156,6 +156,6 @@ test('budget is internal and read-only; locked calculation opens without editabl
   assert.match(sheet, /fieldset disabled=\{busy \|\| readOnly\}/)
   assert.match(sheet, /if \(busy \|\| locked \|\| inFlight.current\) return false/)
   const editor = readFileSync('src/components/tasks/CustomerOfferEditor.tsx', 'utf8')
-  assert.match(editor, /\['budget', 'Budget'/)
+  assert.match(editor, /\['budget', 'Översikt'\], \['plan', 'Betalningsplan'\], \['supplier', 'Inköp'\], \['time', 'Tid'\]/)
   assert.match(editor, /document=\{paymentSource\} locked=\{locked\}/)
 })

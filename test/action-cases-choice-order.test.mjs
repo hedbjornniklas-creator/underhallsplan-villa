@@ -141,6 +141,9 @@ test('matching confirmations count once, mismatches and cancellations do not rel
   }
   assert.equal(balance().invoicedOre,netOre)
   assert.equal(balance().reservedOre,0)
+  assert.equal(balance({netOre:undefined}).invoicedOre,netOre)
+  assert.equal(balance({netOre:undefined,amountChanged:true}).invoicedOre,0)
+  assert.equal(balance({netOre:undefined,amountChanged:undefined}).invoicedOre,0)
   flow.invoices.push({number,lines:[{basisId:basis.id,lineId:basis.lines[0].id,netOre}]})
   assert.equal(balance().invoicedOre,netOre)
   assert.equal(balance().reservedOre,0)

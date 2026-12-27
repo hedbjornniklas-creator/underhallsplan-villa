@@ -228,6 +228,7 @@
   .gbf-bases .gbf-row-actions .gbf-adjust-price { white-space:normal; }
 }
 
+.gbf.gbf-plan { padding:0; background:transparent; border:0; box-shadow:none; }
 .gbf-plan .gbf-toolbar { margin:18px 0 10px; }
 .gbf-plan .gbf-toolbar > div { align-items:center; }
 .gbf-plan-lock { display:inline-flex; align-items:center; gap:6px; color:#526165; font-size:13px; }
@@ -246,7 +247,7 @@
 .gbf-schedule .sir-tools { row-gap:8px; }
 .gbf-schedule .sir-tools .gizmo-button,.gbf-schedule .sir-bar .gizmo-button { min-height:34px; padding:5px 12px; font-size:13px; border-radius:3px; }
 .gbf-schedule-totals { padding:12px 0; }
-.gbf-plan .gbf-schedule .sir-scroll { max-height:65dvh; overflow:auto; }
+.gbf-plan .gbf-schedule.psi.sir .sir-scroll { max-height:65dvh; overflow:auto; border-radius:0; box-shadow:none; }
 .gbf-schedule .gbf-plan-rows { min-width:0; }
 .gbf-plan-rows .gbf-pay-check { width:32px; text-align:center; }
 .gbf-schedule.psi.sir .gbf-pay-check input { min-height:0; width:16px; height:16px; margin:0; vertical-align:middle; accent-color:#16416f; }
@@ -257,10 +258,10 @@
 .gbf-plan-rows [data-field="stage"] { width:112px; }
 .gbf-plan-rows tr[data-picked=true] { box-shadow:inset 3px 0 #16416f; }
 .gbf-plan-rows tr[data-selectable=false] { cursor:default; }
-.gbf-plan-rows td[data-field] { white-space:normal; overflow-wrap:anywhere; line-height:1.45; }
+.gbf-schedule .gbf-plan-rows tbody td { height:37px; padding-block:3px; vertical-align:middle; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
 .gbf-plan-rows td[data-field="amount"] { font-weight:600; }
-.gbf-plan-rows small { display:block; font-size:11px; }
-.gbf-plan :is(#supplier-register,.psi.sir) .sir-table td button { display:inline-flex; align-items:center; gap:5px; min-height:28px; cursor:pointer; }
+.gbf-plan-rows small { font-size:11px; margin-left:6px; }
+.gbf-plan :is(#supplier-register,.psi.sir) .sir-table td button { display:inline-flex; align-items:center; gap:5px; vertical-align:middle; padding-block:0; height:28px; min-height:28px; cursor:pointer; }
 .gbf-schedule.psi.sir .gbf-row-actions { justify-content:flex-end; }
 .gbf-plan :is(#supplier-register,.psi.sir) .sir-table .gbf-row-actions button { width:28px; height:28px; justify-content:center; border-radius:3px; }
 .gbf-schedule.psi.sir .sir-table td button:hover:enabled { background:#fff8; }
@@ -273,6 +274,7 @@
   .gbf-schedule .gbf-plan-rows thead .gbf-pay-check { flex:0 0 32px; }
   .gbf-schedule .gbf-plan-rows tbody tr { display:grid; grid-template-columns:32px minmax(0,1fr) minmax(112px,auto); align-items:center; border-bottom:var(--sir-line); padding-block:5px; }
   .gbf-schedule .gbf-plan-rows tbody td { border:0; padding:2px 6px; height:auto; width:auto; }
+  .gbf-schedule .gbf-plan-rows tbody td[data-field] { white-space:normal; overflow-wrap:anywhere; line-height:1.45; }
   .gbf-plan-rows .gbf-pay-check { grid-row:1/5; }
   .gbf-plan-rows td[data-field="source"] { grid-area:1/2; }
   .gbf-plan-rows td[data-field="description"] { grid-area:2/2/3/4; font-weight:600; }

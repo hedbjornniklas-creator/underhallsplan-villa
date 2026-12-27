@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import ProjectSupplierInvoices from '../../src/components/tasks/ProjectSupplierInvoices'
 import ProjectBillingFlow from '../../src/components/tasks/ProjectBillingFlow'
 import ProjectBudget from '../../src/components/tasks/ProjectBudget'
+import ProjectTime from '../../src/components/tasks/ProjectTime'
+import type { TimeEntry } from '../../src/lib/action-cases/projectTime'
 import { contractPricingForEditing } from '../../src/lib/action-cases/contractPricing'
 import { emptyCustomerOffer } from '../../src/lib/action-cases/customerOffers'
 import type { ActionCaseItemView } from '../../src/lib/action-cases/contracts'
@@ -154,6 +156,19 @@ const persist = () => { localStorage.setItem('psi-fixture', JSON.stringify(data)
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
 window.fetch = async (url, options) => {
   const path = String(url)
+  if (path.endsWith('/time-entries')) {
+    const rows: TimeEntry[] = JSON.parse(localStorage.getItem('synthetic-hours') || '[]')
+    if (options?.method !== 'POST') return response({rows,closed:false})
+    const cmd = JSON.parse(String(options.body))
+    const existing = rows.find(row=>row.id === cmd.id)
+    if (fail === 'time-conflict') { fail=''; return response({error:'Tidraden har ändrats av någon annan.'},409) }
+    if (existing && existing.revision === cmd.revision+1) return response({revision:existing.revision})
+    const next = rows.filter(row=>row.id !== cmd.id)
+    if (!cmd.remove) next.push({...cmd,editable:true,revision:cmd.revision+1})
+    localStorage.setItem('synthetic-hours',JSON.stringify(next))
+    if (fail === 'time') { fail=''; throw Error('Interrupted after write') }
+    return response({revision:cmd.revision+1})
+  }
   if (params.has('register') && path === '/api/action-cases?view=register') {
     return response({ workspace: { cases: [{ id: caseId, title: 'Testprojekt', projectNumber: '3111', status: 'in_progress' }] } })
   }
@@ -284,12 +299,19 @@ Object.assign(window, { fixture: { calls, failNext: (kind = 'save') => { fail = 
 function App() {
   const [view, setView] = useState(params.has('budget') ? 'budget' : 'supplier'), [dirty, setDirty] = useState(false), [basisDirty, setBasisDirty] = useState(false), [version, setVersion] = useState(0), [supplierId, setSupplierId] = useState<string>(), [basisId, setBasisId] = useState<string | string[]>()
   const [openInvoice, setOpenInvoice] = useState<string>()
+  const [purchases, setPurchases] = useState<import('../../src/lib/action-cases/billingFlow').PurchaseSelection>()
+  if (params.has('time')) return <main className="gizmo-economy" style={{padding:'0 3%'}}>
+    <ProjectTime active caseId={caseId} onDirty={setDirty} onReport={ignoreReport} targets={[
+      { key:'item:'+id(10), title:'Bygg och rivning', lines:[{id:'one',title:'Rivning och demontering',hours:320,reserve:0}] },
+      { key:'order:'+id(11), title:'ÄTA · Badrum', lines:[{id:'two',title:'Nisch i armaturväggen',hours:5,reserve:1}] },
+    ]}/>
+  </main>
   const budgetItems = [{ id: id(13), title: 'Golvläggning', status: 'in_progress', costLines: [{ category: 'own_labor', quantity: 100, unitCost: 400, markupPercent: 15, reservePercent: 5, vatRate: 25 }] }, { id: id(10), title: 'Grundarbete', status: 'pricing_needed', costLines: [{ category: 'material', quantity: null, unitCost: 200, markupPercent: 10, vatRate: 25 }] }] as unknown as ActionCaseItemView[]
   const budgetDocument = emptyCustomerOffer('Fiktiv budget')
   budgetDocument.contractPricing = { ...contractPricingForEditing(budgetDocument), basis: 'total', mode: 'fixed', totalOre: params.get('budget') === 'priced' ? 7500000 : null }
-  const [purchases, setPurchases] = useState<import('../../src/lib/action-cases/billingFlow').PurchaseSelection>()
   return <main className="gizmo-workspace" style={{ margin: 'auto', padding: 20 }}><h1>Testprojekt · Ekonomi</h1><div role="tablist" className="gizmo-register-tabs gizmo-payment-tabs">{['supplier', 'basis', 'budget'].map(key => <button className="gizmo-register-tab" key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)}>{key === 'basis' ? 'Underlag och fakturor' : key === 'budget' ? 'Budget' : 'Inköp'}</button>)}</div><span data-testid="dirty">{dirty || basisDirty ? 'dirty' : 'clean'}</span><div hidden={view !== 'supplier'}><ProjectSupplierInvoices openInvoiceId={openInvoice} onOpened={() => setOpenInvoice(undefined)} caseId={caseId} items={[{ id: id(10), estimatedCost: 12000 }]} active={view === 'supplier'} onDirty={setDirty} basisBlocked={basisDirty}
     onCreate={lines => { setPurchases(lines); setSupplierId(undefined); setBasisId(undefined); setVersion(v => v + 1); setView('basis') }}
     onBasis={(invoiceId, basisId) => { setPurchases(undefined); setSupplierId(invoiceId); setBasisId(basisId); setVersion(v => v + 1); setDirty(false); setView('basis') }} /></div><div hidden={view !== 'basis'}><ProjectBillingFlow purchases={purchases} onBackToPurchases={() => { setPurchases(undefined); setView('supplier') }} onOpenSupplier={id => { setOpenInvoice(id); setView('supplier') }} key={version} caseId={caseId} supplierInvoiceId={supplierId} basisId={basisId} active={view === 'basis'} onDirty={setBasisDirty} /></div><div hidden={view !== 'budget'}><ProjectBudget caseId={caseId} items={budgetItems} document={budgetDocument} locked={params.get('budget') === 'locked'} active={view === 'budget'} /></div><details><summary>Fiktiva testresultat</summary><pre aria-label="Fiktiva testresultat">{JSON.stringify({ calls, invoices: data.invoices, protectedProject }, null, 2)}</pre></details></main>
 }
+const ignoreReport = () => {}
 createRoot(document.getElementById('root')!).render(<div className="uppdrag-scope"><App /></div>)

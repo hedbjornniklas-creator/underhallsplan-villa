@@ -196,25 +196,28 @@ export default function ProjectInvoiceSchedule({ data, view, editable, busy, not
                 const prefix=addition ? 'Tillägg · '+addition.title+' · ' : ''
                 const title=prefix && description.startsWith(prefix) ? description.slice(prefix.length) : description
                 const contract=part && description!==part.title && !description.startsWith(part.title+' · ') ? part.title : ''
+                const remaining=row.selectable>0 && gross(row.selectable,row.vatRate)!==row.amount ? 'Kvar: '+money(gross(row.selectable,row.vatRate)) : ''
+                const invoices=entry ? flow.bases.flatMap(b=>{
+                  if (b.status==='cancelled' || !b.lines.some(l=>l.entryId===entry.id)) return []
+                  const check=data.invoiceStatus?.checks[b.id]
+                  return check ? ['Faktura '+check.number+(check.booked?' · Bokförd':'')+(check.sent?' · Skickad':'')] : []
+                }) : []
                 return <tr key={row.id} data-status={stageGroup(row.stage)} data-picked={checked}
                   onClick={()=>{if(canPick) toggle(row)}} data-selectable={canPick}>
                   <td className="gbf-pay-check" onClick={e=>e.stopPropagation()}>{row.selectable>0 && data.canManage &&
                     <input type="checkbox" checked={checked} aria-label={'Välj '+description} disabled={!canPick} onChange={()=>toggle(row)}/>}</td>
-                  <td data-field="source">{addition?.title ?? 'Grundavtal'}</td>
-                  <td data-field="description">{title}{contract && <small>{contract}</small>}</td>
-                  <td data-field="condition">{part?.conditions || '–'}{contractDate(part) && contractDate(part)!==row.date &&
+                  <td data-field="source" title={addition?.title}>{addition?.title ?? 'Grundavtal'}</td>
+                  <td data-field="description" title={[title,contract].filter(Boolean).join(' · ')}>{title}{contract && <small>{contract}</small>}</td>
+                  <td data-field="condition" title={[part?.conditions,contractDate(part) && contractDate(part)!==row.date ? 'Avtalat datum: '+contractDate(part) : ''].filter(Boolean).join(' · ')}>{part?.conditions || '–'}{contractDate(part) && contractDate(part)!==row.date &&
                     <small>Avtalat datum: {contractDate(part)}</small>}</td>
                   <td data-field="date">{canEdit ? <button type="button" className="gbf-pay-date" disabled={!writable}
                     aria-label={'Planerat fakturadatum för '+description} title="Ändra planerat fakturadatum"
                     onClick={e=>{e.stopPropagation();edit(row,true)}}><CalendarDays size={14}/>{row.date || '–'}</button>
                     : row.date ? <time>{row.date}</time> : '–'}</td>
-                  <td data-field="amount">{money(row.amount)}
-                    {row.selectable>0 && gross(row.selectable,row.vatRate)!==row.amount && <small>Kvar: {money(gross(row.selectable,row.vatRate))}</small>}</td>
-                  <td data-field="stage">{row.stage}
-                    {entry && flow.bases.filter(b=>b.status!=='cancelled' && b.lines.some(l=>l.entryId===entry.id)).map(b=>{
-                      const check=data.invoiceStatus?.checks[b.id]
-                      return check && <small key={b.id}>Faktura {check.number}{check.booked && ' · Bokförd'}{check.sent && ' · Skickad'}</small>
-                    })}
+                  <td data-field="amount" title={remaining || undefined}>{money(row.amount)}
+                    {remaining && <small>{remaining}</small>}</td>
+                  <td data-field="stage" title={[row.stage,...invoices].join(' · ')}>{row.stage}
+                    {invoices.length>0 && <small>{invoices.join(' · ')}</small>}
                   </td>
                   <td className="gbf-pay-tools" onClick={e=>e.stopPropagation()}><div className="gbf-row-actions">
                     {canEdit && <button type="button" title="Ändra delbetalning" aria-label={'Ändra '+description} disabled={!writable}
