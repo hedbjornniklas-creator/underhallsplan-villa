@@ -1,7 +1,7 @@
 // @ts-expect-error Explicit extensions support the shared Node test runner.
 import { customerMoney, customerVatText, type CustomerPresentation } from './customerPresentation.ts'
 // @ts-expect-error Shared with the Node strip-types test runner.
-import { choiceOfferForEditing, choiceTimeText } from './choiceOffer.ts'
+import { choiceOfferBudget, choiceOfferForEditing, choiceTimeText } from './choiceOffer.ts'
 // @ts-expect-error Shared with the Node strip-types test runner.
 import { contractFixedAmount, contractFixedRows, contractRowAmount } from './contractPricing.ts'
 import type { CustomerPlannedItem } from './customerPlanning'
@@ -17,7 +17,7 @@ export function choiceOfferSections(item: CustomerPlannedItem, presentation?: Cu
   const sections: ChoiceDocumentSection[] = []
   if (offer.conditions) sections.push({ title: 'Förutsättningar', paragraphs: [offer.conditions] })
   if (offer.exclusions) sections.push({ title: 'Ingår inte', paragraphs: [offer.exclusions] })
-  if (offer.priceNeutral) sections.push({ title: 'Pris', paragraphs: ['Ingår utan prisändring.'] })
+  if (choiceOfferBudget(offer) === 0) sections.push({ title: 'Pris', paragraphs: ['Ingår utan prisändring.'] })
   else {
     if (p.mode !== 'running') {
       const fixedRows = contractFixedRows(p)

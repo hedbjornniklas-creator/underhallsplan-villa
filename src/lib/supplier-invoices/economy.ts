@@ -40,7 +40,7 @@ export function projectInvoiceCustomerPrices(targets: ProjectInvoiceTarget[], so
         const choice = rows(raw.choices).find(r => r.id === target.id)
         if (choice) {
           const offer = choice.offer ? normalizeChoiceOffer(choice.offer) : choiceOfferForEditing({ budgetOre: typeof choice.budgetOre === 'number' ? choice.budgetOre : null }), p = offer.pricing
-          price = p.mode === 'fixed' ? summary(offer.priceNeutral ? 0 : contractFixedAmount(p), offer.kind === 'change' ? 'Fast pris på ÄTA-underlaget' : 'Offererat fast pris, inte beställningsbekräftelse')
+          price = p.mode === 'fixed' ? summary(offer.priceNeutral ? 0 : contractFixedAmount(p), 'Offererat fast pris, inte beställningsbekräftelse')
             : summary(null, p.budget ? 'Planeringsbudget, inte fast kundpris' : 'Löpande eller blandat pris')
         }
       }

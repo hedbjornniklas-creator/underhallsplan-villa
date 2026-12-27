@@ -45,12 +45,34 @@ test('missing frozen per-item terms do not fall back to live customer prices', (
   const raw = source(); raw.frozen.snapshot = { issuerName: 'Fryst avsändare' }
   assert.equal(billingSourceContext(raw, manager).candidates.length, 0)
 })
-test('choice is only a candidate; no approval, prices or ledger records are created on read', () => {
+test('fixed-price choices use only the payment plan, retaining already registered agreements', () => {
   const raw = source()
   raw.choices = [{ id: change, title: 'Undersökning', offer: { version: 1, kind: 'change', priceNeutral: false, priceSource: 'manual', conditions: '', exclusions: '', pricing: { ...pricing, mode: 'fixed', basis: 'total', rows: [], totalOre: 2500000 }, time: { status: 'none', workingDays: null, explanation: '' } } }]
-  const ctx = billingSourceContext(raw, manager)
+  for (const kind of ['selection','option','change']) {
+    raw.choices[0].offer.kind = kind
+    assert.ok(!billingSourceContext(raw, manager).candidates.some(c => c.key.startsWith('change:')))
+  }
+  const ctx = billingSourceContext(raw, manager, [{key:'change:' + change + ':fixed'}])
   assert.equal(ctx.candidates.find(c => c.key.startsWith('change:')).fixedGrossOre, 2500000)
   assert.ok(!('flow' in ctx))
+})
+test('running and mixed terms use the same path for each legacy kind, unless explicitly included', () => {
+  const raw = source()
+  const offer = { version:1, priceNeutral:false, priceSource:'manual', conditions:'', exclusions:'',
+    pricing: { ...pricing, basis:'total', rows:[], totalOre:1000, running:{ ...pricing.running, hourlyOre:55000, markupPercent:10 } },
+    time:{status:'none', workingDays:null, explanation:''} }
+  raw.choices = [{id:change,title:'Målning',offer}]
+  const modes = () => billingSourceContext(raw,manager).candidates.filter(c=>c.group==='change').map(c=>c.mode)
+  for (const kind of ['selection','option','change']) {
+    offer.kind = kind
+    offer.priceNeutral = false
+    offer.pricing.mode = 'mixed'
+    assert.deepEqual(modes(),['fixed','running'])
+    offer.pricing.mode = 'running'
+    assert.deepEqual(modes(),['running'])
+    offer.priceNeutral = true
+    assert.deepEqual(modes(),[])
+  }
 })
 test('unassigned cannot use a markup; explicit Other uses the rate, not the unrelated work item', () => {
   const raw = source()

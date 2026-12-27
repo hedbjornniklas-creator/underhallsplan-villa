@@ -21,7 +21,7 @@ const str = (v: unknown) => typeof v === 'string' ? v : ''
 const lines = (v: unknown[]) => v.filter(x => typeof x === 'string' && x.trim()).join('\n')
 const nullableMoney = (v: unknown): number | null => Number.isSafeInteger(v) && Number(v) >= 0 ? Number(v) : null
 
-export function billingSourceContext(raw: Json, userId: string): BillingContext {
+export function billingSourceContext(raw: Json, userId: string, agreements: readonly { key:string }[] = []): BillingContext {
   const candidates: BillingCandidate[] = [], frozen = obj(raw.frozen)
   const document = Object.keys(frozen).length ? obj(frozen.snapshot) : obj(raw.draft)
   const reference = Object.keys(frozen).length ? `${frozen.kind === 'contract' ? 'Avtal' : 'Accepterad offert'} version ${frozen.version}` : 'Dokumenterad överenskommelse krävs'
@@ -87,12 +87,16 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
         conditions: row.condition }, { orderId, version, row })
     }
   }
+  // A new fixed-price choice must go through its signed order, not a second manual agreement.
+  // Keep the original source for previously registered agreements and their corrections.
+  const registered = new Set(agreements.map(a => a.key))
   for (const item of list(raw.choices)) {
     if (ordered.has(str(item.id))) continue
     const o = obj(item.offer)
-    if (o.kind !== 'change') continue
+    if (!o.version || o.priceNeutral) continue
     const offer = normalizeChoiceOffer(o), p = offer.pricing, key = `change:${item.id}`
-    if (p.mode !== 'running') add({ key: `${key}:fixed`, title: str(item.title) + (p.mode === 'mixed' ? ' / fast del' : ''), group: 'change', mode: 'fixed', fixedGrossOre: offer.priceNeutral ? 0 : contractFixedAmount(p),
+    if (p.mode === 'fixed' && !registered.has(key + ':fixed')) continue
+    if (p.mode !== 'running' && (contractFixedAmount(p) ?? 0) > 0) add({ key: `${key}:fixed`, title: str(item.title) + (p.mode === 'mixed' ? ' / fast del' : ''), group: 'change', mode: 'fixed', fixedGrossOre: contractFixedAmount(p),
       hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, reference: `ÄTA: ${str(item.title)}`, conditions: offer.conditions }, { item })
     if (p.mode !== 'fixed') add({ key: `${key}:running`, title: str(item.title) + (p.mode === 'mixed' ? ' / löpande del' : ''), group: 'change', mode: p.budget ? 'budget' : 'running', fixedGrossOre: null,
       hourlyGrossOre: p.running.hourlyOre, markupPercent: p.running.markupPercent, budgetGrossOre: p.budget?.rows.length && p.budget.rows.every(r => r.amountOre !== null) ? p.budget.rows.reduce((s, r) => s + r.amountOre!, 0) : null,

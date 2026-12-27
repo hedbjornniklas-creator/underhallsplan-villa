@@ -62,7 +62,7 @@ export function choiceListAmounts(option: Pick<CustomerPlannedItem, 'offer' | 'b
   const sum = choiceCalculatedPrice(rows)
   // Mixed and running prices have no comparable whole-option revenue.
   const gross = option.offer ? choiceOfferBudget(option.offer) : option.budgetOre
-  const net = sum && !option.offer?.priceNeutral ? displayedCustomerAmount(gross, 'excl') : null
+  const net = sum && gross !== 0 ? displayedCustomerAmount(gross, 'excl') : null
   const margin = workItemMargin({ costLines: rows.map(choiceCostLine) }, { amountOre: net, partial: net === null })
   return { sum, margin }
 }

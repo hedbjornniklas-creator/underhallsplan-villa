@@ -7,6 +7,7 @@ import { choiceCalculatedPrice, choiceRowAmount, choiceRows, isChoiceCalculation
 
 export type ChoiceOffer = {
   version: 1
+  // Retained for existing documents and supplier references, not a workflow selector.
   kind: 'selection' | 'option' | 'change'
   conditions: string
   exclusions: string
@@ -75,7 +76,7 @@ export function calculatedChoicePricing(offer: ChoiceOffer, rows: CustomerChoice
 }
 
 export function choicePriceLabel(item: Pick<CustomerPlannedItem, 'offer' | 'budgetOre'>, format: (amount: number) => string): string {
-  if (item.offer?.priceNeutral) return 'Ingår utan prisändring'
+  if (item.offer ? choiceOfferBudget(item.offer) === 0 : item.budgetOre === 0) return 'Ingår utan prisändring'
   const p = item.offer?.pricing
   if (p?.mode === 'running') return 'Löpande räkning'
   if (p?.mode === 'mixed') {

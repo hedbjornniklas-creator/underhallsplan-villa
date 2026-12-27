@@ -5,6 +5,8 @@ import { Document, Font, Page, StyleSheet, Text, View, type DocumentProps } from
 import { renderPdfDocument } from '../pdf/renderDocument.ts'
 // @ts-expect-error Shared with the Node strip-types test runner.
 import { choiceOfferSections, choiceMoney } from './choiceOfferDocument.ts'
+// @ts-expect-error Shared with the Node strip-types tests.
+import { choiceOfferBudget, choiceOfferForEditing } from './choiceOffer.ts'
 import type { CustomerPlannedItem } from './customerPlanning'
 import type { CustomerPresentation } from './customerPresentation'
 import type { AdditionTerms } from './choiceOrder'
@@ -37,7 +39,8 @@ const s = StyleSheet.create({
 export async function renderChoiceOfferPdf(input: ChoicePdfInput): Promise<Buffer> {
   registerFonts()
   const order = input.order
-  const kind = order ? (order.preview ? 'UTKAST · TILLÄGGSBESTÄLLNING' : 'TILLÄGGSBESTÄLLNING') : input.item.offer?.kind === 'selection' ? 'VAL' : input.item.offer?.kind === 'change' ? 'ÄNDRINGS- OCH TILLÄGGSARBETE' : 'TILLVAL'
+  const kind = order ? (order.preview ? 'UTKAST · TILLÄGGSBESTÄLLNING' : 'TILLÄGGSBESTÄLLNING')
+    : choiceOfferBudget(choiceOfferForEditing(input.item)) === 0 ? 'VAL' : 'PRISFÖRSLAG'
   const sections = [
     ...(input.specification ? [{ title: 'Gemensam specifikation', paragraphs: [input.specification] }] : []),
     { title: 'Omfattning', paragraphs: [input.item.scope || 'Omfattningen är inte fastställd.'] },

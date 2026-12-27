@@ -31,7 +31,7 @@ export async function getBillingFlow(ctx: Context, caseId: string): Promise<Bill
       !!connection.data?.tenant_id && link.data.fortnox_tenant_id === connection.data.tenant_id &&
       getFortnoxCurrentConnectionScopes(connection.data.granted_scopes)?.includes('inbox') === true
   }
-  return { ...billingSourceContext(raw.source, ctx.userId), available: true, revision: raw.revision, contextHash: raw.contextHash, userId: ctx.userId, title: raw.source.title,
+  return { ...billingSourceContext(raw.source, ctx.userId, flow.agreements), available: true, revision: raw.revision, contextHash: raw.contextHash, userId: ctx.userId, title: raw.source.title,
     flow, history: raw.history, ...(billingCustomerId && { billingCustomerName: raw.source.customer.name }),
     ...(fortnoxDraftEnabled &&
       { fortnoxDraftEnabled, billingCustomerId, projectCustomerName: raw.source.customerName }) }

@@ -27,7 +27,7 @@ export type AdditionRecord = {
 
 export function additionPrice(item: CustomerPlannedItem) {
   const offer = choiceOfferForEditing(item)
-  return offer.kind === 'option' ? choiceOfferBudget(offer) : null
+  return choiceOfferBudget(offer)
 }
 
 export function newAdditionTerms(item: CustomerPlannedItem): AdditionTerms {
@@ -49,7 +49,7 @@ export function normalizeAdditionTerms(raw: AdditionTerms): AdditionTerms {
 
 export function additionIssues(item: CustomerPlannedItem, terms: AdditionTerms) {
   const offer = choiceOfferForEditing(item), total = additionPrice(item)
-  if (!total || total < 0) return ['Välj ett tillval med positivt fast pris.']
+  if (!total || total < 0) return ['Ange ett fast kundpris över noll för att skapa en beställning.']
   const problems = [...choiceOfferIssues(offer), ...paymentPlanIssues(terms.plan, total, 'fixed')
     .map(message => message.replaceAll('grundavtalets', 'tilläggets').replaceAll('Grundavtalets','Tilläggets'))]
   if (!item.scope.trim() || !item.title.trim()) problems.push('Fyll i rubrik och omfattning på tillvalet.')

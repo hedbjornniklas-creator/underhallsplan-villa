@@ -12,6 +12,22 @@ const item = { id: id(1), title: 'Fiktivt alternativ', scope: 'Montage enligt be
 const row = (n, patch = {}) => ({ id: id(n), title: 'Material', costOre: 10000, markupBasisPoints: 1500, fixedMarkupOre: null, complete: false, quantity: 2.5, unit: 'm', unitCostOre: 4000, category: 'material', chargeType: 'fixed', ...patch })
 const offer = patch => ({ ...choiceOfferForEditing(item), ...patch })
 
+test('a zero price documents the choice and its time impact without losing internal costs', () => {
+  const time = { status:'extension', workingDays:2, explanation:'Längre leveranstid' }
+  const costing = { [item.id]: { rows:[row(2)] } }
+  for (const value of [offer({ time, priceNeutral:true, priceSource:'calculation' }),
+    offer({ time, pricing:{ ...offer().pricing, totalOre:0 } })]) {
+    const [saved] = synchronizeChoiceOffers([{...item,offer:value}],costing)
+    assert.equal(saved.budgetOre,0)
+    assert.equal(choicePriceLabel(saved,String),'Ingår utan prisändring')
+    const sections = choiceOfferSections(saved)
+    assert.deepEqual(sections.find(s=>s.title==='Pris').paragraphs,['Ingår utan prisändring.'])
+    assert.match(sections.find(s=>s.title==='Tidspåverkan').paragraphs[0],/2 arbetsdagar.*Längre leveranstid/s)
+    assert.deepEqual(costing[item.id].rows,[row(2)])
+  }
+  assert.equal(choicePriceLabel({...item,budgetOre:0},String),'Ingår utan prisändring')
+})
+
 test('opening an older alternative preserves its customer price and makes no changes', () => {
   const before = structuredClone(item), value = choiceOfferForEditing(item)
   assert.equal(value.priceSource, 'manual'); assert.equal(choiceOfferBudget(value), 12300)
@@ -103,6 +119,7 @@ test('option margin uses agreed net revenue and costs with reserve, excluding al
     assert.equal(choiceListAmounts({...bath, offer:offer({pricing:{...offer({}).pricing,mode}})}, lines).margin.resultOre, null)
   }
   assert.equal(choiceListAmounts({...bath,offer:offer({priceNeutral:true})}, lines).margin.resultOre, null)
+  assert.equal(choiceListAmounts({...bath,offer:offer({pricing:{...offer().pricing,totalOre:0}})},lines).margin.resultOre,null)
 })
 
 test('unchanged older rows keep per-line rounding even alongside new rows', () => {

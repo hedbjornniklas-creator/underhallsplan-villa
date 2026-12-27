@@ -20,7 +20,6 @@ export default function CustomerChoicePriceTime({ value, onChange }: { value: Ch
   const updateRow = (id: string, change: Partial<ContractPricing['rows'][number]>) => price({ rows: p.rows.map(row => row.id === id ? { ...row, ...change } : row) })
   const modeOptions = [['fixed', 'Fast pris'], ['running', 'Löpande räkning'], ['mixed', 'Fast + löpande']] as const
   return <div className="space-y-5">
-    <label className="block text-sm">Typ av underlag<select className={input} value={value.kind} onChange={event => patch({ kind: event.target.value as ChoiceOffer['kind'] })}><option value="selection">Val</option><option value="option">Tillval</option><option value="change">Ändrings- och tilläggsarbete (ÄTA)</option></select></label>
     <label className="flex min-h-11 items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[#206961]" checked={value.priceNeutral} onChange={event => patch({ priceNeutral: event.target.checked })} />Ingår utan prisändring</label>
     {!value.priceNeutral && <>
       <fieldset><legend className="mb-2 text-sm font-semibold">Prisform</legend><div className="gizmo-price-modes">{modeOptions.map(([mode, title]) => <label key={mode} className={p.mode === mode ? 'selected' : ''}><input type="radio" name="choice-price-form" checked={p.mode === mode} onChange={() => price({ mode })} />{title}</label>)}</div></fieldset>

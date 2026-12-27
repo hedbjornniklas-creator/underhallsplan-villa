@@ -32,6 +32,21 @@ function example(amounts = [24750000,33000000,24750000]) {
   return {item, raw, snapshot, ctx, payments, reserve, apply}
 }
 
+test('price rather than legacy classification controls eligibility for a signed payment plan', () => {
+  const {item,snapshot} = example()
+  for (const kind of ['selection','option','change']) {
+    item.offer.kind = kind
+    item.offer.pricing.totalOre = 82500000
+    assert.equal(additionPrice(item),82500000)
+    assert.deepEqual(additionIssues(item,snapshot),[])
+    for (const value of [0,null]) {
+      item.offer.pricing.totalOre = value
+      assert.equal(additionPrice(item),value)
+      assert.ok(additionIssues(item,snapshot).length)
+    }
+  }
+})
+
 test('a payment plan requires a fixed price, scope, time decision, terms and an exact total', () => {
   const {item,snapshot} = example()
   assert.deepEqual(additionIssues(item,normalizeAdditionTerms(snapshot)),[])

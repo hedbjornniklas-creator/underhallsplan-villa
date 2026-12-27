@@ -32,7 +32,7 @@ export async function getProjectSupplierInvoices(ctx: Context, caseId: string): 
     if (pricing.error && !['42P01', '42883', 'PGRST202', 'PGRST205'].includes(pricing.error.code || '')) checked(pricing.error)
     if (!pricing.error) {
       customerPrices = projectInvoiceCustomerPrices(project.targets, pricing.data?.source)
-      billing = billingSourceContext(pricing.data?.source, ctx.userId)
+      billing = billingSourceContext(pricing.data?.source, ctx.userId, pricing.data?.body?.agreements)
       if (project.rowBillingAvailable) billingCandidates = billing.candidates.filter(c => c.group !== 'separate')
     }
   }
