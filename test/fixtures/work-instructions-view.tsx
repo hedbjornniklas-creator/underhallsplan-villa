@@ -23,6 +23,8 @@ function App() {
   </main></UppdragScope>
 }
 const noop = () => undefined
+import { choiceOfferForEditing } from '@/lib/action-cases/choiceOffer'
+
 function ChoiceApp() {
   return <AppToastProvider><UppdragScope><main className="gizmo-workspace">
     <CustomerPlanningEditor caseId={id(1)} onDirty={noop} onSaved={noop} initial={{
@@ -30,7 +32,7 @@ function ChoiceApp() {
       categoriesAvailable: true, categoriesStored: true, filesAvailable: true, revision: 1, sharedItems: [],
       categories: [{ id: id(4), title: 'Badrum', specification: '', decisionBy: '', optionIds: [id(2), id(5)] }],
       items: [2, 5].map(n => ({ id: id(n), title: n === 2 ? 'Underarbete och tätskikt' : 'Annat alternativ',
-        scope: 'Fiktivt prov', status: 'planned', budgetOre: 82500000, decisionBy: '' })),
+        offer: { ...choiceOfferForEditing({budgetOre:82500000}), time:{status:'none',workingDays:null,explanation:''} }, scope: 'Fiktivt prov', status: 'planned', budgetOre: 82500000, decisionBy: '' })),
     }} />
   </main></UppdragScope></AppToastProvider>
 }

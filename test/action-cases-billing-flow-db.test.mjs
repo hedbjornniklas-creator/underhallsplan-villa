@@ -175,3 +175,66 @@ test('supplier claims are unique, protect final financial state and tolerate the
   changed.bases = structuredClone(saved.body.bases); changed.agreements[0].markupPercent = 99
   await assert.rejects(write(c, { operation: 'confirm_legacy', note: 'Test' }, { ...patch, after: changed }), /IMMUTABLE/)
 })
+
+test('only signed additions reach the schedule, share the billing ledger, retain balances and never supersede a used plan', async () => {
+  const c = await fixture(), category = id(), option = id(), part = id(), basis = id(), payment = id()
+  await db.exec('alter table action_case_customer_planning add column revision integer, add column categories jsonb')
+  await db.query('insert into action_case_customer_planning values ($1,$2,$3,1,$4)',
+    [org,c,JSON.stringify([{ id: option }]),JSON.stringify([{ id: category, optionIds: [option] }])])
+  await db.query('insert into action_case_contract_senders values ($1,$2,$3)',[org,c,{legalName:'Test AB'}])
+  const base = (await read(c)).contextHash
+  const migration = readFileSync(new URL('../docs/db/2026-12-27_01_choice_orders.sql', import.meta.url),'utf8')
+  await db.exec(migration); await db.exec(migration)
+  const snapshot = { title:'Badrum', category:'Badrum', project:'Test', customer:'Testkund', optionId:option, totalOre:82500000,
+    customerId:null, planningRevision:1, conditions:{ version:1,days:30,standardText:'' },vat:25, terms:'', fileIds:[],
+    plan:{ version:1, installments:[{id:part,title:'Del 1',amountOre:24750000,plannedDate:'',condition:'Klar'},
+      {id:id(),title:'Del 2',amountOre:57750000,plannedDate:'',condition:'Slutkontroll'}] } }
+  const act = (version,revision,op,data,actor=manager) => db.query('select write_choice_order($1,$2,$3,$4,$5,$6,$7,$8)',
+    [org,c,actor,category,version,revision,op,data])
+  const path = v => org+'/'+c+'/additions/'+category+'/'+v+'/'
+  const lock = v => ({snapshot,path:path(v)+'document/'+id()+'.pdf'})
+  const approve = v => ({name:'Testkund',date:'2025-01-01',path:path(v)+'signed/'+id()+'.pdf'})
+  await assert.rejects(act(0,0,'lock',lock(1),staff),/ORDER_FORBIDDEN/)
+  await act(0,0,'save',{snapshot})
+  const removeOption = () => db.query("update action_case_customer_planning set categories='[]' where org_id=$1 and action_case_id=$2",[org,c])
+  await assert.rejects(removeOption(),/ORDER_ACTIVE/)
+  await act(1,2,'lock',lock(1))
+  assert.equal((await read(c)).contextHash,base)
+  await act(1,3,'withdraw',{})
+  await assert.rejects(act(1,3,'approve',approve(1)),/ORDER_STALE/)
+  await act(1,4,'lock',lock(2))
+  await assert.rejects(act(2,2,'approve',approve(1)),/ORDER_INVALID/)
+  await act(2,2,'approve',approve(2))
+  await assert.rejects(act(2,2,'approve',approve(2)),/ORDER_STALE/)
+  await assert.rejects(removeOption(),/ORDER_ACTIVE/)
+  const data = await read(c), context = billingSourceContext(data.source,manager)
+  assert.equal(data.source.frozen,null)
+  const [first,second] = context.candidates
+  assert.equal(first.fixedGrossOre,24750000)
+  assert.equal(second.fixedGrossOre,57750000)
+  assert.equal(first.addition.version,2)
+  const plan = {operation:'save_planned_payment',id:payment,key:first.key,fingerprint:first.fingerprint,
+    grossOre:24750000,vatRate:25,date:'2027-01-10',description:'Första delen'}
+  await assert.rejects(write(c,{...plan,vatRate:12},{context}),/SOURCE_CHANGED/)
+  await write(c,plan,{context})
+  await assert.rejects(write(c,{...plan,id:id()},{context}),/PRICE_LIMIT/)
+  await write(c,{...plan,id:id(),key:second.key,fingerprint:second.fingerprint,grossOre:second.fixedGrossOre},{context})
+  snapshot.plan.installments[1].condition = 'Ny slutkontroll'
+  await act(2,3,'lock',lock(3))
+  const parts = billingSourceContext({additions:[{orderId:category,version:3,snapshot}]},manager).candidates
+  await act(3,2,'approve',{...approve(3),parts:Object.fromEntries(parts.map(p=>[p.key,p.fingerprint]))})
+  const replaced = await read(c)
+  assert.deepEqual(replaced.body.plannedPayments.map(p=>[p.id,p.date,p.fingerprint]),[[payment,plan.date,parts[0].fingerprint]])
+  const revised = billingSourceContext(replaced.source,manager)
+  const reserve = {operation:'reserve_basis',id:basis,title:'Badrum',date:plan.date,note:'',
+    planned:[{id:payment,agreementId:id()}], lines:[{id:id(),entryId:payment,netOre:19800000}]}
+  await write(c,reserve,{context:revised})
+  assert.match((await read(c)).body.bases[0].lines[0].description,/Badrum/)
+  await assert.rejects(write(c,reserve,{context:revised}),/SOURCE_CHANGED/)
+  await act(3,3,'lock',lock(4))
+  await assert.rejects(act(4,2,'approve',approve(4)),/ORDER_USED/)
+  assert.equal((await read(c)).source.additions[0].version,3)
+  await write(c,{operation:'cancel_basis',id:basis,confirmed:true,reason:'Test'},{context:revised})
+  await assert.rejects(write(c,{operation:'cancel_basis',id:basis,confirmed:true,reason:'Test'},{context:revised}),/CANCELLED/)
+  assert.equal((await read(c)).body.entries.length,1)
+})

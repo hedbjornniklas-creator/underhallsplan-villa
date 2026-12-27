@@ -19,7 +19,7 @@ export async function getBillingFlow(ctx: Context, caseId: string): Promise<Bill
   billingValidateFlow(flow)
   const billingCustomerId = raw.source.customer?.id
   let fortnoxDraftEnabled = false
-  if (ctx.isOrgAdmin && billingCustomerId && flow.bases.length && ctx.userId === raw.source.manager) {
+  if (ctx.isOrgAdmin && billingCustomerId && ctx.userId === raw.source.manager) {
     const admin = createSupabaseAdminClient()
     const [link, connection] = await Promise.all([
       admin.from('organization_customers').select('fortnox_customer_number,fortnox_tenant_id')

@@ -75,8 +75,8 @@ export function PaymentPlanDocument({ plan, paymentTerms, conditions, showTerms 
   </div>
 }
 
-export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, priceMode, contractForm, sources = [], importBlocked = false, onChange, onTermsChange, onConditionsChange }: {
-  plan?: CustomerPaymentPlan | null; baseAmount: number | null; paymentTerms: string
+export function PaymentPlanEditor({ addition = false, plan, baseAmount, paymentTerms, conditions, priceMode, contractForm, sources = [], importBlocked = false, onChange, onTermsChange, onConditionsChange }: {
+  addition?: boolean; plan?: CustomerPaymentPlan | null; baseAmount: number | null; paymentTerms: string
   conditions?: PaymentConditions; priceMode?: string; contractForm: 'abs18' | 'hf17' | 'ab04' | 'abt06' | 'custom'
   sources?: ActionCaseItemView[]; importBlocked?: boolean
   onConditionsChange: (value: PaymentConditions) => void
@@ -85,7 +85,7 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
   const { text: vatText, money } = useCustomerPriceDisplay()
   const [removed, setRemoved] = useState<{ row: CustomerPayment; index: number } | null>(null)
   const [confirmRemove, setConfirmRemove] = useState(false)
-  const [expanded, setExpanded] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState<string | null>(addition ? plan?.installments[0]?.id ?? null : null)
   const [previousPlan, setPreviousPlan] = useState<CustomerPaymentPlan | null>(null)
   const [allocationError, setAllocationError] = useState('')
   const [importOpen, setImportOpen] = useState(false)
@@ -99,7 +99,7 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
   const finalEnabled = Boolean(plan?.automation && plan.automation.finalEnabled !== false)
   const total = plan ? paymentPlanTotal(plan) : 0
   const remaining = baseAmount === null ? null : baseAmount - total
-  const issues = paymentPlanIssues(plan, baseAmount, priceMode)
+  const issues = paymentPlanIssues(plan, baseAmount, priceMode).map(issue => addition ? issue.replace(/grundavtalets/gi, 'tilläggets') : issue)
   function replace(next: () => CustomerPaymentPlan) {
     try {
       const value = next()
@@ -126,7 +126,7 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
     setPreviousPlan(null)
     const id = crypto.randomUUID()
     setExpanded(id)
-    if (!plan && canAutomate) { replace(() => configurePaymentPlan(null, baseAmount)); setExpanded(null); return }
+    if (!addition && !plan && canAutomate) { replace(() => configurePaymentPlan(null, baseAmount)); setExpanded(null); return }
     const rows = [...(plan?.installments ?? [])]
     rows.splice(finalEnabled ? rows.length - 1 : rows.length, 0, { id, title: '', condition: '', amountOre: null, plannedDate: '' })
     onChange({ ...(plan ?? { version: 1 }), installments: rows })
@@ -146,13 +146,13 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
       </label>
     </details>
     <dl className="gizmo-payment-totals" aria-live="polite">
-      {[[vatText('Grundavtal inkl. moms'), baseAmount], ['Fördelat', total], [remaining !== null && remaining < 0 ? 'Överfördelat' : 'Kvar att fördela', remaining === null ? null : Math.abs(remaining)]].map(([label, value]) =>
+      {[[vatText(addition ? 'Tillägg inkl. moms' : 'Grundavtal inkl. moms'), baseAmount], ['Fördelat', total], [remaining !== null && remaining < 0 ? 'Överfördelat' : 'Kvar att fördela', remaining === null ? null : Math.abs(remaining)]].map(([label, value]) =>
         <div key={String(label)}><dt className="text-sm text-slate-600">{label}</dt><dd className="mt-1 text-lg font-semibold">{value === null ? 'Pris saknas' : money(Number(value))}</dd></div>)}
     </dl>
-    <div className="flex flex-wrap items-center gap-3 py-3">
+    {!addition && <div className="flex flex-wrap items-center gap-3 py-3">
       <button type="button" className={button} disabled={importBlocked || !sources.length} onClick={() => { setImportOpen(!importOpen); setSelected([]); setImportError('') }}><Download size={16} /> Hämta från Kalkyl</button>
       {importBlocked && <span className="text-sm text-slate-600">Vänta tills kalkylen har sparats.</span>}
-    </div>
+    </div>}
     {importOpen && <section aria-label="Hämta delbetalningar från Kalkyl" className="border-y border-slate-200 py-3">
       <p className="mb-3 text-sm">{vatText("Valda moment ersätter alla vanliga delbetalningar, inklusive deras villkor och datum. Eventuell första- och slutbetalning behålls. Kundpriser hämtas inklusive moms utan omfördelning.")}</p>
       <label className="flex min-h-9 items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={priced.length > 0 && priced.every((row) => selected.includes(row.id))} disabled={importBlocked || !priced.length} onChange={(e) => setSelected(e.target.checked ? priced.map((row) => row.id) : [])} />Välj alla moment med kontrollerat pris</label>
@@ -177,7 +177,7 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
       </div>
     </section>}
     {plan && <div className="gizmo-payment-settings">
-      {!plan.automation ? <button type="button" className={button} disabled={!canAutomate || plan.installments.length >= 60} onClick={() => replace(() => configurePaymentPlan(plan, baseAmount))}>Reservera slutbetalning 10 %</button> : <>
+      {addition ? null : !plan.automation ? <button type="button" className={button} disabled={!canAutomate || plan.installments.length >= 60} onClick={() => replace(() => configurePaymentPlan(plan, baseAmount))}>Reservera slutbetalning 10 %</button> : <>
         <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" aria-label="Första delbetalning i procent" checked={plan.automation.initialEnabled} disabled={!plan.automation.initialEnabled && (!canAutomate || plan.installments.length >= 60)} onChange={(e) => replace(() => configurePaymentPlan(plan, baseAmount, e.target.checked, plan.automation!.initialPercent ?? 10))} />Första delbetalning i procent</label>
         {plan.automation.initialEnabled && <div className="gizmo-payment-percent"><PriceInput raw label="Procent (%)" value={plan.automation.initialPercent === null ? null : Math.round(plan.automation.initialPercent * 100)} max={9000} onChange={(value) => replace(() => configurePaymentPlan(plan, baseAmount, true, value === null ? null : value / 100))} /></div>}
         <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" aria-label="Slutbetalning 10 %" checked={finalEnabled} disabled={!finalEnabled && (!canAutomate || plan.installments.length >= 60)} onChange={(e) => replace(() => configurePaymentPlan(plan, baseAmount, plan.automation!.initialEnabled, plan.automation!.initialPercent, e.target.checked))} />Slutbetalning 10 %</label>
@@ -210,7 +210,7 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
             <label className="text-sm font-medium">Rubrik *<input className={field} maxLength={250} value={row.title} onChange={(e) => update(row.id, { title: e.target.value })} /></label>
             {row.kind ? <div className="text-sm"><span>{vatText("Automatiskt belopp inkl. moms")}</span><output aria-label={vatText("Automatiskt belopp inkl. moms")} className="mt-2 block font-semibold">{money(row.amountOre)}</output></div> : <PriceInput label={vatText("Belopp inkl. moms (kr) *")} value={row.amountOre} onChange={(amountOre) => update(row.id, { amountOre })} />}
             <label className="text-sm font-medium sm:col-span-2">Villkor för fakturering *<textarea className={field} rows={2} maxLength={6000} value={row.condition} onChange={(e) => update(row.id, { condition: e.target.value })} /></label>
-            <label className="text-sm font-medium">Planerat faktureringsdatum (valfritt)<input className={field} type="date" min="0001-01-01" max="9999-12-31" value={row.plannedDate} onChange={(e) => { if (!e.target.value || e.target.validity.valid) update(row.id, { plannedDate: e.target.value }) }} onBlur={(e) => { if (e.target.reportValidity() && e.target.value !== row.plannedDate) update(row.id, { plannedDate: e.target.value }) }} /></label>
+            <label className="text-sm font-medium">{addition ? 'Avtalat fakturadatum (valfritt)' : 'Planerat faktureringsdatum (valfritt)'}<input className={field} type="date" min="0001-01-01" max="9999-12-31" value={row.plannedDate} onChange={(e) => { if (!e.target.value || e.target.validity.valid) update(row.id, { plannedDate: e.target.value }) }} onBlur={(e) => { if (e.target.reportValidity() && e.target.value !== row.plannedDate) update(row.id, { plannedDate: e.target.value }) }} /></label>
             {!row.kind && <div className="flex items-end">
               <button className={button} disabled={remaining === null || remaining + (row.amountOre ?? 0) <= 0 || remaining + (row.amountOre ?? 0) > 100_000_000_000} onClick={() => update(row.id, { amountOre: (remaining ?? 0) + (row.amountOre ?? 0) })}>Använd återstående belopp</button>
             </div>}
@@ -233,14 +233,14 @@ export function PaymentPlanEditor({ plan, baseAmount, paymentTerms, conditions, 
       </div>}
       <div className="flex flex-wrap gap-3 border-t border-slate-200 py-5">
         <button className={button} disabled={plan.installments.length >= 60} onClick={add}><Plus size={17} /> Lägg till delbetalning</button>
-        <button className={button} onClick={() => setConfirmRemove(true)}><Trash2 size={17} /> Ta bort betalningsplan</button>
+        {!addition && <button className={button} onClick={() => setConfirmRemove(true)}><Trash2 size={17} /> Ta bort betalningsplan</button>}
       </div>
       {confirmRemove && <div className="border-l-4 border-amber-500 p-4">
         <p className="text-sm">Ta bort alla delbetalningar från utkastet? Betalningsvillkoren och redan skickade versioner behålls.</p>
         <div className="mt-3 flex flex-wrap gap-3"><button className={button} onClick={() => { onChange(null); setConfirmRemove(false); setRemoved(null); setPreviousPlan(null) }}>Ta bort planen</button><button className={button} onClick={() => setConfirmRemove(false)}>Avbryt</button></div>
       </div>}
       {issues.length > 0 && <div className="border-l-4 border-amber-500 p-4 text-sm">
-        <h3 className="font-semibold">Kvar innan avtalet kan skickas</h3><ul className="mt-2 list-disc space-y-1 pl-5">{issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
+        <h3 className="font-semibold">{addition ? 'Kvar före underskrift' : 'Kvar innan avtalet kan skickas'}</h3><ul className="mt-2 list-disc space-y-1 pl-5">{issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>
       </div>}
     </>}
   </div>

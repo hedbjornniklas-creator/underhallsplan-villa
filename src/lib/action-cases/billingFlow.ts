@@ -7,6 +7,7 @@ export type BillingRate = 0 | 6 | 12 | 25
 export type BillingCandidate = {
   key: string; title: string; group: 'base' | 'change' | 'separate'; mode: 'fixed' | 'running' | 'budget'
   supplierKey?: string; customerVatRate?: BillingRate
+  addition?: { orderId: string; version: number; optionId: string; title: string; date: string; totalOre: number; customerId: string | null }
   fixedGrossOre: number | null; hourlyGrossOre: number | null; markupPercent: number | null
   budgetGrossOre: number | null; reference: string; conditions: string; fingerprint: string
 }
@@ -83,6 +84,7 @@ export type BillingFlow = {
 }
 export type BillingContext = {
   paymentPlanVersion?: number
+  customerId?: string
   incompleteInvoices?: { invoiceId: string; title: string }[]
   candidates: BillingCandidate[]; suppliers: BillingSupplierSource[]; canManage: boolean; cancelled: boolean
   legacyCount: number; openQuestions: number; baseFixedGrossOre: number | null; issuer: string; recipient: string; projectTitle?: string
@@ -219,16 +221,28 @@ export function billingFixedRemaining(flow: BillingFlow, a: BillingAgreement) {
 function plannedNet(flow: BillingFlow, key: string) {
   return (flow.plannedPayments ?? []).reduce((sum, p) => sum + (p.key === key ? p.netOre : 0), 0)
 }
+export function billingSelectionMatches(lines: { netOre: number; vatRate: BillingRate }[]) {
+  return billingTotals(lines).grossOre === lines.reduce((s, l) => s + billingTotals([l]).grossOre, 0)
+}
+function additionKey(key: string) {
+  const [kind, order, part, extra] = key.split(':')
+  return kind === 'addition' && administrationUuid(order) && administrationUuid(part) && extra === undefined
+}
+function includedInAddition(ctx: BillingContext, target: string) {
+  return ctx.candidates.some(c => c.addition && target === 'change:' + c.addition.optionId)
+}
 export function billingPlanPart(c: BillingCandidate) {
-  return c.group === 'base' && c.mode === 'fixed' && c.key.startsWith('base:payment:') && c.fixedGrossOre !== null
+  if (c.mode !== 'fixed' || c.fixedGrossOre === null) return false
+  if (c.addition) return c.group === 'change' && additionKey(c.key) && c.key.split(':')[1] === c.addition.orderId
+  return c.group === 'base' && c.key.startsWith('base:payment:')
 }
 export function billingPlanBalance(flow: BillingFlow, part: BillingCandidate, vatRate: BillingRate) {
   const existing = [...flow.agreements].reverse().find(a => a.key === part.key)
   const planned = flow.plannedPayments?.find(p => p.key === part.key)
-  const vat = existing?.vatRate ?? planned?.vatRate ?? vatRate
+  const vat = part.customerVatRate ?? existing?.vatRate ?? planned?.vatRate ?? vatRate
   const remaining = existing ? billingFixedRemaining(flow, existing) : billingNet(part.fixedGrossOre!, vat) - plannedNet(flow, part.key)
   const stale = (existing && existing.fingerprint !== part.fingerprint) || (planned && planned.fingerprint !== part.fingerprint)
-  return { vat, fixedVat: !!(existing || planned), remaining, stale: !!stale }
+  return { vat, fixedVat: !!(part.addition || existing || planned), remaining, stale: !!stale }
 }
 export function billingCanReturnPayment(flow: BillingFlow, e: BillingEntry) {
   return !!e.fromPlan && !e.superseded && !e.dependsOn && !e.creditsEntryId && !e.costId && e.netOre > 0 &&
@@ -250,6 +264,27 @@ export function billingDraftEligible(flow: BillingFlow, b: BillingBasis) {
 }
 export function billingSameSource(a: BillingSupplierSource | undefined, b: BillingSupplierSource) {
   return !!a && a.key === b.key && (a.fingerprint && b.fingerprint ? a.fingerprint === b.fingerprint : a.revision === b.revision) && a.netOre === b.netOre && a.targetKey === b.targetKey
+}
+// A matching external confirmation settles only the remainder. It never writes
+// invoice rows or releases a reservation from the underlying ledger.
+export function billingPlanSettlement(flow: BillingFlow, row: BillingEntry, status?: InvoiceStatus) {
+  const balance = billingEntryBalance(flow, row)
+  let confirmed = 0, cancelled = false, mismatch = false
+  for (const basis of flow.bases) {
+    if (basis.status === 'cancelled') continue
+    const check = status?.checks[basis.id]
+    if (!check) continue
+    const line = basis.lines.find(l => l.entryId === row.id)
+    if (!line) continue
+    if (check.state === 'cancelled') { cancelled = true; continue }
+    const draft = flow.fortnoxDrafts?.find(d => d.basisId === basis.id)
+    const matching = draft?.number && draft.number === check.number && !check.amountChanged &&
+      check.netOre === billingTotals(basis.lines).netOre
+    if (!matching) { mismatch = true; continue }
+    if (check.booked && check.sent) confirmed += billingBasisRemaining(flow, basis.id, line.id)
+  }
+  return { ...balance, reservedOre: balance.reservedOre - confirmed, invoicedOre: balance.invoicedOre + confirmed,
+    cancelled, mismatch }
 }
 export function billingEntryBalance(flow: BillingFlow, e: BillingEntry): { reservedOre: number; invoicedOre: number; availableOre: number; blocked: boolean } {
   const lines = flow.bases.filter(b => b.status !== 'cancelled').flatMap(b => b.lines.filter(l => l.entryId === e.id).map(l => ({ b, l })))
@@ -397,6 +432,7 @@ export function billingSupplierQueue(flow: BillingFlow, ctx: BillingContext, rat
     const reuse = separate && preset && preset.evidence === choice.evidence && preset.vatRate === choice.vatRate &&
       preset.markupPercent === choice.markupPercent ? preset : undefined
     const issues = supplierCustomerBillingIssues(choice)
+    if (includedInAddition(ctx, source.targetKey)) issues.push('Ingår i godkänt tillägg. Fakturera via betalningsplanen.')
     if (!source.reviewed) issues.push('Kontrollera fakturans status och momentfördelning.')
     if (!source.original) issues.push('Original saknas.')
     if (!invoiceBasisDate(source.date)) issues.push('Kontrollera fakturadatum.')
@@ -636,8 +672,25 @@ function appendAgreement(flow: BillingFlow, a: BillingAgreement, ctx: BillingCon
 
 function planSource(ctx: BillingContext, key: unknown, fingerprint: unknown) {
   const part = ctx.candidates.find(c => c.key === key && billingPlanPart(c))
-  if (!ctx.paymentPlanVersion || !part || part.fingerprint !== fingerprint) return billingFail('SOURCE_CHANGED')
+  if (!part || (!part.addition && !ctx.paymentPlanVersion) || part.fingerprint !== fingerprint) return billingFail('SOURCE_CHANGED')
+  if (part.addition?.customerId && part.addition.customerId !== ctx.customerId) billingFail('ORDER_RECIPIENT')
   return part
+}
+// New document versions must not reset balances on the same order.
+function checkAddition(flow: BillingFlow, ctx: BillingContext, part: BillingCandidate) {
+  const order = part.addition
+  if (!order) return
+  const parts = ctx.candidates.filter(c => c.addition?.orderId === order.orderId)
+  const isMine = (key: string) => key.startsWith('addition:' + order.orderId + ':')
+  if (parts.reduce((sum,c) => sum + (c.fixedGrossOre ?? 0), 0) !== order.totalOre ||
+      parts.some(c => c.addition!.version !== order.version || c.addition!.totalOre !== order.totalOre) ||
+      [...flow.agreements, ...(flow.plannedPayments ?? [])].some(v => isMine(v.key) &&
+        !parts.some(c => c.key === v.key && c.fingerprint === v.fingerprint))) billingFail('SOURCE_CHANGED')
+  const target = 'change:' + order.optionId
+  const overlapping = flow.entries.some(e => !e.superseded && e.netOre > e.waivedOre && (
+    agreement(flow,e.agreementId).key.startsWith(target + ':') ||
+    (e.costId && cost(flow,e.costId).supplier?.targetKey === target)))
+  if (overlapping || ctx.suppliers.some(s => s.targetKey === target && s.legacy)) billingFail('ADDITION_OVERLAP')
 }
 
 function takePayment(flow: BillingFlow, value: unknown) {
@@ -649,7 +702,7 @@ function takePayment(flow: BillingFlow, value: unknown) {
 
 // Single and bulk actions use the same checks on one private copy, committed
 // with the existing revision and source hash only after every step succeeds.
-function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: BillingContext, now: string) {
+function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: BillingContext, now: string, fromPaymentPlan = false) {
   const op = text(cmd.operation, 40, true)
   if (op === 'confirm_legacy') {
     flow.legacyNote = proof(cmd.note); flow.legacyConfirmed = true
@@ -659,11 +712,13 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
   if (ctx.legacyCount && !flow.legacyConfirmed && !['save_cost', 'register_agreement', 'record_opening_invoice'].includes(op)) billingFail('LEGACY_REVIEW')
   if (op === 'save_planned_payment') {
     const part = planSource(ctx, cmd.key, cmd.fingerprint)
+    checkAddition(flow, ctx, part)
     const pid = cmd.edit === true ? takePayment(flow, cmd.id).id : unique(flow, cmd.id)
     const vatRate = rate(cmd.vatRate), gross = amount(cmd.grossOre), netOre = billingNet(gross, vatRate)
     const balance = billingPlanBalance(flow, part, vatRate)
     if (balance.stale || balance.vat !== vatRate) billingFail('SOURCE_CHANGED')
     if (!netOre || netOre > balance.remaining) billingFail('PRICE_LIMIT')
+    if (part.addition && gross !== part.fixedGrossOre) billingFail('PRICE_LIMIT')
     if (billingTotals([{ netOre, vatRate }]).grossOre !== gross) billingFail('PLAN_ROUNDING')
     const payment = { id: pid, key: part.key, fingerprint: part.fingerprint, netOre, vatRate, date: date(cmd.date), description: text(cmd.description, 1500, true) }
     flow.plannedPayments = [...(flow.plannedPayments ?? []), payment]
@@ -674,6 +729,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     for (const raw of cmd.lines) {
       const line = object(raw), payment = takePayment(flow, line.id)
       const part = planSource(ctx, payment.key, payment.fingerprint)
+      checkAddition(flow, ctx, part)
       let a = [...flow.agreements].reverse().find(v => v.key === part.key)
       if (!a) {
         // Use the frozen contract as the source, without inventing a customer approval.
@@ -683,7 +739,8 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
       }
       if (a.fingerprint !== payment.fingerprint || a.vatRate !== payment.vatRate) billingFail('SOURCE_CHANGED')
       applyStep(flow, { operation: 'create_entry', id: payment.id, agreementId: a.id, netOre: payment.netOre,
-        description: payment.description, date: payment.date, fulfilled: 'Vald i faktureringsplanen' }, ctx, now)
+        description: part.addition && !payment.description.startsWith(part.title)
+          ? part.title + ' · ' + payment.description : payment.description, date: payment.date, fulfilled: 'Vald i faktureringsplanen' }, ctx, now, true)
       entry(flow, payment.id).fromPlan = true
     }
   } else if (op === 'return_planned_payment') {
@@ -695,6 +752,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     flow.plannedPayments = [...(flow.plannedPayments ?? []), payment]
   } else if (op === 'register_agreement') {
     const candidate = ctx.candidates.find(v => v.key === cmd.key && !v.key.startsWith('base:other:')) ?? billingFail('AGREEMENT_REQUIRED')
+    if (candidate.addition) billingFail('AGREEMENT_REQUIRED')
     if (candidate.fingerprint !== cmd.fingerprint) billingFail('SOURCE_CHANGED')
     const existing = flow.agreements.filter(a => a.key === candidate.key)
     const version = existing.length + 1
@@ -760,6 +818,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
   } else if (op === 'create_entry') {
     const a = agreement(flow, cmd.agreementId), eid = unique(flow, cmd.id)
     liveSeparateAgreement(a, ctx)
+    if (a.addition && !fromPaymentPlan) billingFail('AGREEMENT_REQUIRED')
     let netOre: number, description: string, costId: string | null = null
     if (a.mode === 'fixed') {
       if (cmd.costId) billingFail('FIXED_COST')
@@ -818,18 +877,26 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
       seen.add(e.id)
       const a = agreement(flow, e.agreementId), budget = billingBudget(flow, a.key)
       if (e.netOre > 0) liveSeparateAgreement(a, ctx)
-      if (e.fromPlan && e.netOre > 0) planSource(ctx, a.key, a.fingerprint)
+      if (e.fromPlan && e.netOre > 0) {
+        const part = planSource(ctx, a.key, a.fingerprint)
+        checkAddition(flow, ctx, part)
+        if (part.addition && n !== balance.availableOre) billingFail('BALANCE')
+      }
+      if (e.netOre > 0 && !a.addition && ctx.candidates.some(c => c.addition &&
+          a.key.startsWith('change:' + c.addition.optionId + ':'))) billingFail('ADDITION_OVERLAP')
       if (budget?.needsReview && !budget.covered) billingFail('BUDGET_REVIEW')
       const c = flow.costs.find(c => c.id === e.costId)
       if (c && !c.reviewed) billingFail('NOT_REVIEWED')
       if (c?.supplier) {
         const live = ctx.suppliers.find(s => s.key === c.supplier!.key)
+        if (n > 0 && includedInAddition(ctx, c.supplier.targetKey)) billingFail('ADDITION_OVERLAP')
         if (!billingSameSource(live, c.supplier) || !live!.reviewed) billingFail('SOURCE_CHANGED')
       }
       return { id: id(l.id), entryId: e.id, description: e.description, netOre: n, vatRate: e.vatRate, details: entryDetails(flow, e, n) }
     })
     if (new Set(lines.map(l => l.id)).size !== lines.length) billingFail()
     if (lines.some(l => l.netOre < 0) && lines.some(l => l.netOre > 0)) billingFail('CREDIT_SEPARATE')
+    if (lines.some(l => entry(flow,l.entryId).fromPlan) && !billingSelectionMatches(lines)) billingFail('SELECTION_ROUNDING')
     flow.bases.push({ id: unique(flow, cmd.id), version: 1, title: text(cmd.title, 200, true), date: date(cmd.date), issuer: ctx.issuer || billingFail('PARTIES_REQUIRED'), recipient: ctx.recipient || billingFail('PARTIES_REQUIRED'), note: text(cmd.note, 6000), projectTitle: text(ctx.projectTitle || cmd.title, 1500, true), status: 'reserved', lines, exportedAt: null, cancellationReason: '', historical: false })
   } else if (op === 'release_basis') {
     const b = flow.bases.find(b => b.id === id(cmd.id) && b.status !== 'cancelled' && !b.historical) ?? billingFail('NOT_FOUND')
@@ -848,6 +915,8 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     if (flow.invoices.some(i => i.issuer === ctx.issuer && i.number.toLocaleLowerCase('sv') === number.toLocaleLowerCase('sv'))) billingFail('INVOICE_DUPLICATE')
     const lines: BillingBasisLine[] = cmd.lines.map(input => {
       const l = object(input), a = agreement(flow, l.agreementId), n = amount(l.netOre)
+      if (a.addition || ctx.candidates.some(c => c.addition && a.key.startsWith('change:' + c.addition.optionId + ':')))
+        billingFail('ADDITION_OVERLAP')
       if (a.mode !== 'fixed') billingFail('HISTORY_COST_REQUIRED')
       if (!n || seen.has(a.key)) billingFail(); seen.add(a.key)
       if (a.mode === 'fixed' && n > billingFixedRemaining(flow, a)) billingFail('PRICE_LIMIT')
@@ -893,6 +962,7 @@ function applyStep(flow: BillingFlow, cmd: Record<string, unknown>, ctx: Billing
     if (!budget) billingFail('TERMS_REQUIRED')
     flow.reviews.push({ agreementKey: a.key, date: date(cmd.date), participants: text(cmd.participants, 500, true), decision: proof(cmd.decision), evidence: proof(cmd.evidence), reviewedForecastOre: budget.forecastOre, remainingOre })
   } else if (op === 'close_economy') {
+    if (ctx.candidates.some(c => c.addition && !flow.agreements.some(a => a.key === c.key))) billingFail('INCOMPLETE')
     if (flow.plannedPayments?.length || ctx.openQuestions || billingSupplierQueue(flow, ctx).some(r => r.ready) || flow.costs.some(c => !c.reviewed && !c.waived) || flow.entries.filter(e => !e.superseded).some(e => {
       const b = billingEntryBalance(flow, e); return b.availableOre !== 0 || b.reservedOre !== 0 || b.blocked
     })) billingFail('INCOMPLETE')
@@ -961,7 +1031,7 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
   if (flow.plannedPayments !== undefined) {
     if (!Array.isArray(flow.plannedPayments) || flow.plannedPayments.length > 500) billingFail('LIMIT')
     for (const p of flow.plannedPayments) {
-      if (!text(p.key, 250, true).startsWith('base:payment:') || !amount(p.netOre)) billingFail()
+      if ((!text(p.key, 250, true).startsWith('base:payment:') && !additionKey(p.key)) || !amount(p.netOre)) billingFail()
       text(p.fingerprint, 250, true); text(p.description, 1500, true); date(p.date); rate(p.vatRate)
     }
   }
@@ -970,6 +1040,7 @@ export function billingValidateFlow(input: unknown): asserts input is BillingFlo
   }
   for (const a of flow.agreements) {
     text(a.key, 250, true); text(a.title, 1500, true); rate(a.vatRate)
+    if (a.addition && (a.paymentPlanDecision !== true || a.customerVatRate !== a.vatRate)) billingFail()
     text(a.evidence, 2000, a.group !== 'separate' || a.supplierDecision !== true)
     if (a.paymentPlanDecision === true) {
       if (!billingPlanPart(a) || a.supplierDecision !== undefined || a.approvedBy !== undefined || a.approvedOn !== undefined) billingFail()
@@ -1068,7 +1139,10 @@ export const billingErrors: Record<string, string> = {
   BILLING_ORIGINAL_INVALID: 'En vald bilaga kunde inte infogas. Kontrollera filen eller avmarkera den och försök igen.',
   BILLING_ORIGINAL_LIMIT: 'Bilagorna är för stora. Välj färre filer (högst 32 MB och 250 sidor).',
   BILLING_PLAN_ROUNDING: 'Beloppet kan inte anges exakt med vald moms. Justera med ett öre.',
+  BILLING_SELECTION_ROUNDING: 'Momsen ger en öresdifferens för urvalet. Gör separata underlag utan att ändra de avtalade beloppen.',
+  BILLING_ADDITION_OVERLAP: 'Arbetet ingår redan i ett tillägg eller en annan debitering. Stäm av berörda poster under Underlag och fakturor.',
   BILLING_BALANCE: 'Beloppet är redan reserverat/fakturerat eller överstiger återstående belopp.', BILLING_PRICE_LIMIT: 'Beloppet överstiger det avtalade fasta priset.',
+  BILLING_ORDER_RECIPIENT: 'Fakturakunden skiljer sig från det godkända tillägget. Kontrollera kundkopplingen.',
   BILLING_RECIPIENT_MISMATCH: 'Underlagen har olika fakturamottagare och kan inte registreras på samma kundfaktura. Registrera dem var för sig.',
   BILLING_BASE_LIMIT: 'Grundavtalets fasta delar får inte räknas dubbelt via betalplan och moment.', BILLING_LEGACY_REVIEW: 'Stäm av tidigare fakturaunderlag innan nya debiteringar skapas.',
   BILLING_BUDGET_REVIEW: 'Dokumentera budgetavstämningen före fakturaunderlaget.', BILLING_INCOMPLETE: 'Öppna frågor, ej granskade kostnader eller återstående faktureringsposter behöver hanteras.',

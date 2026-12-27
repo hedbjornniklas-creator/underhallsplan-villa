@@ -402,6 +402,8 @@ test('draft visibility requires an active same-tenant customer, connection, admi
     './billingFlow': flow, './projectCompletion': completion, './billingFlowSources': { billingSourceContext: () => ({}) }, '../fortnox/domain': domain })
   const read = async (viewer = ctx) => (await server.getBillingFlow(viewer, id())).fortnoxDraftEnabled === true
   assert.equal(await read(), true)
+  s.state.flow = flow.emptyBillingFlow()
+  assert.equal(await read(), true, 'the first preview can offer a draft without saving a basis first')
   assert.equal(await read({ ...ctx, isOrgAdmin: false }), false)
   assert.equal(await read({ ...ctx, userId: id() }), false)
   connection.granted_scopes = domain.FORTNOX_SUPPLIER_INVOICE_ORIGINAL_CONNECTION_SCOPES

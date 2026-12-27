@@ -7,6 +7,9 @@ import { normalizeProjectCustomerPricing, customerPricedParts } from './projectC
 import { normalizePaymentPlan } from './customerPaymentPlan.ts'
 // @ts-expect-error Node strip-types tests.
 import { normalizeChoiceOffer } from './choiceOffer.ts'
+// @ts-expect-error Shared with the Node strip-types tests.
+import { normalizeAdditionTerms } from './choiceOrder.ts'
+import type { AdditionTerms } from './choiceOrder'
 // @ts-expect-error Shared Node strip-types tests require the extension.
 import { normalizeSupplierCustomerBilling, supplierCustomerBillingIssues, supplierProjectDistributionReady } from '../supplier-invoices/customerBilling.ts'
 import type { BillingCandidate, BillingContext, BillingSupplierSource } from './billingFlow'
@@ -64,7 +67,28 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
     }
   } else if (baseFixedGrossOre !== null && !usePlan) add({ key: 'base:total', title: 'Grundavtal', group: 'base', mode: 'fixed', fixedGrossOre: baseFixedGrossOre,
     hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, reference, conditions: str(document.paymentTerms) }, frozen)
+  // Only approved snapshots are projected by project_billing_source_context.
+  const ordered = new Set<string>()
+  for (const record of list(raw.additions)) {
+    const orderId = str(record.orderId), version = Number(record.version), snapshot = obj(record.snapshot)
+    const optionId = str(snapshot.optionId), totalOre = nullableMoney(snapshot.totalOre)
+    const { plan: schedule, vat } = normalizeAdditionTerms({ ...snapshot, fileIds: [] } as unknown as AdditionTerms)
+    const title = str(snapshot.category) || str(snapshot.title)
+    if (!orderId || !optionId || !title || !totalOre || ordered.has(optionId) || !Number.isSafeInteger(version) ||
+        schedule.installments.some(r => !r.amountOre || !r.title || !r.condition) ||
+        schedule.installments.reduce((sum,r) => sum + (r.amountOre ?? 0),0) !== totalOre) throw new Error('BILLING_SOURCE_CHANGED')
+    ordered.add(optionId)
+    for (const [index,row] of schedule.installments.entries()) {
+      add({ key: 'addition:' + orderId + ':' + row.id, group: 'change', mode: 'fixed',
+        title: ('Tillägg · ' + title + ' · ' + (index + 1) + '/' + schedule.installments.length + ' · ' + row.title).slice(0,700),
+        addition: { orderId, optionId, version, title, totalOre, date: row.plannedDate, customerId: str(snapshot.customerId) || null },
+        customerVatRate: vat, fixedGrossOre: row.amountOre, hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null,
+        reference: 'Godkänt tillägg · ' + title + ' · version ' + version,
+        conditions: row.condition }, { orderId, version, row })
+    }
+  }
   for (const item of list(raw.choices)) {
+    if (ordered.has(str(item.id))) continue
     const o = obj(item.offer)
     if (o.kind !== 'change') continue
     const offer = normalizeChoiceOffer(o), p = offer.pricing, key = `change:${item.id}`
@@ -123,6 +147,7 @@ export function billingSourceContext(raw: Json, userId: string): BillingContext 
     ? lines([c.invoiceName || c.name, c.invoiceAddress, [c.invoicePostalCode, c.invoiceCity].filter(Boolean).join(' ')])
     : lines([c.name, c.address, [c.postalCode, c.city].filter(Boolean).join(' ')]) : str(raw.customerName)
   return { candidates, suppliers, incompleteInvoices, canManage: raw.manager === userId, cancelled: raw.status === 'cancelled', legacyCount: list(raw.legacy).length,
+    ...(str(c.id) && { customerId: str(c.id) }),
     ...(usePlan && (frozen.kind === 'contract' || frozen.kind === 'offer') && { paymentPlanVersion: Number(frozen.version) }),
     openQuestions: Number(raw.openQuestions), baseFixedGrossOre, issuer, recipient, projectTitle: str(raw.title) }
 }

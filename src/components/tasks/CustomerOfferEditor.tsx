@@ -174,6 +174,7 @@ export default function CustomerOfferEditor({
   const [invoiceDirty, setInvoiceDirty] = useState(false)
   const [supplierDirty, setSupplierDirty] = useState(false)
   const [basisRefresh, setBasisRefresh] = useState(0)
+  const [paymentOrder,setPaymentOrder] = useState<string>()
   const paymentDirty = invoiceDirty || supplierDirty
   const [paymentView, setPaymentView] = useState<PaymentView>(() => {
     if (typeof window === 'undefined' || draftTarget !== 'contract') return 'plan'
@@ -625,7 +626,7 @@ export default function CustomerOfferEditor({
     ? { ...draftOffer, id: signingVersion.id, version: signingVersion.version, snapshot: signingVersion.snapshot, files: signingVersion.files, publishedAt: signingVersion.createdAt } : draftOffer)
   const paymentSource = locked ? previewOffer.snapshot : draft
   const planOffer = signingVersion ?? previewOffer
-  const showSchedule = draftTarget === 'contract' && locked && paymentView === 'plan'
+  const showSchedule = draftTarget === 'contract' && paymentView === 'plan'
   const billingPanel = showSchedule ? 'plan' : 'basis'
   const portal: ActionCasePortal = {
     accessState: 'open',
@@ -805,7 +806,10 @@ export default function CustomerOfferEditor({
         {(dirty || planningDirty) && <p className="mt-2 text-sm">Spara ändringarna innan valen flyttas.</p>}
       </section>}
       <div hidden={view !== 'planning'}>
-        {draftTarget === 'contract' && <CustomerPlanningEditor key={planningReset} caseId={actionCase.id} files={actionCase.attachments} initial={planning ?? { available: false, revision: 0, items: [], sharedItems: [] }} onDirty={setPlanningDirty} onSaved={setPlanning} />}
+        {draftTarget === 'contract' && <CustomerPlanningEditor key={planningReset} caseId={actionCase.id} files={actionCase.attachments} onOpenPlan={paymentDirty ? undefined : order => {
+          setPaymentOrder(order); setBillingBasisId(undefined); setBillingSupplierId(undefined)
+          setBasisRefresh(n=>n+1); setPaymentView('plan'); setView('payments')
+        }} initial={planning ?? { available: false, revision: 0, items: [], sharedItems: [] }} onDirty={setPlanningDirty} onSaved={setPlanning} />}
       </div>
       <div hidden={view !== 'payments'} className="gizmo-economy">
         <header className="gizmo-economy-nav">
@@ -825,8 +829,8 @@ export default function CustomerOfferEditor({
           {draftTarget === 'contract' && <ProjectBillingFlow key={basisRefresh} caseId={actionCase.id} supplierInvoiceId={billingSupplierId} basisId={billingBasisId} active={active && view === 'payments' && paymentView === billingPanel} onDirty={setInvoiceDirty}
             purchases={purchases} onBackToPurchases={() => { setPurchases(undefined); setPaymentView('supplier') }}
             schedule={showSchedule ? {
-              version: planOffer.version,
-              document: <PaymentPlanDocument plan={planOffer.snapshot.paymentPlan} paymentTerms={planOffer.snapshot.paymentTerms} conditions={planOffer.snapshot.paymentConditions} />,
+              version: locked ? planOffer.version : 0, orderId:paymentOrder,
+              document: locked && <PaymentPlanDocument plan={planOffer.snapshot.paymentPlan} paymentTerms={planOffer.snapshot.paymentTerms} conditions={planOffer.snapshot.paymentConditions} />,
               onSaved: () => { setBillingBasisId(undefined); setBillingSupplierId(undefined); setPaymentView('basis') },
             } : undefined}
             onOpenSupplier={supplierDirty ? undefined : invoiceId => { setSupplierToOpen(invoiceId); setPaymentView('supplier') }} />}
@@ -846,7 +850,7 @@ export default function CustomerOfferEditor({
           {draftTarget === 'contract' && <ProjectBudget caseId={actionCase.id} items={actionCase.items} document={paymentSource} locked={locked} active={active && view === 'payments' && paymentView === 'budget'} />}
         </div>
       </div>
-      {view === 'planning' || (view === 'payments' && showSchedule) ? null : view === 'payments' ? <section id={`payment-panel-${actionCase.id}-plan`} role="tabpanel" aria-labelledby={`payment-${actionCase.id}-plan`} hidden={paymentView !== 'plan'}>
+      {view === 'planning' || (view === 'payments' && showSchedule && locked) ? null : view === 'payments' ? <section id={`payment-editor-${actionCase.id}-plan`} aria-labelledby={`payment-${actionCase.id}-plan`} hidden={paymentView !== 'plan'}>
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-slate-600">{signingVersion ? 'Betalningsplan · Låst för signering med grundavtalet' : locked ? 'Avtalad betalningsplan · Låst med grundavtalet' : 'Internt utkast · Betalningsvillkor och plan ingår i den avtalsversion som skickas'}</p>
           {!locked && <div role="status" data-testid="payment-save-status" className="flex h-8 w-60 max-w-full shrink-0 items-center gap-2 text-sm text-slate-600">

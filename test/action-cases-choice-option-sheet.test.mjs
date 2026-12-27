@@ -5,6 +5,7 @@ import ts from 'typescript'
 import * as choiceWorksheet from '../src/lib/action-cases/choiceWorksheet.ts'
 import * as costing from '../src/lib/action-cases/customerChoiceCosting.ts'
 import { choiceOfferForEditing } from '../src/lib/action-cases/choiceOffer.ts'
+import { additionPrice } from '../src/lib/action-cases/choiceOrder.ts'
 
 const source = readFileSync(new URL('../src/components/tasks/CustomerChoiceOptionSheet.tsx', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
@@ -24,6 +25,8 @@ function harness(overrides = {}) {
     'lucide-react': new Proxy({}, { get: (_, key) => `icon:${String(key)}` }),
     '@/lib/supabaseClient': { supabase: {} },
     '@/lib/action-cases/choiceOffer': { choiceOfferForEditing },
+    '@/lib/action-cases/choiceOrder': { additionPrice },
+    './ChoiceOrderReview': { default: 'ChoiceOrderReview' },
     '@/lib/action-cases/choiceWorksheet': choiceWorksheet,
     '@/lib/action-cases/customerChoiceCosting': costing,
     '@/lib/action-cases/customerOffers': { money: String },

@@ -255,7 +255,7 @@
   .gbf-plan .gbf-register .gbf-number { font-size:12px; }
   .gbf-plan .gbf-table table { min-width:0; }
   .gbf-plan .gbf-register th.gbf-number { white-space:normal; }
-  .gbf-plan .gbf-register table:not(.gbf-plan-rows) th.gbf-number { width:31%; }
+  .gbf-plan .gbf-register table:not(.gbf-plan-rows,.gbf-plan-contracts) th.gbf-number { width:31%; }
   .gbf-plan .gbf-table .gbf-plan-rows { display:block; }
   .gbf-plan .gbf-plan-rows :is(thead,tbody) { display:block; }
   .gbf-plan-rows thead tr { display:flex; justify-content:space-between; }
@@ -266,4 +266,24 @@
   .gbf-plan-rows td:first-child { grid-row:1/4; }
   .gbf-plan-rows td:nth-child(3) { grid-row:1; grid-column:2/4; }
   .gbf-plan-rows td:nth-child(4) { grid-column:3; }
+  .gbf-plan:not([data-additions=true]) .gbf-register table.gbf-plan-contracts th.gbf-number { width:31%; }
+  .gbf-plan[data-additions=true] .gbf-plan-contracts,
+  .gbf-plan[data-additions=true] .gbf-plan-contracts :is(thead,tbody,tfoot) { display:block; }
+  .gbf-plan[data-additions=true] .gbf-plan-contracts tr {
+    display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center;
+    border-bottom:1px solid #ddd;
+  }
+  .gbf-plan[data-additions=true] .gbf-plan-contracts tr > :is(th,td) { width:auto; border:0; }
+  .gbf-plan[data-additions=true] .gbf-plan-contracts th:not(.gbf-number),
+  .gbf-plan[data-additions=true] .gbf-plan-contracts td:empty { display:none; }
+  .gbf-plan[data-additions=true] .gbf-plan-contracts td:not(.gbf-number) { grid-column:1/-1; }
+  .gbf-plan[data-additions=true] .gbf-plan-contracts td:first-child { font-weight:600; padding-bottom:0; }
+  .gbf-plan[data-additions=true] .gbf-plan-contracts td:last-child { text-align:right; }
+  .gbf-plan[data-additions=true] .gbf-plan-rows th:nth-child(3) { display:none; }
+  .gbf-plan[data-additions=true] .gbf-plan-rows th:nth-child(5) { display:block; }
+  .gbf-plan[data-additions=true] .gbf-plan-rows td:first-child { grid-row:1/5; }
+  .gbf-plan[data-additions=true] .gbf-plan-rows td:nth-child(3) { font-weight:600; }
+  .gbf-plan[data-additions=true] .gbf-plan-rows td:nth-child(4) { grid-area:2/2/3/4; }
+  .gbf-plan[data-additions=true] .gbf-plan-rows td:nth-child(5) { grid-area:3/3; }
+  .gbf-plan[data-additions=true] .gbf-plan-stage { white-space:normal; }
 }

@@ -612,7 +612,7 @@ export async function getSharedCustomerOffers(
   }
 }
 export async function getCustomerPlanning(ctx: Context, caseId: string): Promise<CustomerPlanning> {
-  await requireCase(ctx, caseId)
+  const project = await requireCase(ctx, caseId)
   const db = createSupabaseAdminClient()
   const result = await db.from('action_case_customer_planning')
     .select('revision,items,shared_items,internal_costing,categories,participant_id').eq('org_id', ctx.orgId).eq('action_case_id', caseId).maybeSingle()
@@ -639,8 +639,18 @@ export async function getCustomerPlanning(ctx: Context, caseId: string): Promise
   const sharedChoices = categoriesAvailable && saved?.participant_id ? await getSharedCustomerChoices(ctx.orgId, caseId, saved.participant_id) : undefined
   const capability = await db.rpc('customer_choice_offer_schema')
   if (capability.error && !schemaMissing(capability.error.code)) checked(capability.error)
+  let orders: CustomerPlanning['orders']
+  if (project.manager_profile_id === ctx.userId && categories.length) {
+    const active = await db.from('action_case_choice_orders')
+      .select('orderId:order_id,version,status,optionId:snapshot->>optionId')
+      .eq('org_id',ctx.orgId).eq('action_case_id',caseId).in('status',['draft','locked','approved'])
+      .order('version',{ascending:false})
+    if (active.error && !schemaMissing(active.error.code)) checked(active.error)
+    if (active.data) orders = active.data as CustomerPlanning['orders']
+  }
   return { available: true, revision: saved?.revision ?? 0, costingAvailable, rowCostingAvailable: costingAvailable, categoriesAvailable, categoriesStored: saved?.categories != null, categories,
     offerAvailable: !capability.error && capability.data === 1,
+    ...(orders && { orders }),
     ...await getCustomerChoiceFiles(ctx.orgId, caseId, items),
     ...(sharedChoices ? { sharedChoices } : {}),
     costing: normalizeCustomerChoiceCosting(saved?.internal_costing, items),

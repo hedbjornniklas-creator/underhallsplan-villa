@@ -10,13 +10,21 @@ const initial: BillingWorkspace = { available: true, userId: user, title: 'Fikti
     { key: 'base:payment:1', title: 'Grundarbete', group: 'base', mode: 'fixed', fixedGrossOre: 2500000, hourlyGrossOre: null, markupPercent: null, budgetGrossOre: null, conditions: 'Efter utförande', reference: 'Låst testavtal version 1', fingerprint: 'fixed-v1' }],
   suppliers: [{ key: '00000000-0000-4000-8000-000000000003:00000000-0000-4000-8000-000000000004', invoiceId: '00000000-0000-4000-8000-000000000003', allocationId: '00000000-0000-4000-8000-000000000004', revision: 1, targetKey: 'change:windows', title: 'Testleverantör / A100', date: '2026-11-09', netOre: 980000, reviewed: true, original: true, legacy: false }], flow: emptyBillingFlow(), history: [] }
 const plan = new URLSearchParams(location.search).has('plan')
-const serverKey = plan ? 'billing-plan-fixture' : 'billing-fixture-server'
+const addition = new URLSearchParams(location.search).has('addition')
+const serverKey = addition ? 'billing-addition-fixture' : plan ? 'billing-plan-fixture' : 'billing-fixture-server'
 if (plan) {
   initial.paymentPlanVersion = 1
   initial.baseFixedGrossOre = 78350000
   initial.candidates = [53350000,25000000].map((fixedGrossOre,i) => ({ ...initial.candidates[1], key: 'base:payment:' + i, fingerprint: 'part-' + i,
     title: i ? 'Etablering och administration - fyra månader' : 'Byggarbeten - successiv delfakturering', fixedGrossOre }))
   initial.suppliers = []
+  if (addition) {
+    const orderId = '00000000-0000-4000-8000-000000000005'
+    initial.candidates.push({ ...initial.candidates[0], group: 'change', key: 'addition:' + orderId + ':' + user,
+      fingerprint: 'addition-part-1', title: 'Badrum · Slutbetalning', fixedGrossOre: 82500000, customerVatRate: 25,
+      reference: 'Tillägg · version 1', addition: { orderId, optionId: caseId, title: 'Badrum', totalOre: 82500000,
+        version: 1, date: '2027-01-31', customerId: null } })
+  }
 }
 const data: BillingWorkspace = JSON.parse(localStorage.getItem(serverKey) || 'null') || initial
 let failNext = false, delay = 0

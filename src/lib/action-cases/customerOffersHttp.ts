@@ -205,6 +205,7 @@ export function customerOfferError(error: unknown) {
       'Granska kundvyn och bekräfta villkoren innan utskick.'
     ],
     CUSTOMER_OFFER_NOT_FOUND: [404, 'Offerten kunde inte hittas.'],
+    CUSTOMER_CHOICE_ORDER_ACTIVE: [409, 'Alternativet hör till en tilläggsbeställning och kan inte flyttas eller tas bort. Öppna Val och tillval igen.'],
     CUSTOMER_OFFER_STALE: [
       409,
       'Offerten har ändrats. Uppdatera vyn innan du fortsätter.'

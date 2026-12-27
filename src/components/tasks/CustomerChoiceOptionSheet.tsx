@@ -5,7 +5,7 @@ import { useRef, useState } from 'react'
 import { Download, ExternalLink, HelpCircle, Trash2, Undo2, Upload, Check } from 'lucide-react'
 import { supabase } from '@/lib/supabaseClient'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
-import type { CustomerChoiceCategory, CustomerChoiceFileRef, CustomerPlannedItem } from '@/lib/action-cases/customerPlanning'
+import type { ChoiceOrderState, CustomerChoiceCategory, CustomerChoiceFileRef, CustomerPlannedItem } from '@/lib/action-cases/customerPlanning'
 import type { CustomerChoiceCalculation, CustomerChoiceCosting } from '@/lib/action-cases/customerChoiceCosting'
 import { CustomerPriceInput as PriceInput } from './CustomerOfferPriceInput'
 import ActionCaseItemSheet from './ActionCaseItemSheet'
@@ -16,13 +16,18 @@ import './customer-choice-costs.css'
 import CustomerPlanningSaveStatus from './CustomerPlanningSaveStatus'
 import CustomerChoicePriceTime from './CustomerChoicePriceTime'
 import { choiceOfferForEditing } from '@/lib/action-cases/choiceOffer'
+import ChoiceOrderReview from './ChoiceOrderReview'
+import { additionPrice } from '@/lib/action-cases/choiceOrder'
 
 const field = 'mt-1 block w-full rounded-md border border-[#D5DCDD] bg-white px-3 py-2 text-base sm:text-sm'
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#D5DCDD] px-3 py-2 text-sm font-semibold disabled:opacity-50'
 
-export default function CustomerChoiceOptionSheet({ caseId, revision, offerAvailable = false, option, categories, files, references, filesAvailable, costing, costingAvailable, rowCostingAvailable, busy, saving, saveError, onRetry, flush, onChange, onMove, onReferences, onFiles, onCosting, onRemove, onClose }: {
+export default function CustomerChoiceOptionSheet({ caseId, orders, onOrders, onOpenPlan, revision, offerAvailable = false, option, categories, files, references, filesAvailable, costing, costingAvailable, rowCostingAvailable, busy, saving, saveError, onRetry, flush, onChange, onMove, onReferences, onFiles, onCosting, onRemove, onClose }: {
   caseId: string; option: CustomerPlannedItem; categories: CustomerChoiceCategory[]; files: ActionCaseAttachmentView[]
   revision?: number; offerAvailable?: boolean
+  onOpenPlan?: (orderId: string) => void
+  orders?: ChoiceOrderState[]
+  onOrders?: (orderId:string, rows:ChoiceOrderState[]) => void
   references: CustomerChoiceFileRef[]; filesAvailable: boolean; costing?: CustomerChoiceCosting[string]; costingAvailable: boolean
   rowCostingAvailable: boolean
   busy: boolean; saving: boolean; saveError: boolean; onRetry: () => void; flush: () => Promise<boolean>
@@ -33,11 +38,17 @@ export default function CustomerChoiceOptionSheet({ caseId, revision, offerAvail
   const uploadInput = useRef<HTMLInputElement>(null), uploadingRef = useRef(false)
   const [uploading, setUploading] = useState(false), [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
+  const [ordering,setOrdering] = useState(false)
   const working = busy || uploading || exporting
   const offer = choiceOfferForEditing(option, costing)
   const pdfs = files.filter((f) => f.contentType === 'application/pdf' && !f.isQuoteDocument)
   const selected = references.filter((r) => r.optionId === option.id)
   const category = categories.find((c) => c.optionIds.includes(option.id))
+  const existingOrder = orders?.find(row=>row.optionId === option.id)
+  const approved = orders?.find(row=>row.orderId === category?.id && row.status === 'approved')
+  const orderLabel = existingOrder?.status === 'locked' ? 'Registrera underskrift'
+    : existingOrder?.status === 'draft' ? 'Fortsätt beställning'
+    : existingOrder ? 'Visa beställning' : approved ? 'Visa ändringsförslag' : 'Förbered beställning'
   const [removed, setRemoved] = useState<{ row: CustomerChoiceCostRow; index: number } | null>(null)
   useProjectSaveProtection({ label: `Val och tillval · ${option.title}`, pending: uploading, view: 'choices', detail: 'En bilaga laddas upp.' })
   const toggle = (id: string, checked: boolean) => onReferences(checked ? [...references, { optionId: option.id, fileId: id }] : references.filter((r) => r.optionId !== option.id || r.fileId !== id))
@@ -99,8 +110,8 @@ export default function CustomerChoiceOptionSheet({ caseId, revision, offerAvail
           <div className="mt-3 flex flex-wrap gap-3"><label className="min-w-0 flex-1 text-sm">Från projektet<select className={field} value="" disabled={references.length >= 30} onChange={(e) => { if (e.target.value) toggle(e.target.value, true) }}><option value="">Välj PDF…</option>{pdfs.filter((f) => !selected.some((r) => r.fileId === f.id)).map((f) => <option value={f.id} key={f.id}>{f.fileName}</option>)}</select></label><button type="button" disabled={references.length >= 30} className={`${button} self-end`} onClick={() => uploadInput.current?.click()}><Upload size={16} /> Ladda upp PDF</button><input ref={uploadInput} className="hidden" type="file" accept="application/pdf,.pdf" aria-label="Ladda upp PDF till alternativet" onChange={(e) => void upload(e.target.files?.[0])} /></div>
         </>}
       </section>
-      {categories.length > 1 && <label className="text-sm">Kategori<select className={field} value={category?.id || ''} onChange={(e) => onMove(e.target.value)}>{categories.map((c) => <option value={c.id} key={c.id}>{c.title || 'Ny kategori'}</option>)}</select></label>}
-      <button type="button" className={`${button} justify-self-start text-rose-700`} onClick={onRemove}><Trash2 size={16} /> Ta bort alternativ</button>
+      {categories.length > 1 && <label className="text-sm">Kategori<select disabled={!!existingOrder} className={field} value={category?.id || ''} onChange={(e) => onMove(e.target.value)}>{categories.map((c) => <option value={c.id} key={c.id}>{c.title || 'Ny kategori'}</option>)}</select></label>}
+      <button type="button" className={`${button} justify-self-start text-rose-700`} disabled={!!existingOrder} onClick={onRemove}><Trash2 size={16} /> Ta bort alternativ</button>
   </>
   const pricing = <fieldset className="mt-5 grid min-w-0 gap-4 border-t border-slate-200 pt-4" disabled={working}>
     {!available && <p role="status">Kalkylrader behöver aktiveras av administratören.</p>}
@@ -117,6 +128,10 @@ export default function CustomerChoiceOptionSheet({ caseId, revision, offerAvail
         <PriceInput label="Kundpris inkl. moms (kr)" value={option.budgetOre} onChange={budgetOre => onChange({ budgetOre })} />}
     </>}
   </fieldset>
+  if (ordering && category && revision !== undefined) return <ChoiceOrderReview onOrders={onOrders} caseId={caseId} item={option}
+    category={category} files={pdfs.filter(f => selected.some(ref => ref.fileId === f.id))}
+    revision={revision} onClose={() => setOrdering(false)}
+    onOpenPlan={onOpenPlan && (() => { onClose(); onOpenPlan(category.id) })} />
   return <ActionCaseItemSheet item={item} caseId={caseId} attachments={files} busy={working} scopeBlocked={false}
     onClose={onClose} onScopeRetry={onRetry} onScopeFlush={() => { if (saving && !saveError) void flush() }}
     onScopeChange={draft => {
@@ -153,6 +168,8 @@ export default function CustomerChoiceOptionSheet({ caseId, revision, offerAvail
       footer: (close, disabled) => <div className="flex flex-wrap items-center justify-between gap-2">
         {uploading ? <p role="status">Laddar upp PDF…</p> : <CustomerPlanningSaveStatus pending={saving || busy} error={saveError} onRetry={onRetry} />}
         <div className="flex flex-wrap gap-2">
+          {offerAvailable && category && (existingOrder || !!additionPrice(option)) && <button type="button" className="gizmo-button gizmo-primary"
+            disabled={disabled || saving || saveError || revision === undefined} onClick={() => setOrdering(true)}>{orderLabel}</button>}
           <button type="button" className={button} disabled={disabled || saving || saveError || revision === undefined} onClick={() => void downloadPdf()}><Download size={16} />{exporting ? 'Skapar PDF…' : 'PDF-underlag'}</button>
           <button type="button" className={button} disabled={disabled} onClick={close}><Check size={16} />Stäng</button>
         </div>

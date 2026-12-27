@@ -22,8 +22,9 @@ const field = 'mt-1 block w-full rounded-md border border-[#D5DCDD] bg-white px-
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#D5DCDD] px-3 py-2 text-sm font-semibold disabled:opacity-50'
 const iconButton = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-[#D5DCDD] disabled:opacity-50'
 
-export default function CustomerPlanningEditor({ caseId, initial, files = [], onDirty, onSaved }: {
+export default function CustomerPlanningEditor({ caseId, initial, files = [], onOpenPlan, onDirty, onSaved }: {
   caseId: string
+  onOpenPlan?: (orderId: string) => void
   initial: CustomerPlanning
   files?: ActionCaseAttachmentView[]
   onDirty: (dirty: boolean) => void
@@ -214,7 +215,7 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
             <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_220px_auto]">
               <label className="text-sm">Kategori<input aria-label={`Kategori: ${category.title || 'Ny kategori'}`} className={field} value={category.title} maxLength={250} onChange={(e) => patchCategory(category.id, { title: e.target.value })} /></label>
               <label className="text-sm">Önskat beslutsdatum<input aria-label={`Beslutsdatum för ${category.title}`} className={field} type="date" max="9999-12-31" value={category.decisionBy} onChange={(e) => patchCategory(category.id, { decisionBy: e.target.value })} /></label>
-              <button type="button" className={`${iconButton} sm:mt-6`} aria-label={`Ta bort kategori ${category.title}`} title="Ta bort kategori" onClick={() => setPendingDelete(category.id)}><Trash2 size={17} /></button>
+              <button type="button" disabled={saved.orders?.some(row => row.orderId === category.id)} className={`${iconButton} sm:mt-6`} aria-label={`Ta bort kategori ${category.title}`} title="Ta bort kategori" onClick={() => setPendingDelete(category.id)}><Trash2 size={17} /></button>
               <label className="text-sm sm:col-span-3">Gemensam specifikation<textarea aria-label={`Specifikation för ${category.title}`} className={field} rows={3} maxLength={12000} value={category.specification} onChange={(e) => patchCategory(category.id, { specification: e.target.value })} /></label>
             </div>
             {pendingDelete === category.id && <div role="alert" className="mb-4 border-l-4 border-amber-500 bg-amber-50 p-3 text-sm"><p>Ta bort kategorin {category.title} och dess {options.length} alternativ ur den interna planeringen?</p><div className="mt-3 flex flex-wrap gap-2"><button type="button" className={button} onClick={() => setPendingDelete(null)}>Avbryt</button><button type="button" className={`${button} bg-white text-rose-700`} onClick={() => removeCategory(category.id)}><Trash2 size={16} /> Ta bort kategori</button></div></div>}
@@ -228,7 +229,12 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
           let amounts = null
           try { amounts = choiceListAmounts(option, rows) } catch { /* Invalid drafts are still editable. */ }
           const sum = amounts?.sum
-          const status = chosen?.id === option.id ? 'Kundens val' : needsChoice ? 'Nytt kundval behövs'
+          const ordered = saved.orders?.find(row => row.orderId === category.id && row.status === 'approved')
+          const pendingOrder = saved.orders?.find(row => row.optionId === option.id && row.status !== 'approved')
+          const status = pendingOrder ? pendingOrder.status === 'locked' ? 'För underskrift' : 'Beställningsutkast'
+            : ordered?.optionId === option.id ? 'Beställt'
+            : ordered && chosen?.id === option.id ? 'Ändringsförslag'
+            : chosen?.id === option.id ? 'Kundens val' : needsChoice ? 'Nytt kundval behövs'
             : !option.title.trim() || !option.scope.trim() ? 'Omfattning saknas'
             : !rows.length ? 'Kalkyl saknas' : !sum ? 'Komplettera kalkyl'
             : rows.some(r => !r.complete) ? 'Granska rader' : 'Kalkyl klar'
@@ -270,7 +276,10 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
         {saved.sharedItems.length > 0 && <button type="button" className={button} disabled={!ready || Boolean(busy) || saving || saveError} onClick={() => void action('unshare')}>{busy === 'unshare' ? <Loader2 size={17} className="animate-spin" /> : <EyeOff size={17} />} Dölj val och tillval</button>}
       </div>
     </section>
-    {items.filter((i) => i.id === expandedOption).map((option) => <CustomerChoiceOptionSheet key={option.id} caseId={caseId} flush={autosave.flush} revision={saved.revision} offerAvailable={saved.offerAvailable === true} option={option} categories={categories} files={projectFiles} references={optionFiles} filesAvailable={saved.filesAvailable === true} costing={costing[option.id]} costingAvailable={saved.costingAvailable === true} rowCostingAvailable={saved.rowCostingAvailable === true} busy={Boolean(busy)} saving={saving} saveError={saveError} onRetry={() => void autosave.retry()}
+    {items.filter((i) => i.id === expandedOption).map((option) => <CustomerChoiceOptionSheet orders={saved.orders} onOrders={(orderId, updated) => {
+        const orders = [...(saved.orders ?? []).filter(row => row.orderId !== orderId), ...updated]
+        setSaved(previous=>({...previous, orders}))
+      }} onOpenPlan={onOpenPlan} key={option.id} caseId={caseId} flush={autosave.flush} revision={saved.revision} offerAvailable={saved.offerAvailable === true} option={option} categories={categories} files={projectFiles} references={optionFiles} filesAvailable={saved.filesAvailable === true} costing={costing[option.id]} costingAvailable={saved.costingAvailable === true} rowCostingAvailable={saved.rowCostingAvailable === true} busy={Boolean(busy)} saving={saving} saveError={saveError} onRetry={() => void autosave.retry()}
       onChange={(patch) => patchOption(option.id, patch)} onMove={(id) => moveOption(option.id, id)} onFiles={setProjectFiles}
       onReferences={(refs) => { setOptionFiles(refs); setConfirmed(false) }} onCosting={(value) => {
         setCosting({ ...costing, [option.id]: value }); setConfirmed(false)

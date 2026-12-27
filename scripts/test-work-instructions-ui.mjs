@@ -9,6 +9,8 @@ import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
 import { normalizeCustomerChoiceCosting } from '../src/lib/action-cases/customerChoiceCosting.ts'
 import { instructionSaveRequest, instructionFileKey } from '../src/lib/action-cases/workInstructions.ts'
+import { renderChoiceOfferPdf } from '../src/lib/action-cases/choiceOfferPdf.ts'
+import { choiceOfferForEditing } from '../src/lib/action-cases/choiceOffer.ts'
 
 const require = createRequire(import.meta.url), { webpack } = require('next/dist/compiled/webpack/webpack')
 const output = resolve('tmp/work-instructions-ui')
@@ -21,7 +23,7 @@ await new Promise((done, fail) => webpack({ mode: 'development', devtool: false,
 }, (error, stats) => error || stats.hasErrors() ? fail(error || Error(stats.toString('errors-only'))) : done()))
 const source = (await readFile('src/app/globals.css','utf8')).replace('@import "tailwindcss";', '@import "tailwindcss" source(none);\n@source "../components/tasks";\n@source "../../test/fixtures/work-instructions-view.tsx";')
 let css = (await postcss([tailwind()]).process(source, { from: resolve('src/app/globals.css') })).css
-for (const name of ['uppdrag-theme.css','action-case-costs.css','work-instructions.css','customer-choice-costs.css']) css += '\n' + await readFile(`src/components/tasks/${name}`, 'utf8')
+for (const name of ['uppdrag-theme.css','action-case-costs.css','work-instructions.css','customer-choice-costs.css','supplier-invoice-register.css','billing-basis-review.css','supplier-invoice-pdf-preview.css']) css += '\n' + await readFile(`src/components/tasks/${name}`, 'utf8')
 css += '\n[data-testid=protected-state],[data-testid=instruction-dirty]{display:none}'
 const js = await readFile(resolve(output,'view.js')), png = await readFile('public/landing/renovering-editorial-v2.png')
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`, caseId = id(1), itemId = id(2), endpoint = `/api/action-cases/${caseId}/items/${itemId}/instructions`
@@ -33,10 +35,44 @@ let versions = [], failBefore=false, loseAfter=false, delay=0, failComplete=fals
 const attempts = new Map(), uploads = new Map(), metrics = { saves:0, mutations:0, prepares:0, completeCalls:0 }
 const allFiles = () => [...projectFiles,diaryFile,...[...uploads.values()].flatMap(upload=>upload.registered?[upload.registered]:[])]
 const currentFiles = body => body.files.map(ref=>{ const file=allFiles().find(file=>file.id===instructionFileKey(ref)); assert.ok(file); return file })
+let order, orderPdf
 const server = createServer(async(req,res)=>{
   const url=new URL(req.url,`http://${req.headers.host}`), send=(body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body))}
   try {
     if(url.pathname==='/view.js'){res.setHeader('Content-Type','text/javascript');return res.end(js)}
+    if (/^\/vendor\/pdfjs\/[0-9.]+\/pdf.worker.min.mjs$/.test(url.pathname)) {
+      res.setHeader('Content-Type','text/javascript')
+      return res.end(await readFile('public'+url.pathname))
+    }
+    if (url.pathname === '/test/reset-order') { order=null; return send({ok:true}) }
+    if (url.pathname.includes('/choice-orders/')) {
+      if (url.searchParams.has('file')) {res.setHeader('Content-Type','application/pdf');return res.end(orderPdf)}
+      if (req.method==='GET') return send({customer:'Testkund',history:order?[order]:[]})
+      const body=JSON.parse(await bytes(req))
+      assert.equal(body.revision,order?.revision??0)
+      if(body.operation==='prepare') {
+        uploads.set('signed.pdf',{})
+        return send({upload:{filePath:'signed.pdf',ticket:'test',bucket:'test',token:'test',contentType:'application/pdf'}})
+      }
+      if(body.operation==='complete') {
+        assert.equal(body.name,'Testkund');assert.equal(body.ticket,'test')
+        assert.equal(uploads.get('signed.pdf').bytes.subarray(0,5).toString(),'%PDF-')
+        order={...order,status:'approved',approved_by:body.name,approved_on:body.date}
+        return send({saved:true})
+      }
+      const snapshot={...body.terms,totalOre:82500000,customer:'Testkund',title:'Badrum',category:'Badrum',
+        optionId:body.optionId,planningRevision:body.planningRevision}
+      const item={id:itemId,title:'Underarbete och tätskikt',scope:'Test',budgetOre:82500000}
+      item.offer=choiceOfferForEditing(item)
+      item.offer.time.status='none'
+      orderPdf=await renderChoiceOfferPdf({item,
+        category:'Badrum',propertyAddress:'Test',issuer:'Exempel',date:'2027-01-01',reference:'ABC',files:[],
+        order:{...snapshot,preview:body.operation==='preview'}})
+      if(body.operation==='preview') {res.setHeader('Content-Type','application/pdf');return res.end(orderPdf)}
+      assert.ok(['save','lock'].includes(body.operation))
+      order={snapshot,revision:body.revision+1,version:1,order_id:id(4),status:body.operation==='lock'?'locked':'draft'}
+      return send({saved:true})
+    }
     if(url.pathname==='/style.css'){res.setHeader('Content-Type','text/css');return res.end(css)}
     if(url.pathname.startsWith('/uppdrag/brand/')){res.setHeader('Content-Type',url.pathname.endsWith('.ttf')?'font/ttf':'image/svg+xml');return res.end(await readFile(resolve('public',url.pathname.slice(1))))}
     if(url.pathname==='/test/control'&&req.method==='POST'){

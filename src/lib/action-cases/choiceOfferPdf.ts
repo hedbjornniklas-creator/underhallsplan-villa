@@ -4,11 +4,14 @@ import { Document, Font, Page, StyleSheet, Text, View, type DocumentProps } from
 // @ts-expect-error Shared with the Node strip-types test runner.
 import { renderPdfDocument } from '../pdf/renderDocument.ts'
 // @ts-expect-error Shared with the Node strip-types test runner.
-import { choiceOfferSections } from './choiceOfferDocument.ts'
+import { choiceOfferSections, choiceMoney } from './choiceOfferDocument.ts'
 import type { CustomerPlannedItem } from './customerPlanning'
 import type { CustomerPresentation } from './customerPresentation'
+import type { AdditionTerms } from './choiceOrder'
+// @ts-expect-error Shared with the Node strip-types tests.
+import { paymentConditionsText } from './customerPaymentPlan.ts'
 
-export type ChoicePdfInput = { item: CustomerPlannedItem; category: string; specification: string; propertyAddress: string; issuer: string; reference: string; date: string; files: string[]; customerPresentation?: CustomerPresentation | null }
+export type ChoicePdfInput = { order?: AdditionTerms & { customer: string; project: string; preview: boolean }; item: CustomerPlannedItem; category: string; specification: string; propertyAddress: string; issuer: string; reference: string; date: string; files: string[]; customerPresentation?: CustomerPresentation | null }
 let fonts = false
 function registerFonts() {
   if (fonts) return
@@ -33,25 +36,34 @@ const s = StyleSheet.create({
 })
 export async function renderChoiceOfferPdf(input: ChoicePdfInput): Promise<Buffer> {
   registerFonts()
-  const kind = input.item.offer?.kind === 'selection' ? 'VAL' : input.item.offer?.kind === 'change' ? 'ÄNDRINGS- OCH TILLÄGGSARBETE' : 'TILLVAL'
+  const order = input.order
+  const kind = order ? (order.preview ? 'UTKAST · TILLÄGGSBESTÄLLNING' : 'TILLÄGGSBESTÄLLNING') : input.item.offer?.kind === 'selection' ? 'VAL' : input.item.offer?.kind === 'change' ? 'ÄNDRINGS- OCH TILLÄGGSARBETE' : 'TILLVAL'
   const sections = [
     ...(input.specification ? [{ title: 'Gemensam specifikation', paragraphs: [input.specification] }] : []),
     { title: 'Omfattning', paragraphs: [input.item.scope || 'Omfattningen är inte fastställd.'] },
     ...choiceOfferSections(input.item, input.customerPresentation),
-    ...(input.files.length ? [{ title: 'Bilageförteckning', paragraphs: [...input.files.map((name, i) => `${i + 1}. ${name}`), 'Bilagorna bifogas separat. De är inte inbäddade i denna PDF.'] }] : []),
+    ...(order ? [{ title: 'Betalningsplan · ' + order.vat + ' % moms',
+      paragraphs: [paymentConditionsText(order.conditions, order.terms), ...order.plan.installments.map((row,i) =>
+        (i+1) + '. ' + row.title + ' · ' + choiceMoney(row.amountOre) + ' inkl. moms' +
+        (row.plannedDate ? ' · ' + row.plannedDate : '') + '\n' + row.condition)] }] : []),
+    ...(input.files.length ? [{ title: 'Bilageförteckning', paragraphs: [...input.files.map((name, i) => `${i + 1}. ${name}`), order ? 'Bilagorna följer efter beställningen.' : 'Bilagorna bifogas separat. De är inte inbäddade i denna PDF.'] }] : []),
   ]
   const document = h(Document, { title: `${kind}: ${input.item.title}`, author: input.issuer, language: 'sv-SE' } as DocumentProps,
     h(Page, { size: 'A4', style: s.page },
       h(Text, { style: s.runningHeader, fixed: true }, `${input.item.title} / ${input.reference}`),
       h(View, { style: s.top }, h(Text, { style: s.kind }, kind), h(Text, { style: s.title }, input.item.title || 'Nytt alternativ'),
-        ...[input.category, input.propertyAddress, input.issuer, `${input.date} · Underlag ${input.reference}`].filter(Boolean).map((text, i) => h(Text, { style: s.meta, key: i }, text))),
+        ...[order?.project, order && ('Beställare: ' + order.customer), input.category, input.propertyAddress, input.issuer, `${input.date} · Underlag ${input.reference}`].filter(Boolean).map((text, i) => h(Text, { style: s.meta, key: i }, text))),
       ...sections.map((section, index) => h(View, { key: index },
         h(Text, { style: s.heading, minPresenceAhead: 48 }, section.title),
         ...('rows' in section && section.rows ? Array.from({ length: Math.ceil(section.rows.length / 10) }, (_, chunk) => h(View, { key: `table-${chunk}` },
           h(View, { style: [s.row, s.header], wrap: false, minPresenceAhead: 28 }, ...section.headers!.map((title, i) => h(Text, { style: i === 0 ? [s.cell, s.first] : s.cell, key: i }, title))),
           ...section.rows!.slice(chunk * 10, chunk * 10 + 10).map((row, r) => h(View, { style: s.row, key: r, wrap: false }, ...row.map((cell, c) => h(Text, { style: c === 0 ? [s.cell, s.first] : s.cell, key: c }, cell || ' ')))))) : []),
         ...(section.paragraphs ?? []).map((text, i) => h(Text, { style: s.paragraph, key: `p-${i}`, orphans: 2, widows: 2 }, text)))),
-      h(Text, { style: s.note }, 'Underlag för separat överenskommelse. Ett val i kundvyn är inte en beställning. Denna PDF innebär inte att något har godkänts och ändrar inte grundavtalet. Vid godkännande per mejl: hänvisa till underlagsreferensen och bifoga samma PDF och bilagor.'),
+      order ? h(View, { wrap: false, style: s.note },
+        h(Text, {}, order.preview ? 'Utkast. Inte för underskrift.' : 'Beställningen avser endast tillägget ovan. Grundavtalet kvarstår i övrigt.'),
+        ...(!order.preview ? ['Beställare', 'Entreprenör'].map(label =>
+          h(Text, { key: label, style: { marginTop: 32 } }, label + ' · Datum, namn och underskrift: __________________________________')) : []))
+        : h(Text, { style: s.note }, 'Underlag för separat överenskommelse. Ett val i kundvyn är inte en beställning. Denna PDF innebär inte att något har godkänts och ändrar inte grundavtalet. Vid godkännande per mejl: hänvisa till underlagsreferensen och bifoga samma PDF och bilagor.'),
       h(Text, { style: s.footer, fixed: true }, `Underlag ${input.reference}`)))
   return renderPdfDocument(document)
 }

@@ -22,7 +22,7 @@ function uploadTicket(value: UploadTicket) {
   const encoded = Buffer.from(JSON.stringify(value)).toString('base64url')
   return `${encoded}.${uploadSignature(encoded)}`
 }
-function readUploadTicket(ctx: Context, caseId: string, id: string, value: unknown): UploadTicket {
+export function readUploadTicket(ctx: Context, caseId: string, id: string, value: unknown, folder = 'signing/' + id): UploadTicket {
   if (typeof value !== 'string' || value.length > 4000) throw new Error('CUSTOMER_OFFER_SIGNED_COPY')
   const [encoded, signature, extra] = value.split('.')
   const expected = uploadSignature(encoded)
@@ -30,7 +30,7 @@ function readUploadTicket(ctx: Context, caseId: string, id: string, value: unkno
   let data: UploadTicket
   try { data = JSON.parse(Buffer.from(encoded, 'base64url').toString()) } catch { throw new Error('CUSTOMER_OFFER_SIGNED_COPY') }
   if (data.orgId !== ctx.orgId || data.caseId !== caseId || data.documentId !== id || data.userId !== ctx.userId || !Number.isFinite(data.expiresAt) || data.expiresAt <= Date.now() ||
-    !data.path?.startsWith(`${ctx.orgId}/${caseId}/signing/${id}/signed/`) || !/^[a-f0-9-]{36}\.pdf$/.test(data.path.split('/').at(-1) || '')) throw new Error('CUSTOMER_OFFER_SIGNED_COPY')
+    !data.path?.startsWith(`${ctx.orgId}/${caseId}/${folder}/signed/`) || !/^[a-f0-9-]{36}\.pdf$/.test(data.path.split('/').at(-1) || '')) throw new Error('CUSTOMER_OFFER_SIGNED_COPY')
   return data
 }
 function checked(error: { code?: string; message?: string } | null) {
@@ -128,13 +128,17 @@ export async function registerSignedContract(ctx: Context, caseId: string, paylo
   }
 }
 export async function prepareSignedContractUpload(ctx: Context, caseId: string, payload: Record<string, unknown>) {
-  if (payload.confirmed !== true || payload.contentType !== 'application/pdf' || typeof payload.fileName !== 'string' || !payload.fileName || payload.fileName.length > 250 || !/\.pdf$/i.test(payload.fileName) ||
-    !Number.isSafeInteger(payload.revision) || !Number.isSafeInteger(payload.fileSizeBytes) || Number(payload.fileSizeBytes) < 100 || Number(payload.fileSizeBytes) > 20_000_000) throw new Error('CUSTOMER_OFFER_SIGNED_COPY')
   const id = offerId(payload.id), row = await version(ctx, caseId, id, payload.revision)
   if (row.released_at) throw new Error('CUSTOMER_OFFER_STALE')
   if ((await delivery(ctx, caseId, id))?.signed_copy) throw new Error('CUSTOMER_OFFER_IMMUTABLE')
-  const path = `${ctx.orgId}/${caseId}/signing/${id}/signed/${randomUUID()}.pdf`
-  const ticket = uploadTicket({ orgId: ctx.orgId, userId: ctx.userId, caseId, documentId: id, revision: row.draft_revision,
+  return prepareSignedUpload(ctx, caseId, payload, id, row.draft_revision, 'signing/' + id)
+}
+
+export async function prepareSignedUpload(ctx: Context, caseId: string, payload: Record<string, unknown>, id: string, revision: number, folder: string) {
+  if (payload.confirmed !== true || payload.contentType !== 'application/pdf' || typeof payload.fileName !== 'string' || !payload.fileName || payload.fileName.length > 250 || !/\.pdf$/i.test(payload.fileName) ||
+    !Number.isSafeInteger(payload.revision) || !Number.isSafeInteger(payload.fileSizeBytes) || Number(payload.fileSizeBytes) < 100 || Number(payload.fileSizeBytes) > 20_000_000) throw new Error('CUSTOMER_OFFER_SIGNED_COPY')
+  const path = `${ctx.orgId}/${caseId}/${folder}/signed/${randomUUID()}.pdf`
+  const ticket = uploadTicket({ orgId: ctx.orgId, userId: ctx.userId, caseId, documentId: id, revision,
     path, fileName: payload.fileName, fileSizeBytes: Number(payload.fileSizeBytes), expiresAt: Date.now() + 2 * 60 * 60 * 1000 })
   const result = await createSupabaseAdminClient().storage.from(CUSTOMER_OFFER_BUCKET).createSignedUploadUrl(path, { upsert: false })
   checked(result.error)
