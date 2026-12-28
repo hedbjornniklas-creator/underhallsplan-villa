@@ -33,6 +33,7 @@ function harness(overrides = {}) {
     './customer-choice-costs.css': {},
     './ProjectSaveProtection': { useProjectSaveProtection() {} },
   }
+  dependencies['./ItemPdfPanel'] = { PreviewPdfButton: 'PreviewPdfButton' }
   for (const name of ['CustomerOfferPriceInput', 'ActionCaseItemSheet', 'CustomerPlanningSaveStatus', 'CustomerChoicePriceTime']) dependencies[`./${name}`] = { default: name }
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', 'document', compiled)(name => { assert.ok(name in dependencies, name); return dependencies[name] }, mod, mod.exports, document)

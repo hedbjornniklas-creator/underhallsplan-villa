@@ -10,6 +10,25 @@ import { choicePriceLabel } from '@/lib/action-cases/choiceOffer'
 
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#D5DCDD] px-3 py-2 text-sm font-semibold disabled:opacity-50'
 
+function ChoiceFiles({ files, title, fileUrl }: {
+  files: SharedCustomerChoices['files']; title: string; fileUrl: (id: string) => string | null
+}) {
+  if (!files?.length) return null
+  return <ul className="-mt-3 divide-y divide-[#D5DCDD] pb-3 pl-11 pr-3 text-sm" aria-label={`PDF-bilagor för ${title}`}>
+    {files.map(file => {
+      const url = fileUrl(file.id)
+      return <li key={file.id} className="flex min-w-0 items-center gap-2">
+        {url ? <>
+          <a className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-[#206961] underline" href={url} target="_blank" rel="noreferrer">
+            <ExternalLink size={16} className="shrink-0" /><span className="min-w-0 break-words">{file.fileName}</span>
+          </a>
+          <a className={`${button} w-11 shrink-0 px-0 text-[#206961]`} aria-label={`Ladda ner ${file.fileName}`} title="Ladda ner PDF" href={`${url}?download=1`} target="_blank" rel="noreferrer"><Download size={16} /></a>
+        </> : <span className="break-words">{file.fileName}</span>}
+      </li>
+    })}
+  </ul>
+}
+
 export default function CustomerChoiceCategories(props: Parameters<typeof CustomerChoiceCategoriesContent>[0]) {
   return <CustomerPriceDisplay value={props.shared.customerPresentation}><CustomerChoiceCategoriesContent {...props} /></CustomerPriceDisplay>
 }
@@ -68,7 +87,7 @@ function CustomerChoiceCategoriesContent({ shared, onSaved, token, previewCaseId
         const chosen = options.find((item) => item.id === savedId)
         const changed = selectedId !== savedId
         return <ProjectEditorRow key={category.id} title={category.title} open={expanded === category.id} onToggle={() => setExpanded(expanded === category.id ? null : category.id)}
-          summary={[chosen ? `Valt: ${chosen.title}` : needsNewChoice ? 'Nytt val behövs' : 'Inget alternativ valt', category.decisionBy && `Beslut ${category.decisionBy}`].filter(Boolean).join(' · ')}>
+          summary={[`${options.length} alternativ`, chosen ? `Valt: ${chosen.title}` : needsNewChoice ? 'Nytt val behövs' : 'Inget alternativ valt', category.decisionBy && `Beslut ${category.decisionBy}`].filter(Boolean).join(' · ')}>
           {category.specification && <div className="mb-4 max-w-3xl"><h4 className="text-sm font-semibold">Specifikation</h4><p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6">{category.specification}</p></div>}
           <fieldset disabled={Boolean(busy) || stale} className="min-w-0">
             <legend className="mb-2 text-sm font-semibold">Alternativ för {category.title}</legend>
@@ -85,12 +104,10 @@ function CustomerChoiceCategoriesContent({ shared, onSaved, token, previewCaseId
                   aria-label={`Visa detaljer för ${option.title}`} title="Visa detaljer" aria-expanded={details === option.id} aria-controls={`choice-details-${option.id}`} onClick={() => setDetails(details === option.id ? null : option.id)}>
                   <ChevronDown size={17} className={details === option.id ? 'rotate-180' : ''} /></button>
               </div>
+              <ChoiceFiles files={shared.files?.filter(f => f.optionId === option.id)} title={option.title} fileUrl={fileUrl} />
               <div hidden={details !== option.id} id={`choice-details-${option.id}`} className="max-w-3xl px-3 pb-4 text-sm leading-6"><p className="whitespace-pre-wrap break-words">{option.scope}</p>
                 <CustomerChoiceOfferSummary item={option} />
-                {shared.files?.some((f) => f.optionId === option.id) && <ul className="mt-3 divide-y divide-[#D5DCDD] border-t border-[#D5DCDD]" aria-label={`PDF-bilagor för ${option.title}`}>{shared.files.filter((f) => f.optionId === option.id).map((file) => {
-                  const url = fileUrl(file.id)
-                  return <li key={file.id} className="flex min-w-0 flex-wrap items-center gap-2 py-2"><span className="min-w-0 flex-1 break-words">{file.fileName}</span>{url && <><a className={`${button} text-[#206961]`} href={url} target="_blank" rel="noreferrer"><ExternalLink size={16} /> Öppna</a><a className={`${button} w-11 px-0 text-[#206961]`} aria-label={`Ladda ner ${file.fileName}`} title="Ladda ner PDF" href={`${url}?download=1`} target="_blank" rel="noreferrer"><Download size={16} /></a></>}</li>
-                })}</ul>}</div>
+              </div>
             </div>)}
           </fieldset>
           <div className="mt-4 flex flex-wrap items-center gap-3">

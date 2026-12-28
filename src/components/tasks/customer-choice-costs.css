@@ -28,7 +28,8 @@
 }
 .gizmo-choice-categories .psi.sir.gizmo-choice-register { padding: 0; background: transparent; }
 .gizmo-choice-register.psi.sir .sir-scroll { max-height: 65dvh; overflow: auto; }
-.gizmo-choice-register .sir-table { min-width: 930px; }
+.gizmo-choice-register .sir-table { min-width: 1010px; }
+.gizmo-choice-register .sir-table tr[data-status="declined"] { --row: #f3f5f5; --hover: #e8eded; color: #596368; }
 .gizmo-choice-register .sir-table th[data-choice="category"] { width: 14%; }
 .gizmo-choice-register .sir-table th[data-choice="status"] { width: 134px; }
 .gizmo-choice-register .sir-table th:is([data-choice="calculation"],[data-choice="price"]) { width: 166px; }

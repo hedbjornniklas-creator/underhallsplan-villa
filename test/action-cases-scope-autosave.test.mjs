@@ -50,7 +50,7 @@ test('the drawer reuses the parent-owned autosave queue and never waits before o
   assert.match(hook, /useAutosaveQueue/)
   assert.match(hook, /scopeDraftFingerprint\(current.draft\) === scopeDraftFingerprint\(submitted.draft\)/)
   assert.match(hook, /expectedUpdatedAt: result.item.updatedAt/)
-  assert.match(sheet, /onScopeFlush\(\); setDeleting\(null\); setTab\(next\)/)
+  assert.match(sheet, /else onScopeFlush\(\);?\s+setDeleting\(null\); setTab\(next\)/)
   assert.doesNotMatch(sheet, /Gå till kalkyl|Spara och gå till kalkyl/)
   assert.match(api, /if \(action === 'save_item_scope'\) return NextResponse.json\(await saveActionCaseScope\(ctx, scopeSavePayload\(payload\)\)\)/)
 })
@@ -99,10 +99,10 @@ function autosaveHarness() {
     return mod.exports
   }
   const queue = load('src/hooks/useAutosaveQueue.ts', {})
-  const module = load('src/components/tasks/useActionScopeAutosave.ts', {
+  const autosaveModule = load('src/components/tasks/useActionScopeAutosave.ts', {
     '@/hooks/useAutosaveQueue': queue, '@/lib/action-cases/scopeDraft': { scopeDraftFingerprint },
   })
-  const api = module.useActionScopeAutosave({ onSaved: (result) => saved.push(result), onError: (error) => errors.push(error) })
+  const api = autosaveModule.useActionScopeAutosave({ onSaved: (result) => saved.push(result), onError: (error) => errors.push(error) })
   return {
     api, requests, saved, errors, states: () => slots[0].value,
     timers: () => { const pending = [...timers.values()]; timers.clear(); pending.forEach((fn) => fn()) },

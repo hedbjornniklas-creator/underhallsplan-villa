@@ -5,6 +5,7 @@ import { History, Loader2, RefreshCw, X } from 'lucide-react'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
 import { INSTRUCTION_MAX_FILES, INSTRUCTION_MAX_TEXT, instructionFileKey, normalizeInstructionBody, type InstructionBody, type InstructionFile, type InstructionFileRef, type InstructionVersion, type InstructionWorkspace } from '@/lib/action-cases/workInstructions'
 import WorkInstructionFiles, { WorkInstructionFileList } from './WorkInstructionFiles'
+import ItemPdfPanel from './ItemPdfPanel'
 import { useQuestionAutosave } from './useQuestionAutosave'
 import './work-instructions.css'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
@@ -134,7 +135,8 @@ const WorkInstructions = forwardRef<WorkInstructionsHandle, Props>(function Work
   const projectLibrary = [...new Map([...projectFiles, ...(workspace?.projectFiles || [])].map(file => [file.id, file])).values()]
   const availableFiles = [...new Map([...projectLibrary.map(file => ({ ...file, source: 'project' as const, sourceId: file.id, url: `/api/action-cases/${caseId}/attachments/${file.id}` })), ...knownFiles].map(file => [file.id, file])).values()]
   if (loading && !workspace) return <p className="work-instruction-muted" role="status"><Loader2 size={17} className="inline animate-spin" />Hämtar instruktioner…</p>
-  return <section className="work-instructions" aria-label="Momentets instruktioner">
+  return <ItemPdfPanel key={itemId} caseId={caseId} files={availableFiles} ids={body.files.map(instructionFileKey)}>
+  <section className="work-instructions" aria-label="Momentets instruktioner">
     <header className="work-instruction-heading"><h3>Instruktioner</h3><span className="work-instruction-muted">Internt</span><span className="work-instruction-save" role="status">{autosave.busy ? 'Sparar…' : autosave.error ? 'Inte sparat' : autosave.dirty ? 'Ändringar väntar' : workspace ? 'Sparat' : ''}</span></header>
     {(error || autosave.error) && <div className="work-instruction-error" role="alert"><p>{error || autosave.error}</p><div className="work-instruction-tools">
       <button type="button" className="gizmo-button" disabled={autosave.busy || loading || uploadBusy} onClick={() => { if (workspace) void autosave.retry(); else void load() }}><RefreshCw size={16} />Försök igen</button>
@@ -149,6 +151,6 @@ const WorkInstructions = forwardRef<WorkInstructionsHandle, Props>(function Work
       {workspace.updatedAt && <p className="work-instruction-muted">Senast ändrad {stamp(workspace.updatedAt)} · {workspace.updatedBy}</p>}
       {workspace.revision > 0 && <InstructionHistory key={workspace.revision} caseId={caseId} endpoint={endpoint} revision={workspace.revision} />}
     </>}
-  </section>
+  </section></ItemPdfPanel>
 })
 export default WorkInstructions

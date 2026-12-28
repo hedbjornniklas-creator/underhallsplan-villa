@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as contractSenderProfile from '../src/lib/action-cases/contractSenderProfile.ts'
 import { PDFDocument } from 'pdf-lib'
 import * as choiceOrder from '../src/lib/action-cases/choiceOrder.ts'
+import * as customerPlanning from '../src/lib/action-cases/customerPlanning.ts'
 import * as billingFlowSources from '../src/lib/action-cases/billingFlowSources.ts'
 import { choiceOfferForEditing } from '../src/lib/action-cases/choiceOffer.ts'
 import { renderChoiceOfferPdf } from '../src/lib/action-cases/choiceOfferPdf.ts'
@@ -77,15 +78,26 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   const delivery=load('contractSigningDeliveryServer',{...shared,'./customerSharingServer':{},
     '@/lib/assignments/tokens':{},'./customerContractParties':{},'./contractSigningServer':{}})
   const issuer = load('choiceDocumentIssuerServer',{...shared,'./contractSenderProfile':contractSenderProfile})
-  const {changeChoiceOrder}=load('choiceOrderServer',{...shared,'./choiceDocumentIssuerServer':issuer,'pdf-lib':{PDFDocument},
+  const other=id(), categoryVersion=id(), categories=[{id:category,title:'Tillval',optionIds:[item.id,other]}]
+  const selection={categoryId:category,categoryVersion,optionId:item.id}
+  const {changeChoiceOrder}=load('choiceOrderServer',{...shared,'./customerPlanning':customerPlanning,'./choiceDocumentIssuerServer':issuer,'pdf-lib':{PDFDocument},
     './billingFlowSources':billingFlowSources,'./choiceOrder':choiceOrder,'./choiceOfferPdf':{renderChoiceOfferPdf},'./contractSigningDeliveryServer':delivery,
     './customerOffersServer':{getCustomerPlanning:async()=>({revision:2,available:true,items:[item],
-      categories:[{id:category,title:'Tillval',optionIds:[item.id]}],optionFiles:[{optionId:item.id,fileId}]})}})
+      categories,sharedChoices:{categories,choices:[selection],versions:{[category]:categoryVersion}},optionFiles:[{optionId:item.id,fileId}]})}})
   const terms=choiceOrder.newAdditionTerms(item)
   terms.plan.installments[0].condition='Efter färdigställande'
   terms.fileIds=[fileId]
   const change=body=>changeChoiceOrder(ctx,project,category,body)
   const lock={operation:'lock',version:0,revision:0,planningRevision:2,optionId:item.id,terms}
+  selection.optionId=other
+  await assert.rejects(change({...lock,operation:'save'}),/ORDER_STALE/)
+  await assert.rejects(change(lock),/ORDER_STALE/)
+  history.push({version:1,revision:1,status:'draft',snapshot:{optionId:item.id}})
+  const previousDraft = {...lock,version:1,revision:1}
+  await assert.rejects(change(previousDraft),/ORDER_STALE/)
+  assert.ok((await change({...previousDraft,operation:'preview'})).ok)
+  history.pop()
+  selection.optionId=item.id
   await assert.rejects(change({...lock,terms:{...terms,fileIds:[id()]}}),/ORDER_FILES/)
   await assert.rejects(change({...lock,planningRevision:1}),/ORDER_STALE/)
   await assert.rejects(changeChoiceOrder({...ctx,userId:id()},project,category,lock),/ORDER_FORBIDDEN/)

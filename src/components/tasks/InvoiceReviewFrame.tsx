@@ -25,10 +25,10 @@ export function InvoiceReviewHeader({ supplier, navigation, onClose, blocked, ti
   </header>
 }
 
-export function InvoiceOriginalToggle({ open, onClick, 'aria-controls': controls }: {
-  open: boolean; onClick: () => void; 'aria-controls': string
+export function InvoiceOriginalToggle({ open, onClick, 'aria-controls': controls, label = 'original' }: {
+  open: boolean; onClick: () => void; 'aria-controls': string; label?: string
 }) {
-  const title = open ? 'Dölj original' : 'Visa original'
+  const title = `${open ? 'Dölj' : 'Visa'} ${label}`
   const Arrow = open ? ChevronRight : ChevronLeft
   return <button type="button" className="sir-original-toggle" title={title} aria-label={title} aria-controls={controls}
     aria-expanded={open} onClick={onClick}><Arrow size={20} aria-hidden="true" /></button>

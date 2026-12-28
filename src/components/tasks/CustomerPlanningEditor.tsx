@@ -2,9 +2,9 @@
 import { useCustomerPriceDisplay } from './CustomerPriceDisplay'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Tags, Trash2, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, Eye, EyeOff, Loader2, Paperclip, Plus, RefreshCw, Tags, Trash2, Undo2 } from 'lucide-react'
 import { useToast } from '@/components/ui/AppToastProvider'
-import { categoryOptions, currentCategoryChoice, legacyChoiceCategories, type CustomerChoiceCategory, type CustomerChoiceFileRef, type CustomerPlannedItem, type CustomerPlanning } from '@/lib/action-cases/customerPlanning'
+import { categoryOptions, currentCategoryChoice, customerOptionDecision, legacyChoiceCategories, type CustomerChoiceCategory, type CustomerChoiceFileRef, type CustomerPlannedItem, type CustomerPlanning } from '@/lib/action-cases/customerPlanning'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
 
 import { choiceCalculatedPrice, choiceRows, type CustomerChoiceCosting } from '@/lib/action-cases/customerChoiceCosting'
@@ -18,7 +18,7 @@ import { useCustomerPlanningAutosave, type CustomerPlanningSnapshot } from './us
 import CustomerPlanningSaveStatus from './CustomerPlanningSaveStatus'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
 
-const stages = { review:'Kalkyl ej klar', ready:'För godkännande', done:'Klar' }
+const stages = { review:'Kalkyl ej klar', ready:'För godkännande', done:'Klar', declined:'Bortvald' }
 type Stage = keyof typeof stages
 type SortKey = 'title' | 'category' | 'status' | 'calculation' | 'price' | 'margin'
 const field = 'mt-1 block w-full rounded-md border border-[#D5DCDD] bg-white px-3 py-2 text-sm'
@@ -198,7 +198,7 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
     const previous = saved.sharedChoices?.choices.find(c => c.categoryId === category.id)
     return { category, options: categoryOptions(category, items), chosen, needsChoice: Boolean(previous?.optionId && !chosen) }
   })
-  const columns: [SortKey,string][] = [['title','Alternativ'],['category','Kategori'],['status','Status'],
+  const columns: [SortKey,string][] = [['category','Val'],['title','Alternativ'],['status','Status'],
     ['calculation',calculationLabel],['price',priceLabel],['margin','Marginal exkl. moms']]
   const entries = groups.flatMap(({category,options,chosen})=>options.map(option=>{
     const rows = choiceRows(costing[option.id],option.id)
@@ -208,10 +208,12 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
     const orders = saved.orders?.filter(r=>r.orderId === category.id && r.optionId === option.id) ?? []
     const approved = orders.some(r=>r.status === 'approved') && !orders.some(r=>r.status !== 'approved')
     const confirmedFree = price === 0 && chosen?.id === option.id && JSON.stringify(chosen) === JSON.stringify(option)
+    const decision = customerOptionDecision(saved.sharedChoices, category, option.id)
     const status: Stage = approved || confirmedFree ? 'done'
+      : decision === 'declined' && !orders.some(r=>r.status === 'approved') ? 'declined'
       : amounts?.sum && rows.length && rows.every(r=>r.complete) ? 'ready' : 'review'
     return {option,title:option.title || 'Nytt alternativ',category:category.title || 'Namnlös kategori',
-      status, price, calculation:amounts?.sum?.grossOre ?? null, margin:amounts?.margin.resultOre ?? null,
+      status, decision, price, calculation:amounts?.sum?.grossOre ?? null, margin:amounts?.margin.resultOre ?? null,
       result:amounts?.margin, count:optionFiles.filter(r=>r.optionId === option.id).length}
   }))
   const visible = entries.filter(row=>filter === 'all' || row.status === filter)
@@ -267,8 +269,12 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
                 {sort?.key === key && (sort.desc ? <ArrowDown size={14}/> : <ArrowUp size={14}/>)}</button>
             </th>)}</tr></thead>
             <tbody>{visible.map(row=><tr key={row.option.id} data-status={row.status} onClick={()=>setExpandedOption(row.option.id)}>
-              <td><button type="button" aria-label={'Redigera '+row.title} aria-haspopup="dialog" title={row.title}>{row.title}</button></td>
-              <td title={row.category}>{row.category}{row.count > 0 && <small className="ml-2 inline-flex items-center gap-1"><Paperclip size={14}/>{row.count} PDF</small>}</td>
+              <td title={row.category}>{row.category}</td>
+              <td><button type="button" aria-label={'Redigera '+row.title} aria-haspopup="dialog" title={row.title}>
+                {row.decision === 'selected' && <Check size={15} className="shrink-0" aria-label="Kundens val" />}
+                <span className="truncate">{row.title}</span>
+                {row.count > 0 && <small className="ml-2 inline-flex shrink-0 items-center gap-1"><Paperclip size={14}/>{row.count} PDF</small>}
+              </button></td>
               <td>{stages[row.status]}</td>
               <td>{row.calculation == null ? '–' : money(row.calculation)}</td>
               <td>{choicePriceLabel(row.option,money)}</td>
@@ -302,7 +308,9 @@ export default function CustomerPlanningEditor({ caseId, initial, files = [], on
         {saved.sharedItems.length > 0 && <button type="button" className={button} disabled={!ready || Boolean(busy) || saving || saveError} onClick={() => void action('unshare')}>{busy === 'unshare' ? <Loader2 size={17} className="animate-spin" /> : <EyeOff size={17} />} Dölj val och tillval</button>}
       </div>
     </section>
-    {items.filter((i) => i.id === expandedOption).map((option) => <CustomerChoiceOptionSheet orders={saved.orders} onOrders={(orderId, updated) => {
+    {items.filter((i) => i.id === expandedOption).map((option) => <CustomerChoiceOptionSheet
+      declined={entries.some(row => row.option.id === option.id && row.status === 'declined')}
+      orders={saved.orders} onOrders={(orderId, updated) => {
         const orders = [...(saved.orders ?? []).filter(row => row.orderId !== orderId), ...updated]
         setSaved(previous=>({...previous, orders}))
       }} onOpenPlan={onOpenPlan} key={option.id} caseId={caseId} flush={autosave.flush} revision={saved.revision} offerAvailable={saved.offerAvailable === true} option={option} categories={categories} files={projectFiles} references={optionFiles} filesAvailable={saved.filesAvailable === true} costing={costing[option.id]} costingAvailable={saved.costingAvailable === true} rowCostingAvailable={saved.rowCostingAvailable === true} busy={Boolean(busy)} saving={saving} saveError={saveError} onRetry={() => void autosave.retry()}

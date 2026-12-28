@@ -18,6 +18,7 @@ import './supplier-invoice-register.css'
 import './billing-basis-review.css'
 
 type Props = {
+  declined?: boolean
   caseId: string; item: CustomerPlannedItem; category: CustomerChoiceCategory
   revision: number; files: ActionCaseAttachmentView[]
   orderRef: Ref<{ flush: () => Promise<boolean> }>; onOpenPlan?: () => void
@@ -29,7 +30,7 @@ const button = 'gizmo-button'
 const primary = 'gizmo-button gizmo-primary'
 const message = (e: unknown) => e instanceof Error ? e.message : 'Kunde inte hämta beställningen.'
 
-export default function ChoiceOrderReview({caseId, onOrders, item, category, revision, files, orderRef, onOpenPlan}: Props) {
+export default function ChoiceOrderReview({caseId, declined, onOrders, item, category, revision, files, orderRef, onOpenPlan}: Props) {
   const url = '/api/action-cases/' + caseId + '/choice-orders/' + category.id
   const [data,setData] = useState<State>()
   const [terms,setTerms] = useState<AdditionTerms>(() => newAdditionTerms(item))
@@ -180,7 +181,7 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
     {data && editing && !editingOther && <>
       {failed && <button type="button" className={button} onClick={()=>void autosave.retry()}>Försök igen</button>}
       <button type="button" className={button} disabled={busy || failed} onClick={()=>void submit('preview')}><Eye size={16}/>Granska PDF</button>
-      <button type="button" className={primary} disabled={busy || failed || !!issues.length} onClick={()=>void submit('lock')}><LockKeyhole size={16}/>Lås för underskrift</button>
+      <button type="button" className={primary} disabled={declined || busy || failed || !!issues.length} onClick={()=>void submit('lock')}><LockKeyhole size={16}/>Lås för underskrift</button>
     </>}
     {locked && <button type="button" className={primary} disabled={busy || !attempt || !date || !name.trim()}
       onClick={()=>void submit('approve')}><Upload size={16}/>Registrera underskriven kopia</button>}
@@ -197,6 +198,7 @@ export default function ChoiceOrderReview({caseId, onOrders, item, category, rev
       <div className="sir-review-body">
       {!data ? <p role="status">{error || 'Hämtar beställningen…'}</p> :
       <CustomerPriceDisplay><fieldset disabled={busy} className="min-w-0 space-y-4">
+        {declined && <p role="status" className="border-l-4 border-amber-500 p-2">Bortvald. Kunden har valt ett annat alternativ. {locked ? 'Kontrollera den låsta versionen innan du går vidare.' : 'Utkastet kan inte låsas för underskrift.'}</p>}
         {approved && (editing || locked) && <p className="text-sm">Vid nytt godkännande behåller oförändrade delar sina planerade fakturadatum. Ändrade delar behöver planeras på nytt.</p>}
         {approved && (editing || locked || approved.snapshot.optionId !== item.id) &&
           <p className="border-l-4 border-amber-500 p-2">Beställt: {approved.snapshot.title} · {billingMoney(approved.snapshot.totalOre)}.

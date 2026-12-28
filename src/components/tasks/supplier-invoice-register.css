@@ -167,13 +167,13 @@
 .sir-split-view[data-original=false] { grid-template-columns: minmax(0, 1fr) 26px; }
 .sir-preview-pane:not([hidden]) { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .sir-preview-pane > .sir-original { flex: 1; }
-:is(.sir-review,.sir-registered) button.sir-original-toggle {
+:is(.sir-review,.sir-registered,.gizmo-item-documents) button.sir-original-toggle {
   grid-area: 1 / 2; align-self: center; justify-self: center; z-index: 1;
   display: grid; place-items: center; width: 26px; height: 56px; padding: 0;
   color: #fff; background: #16416f; border: 0; border-radius: 4px; cursor: pointer;
 }
-:is(.sir-review,.sir-registered) button.sir-original-toggle:hover { background: #0e3056; }
-:is(.sir-review,.sir-registered) button.sir-original-toggle:focus-visible { outline: 2px solid #16416f; outline-offset: 2px; }
+:is(.sir-review,.sir-registered,.gizmo-item-documents) button.sir-original-toggle:hover { background: #0e3056; }
+:is(.sir-review,.sir-registered,.gizmo-item-documents) button.sir-original-toggle:focus-visible { outline: 2px solid #16416f; outline-offset: 2px; }
 .sir-review-body { min-width: 0; overflow: auto; padding: 20px 24px; }
 .sir-review-body > dl { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 15px; border-bottom: var(--sir-line); margin-bottom: 12px; padding-bottom: 18px; }
 .sir-review-body dt { font-size: 12px; color: #59636b; }

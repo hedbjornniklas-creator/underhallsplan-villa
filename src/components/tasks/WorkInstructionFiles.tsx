@@ -7,6 +7,7 @@ import { INSTRUCTION_MAX_FILES, instructionFileKey, type InstructionFile, type I
 import { projectLibraryImages } from '@/lib/action-cases/projectImageLibrary'
 import ActionCaseImageViewer, { ActionCaseAttachmentImage } from './ActionCaseImageViewer'
 import { useDiaryImages } from './useDiaryImages'
+import { PreviewPdfButton } from './ItemPdfPanel'
 
 export function WorkInstructionFileList({ caseId, refs, files, onRemove, disabled = false }: {
   caseId: string; refs: InstructionFileRef[]; files: InstructionFile[]; disabled?: boolean; onRemove?: (file: InstructionFileRef) => void
@@ -19,6 +20,7 @@ export function WorkInstructionFileList({ caseId, refs, files, onRemove, disable
       return <li key={key}>
         {file?.type === 'image' ? <button type="button" className="work-instruction-thumb" title={`Granska ${name}`} aria-label={`Granska ${name}`} onClick={() => setOpened(key)}><ActionCaseAttachmentImage caseId={caseId} file={file} src={file.url} /></button> : <FileText size={21} aria-hidden="true" />}
         <div className="work-instruction-file-name"><strong>{name}</strong><span>{ref.source === 'diary' ? 'Dagbok' : 'Projektfil'}</span></div>
+        {file && <PreviewPdfButton file={file} />}
         <a className="work-instruction-icon" href={file?.url || `/api/action-cases/${caseId}/${ref.source === 'diary' ? 'diary/photos' : 'attachments'}/${ref.id}`} target="_blank" rel="noreferrer" title={`Öppna ${name}`} aria-label={`Öppna ${name}`}><ExternalLink size={17} /></a>
         {onRemove && <button type="button" className="work-instruction-icon" title={`Ta bort ${name} från instruktionerna`} aria-label={`Ta bort ${name} från instruktionerna`} disabled={disabled} onClick={() => onRemove(ref)}><X size={17} /></button>}
       </li>

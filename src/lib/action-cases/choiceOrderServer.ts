@@ -1,5 +1,6 @@
 import 'server-only'
 import { choiceDocumentIssuer } from './choiceDocumentIssuerServer'
+import { customerOptionDecision } from './customerPlanning'
 import { randomUUID } from 'node:crypto'
 import { PDFDocument } from 'pdf-lib'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
@@ -90,6 +91,10 @@ export async function changeChoiceOrder(ctx: Actor, caseId: string, order: strin
   const item = planning.items.find(i => i.id === optionId)
   const category = planning.categories?.find(c => c.id === order && c.optionIds.includes(optionId))
   if (!item || !category) return fail('INVALID')
+  // A customer can switch alternatives without changing the internal planning revision.
+  const approved = planning.orders?.some(row => row.orderId === order && row.optionId === optionId && row.status === 'approved')
+  if (!approved && (current?.status !== 'draft' || operation === 'lock') &&
+      customerOptionDecision(planning.sharedChoices, category, optionId) === 'declined') return fail('STALE')
   const totalOre = additionPrice(item)
   if (!totalOre) return fail('INVALID')
   const terms = normalizeAdditionTerms(body.terms as AdditionTerms)

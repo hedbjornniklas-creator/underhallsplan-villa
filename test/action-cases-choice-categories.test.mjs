@@ -2,7 +2,7 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { PGlite } from '@electric-sql/pglite'
-import { categoryOptions, choiceDecisionDates, currentCategoryChoice, legacyChoiceCategories, normalizeChoiceCategories, normalizeSharedChoices } from '../src/lib/action-cases/customerPlanning.ts'
+import { categoryOptions, choiceDecisionDates, currentCategoryChoice, customerOptionDecision, legacyChoiceCategories, normalizeChoiceCategories, normalizeSharedChoices } from '../src/lib/action-cases/customerPlanning.ts'
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const item = (n, title = 'Fönster') => ({ id: id(n), title, scope: 'Leverans enligt granskat underlag.', status: 'planned', budgetOre: 100000, decisionBy: '' })
@@ -26,6 +26,23 @@ test('a category owns its specification, deadline and membership; duplicate, orp
   }
   assert.deepEqual(normalizeChoiceCategories([category(10, [], '')], []), [category(10, [], '')])
   assert.throws(() => normalizeChoiceCategories([category(10, [], '')], [], true), /INVALID/)
+})
+
+test('only alternatives shown together are declined, until the customer switches, clears or needs to reconfirm', () => {
+  const c = category(10, [1,2,3])
+  const response = { categoryId:id(10), categoryVersion:id(50), optionId:id(1) }
+  const shared = { categories:[c], versions:{[id(10)]:id(50)}, choices:[response] }
+  const states = () => c.optionIds.map(key => customerOptionDecision(shared,c,key))
+  assert.deepEqual(states(),['selected','declined','declined'])
+  assert.equal(customerOptionDecision(shared,category(10,[1,2,3,4]),id(4)), undefined)
+  assert.equal(customerOptionDecision(shared,category(11,[4]),id(4)), undefined)
+  response.optionId=id(3)
+  assert.deepEqual(states(),['declined','declined','selected'])
+  response.optionId=null
+  assert.deepEqual(states(),[undefined,undefined,undefined])
+  response.optionId=id(2)
+  shared.versions[id(10)]=id(51)
+  assert.deepEqual(states(),[undefined,undefined,undefined])
 })
 
 test('public projection strips costing and stale choices are not presented as current', () => {

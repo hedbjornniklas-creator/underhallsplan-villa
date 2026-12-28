@@ -8,6 +8,10 @@ import UppdragBrand from '@/components/tasks/UppdragBrand'
 import type { ActionCaseItemView } from '@/lib/action-cases/contracts'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const pdfs = ['Monteringsanvisning-golv.pdf','Läggningsritning.pdf'].map((fileName,i)=>({
+  id:id(10+i),actionCaseItemId:id(2),fileName,type:'document' as const,contentType:'application/pdf',
+  title:null,createdAt:'2026-11-14T08:00:00Z',fileSizeBytes:100,grantedParticipantIds:[]
+}))
 const item: ActionCaseItemView = {
   id: id(2), title: 'Golvläggning · Fiktivt dansprojekt', scope: 'Avtalad golvläggning enligt godkänd omfattning.',
   scopeConditions: 'Oförändrade förutsättningar.', scopeExclusions: 'Oförändrade undantag.', scopeAdvice: '', scopeNotesAvailable: true, scopeConditionsAvailable: true,
@@ -19,20 +23,26 @@ const item: ActionCaseItemView = {
 function App() {
   const [open, setOpen] = useState(true), [dirty, setDirty] = useState(false), [mutations, setMutations] = useState(0)
   return <UppdragScope><main style={{ padding: 24 }}><UppdragBrand /><h1>Fiktivt testprojekt</h1><p>Inga riktiga projektuppgifter eller utskick.</p><button onClick={() => setOpen(true)}>Öppna moment</button><output data-testid="protected-state">{JSON.stringify({ item, mutations })}</output><output data-testid="instruction-dirty">{String(dirty)}</output>
-    {open && <ActionCaseItemSheet item={item} caseId={id(1)} attachments={[]} busy={false} onClose={() => setOpen(false)} onSave={async () => { setMutations(n => n + 1); return false }} onCostAction={async () => { setMutations(n => n + 1); return false }} scopeBlocked={false} onScopeChange={() => setMutations(n => n + 1)} onScopeFlush={() => undefined} onScopeRetry={() => undefined} onDirtyChange={setDirty} initialTab={new URLSearchParams(location.search).has('instructions') ? 'instructions' : 'scope'} />}
+    {open && <ActionCaseItemSheet item={item} caseId={id(1)} attachments={pdfs} busy={false} onClose={() => setOpen(false)} onSave={async () => { setMutations(n => n + 1); return false }} onCostAction={async () => { setMutations(n => n + 1); return false }} scopeBlocked={false} onScopeChange={() => setMutations(n => n + 1)} onScopeFlush={() => undefined} onScopeRetry={() => undefined} onDirtyChange={setDirty} initialTab={new URLSearchParams(location.search).has('instructions') ? 'instructions' : 'scope'} />}
   </main></UppdragScope>
 }
 const noop = () => undefined
 import { choiceOfferForEditing } from '@/lib/action-cases/choiceOffer'
 
 function ChoiceApp() {
+  const testDecision = location.search.includes('decision')
+  const categories = [{ id: id(4), title: 'Badrum', specification: '', decisionBy: '', optionIds: [id(2), id(5)] }]
+  const items = [2, 5].map(n => ({ id: id(n), title: n === 2 ? 'Underarbete och tätskikt' : 'Annat alternativ',
+    offer: { ...choiceOfferForEditing({budgetOre:82500000}), time:{status:'none' as const,workingDays:null,explanation:''} }, scope: 'Fiktivt prov', status: 'planned' as const, budgetOre: 82500000, decisionBy: '' }))
   return <AppToastProvider><UppdragScope><main className="gizmo-workspace">
-    <CustomerPlanningEditor caseId={id(1)} onDirty={noop} onSaved={noop} initial={{
+    <CustomerPlanningEditor caseId={id(1)} files={pdfs} onDirty={noop} onSaved={noop} initial={{
       available: true, offerAvailable: true, rowCostingAvailable: true, costingAvailable: true,
       categoriesAvailable: true, categoriesStored: true, filesAvailable: true, revision: 1, sharedItems: [],
-      categories: [{ id: id(4), title: 'Badrum', specification: '', decisionBy: '', optionIds: [id(2), id(5)] }],
-      items: [2, 5].map(n => ({ id: id(n), title: n === 2 ? 'Underarbete och tätskikt' : 'Annat alternativ',
-        offer: { ...choiceOfferForEditing({budgetOre:82500000}), time:{status:'none',workingDays:null,explanation:''} }, scope: 'Fiktivt prov', status: 'planned', budgetOre: 82500000, decisionBy: '' })),
+      categories,items,
+      ...(testDecision && {optionFiles:pdfs.map(f=>({optionId:id(2),fileId:f.id})),sharedItems:items,
+        sharedChoices:{revision:1,categories,items,versions:{[id(4)]:id(7)},choices:[
+          {categoryId:id(4),optionId:id(2),categoryVersion:id(7),revision:1,selectedAt:'2026-12-01T10:00:00Z'}
+        ]}}),
     }} />
   </main></UppdragScope></AppToastProvider>
 }

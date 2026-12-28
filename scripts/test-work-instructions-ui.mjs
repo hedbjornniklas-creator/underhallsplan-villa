@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
+import { PDFDocument } from 'pdf-lib'
 import { resolve } from 'node:path'
 import postcss from 'postcss'
 import tailwind from '@tailwindcss/postcss'
@@ -29,6 +30,16 @@ const js = await readFile(resolve(output,'view.js')), png = await readFile('publ
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12,'0')}`, caseId = id(1), itemId = id(2), endpoint = `/api/action-cases/${caseId}/items/${itemId}/instructions`
 const file = (n,name,type='application/pdf') => ({ id:id(n),source:'project',sourceId:id(n),type:type.startsWith('image/')?'image':'document',title:null,fileName:name,contentType:type,fileSizeBytes:100,actionCaseItemId:null,createdAt:new Date().toISOString(),grantedParticipantIds:[],url:`/api/action-cases/${caseId}/attachments/${id(n)}` })
 const projectFiles = [file(10,'Monteringsanvisning-golv.pdf'),file(11,'Läggningsritning.pdf'),file(12,'Golvyta.png','image/png')]
+const attachmentPdfs = new Map()
+for (const file of projectFiles.filter(file=>file.contentType==='application/pdf')) {
+  const pdf = await PDFDocument.create()
+  for (const n of [1,2]) {
+    const sheet = pdf.addPage()
+    sheet.drawText(file.fileName, {x:38,y:770})
+    sheet.drawText('Fiktivt testunderlag  /  Sida '+n, {x:38,y:735,size:14})
+  }
+  attachmentPdfs.set(file.url,await pdf.save())
+}
 const diaryPhoto = { id:id(20),entryId:id(21),name:'Detaljbild.png',contentType:'image/png',size:png.length,sha256:'a'.repeat(64),workDate:'2026-11-14',personName:'Testperson',company:'Testföretag',itemTitle:'Golv',itemId,receivedAt:new Date().toISOString() }
 const diaryFile = { ...file(20,'Detaljbild.png','image/png'),id:`diary:${id(20)}`,source:'diary',sourceId:id(20),url:`/api/action-cases/${caseId}/diary/photos/${id(20)}` }
 let versions = [], failBefore=false, loseAfter=false, delay=0, failComplete=false, loseComplete=false, uploadFail=false, readOnly=false
@@ -96,6 +107,9 @@ const server = createServer(async(req,res)=>{
       upload.bytes=await bytes(req,false);return send({ok:true})
     }
     if(url.pathname===`/api/action-cases/${caseId}/diary/photos`)return send({images:[diaryPhoto],nextCursor:null})
+    if (attachmentPdfs.has(url.pathname)) {
+      res.setHeader('Content-Type','application/pdf');return res.end(attachmentPdfs.get(url.pathname))
+    }
     if(url.pathname.includes('/attachments/')||url.pathname.includes('/diary/photos/')){res.setHeader('Content-Type','image/png');return res.end(png)}
     if(url.pathname===`/api/action-cases/${caseId}/customer-planning` && req.method==='POST'){
       const data=JSON.parse(await bytes(req))

@@ -145,6 +145,15 @@ export function currentCategoryChoice(shared: SharedCustomerChoices | undefined,
   return choice?.categoryVersion === shared?.versions[categoryId] ? choice : undefined
 }
 
+// Only alternatives offered together can be ruled out by the same decision.
+export function customerOptionDecision(shared: SharedCustomerChoices | undefined, category: CustomerChoiceCategory, optionId: string) {
+  const selected = currentCategoryChoice(shared, category.id)?.optionId
+  if (!selected || !category.optionIds.includes(selected) || !category.optionIds.includes(optionId)) return
+  const published = shared?.categories.find(c => c.id === category.id)
+  if (!published?.optionIds.includes(optionId)) return
+  return selected === optionId ? 'selected' : 'declined'
+}
+
 export function normalizeSharedChoices(raw: Record<string, unknown>): SharedCustomerChoices {
   const items = normalizePlannedItems(raw.items ?? [])
   const categories = normalizeChoiceCategories(raw.categories ?? [], items, true)

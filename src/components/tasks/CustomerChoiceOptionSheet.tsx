@@ -8,6 +8,7 @@ import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
 import type { ChoiceOrderState, CustomerChoiceCategory, CustomerChoiceFileRef, CustomerPlannedItem } from '@/lib/action-cases/customerPlanning'
 import type { CustomerChoiceCalculation, CustomerChoiceCosting } from '@/lib/action-cases/customerChoiceCosting'
 import { CustomerPriceInput as PriceInput } from './CustomerOfferPriceInput'
+import { PreviewPdfButton } from './ItemPdfPanel'
 import ActionCaseItemSheet from './ActionCaseItemSheet'
 import { choiceLineEdit, choiceWorksheet, editChoiceWorksheet } from '@/lib/action-cases/choiceWorksheet'
 import { choiceRows, choiceCalculatedPrice, type CustomerChoiceCostRow } from '@/lib/action-cases/customerChoiceCosting'
@@ -22,7 +23,8 @@ import { additionPrice } from '@/lib/action-cases/choiceOrder'
 const field = 'mt-1 block w-full rounded-md border border-[#D5DCDD] bg-white px-3 py-2 text-base sm:text-sm'
 const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-[#D5DCDD] px-3 py-2 text-sm font-semibold disabled:opacity-50'
 
-export default function CustomerChoiceOptionSheet({ caseId, orders, onOrders, onOpenPlan, revision, offerAvailable = false, option, categories, files, references, filesAvailable, costing, costingAvailable, rowCostingAvailable, busy, saving, saveError, onRetry, flush, onChange, onMove, onReferences, onFiles, onCosting, onRemove, onClose }: {
+export default function CustomerChoiceOptionSheet({ caseId, declined, orders, onOrders, onOpenPlan, revision, offerAvailable = false, option, categories, files, references, filesAvailable, costing, costingAvailable, rowCostingAvailable, busy, saving, saveError, onRetry, flush, onChange, onMove, onReferences, onFiles, onCosting, onRemove, onClose }: {
+  declined?: boolean
   caseId: string; option: CustomerPlannedItem; categories: CustomerChoiceCategory[]; files: ActionCaseAttachmentView[]
   revision?: number; offerAvailable?: boolean
   onOpenPlan?: (orderId: string) => void
@@ -103,7 +105,9 @@ export default function CustomerChoiceOptionSheet({ caseId, orders, onOrders, on
         {!filesAvailable ? <p role="status" className="mt-2 text-sm text-[#596368]">PDF-bilagor behöver aktiveras av administratören.</p> : <>
           <ul className="mt-2 divide-y divide-[#D5DCDD]">{selected.map((ref) => {
             const file = pdfs.find((f) => f.id === ref.fileId)
-            return <li key={ref.fileId} className="flex min-w-0 items-center gap-2 py-2">{file ? <a className="flex min-h-11 min-w-0 flex-1 items-center gap-2 break-words text-sm text-[#206961] underline" target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/attachments/${file.id}`}><ExternalLink size={16} className="shrink-0" />{file.fileName}</a> : <span className="min-w-0 flex-1 text-sm text-amber-800">Vald PDF är inte tillgänglig.</span>}<button type="button" className={`${button} h-11 w-11 shrink-0 px-0`} aria-label={`Ta bort PDF ${file?.fileName || 'som saknas'}`} title="Ta bort kopplingen" onClick={() => toggle(ref.fileId, false)}><Trash2 size={16} /></button></li>
+            return <li key={ref.fileId} className="flex min-w-0 items-center gap-2 py-2">{file ? <a className="flex min-h-11 min-w-0 flex-1 items-center gap-2 break-words text-sm text-[#206961] underline" target="_blank" rel="noreferrer" href={`/api/action-cases/${caseId}/attachments/${file.id}`}><ExternalLink size={16} className="shrink-0" />{file.fileName}</a> : <span className="min-w-0 flex-1 text-sm text-amber-800">Vald PDF är inte tillgänglig.</span>}
+              {file && <PreviewPdfButton file={file} />}
+              <button type="button" className={`${button} h-11 w-11 shrink-0 px-0`} aria-label={`Ta bort PDF ${file?.fileName || 'som saknas'}`} title="Ta bort kopplingen" onClick={() => toggle(ref.fileId, false)}><Trash2 size={16} /></button></li>
           })}</ul>
           <div className="mt-3 flex flex-wrap gap-3"><label className="min-w-0 flex-1 text-sm">Från projektet<select className={field} value="" disabled={references.length >= 30} onChange={(e) => { if (e.target.value) toggle(e.target.value, true) }}><option value="">Välj PDF…</option>{pdfs.filter((f) => !selected.some((r) => r.fileId === f.id)).map((f) => <option value={f.id} key={f.id}>{f.fileName}</option>)}</select></label><button type="button" disabled={references.length >= 30} className={`${button} self-end`} onClick={() => uploadInput.current?.click()}><Upload size={16} /> Ladda upp PDF</button><input ref={uploadInput} className="hidden" type="file" accept="application/pdf,.pdf" aria-label="Ladda upp PDF till alternativet" onChange={(e) => void upload(e.target.files?.[0])} /></div>
         </>}
@@ -126,9 +130,10 @@ export default function CustomerChoiceOptionSheet({ caseId, orders, onOrders, on
         <PriceInput label="Kundpris inkl. moms (kr)" value={option.budgetOre} onChange={budgetOre => onChange({ budgetOre })} />}
     </>}
   </fieldset>
-  const order = offerAvailable && category && revision !== undefined
+  const order = declined && !existingOrder ? <p className="p-5" role="status">Bortvald. Kunden har valt ett annat alternativ.</p>
+    : offerAvailable && category && revision !== undefined
     ? existingOrder || (additionPrice(option) ?? 0) > 0
-      ? <ChoiceOrderReview key={category.id} orderRef={orderRef} onOrders={onOrders} caseId={caseId} item={option}
+      ? <ChoiceOrderReview key={category.id} declined={declined} orderRef={orderRef} onOrders={onOrders} caseId={caseId} item={option}
           category={category} files={pdfs.filter(f => selected.some(ref => ref.fileId === f.id))}
           revision={revision} onOpenPlan={onOpenPlan && (() => { onClose(); onOpenPlan(category.id) })} />
       : <p className="p-6 text-sm">{additionPrice(option) === 0
@@ -145,7 +150,7 @@ export default function CustomerChoiceOptionSheet({ caseId, orders, onOrders, on
     }}
     choice={{
       category: category?.title || 'Alternativ', available, mixed: offer.pricing.mode === 'mixed',
-      flush, scopeFiles, pricing, order,
+      flush, scopeFiles, scopePdfIds: selected.map(ref => ref.fileId), pricing, order,
       flushOrder: () => orderRef.current?.flush() ?? Promise.resolve(true),
       notice: error ? <p role="alert" className="mb-4 border-l-4 border-amber-500 bg-amber-50 p-3 text-sm">{error}</p> : null,
       editLine(id, data) {
