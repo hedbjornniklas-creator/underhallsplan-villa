@@ -135,7 +135,8 @@ const WorkInstructions = forwardRef<WorkInstructionsHandle, Props>(function Work
   const projectLibrary = [...new Map([...projectFiles, ...(workspace?.projectFiles || [])].map(file => [file.id, file])).values()]
   const availableFiles = [...new Map([...projectLibrary.map(file => ({ ...file, source: 'project' as const, sourceId: file.id, url: `/api/action-cases/${caseId}/attachments/${file.id}` })), ...knownFiles].map(file => [file.id, file])).values()]
   if (loading && !workspace) return <p className="work-instruction-muted" role="status"><Loader2 size={17} className="inline animate-spin" />Hämtar instruktioner…</p>
-  return <ItemPdfPanel key={itemId} caseId={caseId} files={availableFiles} ids={body.files.map(instructionFileKey)}>
+  return <ItemPdfPanel key={itemId} caseId={caseId} files={availableFiles} ids={body.files.map(instructionFileKey)}
+    allowProjectFiles={workspace?.readOnly === false}>
   <section className="work-instructions" aria-label="Momentets instruktioner">
     <header className="work-instruction-heading"><h3>Instruktioner</h3><span className="work-instruction-muted">Internt</span><span className="work-instruction-save" role="status">{autosave.busy ? 'Sparar…' : autosave.error ? 'Inte sparat' : autosave.dirty ? 'Ändringar väntar' : workspace ? 'Sparat' : ''}</span></header>
     {(error || autosave.error) && <div className="work-instruction-error" role="alert"><p>{error || autosave.error}</p><div className="work-instruction-tools">

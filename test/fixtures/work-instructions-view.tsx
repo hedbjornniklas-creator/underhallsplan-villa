@@ -8,10 +8,11 @@ import UppdragBrand from '@/components/tasks/UppdragBrand'
 import type { ActionCaseItemView } from '@/lib/action-cases/contracts'
 
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const previewCount = new URLSearchParams(location.search).get('unattached')
 const pdfs = ['Monteringsanvisning-golv.pdf','Läggningsritning.pdf'].map((fileName,i)=>({
   id:id(10+i),actionCaseItemId:id(2),fileName,type:'document' as const,contentType:'application/pdf',
   title:null,createdAt:'2026-11-14T08:00:00Z',fileSizeBytes:100,grantedParticipantIds:[]
-}))
+})).slice(0,Number(previewCount ?? 2))
 const item: ActionCaseItemView = {
   id: id(2), title: 'Golvläggning · Fiktivt dansprojekt', scope: 'Avtalad golvläggning enligt godkänd omfattning.',
   scopeConditions: 'Oförändrade förutsättningar.', scopeExclusions: 'Oförändrade undantag.', scopeAdvice: '', scopeNotesAvailable: true, scopeConditionsAvailable: true,
@@ -19,6 +20,7 @@ const item: ActionCaseItemView = {
   estimatedCost: 19000, customerPrice: 25000, updatedAt: '2026-11-14T08:00:00Z', costSuggestion: null,
   costLines: [{ id: id(3), category: 'material', description: 'Fiktivt golvmaterial', quantity: 10, unit: 'm2', unitCost: 1900, markupPercent: 20, vatRate: 25, priceSource: 'manual', sourceUrl: null, sourceCheckedAt: null, verified: true, sortOrder: 100, quantityBasis: 'provided', notes: null, updatedAt: '2026-11-14T08:00:00Z' }],
   contractWork: { locked: true, version: 1, revision: 1, documentId: id(4), differences: [], price: { editable: false, split: 'combined', amountOre: 2500000, labourOre: null, materialOre: null } },
+  ...(previewCount !== null && {scopeAttachmentIds: [], contractWork: undefined}),
 }
 function App() {
   const [open, setOpen] = useState(true), [dirty, setDirty] = useState(false), [mutations, setMutations] = useState(0)

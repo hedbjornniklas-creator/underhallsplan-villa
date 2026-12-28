@@ -54,6 +54,7 @@ export default function WorkInstructionFiles({ caseId, refs, files, projectFiles
       <ul className={picker === 'images' ? 'work-instruction-image-grid' : 'work-instruction-candidates'}>{candidates.map(file => <li key={file.id}>
         {picker === 'images' ? <button type="button" className="work-instruction-preview" title={`Granska ${file.fileName}`} aria-label={`Granska ${file.fileName}`} onClick={() => setOpened(file.id)}><ActionCaseAttachmentImage caseId={caseId} file={file} src={file.url} /></button> : <FileText size={18} aria-hidden="true" />}
         <span title={file.fileName}>{file.title || file.fileName}</span>
+        {picker === 'project' && <PreviewPdfButton file={file} />}
         <button type="button" className="work-instruction-icon" title={`Bifoga ${file.fileName}`} aria-label={`Bifoga ${file.fileName}`} disabled={disabled || full} onClick={() => onAdd(file)}><Plus size={17} /></button>
       </li>)}</ul>
       {!candidates.length && !(picker === 'images' && diary.loading) && <p className="work-instruction-muted">Inga fler matchande filer.</p>}

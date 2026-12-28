@@ -36,6 +36,7 @@ type ChoiceSheet = {
   mixed: boolean
   scopeFiles: ReactNode
   scopePdfIds: string[]
+  filesAvailable: boolean
   pricing: ReactNode
   footer: ReactNode
   order?: ReactNode
@@ -335,7 +336,7 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
       backdropPress.current = false
       if (outside) close()
     }}>
-    <div ref={dialog} role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="action-item-title" className={`h-dvh w-full ${choice ? 'gizmo-choice-sheet' : 'max-w-3xl'} bg-white text-slate-950 shadow-2xl outline-none ${tab === 'cost' ? 'gizmo-cost-sheet' : ''}`} onKeyDown={(event) => {
+    <div ref={dialog} role="dialog" aria-modal="true" tabIndex={-1} aria-labelledby="action-item-title" className={`h-dvh w-full max-w-none ${choice ? 'gizmo-choice-sheet' : ''} bg-white text-slate-950 shadow-2xl outline-none ${tab === 'cost' ? 'gizmo-cost-sheet' : ''}`} onKeyDown={(event) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         if (deleting) { rowDelete.current?.querySelector('button')?.focus(); setDeleting(null) }
@@ -379,7 +380,7 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
           <div className="mt-3 flex flex-wrap gap-2"><button type="button" className={secondary} disabled={working} onClick={() => setConfirmDelete(false)}>Avbryt</button><button type="button" className={`${secondary} text-rose-700`} disabled={working} onClick={() => void run(onDelete)}>{working ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}Ta bort permanent</button></div>
         </section>}
         {tab === 'order' ? choice?.order : tab === 'instructions' && caseId ? <WorkInstructions ref={instructions} caseId={caseId} itemId={item.id} choice={Boolean(choice)} projectFiles={attachments} onDirty={setInstructionDirty} onWorking={setInstructionWorking} /> : tab === 'scope' ?
-        <ItemPdfPanel key={item.id} caseId={caseId} files={attachments} ids={choice?.scopePdfIds ?? selectedFiles}>
+        <ItemPdfPanel key={item.id} caseId={caseId} files={attachments} ids={choice?.scopePdfIds ?? selectedFiles} allowProjectFiles={!choice || choice.filesAvailable}>
         <fieldset disabled={mutationBlocked} className="min-w-0 space-y-5">
           <label className="block text-sm font-semibold">Rubrik *<input className={inputClass} maxLength={choice ? 250 : undefined} value={title} onChange={(e) => changeScope({ title: e.target.value })} /></label>
           <label className="block text-sm font-semibold">Arbetets omfattning<textarea className={`${inputClass} py-3 leading-6`} rows={5} maxLength={choice ? 12000 : undefined} value={scope} onChange={(e) => changeScope({ scope: e.target.value })} /></label>
@@ -390,12 +391,14 @@ export default function ActionCaseItemSheet({ choice, item, caseId, projectTitle
           <label className="block text-sm font-semibold">Avrådan (valfritt)<textarea className={`${inputClass} py-3 leading-6`} rows={3} maxLength={6000} disabled={!item.scopeNotesAvailable} value={scopeAdvice} onChange={(e) => changeScope({ scopeAdvice: e.target.value })} /></label>
           {!item.scopeNotesAvailable && <p role="status" className="text-sm text-slate-600">Fälten Ingår inte och Avrådan behöver aktiveras av administratören.</p>}
           </>}
-          {choice ? choice.scopeFiles : <section className="border-t border-slate-200 pt-4" aria-label="Åtgärdens underlag">
+          {choice && choice.scopeFiles}
+        </fieldset>
+          {!choice && <section className="mt-5 border-t border-slate-200 pt-4" aria-label="Åtgärdens underlag">
             <h3 className="font-semibold">Bilder och dokument <span className="ml-2 text-sm font-normal text-slate-500">{selectedFiles.length} valda</span></h3>
-            <ActionCaseAttachmentPicker caseId={caseId} files={attachments} selectedIds={selectedFiles} inputName="scopeAttachment" selectionLabel="Använd i åtgärden" disabled={working} onChange={(id, checked) => changeScope({ scopeAttachmentIds: checked ? [...new Set([...selectedFiles, id])] : selectedFiles.filter((value) => value !== id) })} />
-            {selectedFiles.some((id) => !attachments.some((file) => file.id === id)) ? <p role="status" className="mt-3 text-sm text-amber-800">En vald fil finns inte längre. <button type="button" className="underline" onClick={() => changeScope({ scopeAttachmentIds: selectedFiles.filter((id) => attachments.some((file) => file.id === id)) })}>Ta bort otillgängliga val</button></p> : null}
+            <ActionCaseAttachmentPicker caseId={caseId} files={attachments} selectedIds={selectedFiles} inputName="scopeAttachment" selectionLabel="Använd i åtgärden" disabled={mutationBlocked} onChange={(id, checked) => changeScope({ scopeAttachmentIds: checked ? [...new Set([...selectedFiles, id])] : selectedFiles.filter((value) => value !== id) })} />
+            {selectedFiles.some((id) => !attachments.some((file) => file.id === id)) ? <p role="status" className="mt-3 text-sm text-amber-800">En vald fil finns inte längre. <button type="button" disabled={mutationBlocked} className="underline" onClick={() => changeScope({ scopeAttachmentIds: selectedFiles.filter((id) => attachments.some((file) => file.id === id)) })}>Ta bort otillgängliga val</button></p> : null}
           </section>}
-        </fieldset></ItemPdfPanel> : <>
+        </ItemPdfPanel> : <>
           {!onCustomerPricingChange && item.contractWork && <ActionCaseContractPrice link={item.contractWork} busy={working || dirty || Boolean(editing) || quoteEditing || bulkEditing || partEditing || lumpDirty || calculation?.hasUnsaved === true} onDirty={setAgreedPriceDirty} onSave={price => run(() => onCostAction('update_contract_work_price', { revision: item.contractWork!.revision, price }))} />}
           {item.lumpSum && <div className="gizmo-cost-toolbar"><div><h3>Intern kalkyl</h3><p>Exklusive moms</p></div><ActionCaseCostHelp /></div>}
           {item.lumpSumAvailable && (item.lumpSum || advanced === 'pricing') && <ActionCaseLumpSumEditor key={calculation ? item.id : JSON.stringify(item.lumpSum)} value={item.lumpSum ?? null} busy={mutationBlocked || (!calculation && dirty) || (!calculation && Boolean(editing)) || quoteEditing || bulkEditing || partEditing || !['scope_needed', 'pricing_needed', 'waiting_subcontractor', 'ready_for_quote'].includes(item.status)} onDirty={setLumpDirty}

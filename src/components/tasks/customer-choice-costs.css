@@ -3,7 +3,6 @@
 .gizmo-add-choice select { display: block; width: 100%; margin-top: 6px; border: 1px solid var(--uppdrag-line); padding: 10px 12px; background: white; }
 .gizmo-add-choice :is(input, select) { height: 46px; }
 .gizmo-add-choice button { flex-shrink: 0; min-height: 46px; }
-.uppdrag-scope .gizmo-choice-sheet.gizmo-cost-sheet { max-width: none; }
 .gizmo-choice-sheet .gizmo-order { height: 100%; padding: 0; }
 .gizmo-choice-sheet .gizmo-order .sir-review { display: flex; flex-direction: column; height: 100%; overflow: hidden; }
 .gizmo-order .sir-review > footer { flex-shrink: 0; }

@@ -150,7 +150,7 @@ export default function CustomerChoiceOptionSheet({ caseId, declined, orders, on
     }}
     choice={{
       category: category?.title || 'Alternativ', available, mixed: offer.pricing.mode === 'mixed',
-      flush, scopeFiles, scopePdfIds: selected.map(ref => ref.fileId), pricing, order,
+      flush, scopeFiles, filesAvailable, scopePdfIds: selected.map(ref => ref.fileId), pricing, order,
       flushOrder: () => orderRef.current?.flush() ?? Promise.resolve(true),
       notice: error ? <p role="alert" className="mb-4 border-l-4 border-amber-500 bg-amber-50 p-3 text-sm">{error}</p> : null,
       editLine(id, data) {

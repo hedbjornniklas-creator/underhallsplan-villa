@@ -1,5 +1,3 @@
-.uppdrag-scope .gizmo-cost-sheet { max-width: 1120px; }
-.gizmo-dialog-scope [role=dialog]:has(.gizmo-item-documents[data-original=true]) { max-width: none; }
 .gizmo-dialog-scope [role=tabpanel]:has(> .gizmo-item-documents) { display: flex; flex-direction: column; }
 .gizmo-item-documents { min-width: 0; --sir-line: 1px solid #d5dcdd; }
 .gizmo-item-documents .gizmo-item-fields { min-width: 0; overflow-y: auto; padding: 2px 12px 4px 2px; }
@@ -124,7 +122,6 @@
   .gizmo-cost-table-wrap { overflow: visible; }
   .gizmo-cost-sheet .gizmo-cost-table { min-width: 0; }
   .gizmo-cost-sheet .gizmo-cost-check label { min-height: 48px; }
-  .uppdrag-scope .gizmo-cost-sheet { max-width: none; }
   .gizmo-cost-toolbar { align-items: flex-start; }
   .uppdrag-scope .gizmo-cost-help-icon { flex-basis: 48px; width: 48px; height: 48px; min-height: 48px; }
   .uppdrag-scope .gizmo-cost-help-dialog { width: calc(100% - 16px); max-height: calc(100dvh - 16px); font-size: 16px; }

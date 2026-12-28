@@ -34,7 +34,7 @@ export default function ActionCaseAttachmentPicker({ caseId, files, selectedIds,
     </div> : null}
     {documents.length ? <ul className="divide-y divide-slate-100">{documents.map((file) => <li className="flex min-w-0 items-center gap-2" key={file.id}>
       <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 py-2 text-sm"><input name={inputName} type="checkbox" value={file.id} className="h-4 w-4 shrink-0 accent-violet-600" disabled={blocked(file.id)} checked={selectedIds.includes(file.id)} onChange={(e) => onChange(file.id, e.target.checked)} /><FileText size={18} className="shrink-0 text-slate-500" /><span className="min-w-0 break-words">{file.title || file.fileName}</span></label>
-      {selectedIds.includes(file.id) && <PreviewPdfButton file={file} />}
+      <PreviewPdfButton file={file} />
       {caseId ? <a className="inline-flex min-h-11 shrink-0 items-center text-sm text-violet-700 underline" aria-label={`Öppna ${file.fileName}`} href={actionCaseImageUrl(caseId, file.id)} target="_blank" rel="noreferrer">Öppna</a> : null}
     </li>)}</ul> : null}
     {caseId && openedId && images.some((image) => image.id === openedId) ? <ActionCaseImageViewer caseId={caseId} images={images} openedId={openedId} onOpen={setOpenedId} onClose={() => setOpenedId(null)} urlForFile={urlForFile} captionForFile={captionForFile} selection={{ selectedIds, disabled: blocked(openedId), onChange, label: selectionLabel }} /> : null}
