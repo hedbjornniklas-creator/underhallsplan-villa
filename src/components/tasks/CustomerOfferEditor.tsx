@@ -105,6 +105,7 @@ export default function CustomerOfferEditor({
   embedded = false,
   active = true,
   view: controlledView,
+  paymentRequest,
   onViewChange,
   onWorkspaceChange,
   onCustomerChanged,
@@ -126,6 +127,7 @@ export default function CustomerOfferEditor({
   embedded?: boolean
   active?: boolean
   view?: CustomerEditorView
+  paymentRequest?: { tab: PaymentView }
   onViewChange?: (view: CustomerEditorView) => void
   onWorkspaceChange?: (workspace: CustomerOfferWorkspace) => void
   onCustomerChanged?: () => void
@@ -181,6 +183,7 @@ export default function CustomerOfferEditor({
   const [timeReport, setTimeReport] = useState<TimeReport | null>(null)
   const paymentDirty = invoiceDirty || supplierDirty || timeDirty
   const [paymentView, setPaymentView] = useState<PaymentView>(() => {
+    if (paymentRequest) return paymentRequest.tab
     if (typeof window === 'undefined' || draftTarget !== 'contract') return 'budget'
     const query = new URLSearchParams(window.location.search)
     return query.get('view') === 'payments' && query.has('supplierInvoice') ? 'supplier' : 'budget'
@@ -189,6 +192,11 @@ export default function CustomerOfferEditor({
   const [purchases, setPurchases] = useState<PurchaseSelection>()
   const [supplierToOpen, setSupplierToOpen] = useState<string>()
   const [billingBasisId, setBillingBasisId] = useState<string | string[] | undefined>()
+  useEffect(() => {
+    if (!paymentRequest) return
+    setPaymentOrder(undefined)
+    setPaymentView(paymentRequest.tab)
+  }, [paymentRequest])
   const showTimeWarning = timeDirty && (paymentView !== 'time' || view !== 'payments')
   const planningDirtyRef = useRef(planningDirty)
   planningDirtyRef.current = planningDirty

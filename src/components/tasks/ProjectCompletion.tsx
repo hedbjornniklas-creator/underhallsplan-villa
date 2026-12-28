@@ -17,7 +17,7 @@ export default function ProjectCompletion({ caseId, active, refreshKey, blocked,
   // Status reads disable the controls, but only unacknowledged writes risk losing work.
   const pendingWrite = pending.current !== null
   useEffect(() => { onDirty(pendingWrite) }, [pendingWrite, onDirty])
-  useProjectSaveProtection({ label: 'Översikt · Projektavslut', pending: pendingWrite, detail: error || 'Ändringen av projektstatus är inte bekräftad.', view: 'overview' })
+  useProjectSaveProtection({ label: 'Projektegenskaper · Projektavslut', pending: pendingWrite, detail: error || 'Ändringen av projektstatus är inte bekräftad.', view: 'properties' })
   useEffect(() => {
     if (!active || pending.current) return
     const controller = new AbortController()

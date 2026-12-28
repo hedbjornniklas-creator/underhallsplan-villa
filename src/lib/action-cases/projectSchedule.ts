@@ -9,7 +9,7 @@ export type ProjectScheduleRow = {
   status: keyof typeof scheduleStatuses
   sourceItemId: string | null
 }
-export type ProjectSchedule = { available: boolean; revision: number; rows: ProjectScheduleRow[]; sharedRows: ProjectScheduleRow[] }
+export type ProjectSchedule = { available: boolean; revision: number; rows: ProjectScheduleRow[]; sharedRows: ProjectScheduleRow[]; updatedAt?: string }
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 function date(value: unknown) {
   if (value === '') return ''

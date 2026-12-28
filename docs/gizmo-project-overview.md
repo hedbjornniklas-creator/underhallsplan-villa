@@ -1,5 +1,22 @@
 # Projektöversikt: Nästa steg
 
+## Uppdatering 2026-12-28
+
+- Projektavslut och projektansvarig finns i Projektegenskaper. Översikten är
+  en läsvy. Avslut och återöppning behåller befintliga kontroller.
+- Nästa steg och Att hantera utgår från samma urval. Godkända beställningar
+  är inte obesvarade kundval. Ett nytt utkast eller en låst ändring följs
+  upp separat. Passerat slutdatum på ett öppet moment kräver uppföljning,
+  inte en automatisk statusändring.
+- Ekonomi visar avtalat fast pris inklusive godkända tillägg, fakturerat
+  totalt, återstående fast pris och rapporterade timmar. Beloppen är
+  exklusive moms. Löpande fakturering minskar inte fastprissaldot.
+  Vid osäker fakturastatus visas ingen beräknad rest. Avtalsutkast och
+  fördelningsavvikelser märks separat med sin momsbas.
+- Senaste aktivitet visar de tre senaste tillgängliga händelserna från
+  frågor, filer, avtal, beställningar, tidsplan, fakturering och tid.
+  Tidsrapportens fritext och fakturarader behövs inte för sammanställningen.
+
 ## Beslut 2026-10-20
 
 Användaren har valt layoutförslagets variant **Nästa steg** och godkänt att

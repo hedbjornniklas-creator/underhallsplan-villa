@@ -30,6 +30,19 @@ export async function GET(_request: Request, { params }: Params) {
     const manager = project.data.manager_profile_id === ctx.userId
     const rows: TimeEntry[] = []
     const size = 500
+    if (new URL(_request.url).searchParams.get('view') === 'overview') {
+      let hundredths = 0, updatedAt: string | null = null
+      for (let offset = 0; ; offset += size) {
+        const { data, error } = await db.from('action_case_time_entries')
+          .select('hundredths,updated_at,removed').eq('org_id', ctx.orgId).eq('action_case_id', caseId)
+          .order('updated_at', { ascending: false }).order('id').range(offset, offset + size - 1)
+        if (error) throw Error('TIME_FAILED')
+        updatedAt ??= data[0]?.updated_at ?? null
+        for (const row of data) if (!row.removed) hundredths += row.hundredths
+        if (data.length < size) break
+      }
+      return NextResponse.json({ hundredths, updatedAt, closed }, { headers: { 'Cache-Control': 'private, no-store' } })
+    }
     for (let offset = 0; ; offset += size) {
       const { data, error } = await db.from('action_case_time_entries')
         .select('id,revision,work_date,target,target_title,note,hundredths,created_by')

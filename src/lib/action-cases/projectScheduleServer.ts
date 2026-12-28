@@ -15,10 +15,10 @@ async function requireCase(ctx: Context, caseId: string) {
 }
 export async function getProjectSchedule(ctx: Context, caseId: string): Promise<ProjectSchedule> {
   await requireCase(ctx, caseId)
-  const result = await createSupabaseAdminClient().from('action_case_schedules').select('revision,rows,shared_rows').eq('org_id', ctx.orgId).eq('action_case_id', caseId).maybeSingle()
+  const result = await createSupabaseAdminClient().from('action_case_schedules').select('revision,rows,shared_rows,updated_at').eq('org_id', ctx.orgId).eq('action_case_id', caseId).maybeSingle()
   if (missing(result.error?.code)) return { available: false, revision: 0, rows: [], sharedRows: [] }
   check(result.error)
-  return { available: true, revision: result.data?.revision ?? 0, rows: normalizeScheduleRows(result.data?.rows ?? []), sharedRows: normalizeScheduleRows(result.data?.shared_rows ?? []) }
+  return { available: true, revision: result.data?.revision ?? 0, rows: normalizeScheduleRows(result.data?.rows ?? []), sharedRows: normalizeScheduleRows(result.data?.shared_rows ?? []), updatedAt: result.data?.updated_at }
 }
 export async function writeProjectSchedule(ctx: Context, caseId: string, payload: Record<string, unknown>) {
   await requireCase(ctx, caseId)

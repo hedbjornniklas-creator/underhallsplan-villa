@@ -19,6 +19,8 @@ import ProjectBillingEditor from './ProjectBillingEditor'
 import { activeSigningVersion } from '@/lib/action-cases/contractSigning'
 import ProjectQuestions, { type QuestionOpenRequest } from './ProjectQuestions'
 import ProjectOverview from './ProjectOverview'
+import ProjectCompletion from './ProjectCompletion'
+import type { OverviewPaymentTab } from '@/lib/action-cases/projectOverview'
 import ProjectCostOverview from './ProjectCostOverview'
 import ProjectManagerField from './ProjectManagerField'
 import ProjectCustomerSharing from './ProjectCustomerSharing'
@@ -185,6 +187,7 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
   const loadQuestionList = useMemo(() => createQuestionListLoader(caseId, questionsRefresh === 0 ? initialQuestionList : undefined),
     [caseId, initialQuestionList, questionsRefresh])
   const [overviewRefresh, setOverviewRefresh] = useState(0)
+  const [paymentRequest, setPaymentRequest] = useState<{ tab: OverviewPaymentTab }>()
   const overviewChanged = useCallback(() => setOverviewRefresh(value => value + 1), [])
   const [questionOpenRequest, setQuestionOpenRequest] = useState<QuestionOpenRequest | null>(null)
   const [questionFromTodo, setQuestionFromTodo] = useState(false)
@@ -258,7 +261,11 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
     return () => narrow.removeEventListener('change', update)
   }, [])
   const displayedView = useRef(view)
-  useEffect(() => { displayedView.current = view }, [view])
+  useEffect(() => {
+    displayedView.current = view
+    // These editors can persist changes without replacing the project workspace.
+    if (view === 'payments' || view === 'choices' || view === 'contract') overviewChanged()
+  }, [view, overviewChanged])
   const header = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null)
   const previousView = useRef(view)
   const keyboardTabChange = useRef(false)
@@ -291,12 +298,13 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
     } catch (error) { setRenameError(error instanceof Error ? error.message : 'Projektnamnet kunde inte sparas.') }
     finally { renameRunning.current = false; setRenameBusy(false) }
   }
-  const navigate = useCallback((next: ProjectView, source?: 'arrows' | 'menu' | 'billing') => {
+  const navigate = useCallback((next: ProjectView, source?: 'arrows' | 'menu' | 'billing', paymentTab?: OverviewPaymentTab) => {
     if (senderPending || customerSelectionPending) return
     next = availableProjectView(next, fileLibraryPilot, isBuildingProject)
     const change = () => {
       keyboardTabChange.current = source === 'arrows' && next !== displayedView.current
       focusBilling.current = source === 'billing'
+      if (next === 'payments' && paymentTab) setPaymentRequest({ tab: paymentTab })
       setView(next)
       if (source === 'menu' && !compactViewport) setDesktopMenuOpen(false)
       setMobileMenuOpen(false)
@@ -411,8 +419,8 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
       </nav>
       <div className="gizmo-project-content" id={`project-content-${caseId}`} role="tabpanel" aria-label={sectionLabel}>
         {isBuildingProject ? <ProjectOverview key={`overview:${caseId}`} project={project} offer={offer} initialSchedule={initialSchedule} loadQuestionList={loadQuestionList} active={view === 'overview'} refreshKey={questionsRefresh + overviewRefresh}
-          completionBlocked={senderPending || billingDirty || offerDirty || estimateDirty || workDirty || workBusy || pilotFilesBusy || scheduleDirty || questionsDirty || diaryDirty || sharingDirty || renameBusy || renameDirty} onStatus={receiveStatus} onCompletionDirty={setCompletionDirty}
-          questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} onNavigate={navigate} onQuestion={openQuestion} /> : view === 'overview' && <section aria-label="Projektöversikt" className="gizmo-project-properties">
+          questionsDirty={questionsDirty} scheduleDirty={scheduleDirty} economyDirty={offerDirty || billingDirty}
+          onNavigate={(target, tab) => navigate(target, undefined, tab)} onQuestion={openQuestion} /> : view === 'overview' && <section aria-label="Projektöversikt" className="gizmo-project-properties">
           <div className="gizmo-section-heading"><h2>Projektöversikt</h2></div>
           <dl className="my-4 flex flex-wrap gap-6">
             <div><dt className="gizmo-secondary">Projekttyp</dt><dd>Enkelt projekt</dd></div>
@@ -457,6 +465,11 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
         </section>
         {isBuildingProject && <div className={view === 'properties' ? 'gizmo-project-properties mt-5' : undefined}>
           <ProjectCustomerSharing key={caseId} caseId={caseId} active={view === 'properties' || view === 'customer'} preview={view === 'customer'} refreshKey={questionsRefresh} onDirty={setSharingDirty} onPreview={() => navigate('customer')} />
+          <div hidden={view !== 'properties'}>
+            <ProjectCompletion key={caseId} caseId={caseId} active={view === 'properties'} refreshKey={questionsRefresh + overviewRefresh}
+              blocked={senderBlocked || senderPending || pilotFilesBusy || questionsDirty || diaryDirty || sharingDirty}
+              onStatus={receiveStatus} onDirty={setCompletionDirty} />
+          </div>
         </div>}
         </div>
         {/* Keep the existing editors mounted so switching sections cannot discard drafts or uploads. */}
@@ -472,7 +485,7 @@ function ProjectContent({ caseId, initialWorkspace, initialQuestionList, initial
           <ProjectFileLibrary key={caseId} caseId={caseId} onBusyChange={setPilotFilesBusy} />
         </section>}
         {isBuildingProject && <><div hidden={!offerViews[view] || view === 'offer' || view === 'offerReview'}>
-          {initialOffer ? showContract && <CustomerOfferEditor key={`contract:${senderReset}`} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
+          {initialOffer ? showContract && <CustomerOfferEditor key={`contract:${senderReset}`} paymentRequest={paymentRequest} actionCase={project} initial={offer ?? initialOffer} issuerName={issuerName} replyEmail={replyEmail} contractorSource={contractorSource} projectOperationPending={senderPending}
             embedded draftTarget="contract" linkedRevision={Math.max(0, ...project.items.map(item => item.contractWork?.revision ?? 0))} offerItems={estimate?.draft.items ?? []} active={Boolean(offerViews[view]) && view !== 'offer' && view !== 'offerReview'} view={view !== 'offer' && view !== 'offerReview' ? offerViews[view] ?? 'contract' : 'contract'} onViewChange={navigateOffer} onWorkspaceChange={receiveContract} onCustomerChanged={customerChanged} onDirtyChange={setOfferDirty} sharedSchedule={sharedSchedule} sourcePending={workDirty || workBusy || scheduleDirty} />
             : <section className="gizmo-empty" role="alert"><h2>{sectionLabel}</h2><p>{initialOfferError || 'Offertuppgifterna kunde inte hämtas. Kalkyl och filer är fortfarande tillgängliga.'}</p><button className="gizmo-button" onClick={() => window.location.reload()}>Försök igen</button></section>}
         </div>

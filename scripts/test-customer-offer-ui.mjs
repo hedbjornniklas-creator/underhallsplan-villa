@@ -354,11 +354,12 @@ let overviewReadFailure = false
 if (process.argv.includes('--project-overview')) {
   const date = days => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10)
   projects.cases[0].title = 'TEST: Projektöversikt – Nästa steg'
+  projects.cases[0].isBuildingProject = true
   projects.cases[0].attachments = []
   projects.cases[0].items.forEach(item => { item.lumpSum = { internalCost: null, customerPrice: 832000, vatRate: 25, verified: false }; item.customerPrice = 832000 })
   state.draft.baseAmountOre = 200000000; state.draft.pricingMode = 'total'; delete state.draft.contractPricing
   state.draft.paymentPlan = { version: 1, installments: [{ id: id(80), title: 'Efter färdig grund', condition: '', plannedDate: '', amountOre: 99000000 }, { id: id(81), title: 'Efter tätt tak', condition: '', plannedDate: '', amountOre: 99000000 }] }
-  state.offers = [published(state.draft)]
+  state.offers = [{ ...published(state.draft), status: 'accepted', acceptedAt: new Date(Date.now() - 86400000).toISOString(), acceptedTotalOre: state.draft.baseAmountOre }]
   state.planning.items = [{ id: id(850), title: 'Fönster A', scope: 'Fiktivt underlag', status: 'planned', budgetOre: 10000000, decisionBy: '', optionGroup: 'Fönster' }, { id: id(851), title: 'Fönster B', scope: 'Fiktivt underlag', status: 'planned', budgetOre: 12000000, decisionBy: '', optionGroup: 'Fönster' }]
   state.planning.categories = [{ id: id(850), title: 'Fönster', specification: 'TEST', optionIds: [id(850), id(851)], decisionBy: date(3) }]
   state.planning.sharedItems = []; delete state.planning.sharedChoices
@@ -557,6 +558,17 @@ const server = createServer(async (req, res) => {
     json({ ok: true }); return
   }
   if (path.endsWith('/billing') && req.method === 'GET') { json(billing); return }
+  if (req.method === 'GET' && process.argv.includes('--project-overview')) {
+    if (path.endsWith('/administration')) { json({status:'pricing',revision:1,canManage:false,openQuestions:1,events:[]}); return }
+    if (new URL(req.url,'http://localhost').searchParams.get('view') === 'overview') {
+      if (path.endsWith('/time-entries')) { json({closed:false,hundredths:3456,updatedAt:new Date().toISOString()}); return }
+      if (path.endsWith('/billing-flow')) {
+        json({ baseCandidate:160000000, baseBilled:20000000, additions:10000000, additionsBilled:1500000,
+          billed:26000000, review:0, latest:{operation:'register_invoice',at:new Date().toISOString()} })
+        return
+      }
+    }
+  }
   if (path.endsWith('/time-entries') && req.method === 'GET') { json({closed:false,rows:[]}); return }
   if (path.endsWith('/supplier-invoices') && req.method === 'GET' && process.argv.includes('--economy-navigation')) { json({userId:id(90), invoices:[], targets:[], billingProgress:{}}); return }
   if (path.endsWith('/billing-flow') && req.method === 'GET' && process.argv.includes('--economy-navigation')) {
@@ -1108,7 +1120,44 @@ else {
       )
       assert.deepEqual(errors, [], label)
     }
-    if (process.argv.includes('--economy-navigation')) {
+    if (process.argv.includes('--project-overview')) {
+      const url = origin + '/uppdrag/' + projects.cases[0].id
+      const home = '.gizmo-home:not([hidden])'
+      const visible = { visible:true, timeout:8000 }
+      for (const width of [1440,390,320]) {
+        await page.setViewport({width,height:950})
+        await page.goto(url+'?view=overview&overview-test=1',{waitUntil:'networkidle0'})
+        await page.waitForSelector(home+' .gizmo-home-moneylink',visible)
+        const finance = await page.$eval('.gizmo-home-finance', el=>el.innerText.replace(/\s/g,''))
+        for (const v of ['1700000,00','260000,00','1485000,00','34,56tim']) assert.ok(finance.includes(v),finance)
+        assert.equal(await page.$(home+' .gizmo-closeout'),null)
+        const checkCounts = async () => assert.equal(await page.$eval('.gizmo-home-count',e=>e.innerText),await page.$eval('.gizmo-home-ring-label strong',e=>e.innerText))
+        await checkCounts()
+        await page.click('.gizmo-home-segment button:last-child')
+        await checkCounts()
+        await page.click('.gizmo-home-segment button:first-child')
+        await layout('Projektöversikt '+width)
+        await page.screenshot({path:resolve(output,'overview-'+width+'.png'),fullPage:true})
+        for (const [selector,tab] of [['.gizmo-home-moneylink:nth-of-type(3)','time'],['.gizmo-home-moneylink:first-of-type','basis'],['.gizmo-home-moneylink:nth-of-type(2)','plan'],['.gizmo-home-finance .gizmo-home-link','budget'],['[aria-label="Öppna: Tidrapport uppdaterad"]','time']]) {
+          await page.click(home+' '+selector)
+          await page.waitForSelector('[data-payment-tab='+tab+'][aria-selected=true]',visible)
+          await page.goBack()
+          await page.waitForSelector(home+' .gizmo-home-moneylink',visible)
+        }
+        await page.click('.gizmo-home-lanerow')
+        await page.waitForFunction(()=>location.search.includes('view=schedule'))
+        await page.goBack()
+        await page.waitForSelector(home,visible)
+        await page.goto(url+'?view=properties',{waitUntil:'networkidle0'})
+        await page.waitForSelector('.gizmo-closeout',visible)
+        await layout('Projektegenskaper '+width)
+      }
+      assert.deepEqual(errors,[])
+      assert.deepEqual(writes,[])
+      assert.deepEqual(external,[])
+      assert.equal(JSON.stringify({draft:state.draft,offers:state.offers,signingVersions:state.signingVersions}),overviewContractBaseline)
+      console.log('PASS project home, tasks, time, billing, schedule and properties without writes')
+    } else if (process.argv.includes('--economy-navigation')) {
       const url = origin + '/uppdrag/' + projects.cases[0].id + '?view=payments'
       const originalRecipient = structuredClone(state.recipient)
       const customer = '.gizmo-project-properties [aria-label="Fakturakund"]'

@@ -6,17 +6,21 @@ import { customerOfferBaseAmount, type CustomerOfferWorkspace } from './customer
 // @ts-expect-error Node strip-types tests require the explicit extension.
 import { activeSigningVersion } from './contractSigning.ts'
 // @ts-expect-error Node strip-types tests require the explicit extension.
-import { legacyChoiceCategories } from './customerPlanning.ts'
+import { currentCategoryChoice, legacyChoiceCategories } from './customerPlanning.ts'
+import type { projectBillingSummary } from './economyOverview'
 import type { QuestionWorkspace } from './projectQuestions'
 import type { ProjectQuestionList } from './projectQuestionList'
 import type { ProjectSchedule } from './projectSchedule'
 import type { ProjectView } from './projectNavigation'
 
+export type OverviewPaymentTab = 'budget' | 'plan' | 'time' | 'basis'
+export type OverviewBilling = ReturnType<typeof projectBillingSummary>
+export type OverviewTime = { hundredths: number; updatedAt: string | null; closed: boolean }
 export type OverviewPoint = {
   id: string; title: string; owner: string; source: string; view: ProjectView
-  questionId?: string; due: string | null; mine: boolean
+  questionId?: string; due: string | null; mine: boolean; paymentTab?: OverviewPaymentTab
 }
-export type OverviewActivity = { id: string; title: string; actor: string; at: string; view: ProjectView; questionId?: string }
+export type OverviewActivity = { id: string; title: string; actor: string; at: string; view: ProjectView; questionId?: string; paymentTab?: OverviewPaymentTab }
 export const overviewToday = (now = new Date()) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
 const day = (date: string) => Date.parse(`${date}T12:00:00Z`)
 export const overviewDate = (date: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short' }) =>
@@ -51,16 +55,24 @@ export function overviewContract(offer: CustomerOfferWorkspace | null) {
   const planAmount = plan?.installments.length && plan.installments.every(row => row.amountOre !== null)
     ? plan.installments.reduce((sum, row) => sum + row.amountOre!, 0) : null
   return { draft, label, shared, source, base, planAmount, difference: base !== null && planAmount !== null ? base - planAmount : null,
-    version: version?.version ?? null, at: accepted?.acceptedAt ?? published?.publishedAt ?? paper?.createdAt ?? null }
+    approved: Boolean(accepted || paper?.delivery?.signedCopy),
+    version: version?.version ?? null, at: accepted?.acceptedAt ?? published?.sentAt ?? published?.publishedAt ?? paper?.delivery?.signedCopy?.registeredAt ?? paper?.createdAt ?? null }
 }
 
-export function projectOverview(project: ActionCaseView, offer: CustomerOfferWorkspace | null, questions: ProjectQuestionList | QuestionWorkspace | null, schedule: ProjectSchedule | null, today: string) {
+export function overviewFinance(billing: OverviewBilling, approved: boolean) {
+  const base = approved ? billing.baseCandidate : null
+  const fixed = base === null && billing.additions === null ? null : (base ?? 0) + (billing.additions ?? 0)
+  const remaining = fixed === null || billing.review ? null : fixed - (approved ? billing.baseBilled : 0) - billing.additionsBilled
+  return { fixed, remaining, billed: billing.billed, review: billing.review }
+}
+
+export function projectOverview(project: ActionCaseView, offer: CustomerOfferWorkspace | null, questions: ProjectQuestionList | QuestionWorkspace | null, schedule: ProjectSchedule | null, today: string, billing?: OverviewBilling | null, time?: OverviewTime | null) {
   const contract = overviewContract(offer)
   const manager = questions?.assignees.find(person => person.kind === 'profile' && person.id === questions.managerId)?.name || 'Projektansvarig'
   const managedByMe = Boolean(questions?.userId && questions.userId === questions.managerId)
   const points: OverviewPoint[] = []
   const paper = activeSigningVersion(offer?.signingVersions)
-  if (paper?.signedCopyTask && !paper.delivery?.signedCopy) {
+  if (paper?.signedCopyTask && !paper.delivery?.signedCopy && !['approved', 'cancelled'].includes(paper.signedCopyTask.status)) {
     const task = paper.signedCopyTask
     const owner = questions?.assignees.find(person => person.kind === 'profile' && person.id === task.assigneeProfileId)?.name || 'Uppgiftens ansvariga'
     points.push({ id: `contract-upload:${paper.id}`, title: 'Ladda upp signerat avtal', owner, source: `Avtal · version ${paper.version}`, view: 'contract', due: task.dueAt || null,
@@ -75,17 +87,45 @@ export function projectOverview(project: ActionCaseView, offer: CustomerOfferWor
   }
   const planning = offer?.planning
   const categories = planning?.available ? planning.categories ?? legacyChoiceCategories(planning.items) : []
-  const pendingChoices = categories.filter(category => {
+  const pendingChoices: typeof categories = []
+  for (const category of categories) {
+    if (!category.optionIds.length) continue
+    const orders = planning?.orders?.filter(order => order.orderId === category.id && category.optionIds.includes(order.optionId)) ?? []
+    const open = orders.find(order => order.status !== 'approved')
+    if (open) {
+      const locked = open.status === 'locked'
+      points.push({ id: `order:${category.id}`, title: category.title, owner: manager, mine: managedByMe, view: 'choices',
+        source: locked ? 'Beställning · inväntar underskrift' : 'Beställning · utkast', due: null })
+      continue
+    }
+    if (orders.some(order => order.status === 'approved')) continue
     const shared = planning?.sharedChoices
-    const choice = shared?.choices.find(choice => choice.categoryId === category.id && choice.categoryVersion === shared.versions[category.id])
+    const choice = currentCategoryChoice(shared, category.id)
     const old = shared?.categories.find(row => row.id === category.id)
-    return category.optionIds.length > 0 && !(choice?.optionId && category.optionIds.includes(choice.optionId) && old && old.title === category.title && old.specification === category.specification && old.decisionBy === category.decisionBy && JSON.stringify(old.optionIds) === JSON.stringify(category.optionIds))
-  })
-  for (const category of pendingChoices) points.push({ id: `choice:${category.id}`, title: category.title, owner: 'Beställaren', source: 'Val och tillval', view: 'choices', due: category.decisionBy || null, mine: false })
-  if (contract.difference !== null && contract.difference !== 0) points.push({ id: 'payment-difference', title: 'Stäm av betalningsplanen', owner: manager, source: 'Betalningsplan', view: 'payments', due: null, mine: managedByMe })
+    const chosen = shared?.items?.find(item => item.id === choice?.optionId)
+    const current = planning?.items.find(item => item.id === choice?.optionId)
+    const sharedCategory = old && old.title === category.title && old.specification === category.specification
+      && old.decisionBy === category.decisionBy && JSON.stringify(old.optionIds) === JSON.stringify(category.optionIds)
+    if (sharedCategory && choice?.optionId && category.optionIds.includes(choice.optionId)
+      && (!shared?.items || (chosen && JSON.stringify(chosen) === JSON.stringify(current)))) continue
+    pendingChoices.push(category)
+    points.push({ id: `choice:${category.id}`, title: category.title, owner: sharedCategory ? 'Beställaren' : manager,
+      source: 'Val och tillval', view: 'choices', due: category.decisionBy || null, mine: !sharedCategory && managedByMe })
+  }
+  if (contract.difference !== null && contract.difference !== 0) points.push({ id: 'payment-difference', title: 'Stäm av betalningsplanen', owner: manager, source: 'Betalningsplan', view: 'payments', paymentTab: 'plan', due: null, mine: managedByMe })
+  if (billing?.review) points.push({ id: 'invoice-review', title: 'Stäm av faktureringen', owner: manager, source: 'Underlag och fakturor', view: 'payments', paymentTab: 'basis', due: null, mine: managedByMe })
   const rows = schedule?.available ? schedule.rows : []
-  for (const row of rows) if (row.status !== 'completed' && (!row.startDate || !row.endDate)) points.push({ id: `schedule:${row.id}`, title: row.title || 'Namnlöst moment', owner: manager, source: 'Tidsplan · datum saknas', view: 'schedule', due: null, mine: managedByMe })
-  points.sort((a, b) => (a.due ? pointDay(a.due) : '9999-12-31').localeCompare(b.due ? pointDay(b.due) : '9999-12-31') || a.title.localeCompare(b.title, 'sv'))
+  for (const row of rows) {
+    if (row.status === 'completed') continue
+    const pastEnd = row.endDate && row.endDate < today
+    if (!pastEnd && row.startDate && row.endDate) continue
+    points.push({ id: `schedule:${row.id}`, title: row.title || 'Namnlöst moment', owner: manager,
+      source: pastEnd ? 'Tidsplan · följ upp slutdatum' : 'Tidsplan · datum saknas', view: 'schedule',
+      due: pastEnd ? row.endDate : null, mine: managedByMe })
+  }
+  points.sort((a, b) => (a.due ? pointDay(a.due) : '9999-12-31').localeCompare(b.due ? pointDay(b.due) : '9999-12-31')
+    || (a.due && b.due ? (a.due.length === 10 ? Infinity : Date.parse(a.due)) - (b.due.length === 10 ? Infinity : Date.parse(b.due)) : 0)
+    || a.title.localeCompare(b.title, 'sv'))
   const items = project.items.filter(item => !['cancelled', 'declined'].includes(item.status))
   const amounts = items.map(overviewItemAmount)
   const calculation = amounts.length && amounts.every(amount => amount !== null) ? amounts.reduce<number>((sum, amount) => sum + amount!, 0) : null
@@ -101,6 +141,21 @@ export function projectOverview(project: ActionCaseView, offer: CustomerOfferWor
   }
   for (const file of project.attachments) activities.push({ id: `file:${file.id}`, title: file.title || file.fileName, actor: 'Fil tillagd', at: file.createdAt, view: 'files' })
   if (contract.at) activities.push({ id: 'contract-version', title: `Avtal: ${contract.label.toLocaleLowerCase('sv')}`, actor: contract.source, at: contract.at, view: 'contract' })
+  if (schedule?.available && schedule.updatedAt) activities.push({ id: 'schedule', title: 'Tidsplan uppdaterad', actor: '', at: schedule.updatedAt, view: 'schedule' })
+  if (time?.updatedAt) activities.push({ id: 'time', title: 'Tidrapport uppdaterad', actor: '', at: time.updatedAt, view: 'payments', paymentTab: 'time' })
+  for (const order of planning?.orders ?? []) {
+    const category = categories.find(c => c.id === order.orderId)
+    if (!category || !order.updatedAt) continue
+    const status = { draft: 'Utkast uppdaterat', locked: 'Låst för underskrift', approved: 'Beställning godkänd' }[order.status]
+    activities.push({ id: `order:${order.orderId}:${order.version}`, title: `${status}: ${category.title}`, actor: '', at: order.updatedAt, view: 'choices' })
+  }
+  if (billing?.latest) {
+    const { operation, at } = billing.latest
+    const plan = ['save_planned_payment','remove_planned_payment','return_planned_payment','queue_planned_payments'].includes(operation)
+    const labels: Record<string, string> = { register_invoice: 'Faktura registrerad', record_opening_invoice: 'Tidigare faktura registrerad',
+      reserve_basis: 'Fakturaunderlag skapat', cancel_basis: 'Fakturaunderlag makulerat', export_basis: 'Fakturaunderlag exporterat', fortnox_draft_ready: 'Fortnox-utkast skapat' }
+    activities.push({ id: 'billing', title: plan ? 'Betalningsplan uppdaterad' : labels[operation] ?? 'Fakturering uppdaterad', actor: '', at, view: 'payments', paymentTab: plan ? 'plan' : 'basis' })
+  }
   activities.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
   return { contract, points, calculation, missingPrices: amounts.filter(amount => amount === null).length, nextStart, nextDecision, activities: activities.slice(0, 3) }
 }

@@ -22,6 +22,9 @@ window.fetch = async (input, options) => {
   }
   if (endpoint === 'questions') return json({ userId: 'me', managerId: null, assignees: [], questions: [] })
   if (endpoint === 'schedule') return json({ available: true, rows: [] })
+  if (endpoint === 'time-entries') return json({ closed: false, hundredths: 1250, updatedAt: null })
+  if (endpoint === 'billing-flow') return json({ baseCandidate: null, baseBilled: 0, additions: null, additionsBilled: 0, billed: 0, review: 0, latest: null })
+  if (endpoint === 'customer-offers') return json(offer)
   if (endpoint === 'manager') return json({ managerId: null, managerName: '', canEdit: false, people: [] })
   if (endpoint === 'administration') return json({ revision: 1, status: 'pricing', canManage: false, workComplete: false, invoiced: false, openQuestions: 0, events: [] })
   throw Error('Unexpected fixture endpoint')
@@ -33,7 +36,7 @@ function View() {
     <nav className="my-4 flex gap-2"><button className="gizmo-button" onClick={() => setActive(true)}>Översikt</button><button className="gizmo-button" onClick={() => setActive(false)}>Annan flik</button></nav>
     <details><summary>Fiktiva testverktyg</summary><button className="gizmo-button" onClick={() => inspect(n => n + 1)}>Läs antal hämtningar</button><button className="gizmo-button" onClick={() => { failNext = true; setRefreshKey(n => n + 1) }}>Testa hämtningsfel</button><button className="gizmo-button" onClick={() => setRefreshKey(n => n + 1)}>Ändra refreshnyckel</button><output>Frågor: {counts.questions} · Tidsplan: {counts.schedule}</output></details>
     {!active && <p>Annan flik · översikten finns kvar monterad.</p>}
-    <ProjectOverview project={project} offer={offer} active={active} refreshKey={refreshKey} questionsDirty={false} completionBlocked={false} onNavigate={() => {}} onQuestion={() => {}} onStatus={() => {}} onCompletionDirty={() => {}} />
+    <ProjectOverview project={project} offer={offer} active={active} refreshKey={refreshKey} questionsDirty={false} onNavigate={() => {}} onQuestion={() => {}} />
   </main></UppdragScope>
 }
 createRoot(document.getElementById('root')!).render(<View />)

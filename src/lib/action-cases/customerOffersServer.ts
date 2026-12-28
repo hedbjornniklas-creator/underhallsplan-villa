@@ -642,7 +642,7 @@ export async function getCustomerPlanning(ctx: Context, caseId: string): Promise
   let orders: CustomerPlanning['orders']
   if (project.manager_profile_id === ctx.userId && categories.length) {
     const active = await db.from('action_case_choice_orders')
-      .select('orderId:order_id,version,status,optionId:snapshot->>optionId')
+      .select('orderId:order_id,version,status,optionId:snapshot->>optionId,updatedAt:updated_at')
       .eq('org_id',ctx.orgId).eq('action_case_id',caseId).in('status',['draft','locked','approved'])
       .order('version',{ascending:false})
     if (active.error && !schemaMissing(active.error.code)) checked(active.error)

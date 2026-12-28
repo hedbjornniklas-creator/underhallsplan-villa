@@ -61,6 +61,20 @@ export function economyOverview(data: BillingWorkspace, approved: boolean, plann
   return { base, baseBilled, orders, fixed, fixedBilled, purchases:[...purchases.values()], otherBilled, billed, review }
 }
 
+// The project home only needs totals and the most recent user action, not the ledger or invoices.
+export function projectBillingSummary(data: BillingWorkspace) {
+  const { base, baseBilled, orders, billed, review } = economyOverview(data, true)
+  const latest = data.history.filter(event => !event.operation.startsWith('fortnox_draft_') || event.operation === 'fortnox_draft_ready')
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0]
+  return {
+    // The calling view still has to check whether the base version is signed.
+    baseCandidate: base, baseBilled, billed, review,
+    additions: orders.length ? orders.reduce((sum, order) => sum + order.amount, 0) : null,
+    additionsBilled: orders.reduce((sum, order) => sum + order.billed, 0),
+    latest: latest ? { operation: latest.operation, at: latest.at } : null,
+  }
+}
+
 export function projectPerformance(overview: ReturnType<typeof economyOverview> | null,
   baseCost: number | null, purchases: number | null, labor: ReturnType<typeof timeOutcome>) {
   const parts = [

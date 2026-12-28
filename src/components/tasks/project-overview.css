@@ -93,18 +93,17 @@
 .gizmo-home .gizmo-home-finance-amount { margin-bottom: 18px; }
 .gizmo-home .gizmo-home-finance-amount span, .gizmo-home .gizmo-home-finance-amount small { display: block; color: var(--home-muted); font-size: 12px; }
 .gizmo-home .gizmo-home-finance-amount strong { display: block; font-size: 25px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.5; overflow-wrap: anywhere; }
-.gizmo-home .gizmo-home-moneyrow { margin-bottom: 18px; }
-.gizmo-home .gizmo-home-moneyrow > div:first-child { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; margin-bottom: 7px; }
-.gizmo-home .gizmo-home-moneylink { text-align: left; padding: 4px 0; min-height: 36px; border: 0; background: transparent; color: var(--home-green); font-size: 12px; }
-.gizmo-home .gizmo-home-moneyrow strong { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.gizmo-home .gizmo-home-track { height: 8px; border-radius: 9px; background: var(--home-wash); position: relative; }
-.gizmo-home .gizmo-home-fill { height: 8px; border-radius: 9px; background: var(--home-green); }
-.gizmo-home .gizmo-home-fill.blue { background: var(--home-blue); }
-.gizmo-home .gizmo-home-reference { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--home-text); transform: translateX(-1px); }
+.gizmo-home .gizmo-home-moneylink { display: grid; width: 100%; padding: 8px 0; min-height: 42px; grid-template-columns: minmax(0, 1fr) max-content 14px; align-items: center; gap: 8px; text-align: left; border: 0; border-top: 1px solid var(--home-line); background: transparent; color: var(--home-green); font-size: 13px; }
+.gizmo-home .gizmo-home-moneylink strong { font-weight: 600; color: var(--home-text); font-variant-numeric: tabular-nums; }
+.gizmo-home .gizmo-home-moneylink:hover span { text-decoration: underline; }
+.gizmo-home .gizmo-home-finance { container-type: inline-size; }
+@container (max-width: 325px) {
+  .gizmo-home .gizmo-home-moneylink { grid-template-columns: 1fr 14px; gap: 3px; }
+  .gizmo-home .gizmo-home-moneylink strong { grid-column: 1; overflow-wrap: anywhere; }
+  .gizmo-home .gizmo-home-moneylink svg { grid-area: 1 / 2 / span 2; }
+}
 .gizmo-home .gizmo-home-finance-diff { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; margin-top: 6px; }
 .gizmo-home .gizmo-home-finance-diff > svg { color: var(--home-coral); }
-.gizmo-home .gizmo-home-finance-sub { display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--home-muted); margin-top: 10px; }
-.gizmo-home .gizmo-home-finance-sub::before { content: ''; width: 2px; height: 12px; background: var(--home-text); }
 .gizmo-home .gizmo-home-secondary { color: var(--home-muted); font-size: 12px; margin-top: 10px; }
 .gizmo-home .gizmo-home-empty { color: var(--home-muted); font-size: 14px; padding-block: 32px; min-height: 130px; }
 .gizmo-home .gizmo-home-charthead { display: grid; grid-template-columns: 125px minmax(0,1fr); font-size: 12px; color: var(--home-muted); margin-bottom: 9px; }
@@ -153,7 +152,6 @@
   .gizmo-home .gizmo-home-charthead { font-size: 11px; }
   .gizmo-home .gizmo-home-lanelabel { font-size: 12px; }
   .gizmo-home .gizmo-home-finance-amount strong { font-size: 24px; }
-  .gizmo-home .gizmo-home-moneyrow strong { font-size: 16px; }
 }
 @media(max-width: 420px) {
   .gizmo-home .gizmo-home-task { grid-template-columns: minmax(0,1fr) 66px 14px; }
@@ -162,6 +160,6 @@
   .gizmo-home .gizmo-home-ring, .gizmo-home .gizmo-home-ring svg { width: 120px; height: 120px; }
   .gizmo-home .gizmo-home-ring { flex-basis: 120px; }
   .gizmo-home .gizmo-home-ring-label strong { font-size: 29px; }
-  .gizmo-home .gizmo-home-ring-label span { font-size: 11px; }
+  .gizmo-home .gizmo-home-ring-label span { display: none; }
   .gizmo-home .gizmo-home-legend { min-width: 114px; font-size: 11px; }
 }

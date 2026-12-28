@@ -20,7 +20,7 @@ export type CustomerPlannedItem = {
   optionGroup?: string
   offer?: ChoiceOffer
 }
-export type ChoiceOrderState = { orderId: string; optionId: string; version: number; status: 'draft' | 'locked' | 'approved' }
+export type ChoiceOrderState = { orderId: string; optionId: string; version: number; status: 'draft' | 'locked' | 'approved'; updatedAt?: string }
 export type CustomerPlanning = {
   orders?: ChoiceOrderState[]
   revision: number

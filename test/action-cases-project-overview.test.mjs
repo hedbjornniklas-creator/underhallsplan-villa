@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { overviewContract, overviewItemAmount, overviewPointStatus, overviewTimeline, overviewToday, projectOverview } from '../src/lib/action-cases/projectOverview.ts'
+import { overviewContract, overviewFinance, overviewItemAmount, overviewPointStatus, overviewTimeline, overviewToday, projectOverview } from '../src/lib/action-cases/projectOverview.ts'
+import { projectBillingSummary } from '../src/lib/action-cases/economyOverview.ts'
+import { emptyBillingFlow } from '../src/lib/action-cases/billingFlow.ts'
 import { emptyCustomerOffer } from '../src/lib/action-cases/customerOffers.ts'
 
 const today = '2026-10-20'
@@ -102,6 +104,51 @@ test('choices are counted once per category, never summed into agreement or calc
   assert.equal(model(project(), o).points.filter(p => p.view === 'choices').length, 1)
   o.planning.categories = []
   assert.equal(model(project(), o).points.filter(p => p.view === 'choices').length, 0, 'deleted categories do not reappear from legacy options')
+})
+test('a signed addition resolves the category, a new revision requires one follow-up, not a new customer decision', () => {
+  const o = offer()
+  const orders = [{orderId:'bath',optionId:'opt',version:1,status:'approved',updatedAt:'2026-10-19T13:00:00Z'}]
+  o.planning = { available:true,items:[{id:'opt'}],categories:[{id:'bath',title:'Badrum',optionIds:['opt'],decisionBy:today}],orders }
+  const read = () => model(project(),o)
+  assert.equal(read().nextDecision,null)
+  assert.equal(read().points.some(p=>p.view==='choices'),false)
+  assert.equal(read().activities[0].title,'Beställning godkänd: Badrum')
+  orders.push({...orders[0],version:2,status:'draft'})
+  const points = read().points.filter(p=>p.view==='choices')
+  assert.equal(points.length,1)
+  assert.equal(points[0].mine,true)
+  assert.equal(read().nextDecision,null)
+  orders[1].status='locked'
+  assert.match(read().points.find(p=>p.view==='choices').source,/underskrift/)
+})
+test('follow up overdue and undated schedule rows but never completed work or future dates', () => {
+  const s = schedule([row('finished','2026-10-03','2026-10-04','completed'),row('check','2026-10-01','2026-10-19'),
+    row('current','2026-10-19',today,'in_progress'),row('later','2026-10-26','2026-10-27'),row('unknown')])
+  const state = model(project(),null,questions(),s)
+  assert.deepEqual(state.points.map(p=>[p.title,overviewPointStatus(p,today)]),[['check','late'],['unknown','undated']])
+  assert.equal(state.nextStart.title,'later')
+})
+test('financial snapshot counts an addition once, keeps running sales outside fixed remaining and omits the ledger', () => {
+  const part = {addition:{orderId:'a',optionId:'x',title:'Badrum',totalOre:82500000},customerVatRate:25}
+  const summary = projectBillingSummary({flow:emptyBillingFlow(),candidates:[part,part,part,part],baseFixedGrossOre:78350000,
+    history:[{operation:'register_invoice',at:'2026-10-20T08:00:00Z',actor:'SECRET'},{operation:'fortnox_draft_uploading',at:'2026-10-21T08:00:00Z'}]})
+  assert.equal(summary.additions,66000000)
+  assert.doesNotMatch(JSON.stringify(summary),/SECRET|Badrum|fortnox_draft|flow/)
+  const billed = {...summary,baseBilled:15670000,billed:33044543}
+  assert.deepEqual(overviewFinance(billed,true),{fixed:128680000,billed:33044543,remaining:113010000,review:0})
+  assert.equal(overviewFinance(billed,false).fixed,66000000)
+  assert.equal(overviewFinance({...billed,review:1},true).remaining,null)
+  assert.equal(overviewFinance({...billed,additions:null},false).fixed,null)
+})
+test('recent activity uses real registration dates, filters private notes and targets the correct tabs', () => {
+  const o = offer()
+  o.signingVersions = [{id:'locked',version:1,snapshot:o.draft,releasedAt:null,createdAt:'2026-10-01',delivery:{signedCopy:{registeredAt:'2026-10-20T12:00:00Z'}}}]
+  const time = {updatedAt:'2026-10-20T11:00:00Z',note:'SECRET'}
+  const billing = {latest:{operation:'register_invoice',at:'2026-10-20T10:00:00Z'},review:1}
+  const result = projectOverview(project(),o,questions(),{...schedule(),updatedAt:'2026-10-18T08:00:00Z'},today,billing,time)
+  assert.deepEqual(result.activities.map(a=>[a.view,a.paymentTab]),[['contract',undefined],['payments','time'],['payments','basis']])
+  assert.doesNotMatch(JSON.stringify(result.activities),/SECRET/)
+  assert.deepEqual(result.points.map(p=>p.paymentTab).sort(),['basis','plan'])
 })
 test('only the project manager owns unassigned planning and payment follow-up', () => {
   const s = schedule([row('undated'), row('finished', '', '', 'completed')])

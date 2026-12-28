@@ -46,14 +46,17 @@ function harness() {
     '@/lib/action-cases/customerOffers': { money },
     '@/lib/action-cases/projectOverview': overview,
     '@/lib/action-cases/projectSchedule': { scheduleStatuses },
-    './ProjectManagerField': () => null, './ProjectCompletion': () => null, './project-overview.css': {},
+    './project-overview.css': {},
   }
   const mod = { exports: {} }
   new Function('require', 'module', 'exports', 'fetch', 'Date', 'window', code)(withLegacyCustomerPresentation(name => {
     assert.ok(name in deps, name); return deps[name]
   }), mod, mod.exports, (url, options) => new Promise(resolve => {
     requests.push({ url, options, finish(status = 200) {
-      resolve({ ok: status === 200, json: async () => url.endsWith('/questions?view=list')
+      resolve({ ok: status === 200, json: async () => url.endsWith('/billing-flow?view=overview')
+        ? { billed: 600, baseBilled: 100, baseCandidate: 1000, additions: 2000, additionsBilled: 0, review: 0, latest: null }
+        : url.endsWith('/time-entries?view=overview') ? { hundredths: 1750, updatedAt: null, closed: false }
+        : url.endsWith('/questions?view=list')
         ? { questions: [], assignees: [], userId: 'me', managerId: null }
         : { rows: [], available: true } })
     } })
@@ -66,11 +69,30 @@ function harness() {
       while (effects.length) effects.shift()()
       return tree
     },
-    resources: () => hooks.filter(hook => hook.value && typeof hook.value === 'object' && 'loading' in hook.value).map(hook => hook.value),
+    resources: () => hooks.filter(hook => hook.value && typeof hook.value === 'object' && 'loading' in hook.value).map(hook => hook.value).slice(0, props.offer ? 4 : 2),
     advance: ms => { now += ms },
     async finish(status = 200, start = 0) { requests.slice(start).forEach(request => request.finish(status)); await new Promise(resolve => setImmediate(resolve)) },
   }
 }
+
+test('economy reads only compact summaries, invalidates on edits, and clears both on read failure', async () => {
+  const h = harness()
+  h.render({offer:{offers:[],draft:{}}})
+  assert.equal(h.requests.length,4)
+  await h.finish()
+  assert.equal(h.resources()[2].data.billed,600)
+  assert.equal(h.resources()[3].data.hundredths,1750)
+  h.render({active:false});h.render({active:true})
+  assert.equal(h.requests.length,4)
+  h.render({active:false,economyDirty:true})
+  h.render({active:true})
+  await h.finish(200,4)
+  assert.equal(h.requests.length,6)
+  h.render({economyDirty:false})
+  await h.finish(403,6)
+  assert.equal(h.requests.length,10)
+  assert.ok(h.resources().every(resource=>resource.error && resource.data===null))
+})
 
 test('overview uses the initial schedule once and refreshes it after edits', async () => {
   const h = harness()
@@ -85,7 +107,7 @@ test('overview uses the initial schedule once and refreshes it after edits', asy
 
 test('failed or superseded schedule preloads cannot leave the overview empty or stale', async () => {
   const h = harness()
-  h.render({ initialSchedule: Promise.resolve(null) })
+  h.render({ initialSchedule: Promise.reject(new Error('interrupted preload')) })
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(h.requests.length, 2)
   await h.finish()

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { customerOfferContext, offerRequestBody } from '@/lib/action-cases/customerOffersHttp'
 import { getBillingFlow, writeBillingFlow } from '@/lib/action-cases/billingFlowServer'
+import { projectBillingSummary } from '@/lib/action-cases/economyOverview'
 import { billingFlowError } from '@/lib/action-cases/billingFlowHttp'
 import { readInvoiceStatus } from '@/lib/action-cases/invoiceStatus'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
@@ -14,6 +15,9 @@ export async function GET(_request: Request, { params }: Params) {
     const data = await getBillingFlow(ctx, caseId)
     if (!ctx.isOrgAdmin || !data.canManage) delete data.fortnoxDraftEnabled
     if (data.fortnoxDraftEnabled) data.invoiceStatus = await readInvoiceStatus(createSupabaseAdminClient(), ctx.orgId, caseId, data.flow)
+    if (new URL(_request.url).searchParams.get('view') === 'overview') {
+      return NextResponse.json(projectBillingSummary(data), { headers: { 'Cache-Control': 'private, no-store' } })
+    }
     delete data.billingCustomerId
     delete data.projectCustomerName
     const drafts = data.flow?.fortnoxDrafts
