@@ -4,7 +4,8 @@ import { billingBasisRemaining, billingNet, billingPosted, billingTotals, type B
 // @ts-expect-error Node strip-types tests require the explicit extension.
 import { choiceRows, choiceCostLine } from './customerChoiceCosting.ts'
 // @ts-expect-error Node strip-types tests require the explicit extension.
-import { workItemCost } from './workSums.ts'
+import { calculationMargin, workItemCost } from './workSums.ts'
+import type { timeOutcome } from './projectTime'
 
 export function economyOverview(data: BillingWorkspace, approved: boolean, planning?: CustomerPlanning | null) {
   const { flow } = data
@@ -58,4 +59,20 @@ export function economyOverview(data: BillingWorkspace, approved: boolean, plann
   const fixed = base === null && !orders.length ? null : orders.reduce((s,o)=>s+o.amount,base ?? 0)
   const fixedBilled = orders.reduce((s,o)=>s+o.billed,baseBilled)
   return { base, baseBilled, orders, fixed, fixedBilled, purchases:[...purchases.values()], otherBilled, billed, review }
+}
+
+export function projectPerformance(overview: ReturnType<typeof economyOverview> | null,
+  baseCost: number | null, purchases: number | null, labor: ReturnType<typeof timeOutcome>) {
+  const parts = [
+    ...(overview && overview.base !== null
+      ? [{title:'Grundavtal',amount:overview.base,billed:overview.baseBilled,cost:baseCost}] : []),
+    ...(overview?.orders ?? []),
+  ]
+  const targetCost = parts.length ? parts.reduce<number | null>((sum,p)=>
+    sum === null || p.cost === null ? null : sum+p.cost,0) : null
+  const target = calculationMargin(overview?.fixed ?? null,targetCost)
+  const spent = purchases !== null && labor?.knownCost != null
+    ? purchases + labor.knownCost : null
+  const actual = calculationMargin(overview && !overview.review ? overview.billed : null,spent)
+  return {parts,targetCost,target,spent,actual}
 }

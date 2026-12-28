@@ -6,6 +6,7 @@ import ProjectBudget from '../../src/components/tasks/ProjectBudget'
 import ProjectTime from '../../src/components/tasks/ProjectTime'
 import type { TimeEntry } from '../../src/lib/action-cases/projectTime'
 import { contractPricingForEditing } from '../../src/lib/action-cases/contractPricing'
+import type { CustomerPlanning } from '../../src/lib/action-cases/customerPlanning'
 import { emptyCustomerOffer } from '../../src/lib/action-cases/customerOffers'
 import type { ActionCaseItemView } from '../../src/lib/action-cases/contracts'
 import { applyBillingCommand, billingTotals, billingBasisSuppliers, billingPdfDetails, billingSupplierDefaults, billingSupplierQueue, emptyBillingFlow, type BillingWorkspace } from '../../src/lib/action-cases/billingFlow'
@@ -157,6 +158,11 @@ const response = (value: unknown, status = 200) => new Response(JSON.stringify(v
 window.fetch = async (url, options) => {
   const path = String(url)
   if (path.endsWith('/time-entries')) {
+    if (params.has('complete-goal')) return response({rows:[{target:'item:'+id(10),hours:'540,25'}],closed:false})
+    if (params.has('overview')) return response({rows:[
+      {target:'item:'+id(10),hours:'30,25'},
+      {target:'item:'+id(12),title:'Administration',hours:'1,5'},
+    ],closed:false})
     const rows: TimeEntry[] = JSON.parse(localStorage.getItem('synthetic-hours') || '[]')
     if (options?.method !== 'POST') return response({rows,closed:false})
     const cmd = JSON.parse(String(options.body))
@@ -324,15 +330,27 @@ function App() {
   const [purchases, setPurchases] = useState<import('../../src/lib/action-cases/billingFlow').PurchaseSelection>()
   if (params.has('time')) return <main className="gizmo-economy" style={{padding:'0 3%'}}>
     <ProjectTime active caseId={caseId} onDirty={setDirty} onReport={ignoreReport} targets={[
-      { key:'item:'+id(10), title:'Bygg och rivning', lines:[{id:'one',title:'Rivning och demontering',hours:320,reserve:0}] },
-      { key:'order:'+id(11), title:'ÄTA · Badrum', lines:[{id:'two',title:'Nisch i armaturväggen',hours:5,reserve:1}] },
+      { key:'item:'+id(10), title:'Bygg och rivning', lines:[{id:'one',title:'Rivning och demontering',hours:320,reserve:0,rateOre:55000}] },
+      { key:'order:'+id(11), title:'ÄTA · Badrum', lines:[{id:'two',title:'Nisch i armaturväggen',hours:5,reserve:1,rateOre:40000}] },
     ]}/>
   </main>
   const budgetItems = [{ id: id(13), title: 'Golvläggning', status: 'in_progress', costLines: [{ category: 'own_labor', quantity: 100, unitCost: 400, markupPercent: 15, reservePercent: 5, vatRate: 25 }] }, { id: id(10), title: 'Grundarbete', status: 'pricing_needed', costLines: [{ category: 'material', quantity: null, unitCost: 200, markupPercent: 10, vatRate: 25 }] }] as unknown as ActionCaseItemView[]
   const budgetDocument = emptyCustomerOffer('Fiktiv budget')
+  if (params.has('complete-goal')) {
+    budgetDocument.contractPricing = { ...contractPricingForEditing(budgetDocument), basis:'total', mode:'fixed', totalOre:100000000 }
+    budgetItems[1].costLines[0].quantity=3000
+    const planning = {costing:{[id(202)]:{version:3,priceMode:'manual',rows:[
+      {id:id(203),title:'Exempel',quantity:1,unit:'st',category:'material',costOre:30000000,unitCostOre:30000000,
+        reservePercent:0,markupBasisPoints:0,fixedMarkupOre:null,complete:true},
+    ]}}} as unknown as CustomerPlanning
+    return <main className="gizmo-economy" style={{padding:'0 3%'}}>
+      <ProjectBudget active locked caseId={caseId} items={budgetItems} document={budgetDocument} planning={planning}
+        targets={[{key:'item:'+id(10),title:'Grundarbete',lines:[{id:'a',title:'Arbete',hours:800,reserve:20,rateOre:40000}]}]}/>
+    </main>
+  }
   if (params.has('overview')) return <main className="gizmo-economy" style={{padding:'0 3%'}}>
     <ProjectBudget active locked caseId={caseId} items={budgetItems} document={budgetDocument}
-      targets={[{key:'item:'+id(10),title:'Grundarbete',lines:[{id:'a',title:'Arbete',hours:800,reserve:20}]}]}/>
+      targets={[{key:'item:'+id(10),title:'Grundarbete',lines:[{id:'a',title:'Arbete',hours:800,reserve:20,rateOre:40000}]}]}/>
   </main>
   budgetDocument.contractPricing = { ...contractPricingForEditing(budgetDocument), basis: 'total', mode: 'fixed', totalOre: params.get('budget') === 'priced' ? 7500000 : null }
   return <main className="gizmo-workspace" style={{ margin: 'auto', padding: 20 }}><h1>Testprojekt · Ekonomi</h1><div role="tablist" className="gizmo-register-tabs gizmo-payment-tabs">{['supplier', 'basis', 'budget'].map(key => <button className="gizmo-register-tab" key={key} role="tab" aria-selected={view === key} onClick={() => setView(key)}>{key === 'basis' ? 'Underlag och fakturor' : key === 'budget' ? 'Budget' : 'Inköp'}</button>)}</div><span data-testid="dirty">{dirty || basisDirty ? 'dirty' : 'clean'}</span><div hidden={view !== 'supplier'}><ProjectSupplierInvoices openInvoiceId={openInvoice} onOpened={() => setOpenInvoice(undefined)} caseId={caseId} items={[{ id: id(10), estimatedCost: 12000 }]} active={view === 'supplier'} onDirty={setDirty} basisBlocked={basisDirty}

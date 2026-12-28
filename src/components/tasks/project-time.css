@@ -8,6 +8,11 @@
 .gizmo-time :is(th,td) { height:37px; border:1px solid #d5dadc; padding:0 7px; overflow-wrap:anywhere; }
 .gizmo-time th { font-weight:600; color:#424f55; }
 .gizmo-time thead th { text-transform:uppercase; font-size:11px; }
+.gizmo-time > table thead th { padding:0; }
+.gizmo-time > table thead button { width:100%; min-height:36px; justify-content:flex-start; gap:4px; padding:0 7px; font:inherit; text-transform:inherit; }
+.gizmo-time > table thead .gbf-number button { justify-content:flex-end; }
+.gizmo-time > table th:is([aria-sort=ascending],[aria-sort=descending]) { background:#e6f4fb; color:#15557e; }
+.gizmo-time > table thead button:focus-visible { outline:2px solid #216e9d; outline-offset:-2px; }
 .gizmo-time thead th:first-child { width:29%; }
 .gizmo-time > table thead th:nth-child(2) { width:148px; }
 .gizmo-time > table thead th:nth-child(4) { width:106px; text-align:right; }
@@ -26,7 +31,11 @@
 .gizmo-time details[open] svg { transform:rotate(90deg); }
 .gizmo-time details thead th:nth-last-child(-n+2) { width:15%; }
 @container (max-width:680px) {
-  .gizmo-time > table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .gizmo-time > table thead { display:block; }
+  .gizmo-time > table thead tr { display:flex; border:1px solid #ccd3d5; border-bottom:0; }
+  .gizmo-time > table thead tr th:nth-child(n) { flex:1 1 auto; width:auto; border:0; }
+  .gizmo-time > table thead th:last-child { display:none; }
+  .gizmo-time > table thead th button { justify-content:center; text-transform:none; font-size:12px; padding:0 2px; gap:2px; }
   .gizmo-time > table :is(tbody,tfoot) { display:block; }
   .gizmo-time > table { display:block; }
   .gizmo-time > table tbody tr { display:grid; grid-template-columns:minmax(0,1fr) 110px 36px; border:1px solid #ccd3d5; border-bottom:0; }

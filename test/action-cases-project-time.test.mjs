@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
-import { timeHundredths, timeCommand, timeTargets } from '../src/lib/action-cases/projectTime.ts'
-import { economyOverview } from '../src/lib/action-cases/economyOverview.ts'
+import { timeHundredths, timeCommand, timeTargets, timeOutcome } from '../src/lib/action-cases/projectTime.ts'
+import { economyOverview, projectPerformance } from '../src/lib/action-cases/economyOverview.ts'
 import { emptyBillingFlow } from '../src/lib/action-cases/billingFlow.ts'
 
 test('time sheet accepts repeated dates, crew hours and Swedish decimals without rounding or mandatory notes', () => {
@@ -27,6 +27,38 @@ test('only own hour rows and approved choices count once; reserve stays separate
   assert.deepEqual(targets.flatMap(t=>t.lines).map(l=>[l.hours,l.reserve]),[[40,4],[5,0.5]])
 })
 
+test('cost reported hours at the assigned rate, excluding reserve and fee; distinguish absent and conflicting rates', () => {
+  const line={id:'a',category:'own_labor',quantity:5,unit:'tim',reservePercent:20,markupPercent:37.5,unitCost:550}
+  const targets=timeTargets([{id:'b',costLines:[line,line]},{id:'m',costLines:[line,{...line,unitCost:300}]}],
+    {orders:[{status:'approved',orderId:'approved',optionId:'bath'}],items:[{id:'bath',title:'Bathroom'}],
+      costing:{bath:{version:3,rows:[{...line,unitCostOre:40000}]}}})
+  const main={target:'item:b',hours:'10,25'}
+  const result=timeOutcome(targets,[main,main,{target:'order:approved',hours:'2,5'},{target:'item:m',hours:'3'},{target:'',hours:'2'}])
+  assert.equal(result.knownCost,1227500)
+  assert.equal(result.hours,28)
+  assert.equal(result.missing,5)
+  assert.equal(result.parts[2].mixed,true)
+  assert.equal(result.parts[3].cost,null)
+  assert.equal(timeOutcome(targets,[{target:'',hours:'1'}]).knownCost,null)
+  assert.equal(timeOutcome(targets,[]).knownCost,0)
+  assert.equal(timeOutcome(targets,[{...main,hours:''}]),null)
+})
+
+test('actual and goal use separate costs and never count the same fixed instalment twice', () => {
+  const overview={base:62680000,baseBilled:15670000,fixed:128680000,billed:33044543,
+    orders:[{title:'Bathroom',amount:66000000,cost:48550640,billed:0}],review:0}
+  const labor={knownCost:31391250,missing:6.83,hours:577.58}
+  const metrics=projectPerformance(overview,62680000,16676938,labor)
+  assert.equal(metrics.targetCost,111230640)
+  assert.equal(metrics.target.resultOre,17449360)
+  assert.equal(metrics.spent,48068188)
+  assert.equal(metrics.actual.resultOre,-15023645)
+  assert.equal(projectPerformance(overview,null,100,labor).target.resultOre,null)
+  assert.equal(projectPerformance(overview,0,null,labor).actual.resultOre,null)
+  assert.equal(projectPerformance({...overview,review:1},0,100,labor).actual.resultOre,null)
+  assert.equal(projectPerformance(overview,0,100,{...labor,knownCost:null}).actual.resultOre,null)
+  assert.equal(projectPerformance({...overview,billed:0},0,100,labor).actual.margin,null)
+})
 test('fixed orders counted once, confirmed markup net of discount, no duplicate local posting or draft totals', () => {
   const addition={orderId:'order',title:'Bathroom',totalOre:82500000}
   const flow=emptyBillingFlow()

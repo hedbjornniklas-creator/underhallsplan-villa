@@ -39,12 +39,13 @@ export function timeCommand(body: Record<string, unknown>): TimeCommand {
   return { id, revision, remove, target, date, note, hours }
 }
 
-type Work = { id: string; category?: string; quantity?: number | null; unit?: string; reservePercent?: number; description: string }
+type Work = { id: string; category?: string; quantity?: number | null; unit?: string; unitCost?: number | null; reservePercent?: number; description: string }
 function ownHours(lines: Work[]) {
   return lines.flatMap(line => {
     if (line.category !== 'own_labor' || !['tim','h','timme','timmar'].includes(line.unit?.trim().toLowerCase() ?? '') ||
         line.quantity == null || line.quantity <= 0) return []
-    return [{ id: line.id, title: line.description, hours: line.quantity, reserve: line.quantity * (line.reservePercent ?? 0) / 100 }]
+    return [{ id: line.id, title: line.description, hours: line.quantity, reserve: line.quantity * (line.reservePercent ?? 0) / 100,
+      rateOre: line.unitCost != null && Number.isFinite(line.unitCost) && line.unitCost >= 0 ? Math.round(line.unitCost * 100) : null }]
   })
 }
 
@@ -59,7 +60,36 @@ export function timeTargets(items: ActionCaseItemView[], planning?: CustomerPlan
     if (!option) continue
     const lines = choiceRows(planning?.costing?.[option.id], option.id)
     targets.push({ key: 'order:' + order.orderId, title: 'ÄTA · ' + option.title,
-      lines: ownHours(lines.map(row => ({ ...row, description: row.title }))) })
+      lines: ownHours(lines.map(row => ({ ...row, description: row.title, unitCost: row.unitCostOre == null ? null : row.unitCostOre / 100 }))) })
   }
   return targets
+}
+
+// Reports belong to a moment, not a particular calculation row. Do not guess
+// a rate for a mixed moment, a removed one or time entered for the whole project.
+export function timeOutcome(targets: ReturnType<typeof timeTargets>, rows: TimeEntry[]) {
+  const byKey = new Map(targets.map(t => [t.key,t]))
+  const groups = new Map<string,{title:string; hundredths:number}>()
+  for (const row of rows) {
+    const hours = timeHundredths(row.hours)
+    if (hours === null) return null
+    const title = byKey.get(row.target)?.title || row.title || (row.target ? 'Tidigare moment' : 'Hela projektet')
+    const group = groups.get(row.target) ?? {title, hundredths:0}
+    group.hundredths += hours
+    groups.set(row.target,group)
+  }
+  const parts = Array.from(groups, ([key, group]) => {
+    const rates = new Set(byKey.get(key)?.lines.map(l => l.rateOre))
+    const rate = rates.size === 1 ? [...rates][0] : null
+    const cost = rate == null ? null : Math.round(group.hundredths * rate / 100)
+    return { key, title:group.title, hours:group.hundredths/100, rate, cost, mixed:rates.size > 1 }
+  })
+  const knownCost = parts.length && parts.every(p=>p.cost === null)
+    ? null : parts.reduce((s,p)=>s+(p.cost ?? 0),0)
+  return {
+    parts,
+    hours: Array.from(groups.values()).reduce((s,g)=>s+g.hundredths,0)/100,
+    missing: Math.round(parts.reduce((s,p)=>s+(p.cost === null ? p.hours : 0),0)*100)/100,
+    knownCost,
+  }
 }

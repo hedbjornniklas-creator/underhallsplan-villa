@@ -11,6 +11,23 @@ const invoice = (amountOre, documentKind = 'invoice', key = 'one') => ({ documen
 const fixed = (grossOre = 250000) => ({ ...draft(), contractPricing: { ...contractPricingForEditing(draft()), basis: 'rows', mode: 'fixed', rows: [{ id: 'r1', sourceItemId: 'one', title: 'Montering', kind: 'fixed', amountOre: grossOre, labourOre: null, materialOre: null }] } })
 const manualTotal = totalOre => ({ ...draft(), contractPricing: { ...contractPricingForEditing(draft()), basis: 'total', mode: 'fixed', totalOre } })
 
+test('only matched fixed costs contribute to the fixed-price goal, not unpriced options', () => {
+  const extra = item('unpriced')
+  const inputs = [item(),extra]
+  const b = projectBudget(inputs, fixed(), true, [], 'project')
+  assert.equal(b.fixedCostOre,105000)
+  assert.equal(b.costOre,210000)
+  assert.equal(b.rows[1].resultOre,null)
+  assert.equal(projectBudget(inputs,manualTotal(300000),true,[],'project').fixedCostOre,210000)
+  assert.equal(projectBudget([extra],fixed(),true,[],'project').fixedCostOre,null)
+  const unpriced = item()
+  unpriced.costLines[0].unitCost = null
+  assert.equal(projectBudget([unpriced],fixed(),true,[],'project').fixedCostOre,null)
+  const mixed = fixed()
+  mixed.contractPricing.mode='mixed'
+  mixed.contractPricing.rows.push({...mixed.contractPricing.rows[0],id:'other',kind:'running',amountOre:null})
+  assert.equal(projectBudget([item()],mixed,true,[],'project').fixedCostOre,null)
+})
 test('budget reuses estimate, reserves cost before profit and does not add invoice actuals twice', () => {
   const inputs = [item()], invoices = [invoice(30000)], before = structuredClone({ inputs, invoices })
   const b = projectBudget(inputs, draft(), false, invoices, 'project')

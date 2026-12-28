@@ -6,8 +6,8 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 const collator = new Intl.Collator('sv-SE', { numeric: true, sensitivity: 'base' })
 type Value = string | number | boolean | null | undefined
 
-export function useBillingSort<Field extends string>(initial: Field) {
-  const [sort, setSort] = useState({ field: initial, descending: true })
+export function useBillingSort<Field extends string>(initial: Field, descending = true) {
+  const [sort, setSort] = useState({ field: initial, descending })
   function heading(field: Field, label: string, numeric = false) {
     const active = sort.field === field
     const Icon = sort.descending ? ArrowDown : ArrowUp

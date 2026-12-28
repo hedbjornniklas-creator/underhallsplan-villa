@@ -77,12 +77,22 @@ export function projectBudget(items: ActionCaseItemView[], document: CustomerOff
   const revenueParts = rows.filter(r => !r.aggregate).map(r => r.priceOre)
   const priceOre = document.offerAlternatives ? null : sumKnown([...commonAmounts, ...revenueParts])
   const costOre = sumKnown(rows.map(r => r.costOre))
+  // Only costs covered by the fixed scope belong in its target margin. A mixed
+  // work item with no cost split cannot safely be attributed to the fixed price.
+  const fixedPrices = prices.filter(p => p.mode === 'fixed')
+  const fixedIds = new Set(fixedPrices.map(p => p.sourceItemId))
+  const fixedRows = rows.filter(r => r.aggregate || fixedIds.has(r.id))
+  const fixedCostOre = document.offerAlternatives || !fixedRows.length ||
+    fixedPrices.some(p => p.amountOre === null || (!isFixedTotal(p) && !rows.some(r => r.id === p.sourceItemId))) ||
+    prices.some(p => p.mode !== 'fixed' && p.sourceItemId && fixedIds.has(p.sourceItemId)) ||
+    fixedRows.some(r => r.costPartial || r.costOre === null)
+    ? null : sumKnown(fixedRows.map(r => r.costOre))
   // Supplier actuals are already part of the estimate, not an extra cost to add to it.
   const result = calculationMargin(priceOre, costOre)
   const pricePartial = commonAmounts.some(n => n === null) || rows.some(r => r.pricePartial), costPartial = !rows.length || rows.some(r => r.costPartial)
   const usesCalculationEstimate = priceOre !== null && rows.some(r => r.calculationEstimate)
   const partial = usesCalculationEstimate || pricePartial || costPartial || unassigned.some(r => r.actualOre !== 0)
-  return { rows, commonPriceOre, commonPrices, commonPricePartial: commonAmounts.some(n => n === null), unassigned, priceOre, costOre, pricePartial, costPartial, partial, usesCalculationEstimate,
+  return { rows, commonPriceOre, commonPrices, commonPricePartial: commonAmounts.some(n => n === null), unassigned, priceOre, costOre, fixedCostOre, pricePartial, costPartial, partial, usesCalculationEstimate,
     missingPrices: rows.filter(r => r.pricePartial).length, missingCosts: rows.filter(r => r.costPartial).length,
     actualOre: [...costs.values()].reduce((s, n) => s + n, 0), ...result }
 }

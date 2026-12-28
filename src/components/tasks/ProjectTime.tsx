@@ -5,6 +5,7 @@ import { ChevronRight, RefreshCw, Trash2 } from 'lucide-react'
 import { timeToday, timeFieldError, timeHundredths, timeLabel, type TimeEntry, type TimeCommand, type TimeReport, type TimeFields } from '@/lib/action-cases/projectTime'
 import type { timeTargets } from '@/lib/action-cases/projectTime'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
+import { useBillingSort } from './BillingListControls'
 import './project-time.css'
 
 type Props = {
@@ -20,6 +21,8 @@ const commandFor = (r: Row): TimeCommand => r.deleting ? { id:r.id, revision:r.r
 export default function ProjectTime({ caseId, active, targets, onDirty, onReport }: Props) {
   const url = '/api/action-cases/' + caseId + '/time-entries'
   const [rows, setRows] = useState<Row[]>([])
+  const order = useBillingSort<keyof TimeFields>('date', false)
+  const [editingOrder, setEditingOrder] = useState<Map<string, number> | null>(null)
   const current = useRef<Row[]>([])
   const [loadError, setLoadError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -133,6 +136,21 @@ export default function ProjectTime({ caseId, active, targets, onDirty, onReport
   const status = saving ? 'Sparar…' : dirty ? 'Osparat' : lastSaved ? 'Sparat' : ''
   if (loadError) return <p role="alert">{loadError} <button type="button" onClick={() => setRefresh(n => n+1)}>Försök igen</button></p>
   if (!loaded) return <p role="status">Hämtar tidrapport…</p>
+  const names = new Map(targets.map(t => [t.key, t.title]))
+  function sortValue(row: Row) {
+    switch (order.field) {
+      case 'hours': return timeHundredths(row.hours)
+      case 'target': return row.target ? names.get(row.target) || row.title || 'Tidigare moment' : 'Hela projektet'
+      case 'note': return row.note.trim() || null
+      case 'date': return row.date || null
+    }
+  }
+  // Keep the storage order intact. Edits and save responses must not move a focused row.
+  const visible = [...rows].sort((a,b) => {
+    if (editingOrder) return (editingOrder.get(a.id) ?? rows.length) - (editingOrder.get(b.id) ?? rows.length)
+    if (!a.revision || !b.revision) return Number(!a.revision) - Number(!b.revision)
+    return order.compare(sortValue(a),sortValue(b))
+  })
   return <section className="gizmo-time" aria-label="Tidrapport">
     <div className="gt-tools">
       <strong>Rapporterat {timeLabel(total)}</strong>
@@ -141,10 +159,13 @@ export default function ProjectTime({ caseId, active, targets, onDirty, onReport
       <span className="gt-status" role="status">{closed ? 'Skrivskyddad' : status}</span>
       <button type="button" title="Uppdatera tidrapport" aria-label="Uppdatera tidrapport" disabled={dirty} onClick={() => setRefresh(n => n+1)}><RefreshCw size={16}/></button>
     </div>
-    <table aria-label="Rapporterad arbetstid"><thead><tr>
-      <th>Moment</th><th>Datum</th><th>Fritext</th><th>Timmar</th><th aria-label="Åtgärder"/>
-    </tr></thead><tbody>
-      {rows.map((row,index) => {
+    <table aria-label="Rapporterad arbetstid"><thead onClickCapture={() => setEditingOrder(null)}><tr>
+      {order.heading('target','Moment')}{order.heading('date','Datum')}
+      {order.heading('note','Fritext')}{order.heading('hours','Timmar',true)}<th aria-label="Åtgärder"/>
+    </tr></thead><tbody
+      onFocus={() => setEditingOrder(previous => previous ?? new Map(visible.map((row,i) => [row.id,i])))}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setEditingOrder(null) }}>
+      {visible.map((row,index) => {
         const disabled = !row.editable || row.deleting || !!row.retry || !!row.conflict
         const problem = row.error || (row.dirty && !row.deleting && (row.hours || !row.date || row.revision) ? timeFieldError(row) : '')
         return <Fragment key={row.id}><tr>
