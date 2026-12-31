@@ -47,11 +47,26 @@ export async function testTaskListFilters(base, output) {
       await select('Filtrera status', 'in_progress')
       await waitTitles(['Samordna renoveringen', 'Kontrollera fönster'])
       await page.select('#task-list-sort', 'ball:desc')
+      await page.evaluate(() => {
+        const key = 'hushub:tasks:list-view:v1'
+        localStorage.setItem(key, JSON.stringify({
+          ...JSON.parse(localStorage.getItem(key)), filter: 'closed', search: 'Avslutat',
+          facets: { status: 'approved', assignee: 'profile:bo' }, listMode: 'attention',
+        }))
+      })
       await page.reload({ waitUntil: 'networkidle0' })
-      await waitTitles(['Samordna renoveringen', 'Kontrollera fönster'])
+      assert.equal(await page.$eval('#task-list-selection', node => node.value), 'active')
+      assert.equal(await page.$eval('input[aria-label="Sök uppgifter"]', node => node.value), '')
+      assert.equal((await titles()).includes('Avslutat ärende'), false)
+      assert.equal((await titles()).length, 10)
       assert.equal(await page.$eval('#task-list-sort', node => node.value), 'ball:desc')
       await open()
-      assert.equal(await page.$eval('select[aria-label="Filtrera mottagare"]', node => node.value), 'profile:bo')
+      assert.equal(await page.$eval('select[aria-label="Välj listvisning"]', node => node.value), 'grouped')
+      assert.equal(await page.$eval('select[aria-label="Filtrera mottagare"]', node => node.value), '')
+      await select('Filtrera projekt / sammanhang', 'context:Östra skolan')
+      await select('Filtrera mottagare', 'profile:bo')
+      await select('Filtrera status', 'in_progress')
+      await waitTitles(['Samordna renoveringen', 'Kontrollera fönster'])
       assert.equal(await page.$eval('.gizmo-task-create-mobile', node => node.checkVisibility()), false, 'Mobile create action does not cover the open filters')
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
       await page.screenshot({ path: resolve(output, `filters-${width}.png`), fullPage: true })

@@ -237,6 +237,7 @@ export type TaskView = {
   issuerName: string
   canDelete: boolean
   canCompleteManually?: boolean
+  canReopenPersonal?: boolean
   completionMethod?: 'manual' | null
   assignee: TaskPerson
   reviewRound: number

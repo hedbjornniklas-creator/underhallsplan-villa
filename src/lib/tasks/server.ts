@@ -743,6 +743,7 @@ export async function getTaskWorkspace(input: InternalTaskContext): Promise<Task
       .filter((rule) => rule.is_active)
       .map((rule) => [rule.task_id, rule] as const)
   )
+  const recurringIds = new Set(rows.recurrenceRules.map(rule => rule.task_id))
   const evidenceRequirementsByTask = new Map<string, TaskCompletionEvidenceType[]>()
   for (const requirement of rows.completionEvidenceRequirements) {
     const list = evidenceRequirementsByTask.get(requirement.task_id) ?? []
@@ -1068,6 +1069,10 @@ export async function getTaskWorkspace(input: InternalTaskContext): Promise<Task
         && !['waiting', 'ready_for_review', 'returned'].includes(task.status),
       canCompleteManually: task.issuer_profile_id === input.userId && task.created_source !== 'system'
         && (MANUAL_COMPLETION_STATUSES as readonly string[]).includes(task.status),
+      canReopenPersonal: task.status === 'approved' && task.completion_method === 'manual'
+        && task.issuer_profile_id === input.userId && task.assignee_profile_id === input.userId
+        && task.approved_by_profile_id === input.userId && task.created_source === 'manual'
+        && !task.parent_task_id && !rows.managedTaskIds.has(task.id) && !recurringIds.has(task.id),
       completionMethod: task.completion_method ?? null,
       assignee,
       reviewRound: task.review_round,
@@ -1695,6 +1700,19 @@ async function transitionTask(input: TaskActionInput) {
   return 'Statusen uppdaterades.'
 }
 
+async function reopenPersonalTask(input: TaskActionInput) {
+  const taskId = asText(input.payload.taskId)
+  if (!taskId) throw new Error('TASK_NOT_FOUND')
+  const version = requireExpectedVersion(input.payload.version)
+  const { data, error } = await createSupabaseAdminClient().rpc('reopen_gizmo_personal_task', {
+    p_org: input.orgId, p_actor: input.userId, p_task: taskId, p_version: version,
+  })
+  if (error?.code === 'PGRST202') throw new Error('TASKS_SCHEMA_REQUIRED')
+  if (error) throw taskDatabaseError(error, 'TASK_REOPEN_FAILED')
+  if (data !== taskId) throw new Error('TASK_REOPEN_FAILED')
+  return 'Uppgiften är återöppnad och finns under Aktiva.'
+}
+
 async function completeTaskManually(input: TaskActionInput) {
   const taskId = asText(input.payload.taskId)
   if (!taskId) throw new Error('TASK_NOT_FOUND')
@@ -1918,6 +1936,8 @@ export async function performTaskInternalAction(input: TaskActionInput): Promise
     notice = await transitionTask(input)
   } else if (input.action === 'complete_manually') {
     notice = await completeTaskManually(input)
+  } else if (input.action === 'reopen_personal') {
+    notice = await reopenPersonalTask(input)
   } else if (input.action === 'comment') {
     const commented = await addComment(input)
     notice = commented.notice

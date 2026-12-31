@@ -64,6 +64,22 @@ export async function postInbox(payload: Record<string, unknown>, endpoint = '/a
   return result
 }
 
+export async function reopenPersonalTask(task: TaskView) {
+  const result = await postInbox({
+    action: 'reopen_personal', payload: { taskId: task.id, version: task.version },
+  }, '/api/tasks')
+  const workspace: TaskWorkspace | undefined = result.workspace
+  const saved = workspace?.tasks.find(row => row.id === task.id)
+  if (!saved || saved.version <= task.version || ['approved', 'cancelled'].includes(saved.status)) {
+    throw new Error('Återöppningen kunde inte bekräftas. Uppdatera listan.')
+  }
+  // Other rows may have changed while this request was in flight.
+  return (previous: TaskWorkspace): TaskWorkspace => ({
+    ...previous,
+    tasks: previous.tasks.map(row => row.id === task.id && row.version === task.version ? saved : row),
+  })
+}
+
 export function incomingReplyIds(data: QuestionDialogue) {
   return data.messages.filter(m => m.operation === 'reply' && m.participantId !== data.viewerId).map(m => m.id)
 }

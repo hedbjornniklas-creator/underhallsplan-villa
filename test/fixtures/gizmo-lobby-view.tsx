@@ -25,6 +25,7 @@ const projectNames = ['Ekdungen 12', 'Kvarteret Verkstaden', 'Björkallén 8', '
 const projectRegisterScenario = new URLSearchParams(location.search).get('scenario') === 'project-register'
 const quickScenario = new URLSearchParams(location.search).get('scenario') === 'quick'
 const finished = new Set<string>()
+const reopened = new Set<string>()
 const mutations: Record<string, unknown>[] = []
 const quickFetches: string[] = []
 let heldCompletion: Promise<boolean> | undefined
@@ -111,7 +112,9 @@ function taskWorkspace(): TaskWorkspace {
       id: id(900+n), rootTaskId:id(900+n), title: n===3 ? 'Stäm av med Kim' : 'Mejl ' + n,
       contextLabel:'Ekdungen 12', status:'assigned', risk:'green', assignee:{ ...questions[0].assignee, ...(n===3 ? colleague : person) },
       latestMessage:{ id:id(920+n), actorName:'Kim', message:'Längre text '.repeat(500),createdAt:now,authorSide:'other' },
-    })).filter(t => !finished.has(t.id)) : [], projectQuestions: questions.filter(t => !finished.has(t.id)), people: [],
+    })).map((t): TaskView => finished.has(t.id)
+      ? { ...t, version: 8, status: 'approved', completionMethod: 'manual', canReopenPersonal: t.assignee.id === person.id }
+      : reopened.has(t.id) ? { ...t, version: 9 } : t) : [], projectQuestions: questions.filter(t => !finished.has(t.id)), people: [],
     summary: { totalActive: 0, userHasBall: 0, awaitingReview: 0, overdue: 0, green: 0, yellow: 0, red: 0, unreadMessages: 0 },
     analytics: { asOf: now, defaultPeriod: '90d', self: scope, issuedByMe: { ...scope, assignees: [] } },
     limits: { maxDepth: 2, maxOpenChildren: 5, maxActiveDescendants: 15 },
@@ -160,6 +163,11 @@ window.fetch = async (input, options) => {
   if (quickScenario && method === 'POST' && path === '/api/tasks') {
     const body = JSON.parse(String(options?.body))
     mutations.push(body)
+    if (body.action === 'reopen_personal') {
+      if (body.payload.version !== 8 || !finished.delete(body.payload.taskId)) return Response.json({ error: 'Fel version' }, { status: 409 })
+      reopened.add(body.payload.taskId)
+      return Response.json({ workspace: taskWorkspace() })
+    }
     deadlines.set(body.payload.taskId, body.payload.dueAt)
     return Response.json({ workspace: taskWorkspace() })
   }

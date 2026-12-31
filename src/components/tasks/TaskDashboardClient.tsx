@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import dynamic from 'next/dynamic'
 import { questionInboxWorkspace, questionInboxUrl, questionReplyLabel, standaloneQuestionDraftUrl } from '@/lib/action-cases/questionActivity'
 import { questionStatuses } from '@/lib/action-cases/projectQuestions'
-import { applyConfirmedCompletions, applyInboxRead, completionChoice, quickRecipient } from '@/lib/tasks/quickActions'
+import { applyConfirmedCompletions, applyInboxRead, completionChoice, quickRecipient, reopenPersonalTask } from '@/lib/tasks/quickActions'
 import { quickDueTarget, saveQuickDueDate } from '@/lib/tasks/quickDueDate'
 import TaskQuickConversation from './TaskQuickConversation'
 import { useQuickCompletion } from './useQuickCompletion'
@@ -177,15 +177,17 @@ function SortButton({
   )
 }
 
-function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, toggle, selected, selecting, opened, busy, saving, failed, onSelect, onOpen, onQuick, onDate }: {
+function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, toggle, selected, selecting, opened, busy, saving, failed, onSelect, onOpen, onQuick, onDate, onReopen }: {
   task: TaskView; raw: TaskWorkspace; child: boolean; contextOnly: boolean; childCount: number
   expanded: boolean; toggle: () => void; selected: boolean; selecting: boolean; opened: boolean
   busy: boolean; saving: boolean; failed: boolean; onDate: (date: string) => void
-  onSelect: () => void; onOpen: () => void; onQuick: () => void
+  onSelect: () => void; onOpen: () => void; onQuick: () => void; onReopen: () => void
 }) {
   const { reason } = completionChoice(task, raw)
   const closed = ['approved','cancelled'].includes(task.status)
-  const title = contextOnly ? 'Huvuduppgift utanför urvalet' : reason || 'Klarmarkera ' + task.title
+  const canReopen = task.status === 'approved' && task.canReopenPersonal
+  const title = contextOnly ? 'Huvuduppgift utanför urvalet'
+    : canReopen ? 'Återöppna ' + task.title : reason || 'Klarmarkera ' + task.title
   const canReply = quickRecipient(task, raw) || task.projectQuestion?.activity.shared
   const quickLabel = closed ? 'Visa kommunikation' : canReply ? 'Snabbsvar' : 'Intern kommentar'
   const picker = useRef<HTMLInputElement>(null)
@@ -211,8 +213,8 @@ function TaskQuickRow({ task, raw, child, contextOnly, childCount, expanded, tog
     <div className="gq-check" title={title}>
       {selecting ? <input type="checkbox" checked={selected} disabled={busy || !!reason || contextOnly}
         onChange={onSelect} aria-label={'Välj ' + task.title}/> :
-        <button type="button" className="gq-icon" disabled={busy || closed || contextOnly} title={title} aria-label={title}
-          onClick={reason ? onOpen : onSelect}>
+        <button type="button" className="gq-icon" disabled={busy || (closed && !canReopen) || contextOnly} title={title} aria-label={title}
+          onClick={canReopen ? onReopen : reason ? onOpen : onSelect}>
           {closed ? <CheckCircle2 size={19}/> : reason ? <CircleEllipsis size={19}/> : <Circle size={19}/>}
         </button>}
     </div>
@@ -372,21 +374,15 @@ export default function TaskDashboardClient({
 
   useEffect(() => {
     try {
+      // Remember presentation preferences, not a previous visit's task selection.
       const stored = window.localStorage.getItem(TASK_LIST_STORAGE_KEY)
       if (stored) {
         const parsed = JSON.parse(stored) as Partial<{
-          filter: FilterKey
-          search: string
           sortField: SortField
           sortDirection: SortDirection
           pageSize: TaskPageSize
           listMode: TaskListMode
-          facets: TaskListFacets
         }>
-        if (['all', 'active', 'closed', 'my_ball', 'review', 'overdue', 'unread'].includes(parsed.filter ?? '')) {
-          setFilter(parsed.filter as FilterKey)
-        }
-        if (typeof parsed.search === 'string') setSearch(parsed.search)
         if (TASK_SORT_FIELDS.includes(parsed.sortField as SortField)) {
           setSortField(parsed.sortField as SortField)
         }
@@ -395,10 +391,9 @@ export default function TaskDashboardClient({
         }
         const size = TASK_PAGE_SIZE_OPTIONS.find(value => value === parsed.pageSize)
         if (size) setPageSize(size)
-        if (parsed.listMode === 'grouped' || parsed.listMode === 'all' || parsed.listMode === 'attention') {
+        if (parsed.listMode === 'grouped' || parsed.listMode === 'all') {
           setListMode(parsed.listMode)
         }
-        setFacets(readTaskFacets(parsed.facets))
       }
     } catch {
       // A corrupt local preference must never block the task list.
@@ -406,8 +401,6 @@ export default function TaskDashboardClient({
       const url = new URL(window.location.href)
       if (url.searchParams.get('view') === 'current' && url.searchParams.get('filter') === 'unread') {
         setFilter('unread')
-        setSearch('')
-        setFacets(readTaskFacets(undefined))
         setListMode('all')
         url.searchParams.delete('filter')
         window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
@@ -420,11 +413,11 @@ export default function TaskDashboardClient({
     if (!listPreferencesLoaded) return
     try {
       window.localStorage.setItem(TASK_LIST_STORAGE_KEY,
-        JSON.stringify({ filter, search, sortField, sortDirection, pageSize, listMode, facets }))
+        JSON.stringify({ sortField, sortDirection, pageSize, listMode }))
     } catch {
       // Filtering still works when the browser refuses local preferences.
     }
-  }, [facets, filter, listMode, listPreferencesLoaded, pageSize, search, sortDirection, sortField])
+  }, [listMode, listPreferencesLoaded, pageSize, sortDirection, sortField])
 
   useEffect(() => {
     setPage(1)
@@ -551,11 +544,12 @@ export default function TaskDashboardClient({
       (filter === 'closed' && !['approved', 'cancelled'].includes(value)))) setFilter('all')
   }
 
-  const clearTaskFilters = () => {
-    setFacets({ ...EMPTY_TASK_FACETS }); setSearch(''); selectTaskFilter('active')
+  const clearTaskFilters = (nextFilter: FilterKey = 'active') => {
+    setFacets({ ...EMPTY_TASK_FACETS }); setSearch(''); selectTaskFilter(nextFilter)
     setTimeBudgetMode('all'); setCustomTimeBudget('')
+    if (listMode === 'attention') setListMode('grouped')
   }
-  const hasTaskFilters = Boolean(activeFacetKeys.length || search || filter !== 'active' || timeBudgetActive || taskDrilldown)
+  const hasTaskFilters = Boolean(activeFacetKeys.length || search || filter !== 'active' || listMode === 'attention' || timeBudgetActive || taskDrilldown)
 
   const changeSort = (field: SortField) => {
     if (sortField === field) {
@@ -581,10 +575,14 @@ export default function TaskDashboardClient({
   }
 
   const openLobbyTodo = (nextFilter: LobbyTaskFilter) => {
-    clearTaskFilters()
-    selectTaskFilter(nextFilter)
+    clearTaskFilters(nextFilter)
     setPage(1)
     navigateLobbyView('current')
+  }
+
+  const openLobbyView = (view: LobbyView) => {
+    if (view === 'current') openLobbyTodo('active')
+    else navigateLobbyView(view)
   }
 
   useEffect(() => {
@@ -869,7 +867,7 @@ export default function TaskDashboardClient({
   const content = workspace && workspaceView === 'overview' ? (
     <GizmoLobbyOverview workspace={workspace} projects={projects} projectsError={initialActionCasesError} createError={openingQuestionError}
       openingQuestion={busy || quickBusy || completing || openingQuestion} onCreate={() => void openNewQuestion()}
-      onView={navigateLobbyView} onTodo={openLobbyTodo} />
+      onView={openLobbyView} onTodo={openLobbyTodo} />
   ) : (
       <div className={`gizmo-workspace gizmo-index${invoiceView ? ' gizmo-invoice-index' : workspaceView === 'current' ? ' gq-index' : ''}`}>
         <div className="gizmo-index-inner">
@@ -1050,7 +1048,7 @@ export default function TaskDashboardClient({
                 </div>
                 <div className="gizmo-task-filter-result">
                   <p className="text-xs font-medium text-[#596368]" role="status">{visibleTasks.length} {groupedList ? 'huvuduppdrag' : 'uppgifter'} visas · {effectiveListMode === 'grouped' ? 'Grupperad vy' : effectiveListMode === 'attention' ? 'Kräver uppmärksamhet' : 'Alla uppgifter'}{groupedList && narrowGroupResults ? ` · ${matchingTaskIds.size} matchande uppgifter` : ''}</p>
-                  {hasTaskFilters && <button type="button" className="gizmo-task-reset" onClick={clearTaskFilters}><RotateCcw size={15} aria-hidden="true" />Rensa filter</button>}
+                  {hasTaskFilters && <button type="button" className="gizmo-task-reset" onClick={() => clearTaskFilters()}><RotateCcw size={15} aria-hidden="true" />Rensa filter</button>}
                   <label className="gq-page-size">Rader per sida
                     <select aria-label="Rader per sida" value={pageSize}
                       onChange={event => setPageSize(TASK_PAGE_SIZE_OPTIONS.find(value => String(value) === event.target.value) ?? 25)}>
@@ -1099,6 +1097,12 @@ export default function TaskDashboardClient({
                           toggle={() => toggleTaskGroup(task.id)} selected={!!quick.selection?.has(task.id)}
                           contextOnly={!matchingTaskIds.has(task.id)} selecting={!!quick.selection} opened={quickId === task.id}
                           saving={rowSaves.has(task.id)} failed={failedDrafts.has(task.id)}
+                          onReopen={() => void saveRow(task, async () => {
+                            const merge = await reopenPersonalTask(task)
+                            setWorkspace(previous => previous && merge(previous))
+                            setSyncNeeded(true)
+                            return 'Återöppnad · finns under Aktiva'
+                          })}
                           onDate={date => void saveRow(task, async () => {
                             const merge = await saveQuickDueDate(task, rawWorkspace, date)
                             setWorkspace(previous => previous && merge(previous))
@@ -1392,7 +1396,7 @@ export default function TaskDashboardClient({
   )
 
   return <Protected><UppdragScope>
-    <GizmoLobbyShell view={workspaceView} onView={navigateLobbyView} onTodo={openLobbyTodo}
+    <GizmoLobbyShell view={workspaceView} onView={openLobbyView} onTodo={openLobbyTodo}
       user={workspace?.currentUser.name} unread={workspace?.summary.unreadMessages ?? 0}
       preview={preview} accountControls={accountControls}>{content}</GizmoLobbyShell>
   </UppdragScope></Protected>

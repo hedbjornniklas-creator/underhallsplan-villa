@@ -35,17 +35,29 @@ function serverHarness(options = {}) {
   const row = { id: 'task', org_id: 'org', issuer_profile_id: options.issuer ?? 'issuer', created_source: options.source ?? 'manual' }
   const admin = { from(table) { calls.push(['read', table]); const builder = new Proxy({}, { get(_, key) { return key === 'maybeSingle' ? async () => ({ data: table === 'operational_tasks' ? row : null }) : () => builder } }); return builder },
     async rpc(name, payload) { calls.push([name, payload]); return options.result ?? { data: { task: { status: 'approved', completion_method: 'manual' }, replayed: false }, error: null } } }
-  const source = readFileSync(new URL('../src/lib/tasks/server.ts', import.meta.url), 'utf8') + '\nexport { completeTaskManually };'
+  const source = readFileSync(new URL('../src/lib/tasks/server.ts', import.meta.url), 'utf8') + '\nexport { completeTaskManually, reopenPersonalTask };'
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  const module = { exports: {} }
+  const server = { exports: {} }
   new Function('require', 'module', 'exports', code)(name => {
     if (name === '@/lib/supabase/admin') return { createSupabaseAdminClient: () => admin }
     if (name === './manualCompletion') return { MANUAL_COMPLETION_COMMENT_LIMIT: 4000 }
     if (name === './domain') return { DEFAULT_TASK_AUTOMATION_LIMITS: {} }
     return {}
-  }, module, module.exports)
-  return { run: payload => module.exports.completeTaskManually({ orgId: 'org', userId: 'issuer', payload: { taskId: 'task', version: 7, confirmed: true, comment: 'Bekräftat per telefon', acknowledgedGaps: { requirementIds: [], evidenceTypes: [] }, ...payload } }), calls }
+  }, server, server.exports)
+  const reopen = payload => server.exports.reopenPersonalTask({ orgId: 'org', userId: 'issuer', payload })
+  return { reopen, run: payload => server.exports.completeTaskManually({ orgId: 'org', userId: 'issuer', payload: { taskId: 'task', version: 7, confirmed: true, comment: 'Bekräftat per telefon', acknowledgedGaps: { requirementIds: [], evidenceTypes: [] }, ...payload } }), calls }
 }
+
+test('personal reopening takes organization and actor only from the session and requires the current version', async () => {
+  const h = serverHarness({ result: { data: 'task', error: null } })
+  await assert.rejects(h.reopen({ taskId: 'task' }), /VERSION_REQUIRED/)
+  await h.reopen({ taskId: 'task', version: 8, orgId: 'other', userId: 'another' })
+  assert.deepEqual(h.calls, [['reopen_gizmo_personal_task', {
+    p_org: 'org', p_actor: 'issuer', p_task: 'task', p_version: 8,
+  }]])
+  const stale = serverHarness({ result: { error: { message: 'TASK_VERSION_CONFLICT' } } })
+  await assert.rejects(stale.reopen({ taskId: 'task', version: 7 }), /VERSION_CONFLICT/)
+})
 
 test('server uses a scoped atomic RPC with the session actor, never a recipient impersonation', async () => {
   const h = serverHarness()
@@ -83,24 +95,26 @@ test('UI and API retain the explicit confirmation, retry and dialog boundaries',
   assert.match(dialog, /submittingRef.current/)
   assert.match(read('src/components/tasks/TaskDetailSheet.tsx'), /if \(manualCompletionOpen\) return/)
   assert.match(read('src/app/api/tasks/route.ts'), /'TASK_MANUAL_COMPLETION_FORBIDDEN'/)
-  assert.match(read('src/app/api/tasks/route.ts'), /\['complete_manually', 'set_time_estimate'\]\.includes\(action\) && request.headers.get\('origin'\)/)
+  assert.match(read('src/app/api/tasks/route.ts'), /\['complete_manually', 'reopen_personal', 'set_time_estimate'\]\.includes\(action\) && request.headers.get\('origin'\)/)
 })
 
-test('API checks the origin of manual completion and derives the actor from its session', async () => {
+test('API checks the origin of manual completion and reopening and derives the actor from its session', async () => {
   const source = readFileSync(new URL('../src/app/api/tasks/route.ts', import.meta.url), 'utf8')
   const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  const module = { exports: {} }, calls = []
+  const route = { exports: {} }, calls = []
   new Function('require', 'module', 'exports', code)(name => {
     if (name === 'next/server') return { NextResponse: { json: (body, options = {}) => ({ body, status: options.status ?? 200 }) }, after() {} }
     if (name === '@/lib/access/server') return { requireModuleAccess: async () => {} }
     if (name === '@/lib/assignments/server') return { requireOrgContext: async () => ({ orgId: 'org', userId: 'session-actor', role: 'member' }) }
     if (name === '@/lib/tasks/server') return { performTaskInternalAction: async input => { calls.push(input); return { workspace: {} } } }
     return {}
-  }, module, module.exports)
-  const request = origin => new Request('https://hushub.se/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify({ action: 'complete_manually', payload: { userId: 'spoofed' } }) })
-  assert.equal((await module.exports.POST(request('https://other.example.test'))).status, 403)
-  assert.equal((await module.exports.POST(request(null))).status, 403)
-  assert.equal(calls.length, 0)
-  assert.equal((await module.exports.POST(request('https://hushub.se'))).status, 200)
-  assert.equal(calls[0].userId, 'session-actor')
+  }, route, route.exports)
+  for (const action of ['complete_manually', 'reopen_personal']) {
+    const request = origin => new Request('https://hushub.se/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(origin ? { origin } : {}) }, body: JSON.stringify({ action, payload: { userId: 'spoofed' } }) })
+    assert.equal((await route.exports.POST(request('https://other.example.test'))).status, 403)
+    assert.equal((await route.exports.POST(request(null))).status, 403)
+    assert.equal(calls.length, 0)
+    assert.equal((await route.exports.POST(request('https://hushub.se'))).status, 200)
+    assert.equal(calls.pop().userId, 'session-actor')
+  }
 })

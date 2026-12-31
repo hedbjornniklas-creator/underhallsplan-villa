@@ -30,6 +30,9 @@ before(async () => {
   await db.exec(migration)
   await db.exec(table(foundation, 'task_followup_rules'))
   await db.exec('alter table task_followup_rules add column initial_dispatch_pending boolean not null default false')
+  await db.exec(`create table action_case_question_events(org_id uuid,action_case_id uuid,question_id uuid,task_id uuid);
+    create table action_case_contract_upload_tasks(org_id uuid,task_id uuid);`)
+  await db.exec(sql('2026-12-31_01_gizmo_reopen_personal_task'))
 })
 after(() => db.close())
 
@@ -159,11 +162,62 @@ test('database gaps honour legacy any/text rules and transcribed completion audi
   await f.complete()
 })
 
+const reopen = (f, version, actor = issuer, tenant = org) =>
+  db.query('select reopen_gizmo_personal_task($1,$2,$3,$4) as id', [tenant, actor, f.id, version])
+
+test('reopening a personal task restores its own status, identity, dates and history exactly once', async () => {
+  for (const status of ['assigned', 'in_progress', 'waiting', 'returned', 'ready_for_review']) {
+    const f = await fixture({ status })
+    await db.query('update operational_tasks set assignee_profile_id=$2 where id=$1', [f.id, issuer])
+    const before = await f.state()
+    const { task } = await f.complete({ comment: 'Klarmarkerad i Att göra.' })
+    const [closed] = await f.events()
+    await assert.rejects(reopen(f, before.version), /VERSION_CONFLICT/)
+    assert.equal((await reopen(f, task.version)).rows[0].id, f.id)
+    await assert.rejects(reopen(f, task.version), /VERSION_CONFLICT/)
+    const after = await f.state()
+    assert.equal(after.status, status)
+    assert.equal(after.version, task.version + 1)
+    assert.deepEqual(after.due_at, before.due_at)
+    assert.deepEqual(after.submitted_for_review_at, before.submitted_for_review_at)
+    for (const field of ['approved_at','approved_by_profile_id','completion_method']) assert.equal(after[field], null)
+    const events = await f.events()
+    assert.equal(events.length, 2)
+    assert.deepEqual(events.find(e => e.id === closed.id), closed)
+    const restored = events.find(e => e.metadata.reopenedCompletionId === closed.id)
+    assert.equal(restored.from_status, 'approved')
+    assert.equal(restored.to_status, status)
+    assert.equal(restored.actor_profile_id, issuer)
+    await f.complete()
+    assert.equal((await f.state()).status, 'approved')
+  }
+})
+
+test('personal reopening refuses delegation, unrelated actors, cross-tenant calls and managed work', async () => {
+  const f = await fixture()
+  await f.complete()
+  const version = (await f.state()).version
+  await assert.rejects(reopen(f, version), /FORBIDDEN/)
+  await db.query('update operational_tasks set assignee_profile_id=$2 where id=$1', [f.id, issuer])
+  const current = (await f.state()).version
+  await assert.rejects(reopen(f, current, otherAdmin), /FORBIDDEN/)
+  await assert.rejects(reopen(f, current, issuer, outsideOrg), /FORBIDDEN/)
+  await db.exec("set test.auth_role='authenticated'")
+  try { await assert.rejects(reopen(f, current), /FORBIDDEN/) }
+  finally { await db.exec("set test.auth_role='service_role'") }
+  for (const table of ['action_case_question_events','action_case_contract_upload_tasks']) {
+    await db.query(`insert into ${table}(org_id,task_id) values($1,$2)`, [org, f.id])
+    await assert.rejects(reopen(f, current), /FORBIDDEN/)
+    await db.query(`delete from ${table} where task_id=$1`, [f.id])
+  }
+  assert.equal((await f.state()).status, 'approved')
+  assert.equal((await f.events()).length, 1)
+})
+
 test('quick inbox: atomic multi-select, version, audience, private notes and linked question', async () => {
   await db.exec(`create table action_cases(id uuid primary key, org_id uuid);
     create table action_case_questions(id uuid primary key, revision int, closed boolean);
     create table action_case_question_messages(id uuid primary key);
-    create table action_case_question_events(org_id uuid,action_case_id uuid,question_id uuid,task_id uuid);
     create function project_question_internal_participant(uuid,uuid,uuid,uuid) returns boolean language sql as $$select true$$;
     create function mutate_project_question(uuid,uuid,uuid,jsonb) returns uuid language plpgsql as $$
     begin

@@ -124,6 +124,7 @@ function taskErrorResponse(error: unknown) {
     'TASK_CANCEL_FORBIDDEN',
     'TASK_ASSIGNEE_ACTION_FORBIDDEN',
     'TASK_MANUAL_COMPLETION_FORBIDDEN',
+    'TASK_REOPEN_FORBIDDEN',
     'TASK_PERSONAL_CREATE_FORBIDDEN',
     'TASK_COMMENT_FORBIDDEN',
     'TASK_REQUIREMENT_VERIFY_FORBIDDEN',
@@ -235,7 +236,7 @@ export async function POST(request: Request) {
     const context = await requireTaskContext()
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>
     const action = typeof body.action === 'string' ? body.action : ''
-    if (['complete_manually', 'set_time_estimate'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) {
+    if (['complete_manually', 'reopen_personal', 'set_time_estimate'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) {
       return jsonError('Begäran måste komma från samma webbplats.', 403, 'TASK_ORIGIN_INVALID')
     }
     if (['set_personal_due_date', 'edit_task_details'].includes(action) && request.headers.get('origin') !== new URL(request.url).origin) {
@@ -253,7 +254,7 @@ export async function POST(request: Request) {
     })
     const assignmentDeferred =
       (action === 'create_task' || action === 'create_subtask') && payload.sendAssignment === false
-    if (!assignmentDeferred && !['mark_messages_read', 'set_time_estimate', 'edit_task_details'].includes(action)) {
+    if (!assignmentDeferred && !['mark_messages_read', 'set_time_estimate', 'edit_task_details', 'reopen_personal'].includes(action)) {
       after(async () => {
         try {
           await runTaskFollowupBatch({ limit: 5 })
