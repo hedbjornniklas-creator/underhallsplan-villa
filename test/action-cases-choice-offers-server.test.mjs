@@ -29,7 +29,8 @@ function harness(options = {}) {
   const deps = { 'server-only': {}, 'node:crypto': crypto, '@/lib/supabase/admin': { createSupabaseAdminClient: () => db },
     './customerOffers': { offerId(value) { if (!/^[0-9a-f-]{36}$/.test(value)) throw Error('CUSTOMER_OFFER_INVALID'); return value } },
     './customerOffersServer': { async getCustomerPlanning(context, project) { calls.push({ context, project }); if (options.forbidden) throw Error('CUSTOMER_OFFER_NOT_FOUND'); return planning } },
-    './choiceDocumentIssuerServer': { async choiceDocumentIssuer(orgId, project) {
+    './choiceDocumentIssuerServer': { async choiceDocumentIssuer(orgId, project, kind) {
+      assert.equal(kind,'offer')
       assert.equal(orgId,ctx.orgId); assert.equal(project,caseId); return 'Projektprofil AB'
     } },
     './choiceOfferPdf': { async renderChoiceOfferPdf(value) { renders.push(value); if (options.renderFail) throw Error('renderer'); return Buffer.from('%PDF-TEST') } } }

@@ -18,7 +18,7 @@ export async function downloadChoiceOfferPdf(ctx: { orgId: string; userId: strin
   const db = createSupabaseAdminClient(), category = planning.categories?.find(c => c.optionIds.includes(optionId))
   const project = await db.from('action_cases').select('property_address').eq('org_id', ctx.orgId).eq('id', caseId).maybeSingle()
   if (project.error || !project.data) throw new Error('CUSTOMER_CHOICE_PDF_FAILED')
-  const issuer = await choiceDocumentIssuer(ctx.orgId, caseId)
+  const issuer = await choiceDocumentIssuer(ctx.orgId, caseId, 'offer')
   const ids = (planning.optionFiles ?? []).filter(ref => ref.optionId === optionId).map(ref => ref.fileId)
   const files: string[] = []
   if (ids.length) {

@@ -47,7 +47,7 @@ test('the locked PDF includes exactly the selected copy and only that version ca
     action_cases:{manager_profile_id:ctx.userId,title:'Test',customer_name:'Testkund'},
     action_case_billing:null, organizations:{name:'Fiktivt bolag'},
     action_case_contract_senders:{snapshot:{version:1,organizationId:ctx.orgId,profileId:id(),profileVersion:1,
-      legalNameVersion:1,legalName:'Projektbolaget AB',organizationNumber:'1234567890',name:'Projektbolaget AB',
+      legalNameVersion:1,legalName:'Projektbolaget AB',organizationNumber:'1234567890',name:'Äldre visningsnamn',
       address:null,postalCode:null,city:null,email:null,phone:null,website:null,logoPath:null,logoDataUrl:null,reportFooterText:null}},
     action_case_attachments:[{id:fileId,content_type:'application/pdf',file_name:'Ritning.pdf',
       file_path:sourcePath,storage_bucket:'action-case-files',file_size_bytes:file.byteLength}],
@@ -88,6 +88,7 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   const delivery=load('contractSigningDeliveryServer',{...shared,'./customerSharingServer':{},
     '@/lib/assignments/tokens':{},'./customerContractParties':{},'./contractSigningServer':{}})
   const issuer = load('choiceDocumentIssuerServer',{...shared,'./contractSenderProfile':contractSenderProfile})
+  assert.equal(await issuer.choiceDocumentIssuer(ctx.orgId,project,'offer'),'Äldre visningsnamn')
   const other=id(), categoryVersion=id(), categories=[{id:category,title:'Tillval',optionIds:[item.id,other]}]
   const selection={categoryId:category,categoryVersion,optionId:item.id}
   const {changeChoiceOrder,readChoiceOrder}=load('choiceOrderServer',{...shared,'./customerPlanning':customerPlanning,'./choiceDocumentIssuerServer':issuer,'pdf-lib':{PDFDocument},
@@ -147,12 +148,13 @@ test('the locked PDF includes exactly the selected copy and only that version ca
     } finally { await task.destroy() }
   }
   const header=await text(previewBytes)
-  assert.match(header,/Projektbolaget AB/)
+  assert.equal(header.split('Projektbolaget AB').length-1,2)
+  assert.match(header,/Entreprenör: Projektbolaget AB/)
   for(const [i,customer] of customers.entries()) {
     assert.equal(header.split('Beställare '+(i+1)+': '+customer.name).length-1,2)
   }
   assert.equal(header.split('Datum, namn och underskrift').length-1,3)
-  assert.doesNotMatch(header,/utkast|Fiktivt bolag|Testkund|INTERNAL/i)
+  assert.doesNotMatch(header,/utkast|Fiktivt bolag|Äldre visningsnamn|Testkund|INTERNAL/i)
   assert.equal(await text(finalBytes),header)
   assert.equal(pdf.getPageCount(),2)
   assert.equal(pdf.getPage(1).getWidth(),421)
@@ -174,4 +176,20 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   assert.deepEqual(commands.map(c=>c.p_action),['lock','approve'])
   assert.equal(commands[1].p_data.path,upload.filePath)
   assert.deepEqual(Object.keys(commands[1].p_data.parts), ['addition:'+category+':'+terms.plan.installments[0].id])
+})
+
+test('orders without a sender profile use only the legal name of the project organization', async () => {
+  const orgId=crypto.randomUUID(), project=crypto.randomUUID()
+  const organization={name:'Visningsnamn',legal_name:'Bolaget AB'}
+  const db={from(table) {
+    const q={select:()=>q,eq:()=>q,maybeSingle:async()=>({data:table==='organizations'?organization:null})}
+    return q
+  }}
+  const {choiceDocumentIssuer}=load('choiceDocumentIssuerServer',{
+    '@/lib/supabase/admin':{createSupabaseAdminClient:()=>db},'./contractSenderProfile':contractSenderProfile,
+  })
+  assert.equal(await choiceDocumentIssuer(orgId,project,'order'),'Bolaget AB')
+  organization.legal_name=' '
+  await assert.rejects(choiceDocumentIssuer(orgId,project,'order'),/ORDER_LEGAL_NAME/)
+  assert.equal(await choiceDocumentIssuer(orgId,project,'offer'),'Visningsnamn')
 })

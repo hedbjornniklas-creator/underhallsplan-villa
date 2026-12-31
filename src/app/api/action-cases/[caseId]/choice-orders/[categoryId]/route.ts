@@ -14,6 +14,7 @@ const problems: Record<string,string> = {
   ORDER_FILES: 'Kontrollera PDF-filerna. Dokumentet med bilagor får vara högst 20 MB.',
   ORDER_USED: 'Betalningsplanen används redan. Stäm av tidigare delbetalningar innan du ändrar avtalet.',
   ORDER_CUSTOMER: 'Kundkopplingen har ändrats. Kontrollera beställaren och skapa en ny version.',
+  ORDER_LEGAL_NAME: 'Välj en avsändarprofil eller ange organisationens juridiska företagsnamn innan du skapar beställningens PDF.',
   ORDER_OVERLAP: 'Arbetet är redan kopplat till en annan debitering. Kontrollera Underlag och fakturor.',
 }
 function failure(error: unknown) {

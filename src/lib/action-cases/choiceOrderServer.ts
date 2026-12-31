@@ -133,7 +133,7 @@ export async function changeChoiceOrder(ctx: Actor, caseId: string, order: strin
   const preview = operation === 'preview'
   if (!preview && (!additionCustomerLabel(snapshot).trim() || additionIssues(item,terms).length)) return fail('INVALID')
   const next = current?.status === 'draft' ? current.version : Number(version)+1
-  const issuer = await choiceDocumentIssuer(ctx.orgId, caseId)
+  const issuer = await choiceDocumentIssuer(ctx.orgId, caseId, 'order')
   const attachments = terms.fileIds.length ? await db.from('action_case_attachments')
     .select('id,file_name,file_path,storage_bucket,content_type,file_size_bytes')
     .eq('org_id',ctx.orgId).eq('action_case_id',caseId).in('id',terms.fileIds) : {data:[]}
