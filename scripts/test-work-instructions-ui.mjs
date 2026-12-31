@@ -47,6 +47,8 @@ const attempts = new Map(), uploads = new Map(), metrics = { saves:0, mutations:
 const allFiles = () => [...projectFiles,diaryFile,...[...uploads.values()].flatMap(upload=>upload.registered?[upload.registered]:[])]
 const currentFiles = body => body.files.map(ref=>{ const file=allFiles().find(file=>file.id===instructionFileKey(ref)); assert.ok(file); return file })
 let order, orderPdf, failOrderSave=false
+const orderCustomers = [{name:'Anna Exempel'},{name:'Bo Exempel'}]
+const orderNames = orderCustomers.map(c=>c.name).join(' och ')
 const server = createServer(async(req,res)=>{
   const url=new URL(req.url,`http://${req.headers.host}`), send=(body,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store'});res.end(JSON.stringify(body))}
   try {
@@ -59,7 +61,7 @@ const server = createServer(async(req,res)=>{
     if (url.pathname === '/test/reset-order') { order=null; return send({ok:true}) }
     if (url.pathname.includes('/choice-orders/')) {
       if (url.searchParams.has('file')) {res.setHeader('Content-Type','application/pdf');return res.end(orderPdf)}
-      if (req.method==='GET') return send({customer:'Testkund',history:order?[order]:[]})
+      if (req.method==='GET') return send({customer:orderNames,history:order?[order]:[]})
       const body=JSON.parse(await bytes(req))
       assert.equal(body.revision,order?.revision??0)
       assert.equal(body.version,order?.version??0)
@@ -73,12 +75,12 @@ const server = createServer(async(req,res)=>{
         return send({upload:{filePath:'signed.pdf',ticket:'test',bucket:'test',token:'test',contentType:'application/pdf'}})
       }
       if(body.operation==='complete') {
-        assert.equal(body.name,'Testkund');assert.equal(body.ticket,'test')
+        assert.equal(body.name,orderNames);assert.equal(body.ticket,'test')
         assert.equal(uploads.get('signed.pdf').bytes.subarray(0,5).toString(),'%PDF-')
         order={...order,status:'approved',approved_by:body.name,approved_on:body.date}
         return send({saved:true})
       }
-      const snapshot={...body.terms,totalOre:82500000,customer:'Testkund',title:'Badrum',category:'Badrum',
+      const snapshot={...body.terms,totalOre:82500000,customer:'Testkund',customers:orderCustomers,title:'Badrum',category:'Badrum',
         optionId:body.optionId,planningRevision:body.planningRevision}
       const item={id:itemId,title:'Underarbete och tätskikt',scope:'Test',budgetOre:82500000}
       item.offer=choiceOfferForEditing(item)

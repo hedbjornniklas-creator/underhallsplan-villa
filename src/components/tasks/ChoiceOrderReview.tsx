@@ -5,7 +5,7 @@ import { ArrowRight, Download, Eye, LockKeyhole, Share2, Upload } from 'lucide-r
 import { supabase } from '@/lib/supabaseClient'
 import type { ActionCaseAttachmentView } from '@/lib/action-cases/contracts'
 import type { ChoiceOrderState, CustomerChoiceCategory, CustomerPlannedItem } from '@/lib/action-cases/customerPlanning'
-import { additionIssues, additionPrice, editableAdditionTerms, newAdditionTerms, type AdditionRecord, type AdditionTerms } from '@/lib/action-cases/choiceOrder'
+import { additionCustomerLabel, additionCustomers, additionIssues, additionPrice, editableAdditionTerms, newAdditionTerms, type AdditionRecord, type AdditionTerms } from '@/lib/action-cases/choiceOrder'
 import { signedContractResponse, uploadSignedContract, type SignedContractUploadAttempt } from '@/lib/action-cases/contractSignedUpload'
 import { billingMoney } from '@/lib/action-cases/billingFlow'
 import { useProjectSaveProtection } from './ProjectSaveProtection'
@@ -73,7 +73,7 @@ export default function ChoiceOrderReview({caseId, declined, onOrders, item, cat
     onSaved(draft) {
       latest.current = draft
       const history = [draft,...(data?.history ?? []).filter(r=>r.version !== draft.version)]
-      setData({customer:draft.snapshot.customer,history})
+      setData({customer:additionCustomerLabel(draft.snapshot),history})
       showOrders(history)
       setNotice('')
       setError('')
@@ -100,7 +100,10 @@ export default function ChoiceOrderReview({caseId, declined, onOrders, item, cat
       if (controller.signal.aborted) return
       const state = result as State
       const first = state.history[0]
-      setData(state); setName(state.customer || '')
+      setData(state)
+      const signers = first?.status === 'locked'
+        ? additionCustomers(first.snapshot).map(row => row.signatoryName || row.name).join(' och ') : ''
+      setName(signers.length <= 200 ? signers : '')
       latest.current = first
       showOrders(state.history)
       autosave.reset(first?.status === 'draft' ? first.revision : 1)
@@ -171,7 +174,7 @@ export default function ChoiceOrderReview({caseId, declined, onOrders, item, cat
   const controls = confirm ? <>
     <span>{confirm === 'withdraw' ?
       (locked ? 'Återkalla versionen och fortsätta i ett nytt utkast med samma betalningsplan?' : 'Kassera utkastet och betalningsplanen?') :
-      'Dela PDF med bilagor för ' + document?.snapshot.customer + '? Välj mottagare i nästa steg.'}</span>
+      'Dela PDF med bilagor för ' + (document ? additionCustomerLabel(document.snapshot) : '') + '? Välj mottagare i nästa steg.'}</span>
     <button className={button} type="button" onClick={()=>setConfirm(undefined)}>Avbryt</button>
     <button className={primary} type="button" onClick={()=>void submit(confirm)}>
       {confirm === 'share' ? 'Välj mottagare' : 'Återkalla'}
@@ -228,7 +231,7 @@ export default function ChoiceOrderReview({caseId, declined, onOrders, item, cat
             onTermsChange={value=>update({terms:value})} />
         </> : !editing && document ? <>
           <h3>{document.snapshot.title}</h3>
-          <p>{document.snapshot.customer} · {billingMoney(document.snapshot.totalOre)} inkl. moms · {locked ? 'Låst för underskrift' : 'Godkänd'}</p>
+          <p>{additionCustomerLabel(document.snapshot)} · {billingMoney(document.snapshot.totalOre)} inkl. moms · {locked ? 'Låst för underskrift' : 'Godkänd'}</p>
           <div className="flex flex-wrap gap-2">
             <a className={button} href={href(document,false,true)}><Download size={16}/>Hämta PDF</a>
             {locked && typeof navigator !== 'undefined' && !!navigator.canShare &&

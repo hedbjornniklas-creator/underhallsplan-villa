@@ -14,9 +14,15 @@ export type AdditionTerms = {
   vat: BillingRate
   fileIds: string[]
 }
-export type AdditionSnapshot = AdditionTerms & {
+export type AdditionCustomer = { name: string; signatoryName?: string }
+export type AdditionParties = {
+  // The original project contact is checked separately by write_choice_order.
+  customer: string
+  customers?: AdditionCustomer[]
+}
+export type AdditionSnapshot = AdditionTerms & AdditionParties & {
   title: string; optionId: string; totalOre: number; customerId: string | null
-  customer: string; project: string; category: string; planningRevision: number
+  project: string; category: string; planningRevision: number
 }
 export type AdditionRecord = {
   order_id: string; version: number; revision: number
@@ -24,6 +30,14 @@ export type AdditionRecord = {
   snapshot: AdditionSnapshot
   withdrawnFromLock?: boolean
   approved_by?: string | null; approved_on?: string | null
+}
+
+export function additionCustomers(order: AdditionParties): AdditionCustomer[] {
+  return order.customers?.length ? order.customers : [{ name: order.customer ?? '' }]
+}
+
+export function additionCustomerLabel(order: AdditionParties) {
+  return additionCustomers(order).map(row => row.name).join(' och ')
 }
 
 export function additionPrice(item: CustomerPlannedItem) {

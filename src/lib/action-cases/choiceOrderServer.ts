@@ -8,13 +8,27 @@ import { CUSTOMER_OFFER_BUCKET, offerId } from './customerOffers'
 import { getCustomerPlanning } from './customerOffersServer'
 import { billingSourceContext } from './billingFlowSources'
 import { renderChoiceOfferPdf } from './choiceOfferPdf'
-import { additionIssues, additionPrice, normalizeAdditionTerms, type AdditionRecord, type AdditionTerms } from './choiceOrder'
+import { additionCustomerLabel, additionIssues, additionPrice, normalizeAdditionTerms, type AdditionCustomer, type AdditionRecord, type AdditionTerms } from './choiceOrder'
 import { prepareSignedUpload, readUploadTicket } from './contractSigningDeliveryServer'
 
 type Actor = { orgId: string; userId: string }
 type Row = AdditionRecord & { document_path: string | null; signed_path: string | null }
 const today = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' })
 const fail = (code: string): never => { throw new Error('ORDER_' + code) }
+
+async function contractCustomers(db: ReturnType<typeof createSupabaseAdminClient>, orgId: string, caseId: string): Promise<AdditionCustomer[] | undefined> {
+  const { data, error } = await db.from('action_case_contract_signing_documents')
+    .select('customers:snapshot->contractParties->customers,signatory:snapshot->contractParties->business->>signatoryName,primaryName:snapshot->>customerName')
+    .eq('org_id', orgId).eq('action_case_id', caseId).is('released_at', null).maybeSingle()
+  if (error) return fail('UNAVAILABLE')
+  if (!data) return undefined
+  // Older contracts only have customerName. Never copy personal numbers into an order.
+  const customers = Array.isArray(data.customers) && data.customers.length ? data.customers : [{ name: data.primaryName }]
+  return customers.map(row => {
+    if (!row || typeof row !== 'object' || !('name' in row) || typeof row.name !== 'string' || !row.name.trim()) return fail('CUSTOMER')
+    return { name: row.name.trim(), ...(data.signatory?.trim() ? { signatoryName: data.signatory.trim() } : {}) }
+  })
+}
 
 async function workspace(ctx: Actor, caseId: string, categoryId: string) {
   const db = createSupabaseAdminClient()
@@ -42,7 +56,9 @@ export async function readChoiceOrder(ctx: Actor, caseId: string, order: string,
     if (!result.data) return fail('FILES')
     return Response.redirect(result.data.signedUrl, 302)
   }
-  return Response.json({ customer: project.customer_name,
+  const parties = history[0]?.status === 'locked' ? history[0].snapshot
+    : { customer: project.customer_name, customers: await contractCustomers(db, ctx.orgId, caseId) }
+  return Response.json({ customer: additionCustomerLabel(parties),
     history: history.map(({order_id,version,revision,status,snapshot,approved_on,approved_by,document_path}) =>
       ({order_id,version,revision,status,snapshot,approved_on,approved_by,
         withdrawnFromLock:status === 'withdrawn' && !!document_path})) }, { headers: { 'Cache-Control': 'private, no-store' } })
@@ -100,10 +116,13 @@ export async function changeChoiceOrder(ctx: Actor, caseId: string, order: strin
   const terms = normalizeAdditionTerms(body.terms as AdditionTerms)
   const allowed = new Set((planning.optionFiles ?? []).filter(f => f.optionId === optionId).map(f => f.fileId))
   if (terms.fileIds.some(id => !allowed.has(id))) return fail('FILES')
-  const billing = await db.from('action_case_billing').select('customer_id').eq('org_id',ctx.orgId).eq('action_case_id',caseId).maybeSingle()
+  const [billing, customers] = await Promise.all([
+    db.from('action_case_billing').select('customer_id').eq('org_id',ctx.orgId).eq('action_case_id',caseId).maybeSingle(),
+    contractCustomers(db, ctx.orgId, caseId),
+  ])
   if (billing.error) return fail('UNAVAILABLE')
   const snapshot = { ...terms, optionId, category:category.title, title:item.title, planningRevision:planning.revision,
-    project:project.title, customer:project.customer_name, totalOre, customerId:billing.data?.customer_id ?? null }
+    project:project.title, customer:project.customer_name, customers, totalOre, customerId:billing.data?.customer_id ?? null }
   if (operation === 'save') {
     await write('save',{ snapshot })
     // write_choice_order inserts a new draft at revision 1, then increments once per save.
@@ -112,7 +131,7 @@ export async function changeChoiceOrder(ctx: Actor, caseId: string, order: strin
       version:same ? current.version : Number(version)+1, revision:same ? current.revision+1 : 2 } }
   }
   const preview = operation === 'preview'
-  if (!preview && (!snapshot.customer?.trim() || additionIssues(item,terms).length)) return fail('INVALID')
+  if (!preview && (!additionCustomerLabel(snapshot).trim() || additionIssues(item,terms).length)) return fail('INVALID')
   const next = current?.status === 'draft' ? current.version : Number(version)+1
   const issuer = await choiceDocumentIssuer(ctx.orgId, caseId)
   const attachments = terms.fileIds.length ? await db.from('action_case_attachments')

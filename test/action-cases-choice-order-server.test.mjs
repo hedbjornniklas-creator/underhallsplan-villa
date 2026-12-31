@@ -41,6 +41,8 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   const file=await attachment.save()
   const files=new Map([[sourcePath,new Blob([file])]])
   const history=[], commands=[]
+  const customers = [{ name: 'Anna Exempel' }, { name: 'Bo Exempel' }]
+  const contract = { customers: customers.map(c => ({...c, personalNumber:'INTERNAL'})), primaryName:'Anna Exempel' }
   const rows={
     action_cases:{manager_profile_id:ctx.userId,title:'Test',customer_name:'Testkund'},
     action_case_billing:null, organizations:{name:'Fiktivt bolag'},
@@ -62,7 +64,15 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   }
   const db={
     from(table) {
-      const q = { select:()=>q,eq:()=>q,maybeSingle:async()=>({data:rows[table]}),
+      const filters = {}
+      const q = { select:()=>q,eq:(key,value)=>{ filters[key]=value; return q },is:(key,value)=>{ filters[key]=value; return q },
+        maybeSingle:async()=>{
+          if(table==='action_case_contract_signing_documents'){
+            assert.deepEqual(filters,{org_id:ctx.orgId,action_case_id:project,released_at:null})
+            if(rows[table] instanceof Error) return {error:rows[table]}
+          }
+          return {data:rows[table]}
+        },
         order:async()=>({data:history}),in:async()=>({data:rows[table]}) }
       return q
     },
@@ -80,7 +90,7 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   const issuer = load('choiceDocumentIssuerServer',{...shared,'./contractSenderProfile':contractSenderProfile})
   const other=id(), categoryVersion=id(), categories=[{id:category,title:'Tillval',optionIds:[item.id,other]}]
   const selection={categoryId:category,categoryVersion,optionId:item.id}
-  const {changeChoiceOrder}=load('choiceOrderServer',{...shared,'./customerPlanning':customerPlanning,'./choiceDocumentIssuerServer':issuer,'pdf-lib':{PDFDocument},
+  const {changeChoiceOrder,readChoiceOrder}=load('choiceOrderServer',{...shared,'./customerPlanning':customerPlanning,'./choiceDocumentIssuerServer':issuer,'pdf-lib':{PDFDocument},
     './billingFlowSources':billingFlowSources,'./choiceOrder':choiceOrder,'./choiceOfferPdf':{renderChoiceOfferPdf},'./contractSigningDeliveryServer':delivery,
     './customerOffersServer':{getCustomerPlanning:async()=>({revision:2,available:true,items:[item],
       categories,sharedChoices:{categories,choices:[selection],versions:{[category]:categoryVersion}},optionFiles:[{optionId:item.id,fileId}]})}})
@@ -88,11 +98,19 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   terms.plan.installments[0].condition='Efter färdigställande'
   terms.fileIds=[fileId]
   const change=body=>changeChoiceOrder(ctx,project,category,body)
+  const read=async()=> (await readChoiceOrder(ctx,project,category,new URLSearchParams())).json()
   const lock={operation:'lock',version:0,revision:0,planningRevision:2,optionId:item.id,terms}
+  assert.equal((await read()).customer,'Testkund')
+  rows.action_case_contract_signing_documents={primaryName:'Äldre avtal'}
+  assert.equal((await read()).customer,'Äldre avtal')
+  rows.action_case_contract_signing_documents=new Error('read failure')
+  await assert.rejects(change(lock),/ORDER_UNAVAILABLE/)
+  rows.action_case_contract_signing_documents=contract
   selection.optionId=other
   await assert.rejects(change({...lock,operation:'save'}),/ORDER_STALE/)
   await assert.rejects(change(lock),/ORDER_STALE/)
-  history.push({version:1,revision:1,status:'draft',snapshot:{optionId:item.id}})
+  history.push({version:1,revision:1,status:'draft',snapshot:{optionId:item.id,customer:'Testkund'}})
+  assert.equal((await read()).customer,'Anna Exempel och Bo Exempel')
   const previousDraft = {...lock,version:1,revision:1}
   await assert.rejects(change(previousDraft),/ORDER_STALE/)
   assert.ok((await change({...previousDraft,operation:'preview'})).ok)
@@ -109,6 +127,10 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   assert.doesNotMatch(draft.getTitle(),/utkast/i)
   assert.equal(files.size,1)
   assert.deepEqual(commands,[])
+  const saved=await change({...lock,operation:'save',terms:{...terms,customers:[{name:'Fel namn'}]}})
+  assert.deepEqual(saved.draft.snapshot.customers,customers)
+  assert.equal(saved.draft.snapshot.customer,'Testkund')
+  assert.equal(commands.shift().p_action,'save')
   await change(lock)
   const {snapshot,path}=commands[0].p_data
   const copy=files.get(path)
@@ -126,13 +148,21 @@ test('the locked PDF includes exactly the selected copy and only that version ca
   }
   const header=await text(previewBytes)
   assert.match(header,/Projektbolaget AB/)
-  assert.match(header,/namn och underskrift/)
-  assert.doesNotMatch(header,/utkast|Fiktivt bolag/i)
+  for(const [i,customer] of customers.entries()) {
+    assert.equal(header.split('Beställare '+(i+1)+': '+customer.name).length-1,2)
+  }
+  assert.equal(header.split('Datum, namn och underskrift').length-1,3)
+  assert.doesNotMatch(header,/utkast|Fiktivt bolag|Testkund|INTERNAL/i)
   assert.equal(await text(finalBytes),header)
   assert.equal(pdf.getPageCount(),2)
   assert.equal(pdf.getPage(1).getWidth(),421)
   assert.equal(snapshot.totalOre,82500000)
+  assert.deepEqual(snapshot.customers,customers)
+  assert.equal(snapshot.customer,'Testkund')
   history.push({version:1,revision:2,status:'locked',snapshot,document_path:path})
+  rows.action_case_contract_signing_documents={customers:[{name:'Ny part'}]}
+  assert.equal((await read()).customer,'Anna Exempel och Bo Exempel')
+  assert.equal(choiceOrder.additionCustomerLabel({customer:'Äldre låst version'}),'Äldre låst version')
   const request={confirmed:true,version:1,revision:2}
   const {upload}=await change({...request,operation:'prepare',fileName:'Signerat.pdf',fileSizeBytes:copy.size,contentType:'application/pdf'})
   assert.ok(upload.filePath.startsWith(prefix+'additions/'+category+'/1/signed/'))
